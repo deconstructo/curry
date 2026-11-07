@@ -399,6 +399,10 @@ if(BUILD_FFI)
     # runtime. ncurses_tests.scm only checks import/constants — no
     # initscr()/newwin(), which need a real controlling terminal.
     add_test(NAME ncurses COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/ncurses_tests.scm)
+    # (curry sdl3) dlopens the system SDL3 at runtime and skips cleanly when it
+    # is missing. SDL_VIDEODRIVER=dummy runs it with no display and no window.
+    add_test(NAME sdl3 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sdl3_tests.scm)
+    set_tests_properties(sdl3 PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 endif()
 
 if(BUILD_MODULE_PROFILING AND TARGET curry_profiling)

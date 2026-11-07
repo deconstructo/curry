@@ -224,6 +224,7 @@ The test suites registered in `ctest`:
 | `spacetime` | `spacetime_tests.scm` | `(curry glsl)` (`sym->glsl`, CSE via `glsl-assignments`) and `(curry spacetime)` (Kerr–Schild metrics; CAS `∂g` checked against finite differences) — no GPU needed |
 | `spacetime_gpu` | `spacetime_gpu_tests.scm` | Light rays traced on the GPU with GLSL generated from symbolic metrics: Schwarzschild swept angle vs the exact integral (rel. error ~1e-7), capture limit 3√3 M, Kerr a=0.9 prograde/retrograde capture limits, energy/Hamiltonian conservation; registered with `qt6_gpu` |
 | `spacetime_horizon` | `spacetime_horizon_tests.scm` | `examples/spacetime-horizon/kerr-slice.scm`, the physics behind the horizon viewer: the closed-form equatorial Kerr–Schild metric against `(curry spacetime)`'s CAS metric component by component, light-cone frames (orthonormal, rim vectors null, including on the horizon and near the ring), radial light speeds, and the falling observer's conserved E, L and g(u,u) = −1 measured through the Cartesian metric (Schwarzschild fall time included) — 185 assertions, no GPU needed |
+| `sdl3` | `sdl3_tests.scm` | `(curry sdl3)` (SDL3 through `(curry ffi)`) on SDL's dummy video driver, no display needed: key names, window and renderer calls and their argument checks, use after destroy, event decoding round-tripped through `sdl-push-event!`, timing — 80 assertions; skips when SDL3 is not installed |
 | `ode`, `pde_numerical`, `d_operator`, `tuples`, `partial`, `trig`, `sicm` | individual `.scm` files | Numeric/physics modules |
 
 ## CLI flags
