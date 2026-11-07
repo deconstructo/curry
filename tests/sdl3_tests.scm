@@ -5,8 +5,14 @@
 ;;; "dummy" video driver (SDL_VIDEODRIVER=dummy, set by ctest): no window appears
 ;;; and no display is needed.
 
+;; Skip only when the library is missing. Any other import error (a syntax error,
+;; an unbound name, a wrong foreign signature) is a real failure and must show.
 (define sdl3-available
-  (guard (e (#t #f))
+  (guard (e ((and (error-object? e)
+                  (let ((m (error-object-message e)))
+                    (and (string? m) (>= (string-length m) 11)
+                         (string=? (substring m 0 11) "libSDL3 not"))))
+             #f))
     (import (curry sdl3))
     #t))
 
@@ -90,6 +96,8 @@
 (render-text! ren 8 8 "hello")
 (render-present! ren)
 (check "colour out of range is an error" (raises? (lambda () (render-color-set! ren 256 0 0))) #t)
+(check "bad polyline point is an error before drawing anything"
+       (raises? (lambda () (render-polyline! ren '((0 . 0) (5 . 5) (a . 1))))) #t)
 (check "non-number coordinate is an error" (raises? (lambda () (render-point! ren 'a 1))) #t)
 (check "unknown blend mode is an error" (raises? (lambda () (render-blend-mode-set! ren 'sparkly))) #t)
 (check "non-string text is an error" (raises? (lambda () (render-text! ren 0 0 42))) #t)
@@ -140,6 +148,13 @@
   (check "ticks advance" (>= (- (sdl-ticks) t0) 15) #t))
 (check "ticks-ns is larger than ticks" (> (sdl-ticks-ns) (sdl-ticks)) #t)
 
+;; a window destroyed before its renderer takes the renderer with it
+(let* ((w2 (make-sdl-window "two" 50 50 '(hidden))) (r2 (make-sdl-renderer w2)))
+  (sdl-window-destroy! w2)
+  (check "renderer dies with its window" (raises? (lambda () (render-clear! r2))) #t)
+  (sdl-renderer-destroy! r2))
+(check "key-pressed? with SDL up" (key-pressed? 'a) #f)
+
 ;; teardown, and use after destroy
 (sdl-renderer-destroy! ren)
 (check "destroyed renderer is rejected" (raises? (lambda () (render-clear! ren))) #t)
@@ -148,6 +163,16 @@
 (check "destroyed window is rejected" (raises? (lambda () (sdl-window-size win))) #t)
 (sdl-window-destroy! win)
 (sdl-quit!)
+(check "key-pressed? after quit is an error" (raises? (lambda () (key-pressed? 'a))) #t)
+
+;; handles from before a quit are dead and never reach SDL
+(sdl-init! '(video))
+(let* ((w3 (make-sdl-window "three" 50 50 '(hidden))) (r3 (make-sdl-renderer w3)))
+  (sdl-quit!)
+  (check "window is dead after quit" (raises? (lambda () (sdl-window-size w3))) #t)
+  (check "renderer is dead after quit" (raises? (lambda () (render-clear! r3))) #t)
+  (sdl-window-destroy! w3)            ; must not touch freed memory
+  (sdl-renderer-destroy! r3))
 
 ;; call-with-sdl quits even when the body raises
 (check "call-with-sdl result" (call-with-sdl '(video) (lambda () 42)) 42)

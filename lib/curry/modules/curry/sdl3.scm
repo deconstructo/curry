@@ -153,6 +153,16 @@
 (define-foreign (%sdl-StartTextInput (win c-ptr)) → int #:from %sdl #:c-name "SDL_StartTextInput")
 (define-foreign (%sdl-StopTextInput (win c-ptr)) → int #:from %sdl #:c-name "SDL_StopTextInput")
 
+(define-foreign (%sdl-strlen (s c-ptr)) → uint64 #:from %sdl #:c-name "SDL_strlen")
+
+;; SDL 3.1 previews load fine but differ in the calls and event layouts used here.
+(let ((v (%sdl-GetVersion)))
+  (when (< v 3002000)
+    (error (string-append "sdl3: SDL3 3.2 or later is required, found "
+                          (number->string (quotient v 1000000)) "."
+                          (number->string (modulo (quotient v 1000) 1000)) "."
+                          (number->string (modulo v 1000))))))
+
 (define (%ok? r) (not (= 0 (bitwise-and r 255))))
 
 (define (%check r what)
@@ -202,9 +212,20 @@
   (let ((flags (if (null? rest) '(video) (car rest))))
     (%check (%sdl-Init (%flags->int flags %init-flags "init")) "SDL_Init")
     (set! %keyboard-state #f)
+    (set! %initialised #t)
     #t))
 
-(define (sdl-quit!) (set! %keyboard-state #f) (%sdl-Quit))
+;;; SDL_Quit frees every window and renderer. Each handle remembers the
+;;; generation it was made in; quitting starts a new one, so a handle from before
+;;; reads as destroyed and is never passed back to SDL.
+(define %generation 0)
+(define %initialised #f)
+
+(define (sdl-quit!)
+  (set! %keyboard-state #f)
+  (set! %initialised #f)
+  (set! %generation (+ %generation 1))
+  (%sdl-Quit))
 
 ;;; (call-with-sdl flags proc) — init, call proc, and always quit.
 (define (call-with-sdl flags proc)
@@ -213,8 +234,11 @@
 
 ;;; ── Windows ──────────────────────────────────────────────────────────────────
 
-(define-record-type <sdl-window> (%make-window ptr live) sdl-window?
-  (ptr %window-ptr) (live %window-live %window-live-set!))
+(define-record-type <sdl-window> (%make-window ptr live gen) sdl-window?
+  (ptr %window-ptr) (live %window-live %window-live-set!) (gen %window-gen)
+  (renderers %window-renderers %window-renderers-set!))
+
+(define (%window-live? w) (and (%window-live w) (= (%window-gen w) %generation)))
 
 (define %window-flags
   '((fullscreen . #x1) (opengl . #x2) (hidden . #x8) (borderless . #x10)
@@ -225,7 +249,7 @@
 
 (define (%live-window w)
   (unless (sdl-window? w) (error "sdl3: not a window:" w))
-  (unless (%window-live w) (error "sdl3: window was destroyed"))
+  (unless (%window-live? w) (error "sdl3: window was destroyed"))
   (%window-ptr w))
 
 ;;; (make-sdl-window title width height [flags]) — flags: a symbol or list from
@@ -236,10 +260,14 @@
          (p (%sdl-CreateWindow title width height (%flags->int flags %window-flags "window"))))
     (when (cptr-null? p)
       (error (string-append "sdl3: SDL_CreateWindow failed: " (%sdl-GetError))))
-    (%make-window p #t)))
+    (let ((w (%make-window p #t %generation)))
+      (%window-renderers-set! w '())
+      w)))
 
 (define (sdl-window-destroy! w)
-  (when (and (sdl-window? w) (%window-live w))
+  (when (and (sdl-window? w) (%window-live? w))
+    ;; SDL destroys a window's renderer with the window
+    (for-each (lambda (r) (%renderer-live-set! r #f)) (%window-renderers w))
     (%window-live-set! w #f)
     (%sdl-DestroyWindow (%window-ptr w))))
 
@@ -263,12 +291,15 @@
 
 ;;; ── Renderer ─────────────────────────────────────────────────────────────────
 
-(define-record-type <sdl-renderer> (%make-renderer ptr window live) sdl-renderer?
-  (ptr %renderer-ptr) (window %renderer-window) (live %renderer-live %renderer-live-set!))
+(define-record-type <sdl-renderer> (%make-renderer ptr window live gen) sdl-renderer?
+  (ptr %renderer-ptr) (window %renderer-window) (live %renderer-live %renderer-live-set!)
+  (gen %renderer-gen))
+
+(define (%renderer-live? r) (and (%renderer-live r) (= (%renderer-gen r) %generation)))
 
 (define (%live-renderer r)
   (unless (sdl-renderer? r) (error "sdl3: not a renderer:" r))
-  (unless (%renderer-live r) (error "sdl3: renderer was destroyed"))
+  (unless (%renderer-live? r) (error "sdl3: renderer was destroyed"))
   (%renderer-ptr r))
 
 ;;; (make-sdl-renderer window) — the default renderer for the window. Destroy it
@@ -277,10 +308,12 @@
   (let ((p (%sdl-CreateRenderer (%live-window window) (cptr-null))))
     (when (cptr-null? p)
       (error (string-append "sdl3: SDL_CreateRenderer failed: " (%sdl-GetError))))
-    (%make-renderer p window #t)))
+    (let ((r (%make-renderer p window #t %generation)))
+      (%window-renderers-set! window (cons r (%window-renderers window)))
+      r)))
 
 (define (sdl-renderer-destroy! r)
-  (when (and (sdl-renderer? r) (%renderer-live r))
+  (when (and (sdl-renderer? r) (%renderer-live? r))
     (%renderer-live-set! r #f)
     (%sdl-DestroyRenderer (%renderer-ptr r))))
 
@@ -327,6 +360,11 @@
 
 ;;; (render-polyline! r points) — points is a list of (x . y) pairs.
 (define (render-polyline! r points)
+  (%live-renderer r)
+  (for-each (lambda (p)
+              (unless (and (pair? p) (real? (car p)) (real? (cdr p)))
+                (error "sdl3: render-polyline!: not an (x . y) pair of numbers:" p)))
+            points)
   (let loop ((p points))
     (when (and (pair? p) (pair? (cdr p)))
       (render-line! r (car (car p)) (cdr (car p)) (car (cadr p)) (cdr (cadr p)))
@@ -424,6 +462,7 @@
 
 ;;; (key-pressed? 'w) — whether the key is held down as of the last event poll.
 (define (key-pressed? k)
+  (unless %initialised (error "sdl3: key-pressed?: SDL is not initialised"))
   (let* ((sc (symbol->scancode k))
          (kb (%keyboard)))
     (and (< sc (cdr kb))
@@ -453,14 +492,23 @@
 
 ;;; ── Events ───────────────────────────────────────────────────────────────────
 
+(define %mod-table
+  '((#x1 . left-shift) (#x2 . right-shift) (#x40 . left-ctrl) (#x80 . right-ctrl)
+    (#x100 . left-alt) (#x200 . right-alt) (#x400 . left-gui) (#x800 . right-gui)
+    (#x1000 . num-lock) (#x2000 . caps-lock)))
+
 (define (%mods->list m)
-  (let loop ((t '((#x1 . left-shift) (#x2 . right-shift) (#x40 . left-ctrl) (#x80 . right-ctrl)
-                  (#x100 . left-alt) (#x200 . right-alt) (#x400 . left-gui) (#x800 . right-gui)
-                  (#x1000 . num-lock) (#x2000 . caps-lock)))
-             (acc '()))
+  (let loop ((t %mod-table) (acc '()))
     (cond ((null? t) (reverse acc))
           ((not (= 0 (bitwise-and m (car (car t))))) (loop (cdr t) (cons (cdr (car t)) acc)))
           (else (loop (cdr t) acc)))))
+
+;; the number for a name in a (number . name) table
+(define (%number-of name table what)
+  (let loop ((t table))
+    (cond ((null? t) (error (string-append "sdl3: unknown " what ":") name))
+          ((eq? (cdr (car t)) name) (car (car t)))
+          (else (loop (cdr t))))))
 
 (define %window-kinds
   '((514 . shown) (515 . hidden) (516 . exposed) (517 . moved) (518 . resized)
@@ -469,12 +517,11 @@
     (528 . close-requested)))
 
 (define (%c-string-at addr)
-  ;; read a NUL-terminated UTF-8 string starting at addr
-  (let loop ((n 0))
-    (if (or (>= n 4096)
-            (= 0 (bytevector-u8-ref (peek-bytes (make-cptr (+ addr n)) 1) 0)))
-        (utf8->string (if (= n 0) (bytevector) (peek-bytes (make-cptr addr) n)))
-        (loop (+ n 1)))))
+  ;; read the NUL-terminated UTF-8 string at addr: measure it, then copy it once
+  (if (= addr 0)
+      ""
+      (let ((n (%sdl-strlen (make-cptr addr))))
+        (if (= n 0) "" (utf8->string (peek-bytes (make-cptr addr) n))))))
 
 ;;; Decode a 128-byte SDL_Event buffer into a tagged list.
 (define (%decode-event ev)
@@ -529,20 +576,10 @@
   (let loop ((m mods) (acc 0))
     (if (null? m)
         acc
-        (loop (cdr m)
-              (bitwise-or acc
-                          (let ((e (assq (car m) '((left-shift . #x1) (right-shift . #x2)
-                                                   (left-ctrl . #x40) (right-ctrl . #x80)
-                                                   (left-alt . #x100) (right-alt . #x200)
-                                                   (left-gui . #x400) (right-gui . #x800)
-                                                   (num-lock . #x1000) (caps-lock . #x2000)))))
-                            (if e (cdr e) (error "sdl3: unknown modifier:" (car m)))))))))
+        (loop (cdr m) (bitwise-or acc (%number-of (car m) %mod-table "modifier"))))))
 
 (define (%button-number b)
-  (cond ((exact-integer? b) b)
-        ((let loop ((t %mouse-buttons))
-           (cond ((null? t) #f) ((eq? (cdr (car t)) b) (car (car t))) (else (loop (cdr t))))))
-        (else (error "sdl3: unknown mouse button:" b))))
+  (if (exact-integer? b) b (%number-of b %mouse-buttons "mouse button")))
 
 ;;; Encode an event list, in the shape sdl-poll-event returns, into a 128-byte buffer.
 (define (%encode-event e)
@@ -576,10 +613,7 @@
        (%put-u32! ev 0 1027)
        (%put-f32! ev 24 (list-ref e 1)) (%put-f32! ev 28 (list-ref e 2)))
       ((window)                                ; (window kind data1 data2)
-       (let ((k (let loop ((t %window-kinds))
-                  (cond ((null? t) (error "sdl3: unknown window event:" (list-ref e 1)))
-                        ((eq? (cdr (car t)) (list-ref e 1)) (car (car t)))
-                        (else (loop (cdr t)))))))
+       (let ((k (%number-of (list-ref e 1) %window-kinds "window event")))
          (%put-u32! ev 0 k)
          (%put-u32! ev 20 (list-ref e 2))
          (%put-u32! ev 24 (list-ref e 3))))

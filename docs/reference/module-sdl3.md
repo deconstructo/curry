@@ -8,7 +8,7 @@ It is a port of the shape of Ryan McKay-Fleming's [racket-sdl3](https://github.c
 
 ## Requirements
 
-SDL3 3.2 or later on the running machine. It is loaded when you `import` the module, not linked at build time, so the only build flag is `BUILD_FFI=ON`.
+SDL3 3.2 or later on the running machine; an older library is refused at import. It is loaded when you `import` the module, not linked at build time, so the only build flag is `BUILD_FFI=ON`.
 
 ```bash
 brew install sdl3                 # macOS
@@ -62,7 +62,7 @@ SDL's last error message.
 `flags` is a symbol or a list from `fullscreen opengl hidden borderless resizable minimized maximized mouse-grabbed high-pixel-density always-on-top vulkan metal transparent`.
 
 ### `(sdl-window? x)` · `(sdl-window-destroy! w)`
-Destroying twice is harmless. Using a destroyed window raises.
+Destroying twice is harmless. Using a destroyed window raises. Destroying a window also kills its renderer, and `sdl-quit!` kills every window and renderer made before it; using one afterwards raises and never reaches SDL.
 
 ### `(sdl-window-title-set! w title)`
 ### `(sdl-window-size w)` → `(width height)`
@@ -84,7 +84,7 @@ Each component is an exact integer 0 to 255. Alpha defaults to 255.
 ### `(render-point! r x y)`
 ### `(render-line! r x1 y1 x2 y2)`
 ### `(render-polyline! r points)`
-`points` is a list of `(x . y)` pairs.
+`points` is a list of `(x . y)` pairs; every pair is checked before anything is drawn.
 
 ### `(render-rect! r x y w h)` · `(render-fill-rect! r x y w h)`
 ### `(render-text! r x y string)`
@@ -137,7 +137,7 @@ Keys are named by physical position (SDL scancodes), so `w` is the same key on e
 A key with no name is given as its scancode number.
 
 ### `(key-pressed? key)`
-Whether the key is held, as of the last event poll. `key` is a name or a scancode number.
+Whether the key is held, as of the last event poll. Raises when SDL is not initialised. `key` is a name or a scancode number.
 ### `(symbol->scancode key)` · `(scancode->symbol n)`
 ### `(mouse-state)` → `(x y buttons)`
 `buttons` is a list from `left middle right x1 x2`.
