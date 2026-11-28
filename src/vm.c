@@ -2081,6 +2081,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * as "not a procedure". */
             eh->handler_proc = (vm->sp[-1] == V_TRUE || vm->sp[-1] == V_FALSE) ? V_VOID : vm->sp[-1];
             eh->saved_jit_depth = jit_depth_save();
+            ctl_push(CTL_HANDLER, eh);
             current_handler = eh;
 
             if (setjmp(eh->jmp) != 0) {
@@ -2098,6 +2099,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 int chi = (int)(current_handler - vm_exn_handlers);
                 val_t caught = vm_exn_handlers[chi].exn;
                 current_handler   = vm_exn_handlers[chi].prev;
+                ctl_remove(&vm_exn_handlers[chi]);
                 jit_depth_restore(vm_exn_handlers[chi].saved_jit_depth);
                 vm_close_upvalues(vm->handler_stack[chi].sp);
                 vm->handler_count = chi;
@@ -2119,6 +2121,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             if (vm->handler_count > 0) {
                 vm->handler_count--;
                 current_handler = vm_exn_handlers[vm->handler_count].prev;
+                ctl_remove(&vm_exn_handlers[vm->handler_count]);
             }
             NEXT;
         }

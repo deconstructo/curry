@@ -280,6 +280,32 @@ void vm_handler_count_set(int n);
 }
 #endif
 
+/* ---- Control records (phase B1, docs/thoughts/exception-model-design.md) ----
+ *
+ * One thread-local stack, in the order frames were entered, with one record
+ * for each ExnHandler, WindFrame and live call/cc on this thread. Step 2 of
+ * B1: the records run beside the old chains (current_handler, current_wind,
+ * current_cc), which still decide what happens. In a debug build every raise
+ * and continuation call checks that each old chain is a subsequence of the
+ * records, so a link site that forgets to record, or a record left behind by
+ * a missed unlink, is found by the test suite instead of by a user.
+ *
+ * ctl_remove(p) drops the record of p and every record above it: frames nest,
+ * so what was entered after p is gone when p is. It does nothing when p has
+ * no record (a longjmp already removed it), which is why unlink sites need
+ * no care about which exit path they are on. */
+typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3 } CtlKind;
+void ctl_push(CtlKind kind, void *p);
+void ctl_remove(void *p);
+int  ctl_depth(void);
+void ctl_truncate(int depth);   /* drop records until `depth` remain (a retry that jumped past frames) */
+void ctl_check(const char *where);
+
+#define CTL_LINK_HANDLER(h)   do { ctl_push(CTL_HANDLER, &(h)); current_handler = &(h); } while (0)
+#define CTL_UNLINK_HANDLER(h) do { current_handler = (h).prev; ctl_remove(&(h)); } while (0)
+#define CTL_LINK_WIND(wf)     do { ctl_push(CTL_WIND, (wf)); current_wind = (wf); } while (0)
+#define CTL_UNLINK_WIND(wf)   do { current_wind = (wf)->prev; ctl_remove(wf); } while (0)
+
 /* Install/remove a handler frame (used by guard, with-exception-handler) */
 #define SCM_PROTECT(h, body, on_exn) do {              \
     (h).prev           = current_handler;               \
@@ -289,12 +315,13 @@ void vm_handler_count_set(int n);
     vm_exn_state_save(&(h).saved_vm_frame_count,        \
                        &(h).saved_vm_sp,                \
                        &(h).saved_vm_open_upvalues);    \
+    ctl_push(CTL_HANDLER, &(h));                        \
     current_handler    = &(h);                          \
     if (setjmp((h).jmp) == 0) {                        \
         body;                                           \
-        current_handler = (h).prev;                     \
+        CTL_UNLINK_HANDLER(h);                          \
     } else {                                            \
-        current_handler = (h).prev;                     \
+        CTL_UNLINK_HANDLER(h);                          \
         jit_depth_restore((h).saved_jit_depth);         \
         vm_handler_count_set((h).saved_vm_handler_count); \
         vm_exn_state_restore((h).saved_vm_frame_count,  \
@@ -318,12 +345,13 @@ void vm_handler_count_set(int n);
     vm_exn_state_save(&(h).saved_vm_frame_count,        \
                        &(h).saved_vm_sp,                \
                        &(h).saved_vm_open_upvalues);    \
+    ctl_push(CTL_HANDLER, &(h));                        \
     current_handler    = &(h);                          \
     if (setjmp((h).jmp) == 0) {                        \
         body;                                           \
-        current_handler = (h).prev;                     \
+        CTL_UNLINK_HANDLER(h);                          \
     } else {                                            \
-        current_handler = (h).prev;                     \
+        CTL_UNLINK_HANDLER(h);                          \
         jit_depth_restore((h).saved_jit_depth);         \
         vm_handler_count_set((h).saved_vm_handler_count); \
         vm_exn_state_restore((h).saved_vm_frame_count,  \

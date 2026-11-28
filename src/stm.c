@@ -325,6 +325,7 @@ val_t stm_atomically(val_t thunk) {
     WindFrame *wf = wind_push_cleanup(restore_tx, &outer_tx);
 
     ExnHandler *saved_handler = current_handler;
+    int ctl_mark = ctl_depth();   /* a retry jumps past the frames above it */
 
     jmp_buf retry_jmp;
     tx->retry_jmp = &retry_jmp;
@@ -363,6 +364,7 @@ val_t stm_atomically(val_t thunk) {
     for (;;) {
         tx_reset(tx);
         current_handler = saved_handler;
+        ctl_truncate(ctl_mark);
 
         saved_jit_depth = jit_depth_save();
         vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp, &saved_vm_open_upvalues);
@@ -411,6 +413,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     jmp_buf local_jmp;
     tx->retry_jmp = &local_jmp;
     WindFrame *saved_wind = current_wind;
+    int ctl_mark = ctl_depth();   /* a retry jumps past the frames above it */
 
     /* Same vm-state leak as stm_atomically's retry_jmp (see the comment
      * there): a stm_retry() inside thunk1/thunk2 longjmps straight to
@@ -431,6 +434,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     jit_depth_restore(saved_jit_depth);
     vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
     wind_unwind_to(saved_wind);        /* a retry left the cleanups of with-... forms */
+    ctl_truncate(ctl_mark);
 
     tx->rlen     = saved_rlen;
     tx->wlen     = saved_wlen;
@@ -448,6 +452,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     jit_depth_restore(saved_jit_depth);
     vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
     wind_unwind_to(saved_wind);        /* a retry left the cleanups of with-... forms */
+    ctl_truncate(ctl_mark);
 
     tx->rlen     = saved_rlen;
     tx->wlen     = saved_wlen;

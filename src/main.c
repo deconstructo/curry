@@ -214,13 +214,13 @@ static char *rl_read_expr(void) {
 static bool safe_read(val_t port, val_t *out) {
     ExnHandler h;
     h.prev = current_handler;
-    h.handler_proc = V_FALSE; current_handler = &h;
+    h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
     if (setjmp(h.jmp) == 0) {
         *out = scm_read(port);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         return true;
     }
-    current_handler = h.prev;
+    CTL_UNLINK_HANDLER(h);
     fprintf(stderr, "Read error: ");
     scm_write_shared(h.exn, PORT_STDERR);
     fprintf(stderr, "\n");
@@ -232,16 +232,16 @@ static void eval_port_exprs(val_t port, bool print) {
     for (;;) {
         val_t expr;
         ExnHandler h;
-        h.prev = current_handler; h.handler_proc = V_FALSE; current_handler = &h;
+        h.prev = current_handler; h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
         if (setjmp(h.jmp) == 0) {
             expr = scm_read(port);
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             if (curry_timings_enabled)
                 curry_timing_read_ns += profiling_now_ns() - _read_t0;
         }
         else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             fprintf(stderr, "Read error: ");
             scm_write_shared(h.exn, PORT_STDERR);
             fprintf(stderr, "\n");
@@ -392,7 +392,7 @@ static void eval_port_exprs(val_t port, bool print) {
                     if (vis_eof(arg)) break;
                     ExnHandler eh;
                     eh.prev = current_handler;
-                    eh.handler_proc = V_FALSE; current_handler = &eh;
+                    eh.handler_proc = V_FALSE; CTL_LINK_HANDLER(eh);
                     if (setjmp(eh.jmp) == 0) {
                         /* Restore current_handler AFTER the write, not
                          * before -- scm_write_shared can itself raise
@@ -402,9 +402,9 @@ static void eval_port_exprs(val_t port, bool print) {
                         val_t expanded = macroexpand_1(arg);
                         scm_write_shared(expanded, PORT_STDOUT);
                         fputc('\n', stdout);
-                        current_handler = eh.prev;
+                        CTL_UNLINK_HANDLER(eh);
                     } else {
-                        current_handler = eh.prev;
+                        CTL_UNLINK_HANDLER(eh);
                         fprintf(stderr, "Error: ");
                         scm_write_shared(eh.exn, PORT_STDERR);
                         fputc('\n', stderr);
@@ -448,7 +448,7 @@ static void eval_port_exprs(val_t port, bool print) {
     eval_expr:
         h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_FALSE; current_handler = &h;
+        h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {
             uint64_t _t0 = curry_timings_enabled ? profiling_now_ns() : 0;
             val_t cl     = compiler_compile(expr);
@@ -460,10 +460,10 @@ static void eval_port_exprs(val_t port, bool print) {
             val_t result = vm_run(as_bcclosure(cl), 0);
             if (curry_timings_enabled)
                 curry_timing_execute_ns += profiling_now_ns() - _t0;
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             if (print) print_result(result);
         } else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             jit_depth_restore(h.saved_jit_depth);
             vm_reset();
             print_scheme_error(h.exn);
@@ -726,19 +726,19 @@ int main(int argc, char **argv) {
             for (;;) {
                 val_t expr;
                 ExnHandler h;
-                h.prev = current_handler; h.handler_proc = V_FALSE; current_handler = &h;
+                h.prev = current_handler; h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
                 uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
                 if (setjmp(h.jmp) == 0) {
                     expr = scm_read(str_port);
-                    current_handler = h.prev;
+                    CTL_UNLINK_HANDLER(h);
                     if (curry_timings_enabled)
                         curry_timing_read_ns += profiling_now_ns() - _read_t0;
                 }
-                else { current_handler = h.prev; break; }
+                else { CTL_UNLINK_HANDLER(h); break; }
                 if (vis_eof(expr)) { break; }
                 h.prev = current_handler;
                 h.saved_jit_depth = jit_depth_save();
-                h.handler_proc = V_FALSE; current_handler = &h;
+                h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
                 if (setjmp(h.jmp) == 0) {
                     uint64_t _t0 = curry_timings_enabled ? profiling_now_ns() : 0;
                     val_t cl = compiler_compile(expr);
@@ -750,9 +750,9 @@ int main(int argc, char **argv) {
                     last = vm_run(as_bcclosure(cl), 0);
                     if (curry_timings_enabled)
                         curry_timing_execute_ns += profiling_now_ns() - _t0;
-                    current_handler = h.prev;
+                    CTL_UNLINK_HANDLER(h);
                 } else {
-                    current_handler = h.prev;
+                    CTL_UNLINK_HANDLER(h);
                     jit_depth_restore(h.saved_jit_depth);
                     vm_reset();
                     print_scheme_error(h.exn);
@@ -767,10 +767,10 @@ int main(int argc, char **argv) {
             ExnHandler h;
             h.prev = current_handler;
             h.saved_jit_depth = jit_depth_save();
-            h.handler_proc = V_FALSE; current_handler = &h;
-            if (setjmp(h.jmp) == 0) { scm_load(optarg, GLOBAL_ENV); current_handler = h.prev; }
+            h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
+            if (setjmp(h.jmp) == 0) { scm_load(optarg, GLOBAL_ENV); CTL_UNLINK_HANDLER(h); }
             else {
-                current_handler = h.prev;
+                CTL_UNLINK_HANDLER(h);
                 jit_depth_restore(h.saved_jit_depth);
                 fprintf(stderr, "Error loading %s: ", optarg);
                 scm_write_shared(h.exn, PORT_STDERR); fputs("\n", stderr); return 1;
@@ -797,7 +797,7 @@ int main(int argc, char **argv) {
         ExnHandler h;
         h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_FALSE; current_handler = &h;
+        h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {
             val_t v;
             while (!vis_eof((v = timed_scm_read(port)))) {
@@ -820,9 +820,9 @@ int main(int argc, char **argv) {
                         curry_timing_execute_ns += profiling_now_ns() - _t0;
                 }
             }
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
         } else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             jit_depth_restore(h.saved_jit_depth);
             vm_reset();
             print_scheme_error(h.exn);
@@ -857,7 +857,7 @@ int main(int argc, char **argv) {
         ExnHandler h;
         h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_FALSE; current_handler = &h;
+        h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {
             /* So a top-level script's own (load "relative/path.scm")
              * resolves against the script's own directory, not the
@@ -911,7 +911,7 @@ int main(int argc, char **argv) {
                    stamp it post-load for backtraces; argv[] outlives the run. */
                 if (!scc_load_direct(argv[i], &chunks, &n_chunks)) {
                     fprintf(stderr, "Error: cannot load bytecode file: %s\n", argv[i]);
-                    current_handler = h.prev;
+                    CTL_UNLINK_HANDLER(h);
                     return 1;
                 }
                 for (int k = 0; k < n_chunks; k++)
@@ -975,9 +975,9 @@ int main(int argc, char **argv) {
                 g_pending_scc_src = NULL;   /* already written — don't also write at exit */
             }
             load_dir_release(load_dir_script_mark);
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
         } else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             jit_depth_restore(h.saved_jit_depth);
             vm_reset();
             print_scheme_error(h.exn);

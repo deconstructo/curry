@@ -1912,11 +1912,11 @@ static WindFrame *push_wind(curry_val after) {
     wf->after = after;
     wf->prev = current_wind;
     wf->outer_handler = current_handler;
-    current_wind = wf;
+    CTL_LINK_WIND(wf);
     return wf;
 }
 
-static void pop_wind(WindFrame *wf) { current_wind = wf->prev; }
+static void pop_wind(WindFrame *wf) { CTL_UNLINK_WIND(wf); }
 
 static void free_readbacks(std::vector<Readback *> &rbs, size_t from = 0) {
     for (size_t j = from; j < rbs.size(); j++) {

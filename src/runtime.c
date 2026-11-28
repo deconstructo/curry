@@ -91,10 +91,80 @@ CURRY_THREAD_LOCAL RestartFrame *current_restart_frame = NULL;
 ExnHandler **curry_current_handler_ptr(void) { return &current_handler; }
 WindFrame  **curry_current_wind_ptr(void)    { return &current_wind; }
 
+static CURRY_THREAD_LOCAL Continuation *current_cc = NULL;
+
+/* ---- Control records (see eval.h) ---- */
+
+#define CTL_INLINE 32
+typedef struct { CtlKind kind; void *p; } CtlRec;
+typedef struct { CtlRec *recs; int n, cap; CtlRec inl[CTL_INLINE]; } CtlStack;
+static CURRY_THREAD_LOCAL CtlStack ctl_stack;
+
+void ctl_push(CtlKind kind, void *p) {
+    CtlStack *s = &ctl_stack;
+    if (!s->recs) { s->recs = s->inl; s->cap = CTL_INLINE; }
+    if (s->n == s->cap) {
+        int ncap = s->cap * 2;
+        CtlRec *nr = malloc(sizeof(CtlRec) * (size_t)ncap);
+        if (!nr) abort();
+        memcpy(nr, s->recs, sizeof(CtlRec) * (size_t)s->n);
+        if (s->recs != s->inl) free(s->recs);
+        s->recs = nr; s->cap = ncap;
+    }
+    s->recs[s->n].kind = kind;
+    s->recs[s->n].p    = p;
+    s->n++;
+}
+
+void ctl_remove(void *p) {
+    CtlStack *s = &ctl_stack;
+    for (int i = s->n - 1; i >= 0; i--)
+        if (s->recs[i].p == p) { s->n = i; return; }
+}
+
+int ctl_depth(void) { return ctl_stack.n; }
+
+void ctl_truncate(int depth) {
+    if (depth >= 0 && depth < ctl_stack.n) ctl_stack.n = depth;
+}
+
+#ifndef NDEBUG
+/* Is every element of the chain (walked from the newest) a record, in the
+ * same order? i is the position in the records, scanned downward. */
+static void ctl_check_chain(const char *where, const char *what, CtlKind kind,
+                            void *first, void *(*next)(void *)) {
+    CtlStack *s = &ctl_stack;
+    int i = s->n - 1;
+    for (void *c = first; c; c = next(c)) {
+        while (i >= 0 && !(s->recs[i].kind == kind && s->recs[i].p == c)) i--;
+        if (i < 0) {
+            fprintf(stderr, "control records disagree at %s: %s %p has no record "
+                            "(or is out of order); %d records\n", where, what, c, s->n);
+            abort();
+        }
+        i--;
+    }
+}
+static void *ctl_next_handler(void *p) { return ((ExnHandler *)p)->prev; }
+static void *ctl_next_wind(void *p)    { return ((WindFrame *)p)->prev; }
+static void *ctl_next_cc(void *p)      { return ((Continuation *)p)->cc_prev; }
+#endif
+
+void ctl_check(const char *where) {
+#ifndef NDEBUG
+    ctl_check_chain(where, "handler", CTL_HANDLER, current_handler, ctl_next_handler);
+    ctl_check_chain(where, "wind frame", CTL_WIND, current_wind, ctl_next_wind);
+    ctl_check_chain(where, "call/cc frame", CTL_ESCAPE, current_cc, ctl_next_cc);
+#else
+    (void)where;
+#endif
+}
+
 void wind_unwind_to(WindFrame *target) {
     while (current_wind != target) {
         WindFrame *wf = current_wind;
         current_wind = wf->prev;
+        ctl_remove(wf);
         /* Run the after thunk with the handlers outside its dynamic-wind
          * (#425).  The caller is about to longjmp, which resets the chain. */
         ExnHandler *saved = current_handler;
@@ -110,22 +180,25 @@ void wind_unwind_to(WindFrame *target) {
  * down, so a frame deeper than the target of a longjmp has a smaller mark
  * and is gone once the jump lands. Only positions are compared; no stack
  * address is ever dereferenced through this list. */
-static CURRY_THREAD_LOCAL Continuation *current_cc = NULL;
 
 void cc_push(Continuation *cont, uintptr_t frame_mark) {
     cont->frame_mark = frame_mark;
     cont->cc_prev    = current_cc;
     current_cc       = cont;
+    ctl_push(CTL_ESCAPE, cont);
 }
 
 void cc_unwind_to(uintptr_t target_mark) {
-    while (current_cc && current_cc->frame_mark < target_mark)
+    while (current_cc && current_cc->frame_mark < target_mark) {
+        ctl_remove(current_cc);
         current_cc = current_cc->cc_prev;
+    }
 }
 
 void cc_pop(Continuation *cont) {
     cc_unwind_to(cont->frame_mark);
     if (current_cc == cont) current_cc = cont->cc_prev;
+    ctl_remove(cont);
 }
 
 void cc_check_live(Continuation *cont) {
@@ -144,13 +217,13 @@ WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {
     wf->outer_handler = current_handler;
     wf->c_after       = fn;
     wf->c_arg         = arg;
-    current_wind = wf;
+    CTL_LINK_WIND(wf);
     return wf;
 }
 
 void wind_drop(WindFrame *wf) {
     for (WindFrame *p = current_wind; p; p = p->prev) {
-        if (p == wf) { current_wind = wf->prev; return; }
+        if (p == wf) { CTL_UNLINK_WIND(wf); return; }
     }
 }
 
@@ -160,7 +233,7 @@ void wind_drop(WindFrame *wf) {
 void wind_pop_cleanup(WindFrame *wf) {
     for (WindFrame *p = current_wind; p; p = p->prev) {
         if (p == wf) {
-            current_wind = wf->prev;
+            CTL_UNLINK_WIND(wf);
             wf->c_after(wf->c_arg);
             return;
         }
@@ -266,6 +339,7 @@ void scm_raise_val(val_t exn) {
         walk_cond_handlers(exn, current_cond_handler);
 
     /* Step 2: unwind to the nearest ExnHandler (guard / handler-case). */
+    ctl_check("raise");
     if (current_handler) {
         current_handler->exn = exn;
         cc_unwind_to((uintptr_t)current_handler);
@@ -481,6 +555,7 @@ val_t apply(val_t proc, val_t args) {
          * -- so (k) delivers zero values, same as (values). */
         cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
         __asm__ volatile("" ::: "memory");
+        ctl_check("continuation call");
         wind_unwind_to((WindFrame *)cont->wind_top);
         cc_unwind_to(cont->frame_mark);
         longjmp(*(jmp_buf *)cont->jmpbuf, 1);

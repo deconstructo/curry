@@ -382,22 +382,22 @@ static __attribute__((noinline)) val_t eval_guard(val_t rest, val_t env) {
     gp->fn = guard_in_place; gp->ud = gip;
     if (setjmp(*(jmp_buf *)gip->jmpbuf) != 0) {
         /* a clause applied in place, at the raise point */
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         vm_handler_count_set(h.saved_vm_handler_count);
         vm_exn_state_restore(h.saved_vm_frame_count, h.saved_vm_sp, h.saved_vm_open_upvalues);
         return guard_finish(&gip->sel);
     }
-    h.handler_proc = vptr(gp); current_handler = &h;
+    h.handler_proc = vptr(gp); CTL_LINK_HANDLER(h);
     if (setjmp(h.jmp) == 0) {
         if (!vis_nil(body)) {
             while (vis_pair(vcdr(body))) { eval(vcar(body), env); body = vcdr(body); }
             result = eval(vcar(body), env);
         }
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         return result;
     }
-    current_handler = h.prev;
+    CTL_UNLINK_HANDLER(h);
     jit_depth_restore(h.saved_jit_depth);
     vm_handler_count_set(h.saved_vm_handler_count);
     vm_exn_state_restore(h.saved_vm_frame_count, h.saved_vm_sp, h.saved_vm_open_upvalues);
@@ -1252,7 +1252,7 @@ tail:
         wf->outer_handler = current_handler;
 
         apply(wf->before, V_NIL);
-        current_wind = wf;
+        CTL_LINK_WIND(wf);
 
         val_t result = V_VOID;
         ExnHandler h;
@@ -1260,7 +1260,7 @@ tail:
         val_t exn_val = V_VOID;
         h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+        h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
         if (setjmp(h.jmp) == 0) {
             /* `(parameterize ((p v)))` / `(parameterize ())` -- no body
              * forms at all -- previously reached vcar(body) on a nil
@@ -1275,14 +1275,14 @@ tail:
                 while (vis_pair(vcdr(body))) { eval(vcar(body), env); body = vcdr(body); }
                 result = eval(vcar(body), env);
             }
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
         } else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             jit_depth_restore(h.saved_jit_depth);
             raised = true; exn_val = h.exn;
         }
 
-        current_wind = wf->prev;
+        CTL_UNLINK_WIND(wf);
         apply(wf->after, V_NIL);
 
         if (raised) scm_raise_val(exn_val);
@@ -1552,12 +1552,12 @@ tail:
         ExnHandler h;
         h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+        h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
         if (setjmp(h.jmp) == 0) {
             result = eval_body(body, env);
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
         } else {
-            current_handler = h.prev;
+            CTL_UNLINK_HANDLER(h);
             jit_depth_restore(h.saved_jit_depth);
             wind_pop_cleanup(wf);
             scm_raise_val(h.exn);
@@ -1698,6 +1698,7 @@ tail:
              * store appears dead.  The barrier forces the write to memory so
              * eval_call_cc's volatile reload sees the correct value after longjmp. */
             __asm__ volatile("" ::: "memory");
+            ctl_check("continuation call");
             wind_unwind_to((WindFrame *)cont->wind_top);
             cc_unwind_to(cont->frame_mark);
             longjmp(*(jmp_buf *)cont->jmpbuf, 1);

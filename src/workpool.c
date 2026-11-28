@@ -129,7 +129,7 @@ static void execute_item(WorkItem *item) {
      * deeper until parallel map fails for good (#292 review). */
     int   saved_fc; void *saved_sp, *saved_uv;
     vm_exn_state_save(&saved_fc, &saved_sp, &saved_uv);
-    h.handler_proc = V_FALSE; current_handler = &h;
+    h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
 
     if (setjmp(h.jmp) == 0) {
         switch (item->kind) {
@@ -157,9 +157,9 @@ static void execute_item(WorkItem *item) {
             break;
         }
         }
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         vm_exn_state_restore(saved_fc, saved_sp, saved_uv);
         item->error = true;

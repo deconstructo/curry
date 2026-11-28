@@ -230,13 +230,13 @@ static void *actor_thread(void *arg) {
 
     h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_FALSE; current_handler = &h;
+    h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
     uint64_t t0 = mono_ns();
     if (setjmp(h.jmp) == 0) {
         result = apply(start->closure, start->args);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         reason = h.exn;
         fprintf(stderr, "Actor %lu died: ", (unsigned long)self->id);
