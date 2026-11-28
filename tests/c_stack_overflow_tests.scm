@@ -83,6 +83,22 @@
 (check "with-exception-handler recursion, far too deep"
        (overflow-code (lambda () (nest-weh 1000000))) 'stack-overflow)
 
+;;; After thunks run at the raise point during an overflow unwind, with part of
+;;; the guard's margin. An after thunk that escapes out of such an unwind must
+;;; not leave a later overflow without its after thunks (B1 step 3 review).
+(define (deepm n) (car (map (lambda (x) (+ 1 (deepm x))) (list n))))
+(define ran 0)
+(define (probe)
+  (guard (e (#t 'c))
+    (dynamic-wind (lambda () #f) (lambda () (deepm 0)) (lambda () (set! ran (+ ran 1))))))
+(define (escaping-overflow)
+  (call/cc (lambda (k)
+    (guard (e (#t #f))
+      (dynamic-wind (lambda () #f) (lambda () (deepm 0)) (lambda () (k 1)))))))
+(escaping-overflow)
+(check "an after thunk runs during an overflow unwind, also after another one escaped from one"
+       (begin (set! ran 0) (probe) (probe) (probe) ran) 3)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

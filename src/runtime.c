@@ -119,6 +119,10 @@ void ctl_push(CtlKind kind, void *p) {
 
 void ctl_remove(void *p) {
     CtlStack *s = &ctl_stack;
+    /* A frame that lands after an action jumped out of the unwinder is shallower
+     * than the unwinder: the relaxation (see ctl_pop_to) is over. One removed
+     * inside an action is deeper and keeps it. */
+    if (ctl_relax_from && (uintptr_t)__builtin_frame_address(0) > ctl_relax_from) ctl_relax_from = 0;
     for (int i = s->n - 1; i >= 0; i--)
         if (s->recs[i].p == p) { s->n = i; return; }
 }
@@ -138,8 +142,8 @@ void ctl_truncate(int depth) {
  * overflowed. The stack guard keeps a margin for exactly this; ctl_relax_from
  * is the stack position of the unwinder's frame, and a check made deeper than
  * it (inside the action) may use half of that margin. A jump out of an action
- * leaves the value behind; it names a deeper position than any later unwind
- * starts from, so the next ctl_pop_to discards it. */
+ * leaves the value behind; the frame that lands (ctl_remove) or the next
+ * ctl_pop_to from a shallower position clears it. */
 static CURRY_THREAD_LOCAL size_t    c_stack_extra  = 0;
 
 static int ctl_find_catch(void) {
