@@ -555,6 +555,7 @@ val_t apply(val_t proc, val_t args) {
          * -- so (k) delivers zero values, same as (values). */
         cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
         __asm__ volatile("" ::: "memory");
+        ctl_check("continuation call");
         wind_unwind_to((WindFrame *)cont->wind_top);
         cc_unwind_to(cont->frame_mark);
         longjmp(*(jmp_buf *)cont->jmpbuf, 1);

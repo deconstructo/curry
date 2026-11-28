@@ -1698,6 +1698,7 @@ tail:
              * store appears dead.  The barrier forces the write to memory so
              * eval_call_cc's volatile reload sees the correct value after longjmp. */
             __asm__ volatile("" ::: "memory");
+            ctl_check("continuation call");
             wind_unwind_to((WindFrame *)cont->wind_top);
             cc_unwind_to(cont->frame_mark);
             longjmp(*(jmp_buf *)cont->jmpbuf, 1);
