@@ -2411,10 +2411,10 @@ static val_t prim_with_input_from_file(int ac, val_t *av, void *ud) {
     WindFrame *wf = wind_push_cleanup(restore_stdin_close, &r);
     ExnHandler h; h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
     val_t result = V_VOID;
-    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); current_handler = h.prev; }
-    else { current_handler = h.prev; jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
+    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); CTL_UNLINK_HANDLER(h); }
+    else { CTL_UNLINK_HANDLER(h); jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2428,10 +2428,10 @@ static val_t prim_with_output_to_file(int ac, val_t *av, void *ud) {
     WindFrame *wf = wind_push_cleanup(restore_stdout_close, &r);
     ExnHandler h; h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
     val_t result = V_VOID;
-    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); current_handler = h.prev; }
-    else { current_handler = h.prev; jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
+    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); CTL_UNLINK_HANDLER(h); }
+    else { CTL_UNLINK_HANDLER(h); jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2591,12 +2591,12 @@ static val_t prim_with_output_to_string(int ac, val_t *av, void *ud) {
     ExnHandler h;
     h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
     if (setjmp(h.jmp) == 0) {
         apply(av[0], V_NIL);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         wind_pop_cleanup(wf);
         scm_raise_val(h.exn);
@@ -2836,6 +2836,14 @@ static val_t prim_raise_deferred_error(int ac, val_t *av, void *ud) {
     e->backtrace = vm_capture_backtrace();
     scm_raise_val(vptr(e));
 }
+/* (%control-depth): how many control records (handlers, wind frames, live
+ * call/cc) this thread has. For tests: a count that grows across repeated
+ * catches or escapes means a frame was left behind. */
+static val_t prim_control_depth(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    return vfix(ctl_depth());
+}
+
 static val_t prim_eval(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t env = (ac >= 2 && vis_env(av[1])) ? av[1] : GLOBAL_ENV;
@@ -2927,12 +2935,12 @@ static val_t prim_with_exception_handler(int ac, val_t *av, void *ud) {
     h.saved_jit_depth = jit_depth_save();
     h.handler_proc = (handler == V_TRUE || handler == V_FALSE) ? V_VOID : handler;   /* #t/#f are the frame markers */
     h.saved_vm_handler_count = vm_handler_count_get();
-    current_handler = &h;
+    CTL_LINK_HANDLER(h);
     if (setjmp(h.jmp) == 0) {
         result = apply(thunk, V_NIL);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         vm_handler_count_set(h.saved_vm_handler_count);
         vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
@@ -2959,26 +2967,26 @@ static val_t prim_dynamic_wind(int ac, val_t *av, void *ud) {
     wf->after  = after;
     wf->prev   = current_wind;
     wf->outer_handler = current_handler;
-    current_wind = wf;
+    CTL_LINK_WIND(wf);
 
     val_t result = V_VOID;
     ExnHandler h;
     h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
     h.handler_proc = V_TRUE;   /* cleanup-and-rethrow frame: see scm_raise_continuable */
-    current_handler = &h;
+    CTL_LINK_HANDLER(h);
     bool raised = false;
     val_t exn_val = V_VOID;
     if (setjmp(h.jmp) == 0) {
         result = apply(thunk, V_NIL);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         raised = true; exn_val = h.exn;
     }
 
-    current_wind = wf->prev;
+    CTL_UNLINK_WIND(wf);
     apply(after, V_NIL);
 
     if (raised) scm_raise_val(exn_val);
@@ -2994,13 +3002,13 @@ static val_t prim_call_with_port(int ac, val_t *av, void *ud) {
     ExnHandler h;
     h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
     bool raised = false; val_t exn_val = V_VOID;
     if (setjmp(h.jmp) == 0) {
         result = apply(proc, scm_cons(port, V_NIL));
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         raised = true; exn_val = h.exn;
     }
@@ -4307,6 +4315,7 @@ void builtins_register(val_t env) {
     DEF("with-output-to-string",prim_with_output_to_string,1,1);
 
     /* Control */
+    DEF("%control-depth", prim_control_depth, 0, 0);
     DEF("eval",prim_eval,1,2); DEF("interaction-environment",prim_interaction_env,0,0);
     DEF("apply",prim_apply,2,-1);
     DEF("for-each",prim_for_each,2,-1);

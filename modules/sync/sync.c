@@ -118,14 +118,14 @@ static curry_val call_with_cleanup(curry_val thunk, void (*cleanup)(void *), voi
     ExnHandler h;
     h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; current_handler = &h;   /* cleanup and re-raise */
+    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
     bool raised = false; curry_val exn_val = curry_void();
     if (setjmp(h.jmp) == 0) {
         result = curry_apply(thunk, 0, NULL);
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         if (on_ok) on_ok(arg);
     } else {
-        current_handler = h.prev;
+        CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         raised = true; exn_val = h.exn;
     }

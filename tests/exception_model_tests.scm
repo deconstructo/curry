@@ -10,6 +10,8 @@
 ;;; thunk runs with the handlers outside it.
 
 (import (curry sync))
+;; (%control-depth) counts the control records of this thread (handlers, wind
+;; frames, live call/cc). It must be the same before and after every scenario.
 
 (define pass 0)
 (define fail 0)
@@ -27,11 +29,23 @@
   (let ((v (guard (e (#t (list 'uncaught (if (error-object? e) (error-object-message e) e)))) (thunk))))
     (list v (reverse trace))))
 
+(define (check-depth name mode before)
+  (if (= (%control-depth) before)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display name) (display " [") (display mode)
+             (display "] left control records behind: ") (display before)
+             (display " -> ") (display (%control-depth)) (newline)
+             (set! fail (+ fail 1)))))
+
 (define (check-scenario s)
   (let* ((name (car s)) (expected (cadr s)) (thunk (caddr s)) (form (cadddr s))
+         (d0 (%control-depth))
          (a (run-one thunk))
+         (d1 (begin (check-depth name 'compiled d0) (%control-depth)))
          (b (run-one (lambda () (tree-eval form))))
-         (c (run-one (lambda () (eval form (interaction-environment))))))
+         (d2 (begin (check-depth name 'tree-eval d0) (%control-depth)))
+         (c (run-one (lambda () (eval form (interaction-environment)))))
+         (d3 (check-depth name 'eval d0)))
     (for-each
       (lambda (mode got)
         (if (equal? got expected)
