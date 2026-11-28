@@ -2371,10 +2371,7 @@ static val_t prim_call_with_input_file(int ac, val_t *av, void *ud) {
     /* Close the port on every exit: normal, an exception, or a continuation
      * escape (#428). */
     WindFrame *wf = wind_push_cleanup(close_port_cleanup, &port);
-    val_t result = V_VOID;
-    ExnHandler h;
-    SCM_PROTECT_CLEANUP(h, result = apply(av[1], scm_cons(port, V_NIL)),
-                { wind_pop_cleanup(wf); scm_raise_val(h.exn); });
+    val_t result = apply(av[1], scm_cons(port, V_NIL));
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2386,10 +2383,7 @@ static val_t prim_call_with_output_file(int ac, val_t *av, void *ud) {
     /* Close the port on every exit: normal, an exception, or a continuation
      * escape (#428). */
     WindFrame *wf = wind_push_cleanup(close_port_cleanup, &port);
-    val_t result = V_VOID;
-    ExnHandler h;
-    SCM_PROTECT_CLEANUP(h, result = apply(av[1], scm_cons(port, V_NIL)),
-                { wind_pop_cleanup(wf); scm_raise_val(h.exn); });
+    val_t result = apply(av[1], scm_cons(port, V_NIL));
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2409,12 +2403,7 @@ static val_t prim_with_input_from_file(int ac, val_t *av, void *ud) {
     PortRedirect r = { PORT_STDIN, port };
     PORT_STDIN = port;
     WindFrame *wf = wind_push_cleanup(restore_stdin_close, &r);
-    ExnHandler h; h.prev = current_handler;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-    val_t result = V_VOID;
-    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); CTL_UNLINK_HANDLER(h); }
-    else { CTL_UNLINK_HANDLER(h); jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
+    val_t result = apply(av[1], V_NIL);
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2426,12 +2415,7 @@ static val_t prim_with_output_to_file(int ac, val_t *av, void *ud) {
     PortRedirect r = { PORT_STDOUT, port };
     PORT_STDOUT = port;
     WindFrame *wf = wind_push_cleanup(restore_stdout_close, &r);
-    ExnHandler h; h.prev = current_handler;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-    val_t result = V_VOID;
-    if (setjmp(h.jmp) == 0) { result = apply(av[1], V_NIL); CTL_UNLINK_HANDLER(h); }
-    else { CTL_UNLINK_HANDLER(h); jit_depth_restore(h.saved_jit_depth); wind_pop_cleanup(wf); scm_raise_val(h.exn); }
+    val_t result = apply(av[1], V_NIL);
     wind_pop_cleanup(wf);
     return result;
 }
@@ -2588,19 +2572,7 @@ static val_t prim_with_output_to_string(int ac, val_t *av, void *ud) {
     val_t saved = PORT_STDOUT;
     PORT_STDOUT = port;
     WindFrame *wf = wind_push_cleanup(restore_stdout, &saved);
-    ExnHandler h;
-    h.prev = current_handler;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-    if (setjmp(h.jmp) == 0) {
-        apply(av[0], V_NIL);
-        CTL_UNLINK_HANDLER(h);
-    } else {
-        CTL_UNLINK_HANDLER(h);
-        jit_depth_restore(h.saved_jit_depth);
-        wind_pop_cleanup(wf);
-        scm_raise_val(h.exn);
-    }
+    apply(av[0], V_NIL);
     wind_pop_cleanup(wf);
     return port_get_output_string(port);
 }
@@ -2969,27 +2941,11 @@ static val_t prim_dynamic_wind(int ac, val_t *av, void *ud) {
     wf->outer_handler = current_handler;
     CTL_LINK_WIND(wf);
 
-    val_t result = V_VOID;
-    ExnHandler h;
-    h.prev = current_handler;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE;   /* cleanup-and-rethrow frame: see scm_raise_continuable */
-    CTL_LINK_HANDLER(h);
-    bool raised = false;
-    val_t exn_val = V_VOID;
-    if (setjmp(h.jmp) == 0) {
-        result = apply(thunk, V_NIL);
-        CTL_UNLINK_HANDLER(h);
-    } else {
-        CTL_UNLINK_HANDLER(h);
-        jit_depth_restore(h.saved_jit_depth);
-        raised = true; exn_val = h.exn;
-    }
-
+    /* A raise or an escape through here runs `after` from the unwinder (ctl_pop_to),
+     * with this frame already popped; this is the normal exit. */
+    val_t result = apply(thunk, V_NIL);
     CTL_UNLINK_WIND(wf);
     apply(after, V_NIL);
-
-    if (raised) scm_raise_val(exn_val);
     return result;
 }
 
@@ -2997,23 +2953,9 @@ static val_t prim_call_with_port(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_port(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "call-with-port: not a port");
     val_t port = av[0], proc = av[1];
-    val_t result = V_VOID;
     WindFrame *wf = wind_push_cleanup(close_port_cleanup, &port);
-    ExnHandler h;
-    h.prev = current_handler;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-    bool raised = false; val_t exn_val = V_VOID;
-    if (setjmp(h.jmp) == 0) {
-        result = apply(proc, scm_cons(port, V_NIL));
-        CTL_UNLINK_HANDLER(h);
-    } else {
-        CTL_UNLINK_HANDLER(h);
-        jit_depth_restore(h.saved_jit_depth);
-        raised = true; exn_val = h.exn;
-    }
+    val_t result = apply(proc, scm_cons(port, V_NIL));
     wind_pop_cleanup(wf);
-    if (raised) scm_raise_val(exn_val);
     return result;
 }
 
@@ -3993,10 +3935,7 @@ static val_t prim_call_with_precision(int ac, val_t *av, void *ud) {
     /* Reset the precision on every exit: normal, an exception, or a
      * continuation escape (#428). */
     WindFrame *wf = wind_push_cleanup(restore_mpfr_prec, &saved);
-    ExnHandler h;
-    SCM_PROTECT_CLEANUP(h,
-        result = apply_arr(av[1], 0, NULL),
-        { wind_pop_cleanup(wf); scm_raise_val(h.exn); });
+    result = apply_arr(av[1], 0, NULL);
     wind_pop_cleanup(wf);
     return result;
 }

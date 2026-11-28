@@ -196,6 +196,35 @@
          (sem-wait! actor-done)
          (if (eq? actor-result 'actor-caught) 'ok 'bad)))
 
+
+;;; ---- the unwinder: actions that themselves raise or escape ----
+(scenario "an after thunk that escapes through a continuation during a raise" (escaped (in out))
+  (call/cc (lambda (k)
+    (guard (e (#t 'caught))
+      (dynamic-wind (lambda () (note 'in)) (lambda () (raise 'x))
+        (lambda () (note 'out) (k 'escaped)))))))
+(scenario "two winds: the inner after thunk raises, the outer one still runs" (second (out2 out1))
+  (guard (e (#t e))
+    (dynamic-wind (lambda () #f)
+      (lambda () (dynamic-wind (lambda () #f) (lambda () (raise 'first)) (lambda () (note 'out2) (raise 'second))))
+      (lambda () (note 'out1)))))
+(define pm (make-parameter 'outer))
+(scenario "parameterize is undone by a raise" (outer ())
+  (begin (guard (e (#t 'x)) (parameterize ((pm 'inner)) (raise 'x))) (pm)))
+(scenario "parameterize is undone by an escape" (outer ())
+  (begin (call/cc (lambda (k) (parameterize ((pm 'inner)) (k 1)))) (pm)))
+(scenario "a handler running in place that raises skips the frames it was called in" (outer (clause))
+  (guard (e (#t 'outer))
+    (with-exception-handler (lambda (c) (note 'clause) (raise 'again))
+      (lambda () (guard (e2 (#f 'never)) (raise-continuable 'x))))))
+(scenario "a guard inside an in-place handler catches that handler's own raise" (13 ())
+  (with-exception-handler
+    (lambda (c) (guard (e (#t 12)) (raise 'inside)))
+    (lambda () (+ 1 (raise-continuable 'x)))))
+(scenario "records are right after an in-place handler returned" (caught ())
+  (begin (with-exception-handler (lambda (c) 1) (lambda () (raise-continuable 'x)))
+         (guard (e (#t 'caught)) (raise 'y))))
+
 (for-each check-scenario (reverse scenarios))
 
 (newline)

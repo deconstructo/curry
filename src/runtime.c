@@ -99,6 +99,7 @@ static CURRY_THREAD_LOCAL Continuation *current_cc = NULL;
 typedef struct { CtlKind kind; void *p; } CtlRec;
 typedef struct { CtlRec *recs; int n, cap; CtlRec inl[CTL_INLINE]; } CtlStack;
 static CURRY_THREAD_LOCAL CtlStack ctl_stack;
+static CURRY_THREAD_LOCAL uintptr_t ctl_relax_from = 0;   /* see ctl_pop_to */
 
 void ctl_push(CtlKind kind, void *p) {
     CtlStack *s = &ctl_stack;
@@ -126,6 +127,76 @@ int ctl_depth(void) { return ctl_stack.n; }
 
 void ctl_truncate(int depth) {
     if (depth >= 0 && depth < ctl_stack.n) ctl_stack.n = depth;
+}
+
+
+/* The nearest handler record a raise can reach. A CTL_SKIP record hides the
+ * records from `lo` upward: raise-continuable puts one down while a handler
+ * runs in place, so that handler sees only the handlers outside the frame it
+ * belongs to. Being a record, it goes away with whatever unwinds past it. */
+/* While the unwinder runs a wind action it is already deep in the stack that
+ * overflowed. The stack guard keeps a margin for exactly this; ctl_relax_from
+ * is the stack position of the unwinder's frame, and a check made deeper than
+ * it (inside the action) may use half of that margin. A jump out of an action
+ * leaves the value behind; it names a deeper position than any later unwind
+ * starts from, so the next ctl_pop_to discards it. */
+static CURRY_THREAD_LOCAL size_t    c_stack_extra  = 0;
+
+static int ctl_find_catch(void) {
+    CtlStack *s = &ctl_stack;
+    for (int i = s->n - 1; i >= 0; i--) {
+        if (s->recs[i].kind == CTL_HANDLER) return i;
+        if (s->recs[i].kind == CTL_SKIP)    i = (int)(intptr_t)s->recs[i].p;  /* the loop's i-- steps below lo */
+    }
+    return -1;
+}
+
+static void *ctl_top_handler(void) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].kind == CTL_HANDLER) return ctl_stack.recs[i].p;
+    return NULL;
+}
+
+/* Leave the frames above `depth`, newest first. A record is popped before its
+ * action runs, so an after thunk or a cleanup runs with exactly the records
+ * outside it, and one that raises or escapes continues the unwinding from
+ * there (it runs once). The old chains are kept in step until step 5 removes
+ * them. */
+static void ctl_pop_to(int depth) {
+    if (ctl_relax_from && (uintptr_t)__builtin_frame_address(0) > ctl_relax_from) ctl_relax_from = 0;
+    while (ctl_stack.n > depth) {
+        CtlRec r = ctl_stack.recs[--ctl_stack.n];
+        switch (r.kind) {
+        case CTL_HANDLER:
+            current_handler = ((ExnHandler *)r.p)->prev;
+            break;
+        case CTL_ESCAPE:
+            current_cc = ((Continuation *)r.p)->cc_prev;
+            break;
+        case CTL_WIND: {
+            WindFrame *wf = r.p;
+            current_wind = wf->prev;
+            current_handler = ctl_top_handler();
+            uintptr_t outer_relax = ctl_relax_from;
+            if (!outer_relax) ctl_relax_from = (uintptr_t)__builtin_frame_address(0);
+            if (wf->c_after) wf->c_after(wf->c_arg);
+            else             apply(wf->after, V_NIL);
+            ctl_relax_from = outer_relax;
+            break;
+        }
+        default: break;
+        }
+    }
+}
+
+static void ctl_remove_skip(void *lo) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].kind == CTL_SKIP && ctl_stack.recs[i].p == lo) { ctl_stack.n = i; return; }
+}
+
+void ctl_unwind_above(void *p) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].p == p) { ctl_pop_to(i + 1); return; }
 }
 
 #ifndef NDEBUG
@@ -160,18 +231,16 @@ void ctl_check(const char *where) {
 #endif
 }
 
+/* Leave the wind frames above `target` (NULL: all of them). Used by the
+ * retry paths of atomically; a raise and a continuation call unwind through
+ * ctl_pop_to. */
 void wind_unwind_to(WindFrame *target) {
     while (current_wind != target) {
         WindFrame *wf = current_wind;
-        current_wind = wf->prev;
-        ctl_remove(wf);
-        /* Run the after thunk with the handlers outside its dynamic-wind
-         * (#425).  The caller is about to longjmp, which resets the chain. */
-        ExnHandler *saved = current_handler;
-        current_handler = wf->outer_handler;
-        if (wf->c_after) wf->c_after(wf->c_arg);
-        else             apply(wf->after, V_NIL);
-        current_handler = saved;
+        int i = ctl_stack.n - 1;
+        while (i >= 0 && ctl_stack.recs[i].p != wf) i--;
+        if (i < 0) { current_wind = wf->prev; continue; }   /* no record: nothing above it */
+        ctl_pop_to(i);
     }
 }
 
@@ -287,42 +356,24 @@ extern val_t scm_cons(val_t, val_t);
 /* Undo the handler-chain splice below if the handler leaves by a continuation
  * escape (#429): without it a later raise would skip the with-exception-handler
  * frame whose handler was running. */
-typedef struct { ExnHandler *last_pass; ExnHandler *saved_prev; } RaiseSplice;
-static void undo_raise_splice(void *arg) {
-    RaiseSplice *rs = arg;
-    rs->last_pass->prev = rs->saved_prev;
-}
-
 val_t scm_raise_continuable(val_t exn) {
-    /* Frames whose handler_proc is V_TRUE only clean up and re-raise
-     * (dynamic-wind): they are inside the dynamic extent of the raise, so
-     * the handler runs in place with them still active. */
-    ExnHandler *first = current_handler, *last_pass = NULL, *h = first;
-    while (h && h->handler_proc == V_TRUE) { last_pass = h; h = h->prev; }
-    if (h && h->handler_proc != V_FALSE) {
-        if (current_cond_handler)
-            walk_cond_handlers(exn, current_cond_handler);
-        val_t proc = h->handler_proc;
-        /* The handler runs with the handlers outside h installed. */
-        ExnHandler *saved_prev = NULL;
-        if (last_pass) { saved_prev = last_pass->prev; last_pass->prev = h->prev; }
-        else           { current_handler = h->prev; }
-        val_t r = V_VOID;
-        if (last_pass) {
-            RaiseSplice rs = { last_pass, saved_prev };
-            WindFrame *wf = wind_push_cleanup(undo_raise_splice, &rs);
-            /* If the handler raises, the exception goes outward past every
-             * frame in between and the splice must stay while it does; only
-             * the wind frame is dropped. */
-            ExnHandler eh;
-            SCM_PROTECT_CLEANUP(eh, r = apply(proc, scm_cons(exn, V_NIL)),
-                                { wind_drop(wf); scm_raise_val(eh.exn); });
-            wind_pop_cleanup(wf);
-        } else {
-            r = apply(proc, scm_cons(exn, V_NIL));
+    int hi = ctl_find_catch();
+    if (hi >= 0) {
+        ExnHandler *h = ctl_stack.recs[hi].p;
+        if (h->handler_proc != V_FALSE) {
+            if (current_cond_handler)
+                walk_cond_handlers(exn, current_cond_handler);
+            val_t proc = h->handler_proc;
+            /* The handler runs in place, in the dynamic extent of the raise, with
+             * only the handlers outside h visible: a SKIP record hides h and
+             * everything entered after it. If the handler raises, the raise
+             * unwinds past the marker and it is gone with the rest. */
+            ctl_push(CTL_SKIP, (void *)(intptr_t)hi);
+            void *mark = (void *)(intptr_t)hi;
+            val_t r = apply(proc, scm_cons(exn, V_NIL));
+            ctl_remove_skip(mark);
+            return r;
         }
-        current_handler = first;
-        return r;
     }
     scm_raise_val(exn);
 }
@@ -340,10 +391,12 @@ void scm_raise_val(val_t exn) {
 
     /* Step 2: unwind to the nearest ExnHandler (guard / handler-case). */
     ctl_check("raise");
-    if (current_handler) {
-        current_handler->exn = exn;
-        cc_unwind_to((uintptr_t)current_handler);
-        longjmp(current_handler->jmp, 1);
+    int ti = ctl_find_catch();
+    if (ti >= 0) {
+        ExnHandler *h = ctl_stack.recs[ti].p;
+        h->exn = exn;
+        ctl_pop_to(ti + 1);     /* leave what was entered after the handler; its own record stays for the frame that lands */
+        longjmp(h->jmp, 1);
     }
     /* Unhandled: print and abort. */
     /* Independent security review of #133 (the printer's own stack-
@@ -556,8 +609,7 @@ val_t apply(val_t proc, val_t args) {
         cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
         __asm__ volatile("" ::: "memory");
         ctl_check("continuation call");
-        wind_unwind_to((WindFrame *)cont->wind_top);
-        cc_unwind_to(cont->frame_mark);
+        ctl_unwind_above(cont);
         longjmp(*(jmp_buf *)cont->jmpbuf, 1);
     }
     if (vis_param(proc)) {
@@ -721,10 +773,13 @@ void check_c_stack_depth(const char *context) {
         size_t margin = stack_size / 8;
         if (margin < 64u * 1024u) margin = 64u * 1024u;
         c_stack_limit = stack_size > margin ? stack_size - margin : stack_size / 2;
+        c_stack_extra = stack_size > margin ? margin / 2 : 0;
     }
     char stack_probe;
     size_t used = (size_t)((uintptr_t)c_stack_base - (uintptr_t)&stack_probe);
-    if (__builtin_expect(used > c_stack_limit, 0)) {
+    size_t limit = c_stack_limit;
+    if (ctl_relax_from && (uintptr_t)&stack_probe <= ctl_relax_from) limit += c_stack_extra;
+    if (__builtin_expect(used > limit, 0)) {
         vm_note_overflow();
         spin_release_held();    /* raised from inside a table or port section (#452) */
         scm_raise_code(EC_STACK_OVERFLOW, "%s: call stack overflow", context);
@@ -1365,13 +1420,12 @@ val_t scm_load(const char *path, val_t env) {
     load_push_dir(path);
     val_t result = V_VOID;
     WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
-    ExnHandler h;
-    SCM_PROTECT_CLEANUP(h, {
+    {
         val_t v;
         while (!vis_eof((v = scm_read(port)))) {
             result = eval(v, env);
         }
-    }, { wind_pop_cleanup(wf); scm_raise_val(h.exn); });
+    }
     wind_pop_cleanup(wf);
     return result;
 }
