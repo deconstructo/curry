@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795934350137,
+  "lastUpdate": 1795936322858,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25105,6 +25105,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 69.577,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "76bd57176fd3977b3e092b1c8c2c4cf7f1506a7a",
+          "message": "Merge pull request #482 from deconstructo/refactor/b2-step9-delete-eval\n\nrefactor(eval): delete the tree-walking evaluator (B2 step 9)",
+          "timestamp": "2026-11-29T18:11:23+11:00",
+          "tree_id": "8f5f16c330dcdd12cfa05212a72020c763cb44f7",
+          "url": "https://github.com/deconstructo/curry/commit/76bd57176fd3977b3e092b1c8c2c4cf7f1506a7a"
+        },
+        "date": 1795936321599,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.487,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.878,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 173.991,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 333.18,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 81.644,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 110.888,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 82.4,
             "unit": "ms"
           }
         ]
