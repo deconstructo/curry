@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795940056979,
+  "lastUpdate": 1795941781149,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25341,6 +25341,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 51.577,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a3044935f2420b223a660eafab77cca43a29da4b",
+          "message": "Merge pull request #486 from deconstructo/fix/466-after-thunk-frame-limit\n\nfix(exceptions): unwind actions get VM room after a stack overflow (#466)",
+          "timestamp": "2026-11-29T19:19:49+11:00",
+          "tree_id": "a39d5ddb669ec39e03f83375fd94ca679487df44",
+          "url": "https://github.com/deconstructo/curry/commit/a3044935f2420b223a660eafab77cca43a29da4b"
+        },
+        "date": 1795941779848,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.247,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.492,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 143.639,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 277.287,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 63.321,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 89.925,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 69.295,
             "unit": "ms"
           }
         ]
