@@ -231,7 +231,7 @@ static Module *load_scheme_module(val_t name, const char *path) {
     {
         val_t v;
         while (!vis_eof((v = scm_read(port)))) {
-            result = eval(v, mod_env);
+            result = vm_eval(v, mod_env);
         }
     }
     wind_pop_cleanup(wf);

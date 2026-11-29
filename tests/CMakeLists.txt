@@ -63,6 +63,8 @@ add_test(NAME raise_continuable COMMAND curry --clear-cache ${CMAKE_CURRENT_SOUR
 add_test(NAME escape_restores COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/escape_restores_tests.scm)
 add_test(NAME exception_model COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/exception_model_tests.scm)
 add_test(NAME eval_contract COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_contract_tests.scm)
+add_test(NAME module_file COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/module_file_tests.scm)
+set_tests_properties(module_file PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/module_file")
 add_test(NAME continuation_expired COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/continuation_expired_tests.scm)
 add_test(NAME c_stack_overflow COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/c_stack_overflow_tests.scm)
 set_tests_properties(c_stack_overflow PROPERTIES TIMEOUT 120)

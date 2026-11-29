@@ -262,6 +262,9 @@ static void frame_grow(EnvFrame *f) {
     g_store_valptr(&f->syms, ns, g);
     g_store_valptr(&f->vals, nv, g);
     g_store_u32(&f->cap, new_cap, g);
+    /* A frame that is not a root has no seqlock, but the global-slot caches
+     * (vm.c) are keyed on its version and hold slots of the old arrays. */
+    if (!g) f->version++;
 }
 
 /* Issue #153: the redefine-search reads below (hcap/hidx/syms/size) are

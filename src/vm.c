@@ -779,6 +779,21 @@ static inline void gslot_store(val_t *slot, val_t v) {
  * otherwise necessary. Takes `chunk` explicitly (rather than the frame-
  * local CONSTS/GCACHE/TARGET_ENV macros below) so it reads as a plain,
  * self-contained function. Raises unbound-variable the same way. */
+/* A module file loaded without define-library runs in a child of GLOBAL_ENV
+ * (load_scheme_module): a name it does not define itself is found in the
+ * parent frames. The slot found there is not cached: the cache is keyed on the
+ * version of the target frame, which says nothing about a parent's slots. A
+ * library root frame has no parent, so for it this is the plain lookup. */
+static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
+    val_t *slot = frame_lookup_versioned(root, sym, ver);
+    *inherited = false;
+    for (EnvFrame *p = root->parent; !slot && p; p = p->parent) {
+        slot = frame_lookup_versioned(p, sym, ver);
+        *inherited = slot != NULL;
+    }
+    return slot;
+}
+
 static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
     GlobCacheEntry *cache = chunk->glob_cache;
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
@@ -790,10 +805,10 @@ static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
             return gslot_load(cslot);
     }
     val_t sym = chunk->constants[ci];
-    uint32_t ver;
-    val_t *slot = frame_lookup_versioned(root, sym, &ver);
+    uint32_t ver; bool inherited;
+    val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
     if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
-    if (cache) gcache_store(chunk, ci, slot, ver);
+    if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
     return gslot_load(slot);
 }
 
@@ -854,12 +869,14 @@ static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
         gslot_store(cslot, val);
     } else {
         val_t sym = chunk->constants[ci];
-        uint32_t ver;
-        val_t *slot = frame_lookup_versioned(root, sym, &ver);
+        uint32_t ver; bool inherited;
+        val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
         if (!slot) fprintf(stderr, "vm: set! unbound variable\n");
         else {
+            /* the slot belongs to GLOBAL_ENV when it was inherited from it */
+            if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
-            if (cache) gcache_store(chunk, ci, slot, ver);
+            if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
         }
     }
 }
@@ -1088,10 +1105,10 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 loaded_gval = gslot_load(cslot);
             } else {
                 val_t sym = CONSTS[ci];
-                uint32_t ver;
-                val_t *slot = frame_lookup_versioned(root, sym, &ver);
+                uint32_t ver; bool inherited;
+                val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
                 if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
-                if (cache) gcache_store(frame->closure->chunk, ci, slot, ver);
+                if (cache && !inherited) gcache_store(frame->closure->chunk, ci, slot, ver);
                 loaded_gval = gslot_load(slot);
             }
             PUSH(loaded_gval);
@@ -1117,8 +1134,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             uint8_t ci = READ_U8();
             val_t sym = CONSTS[ci];
             EnvFrame *root = as_env(TARGET_ENV);
-            uint32_t ver;
-            val_t *slot = frame_lookup_versioned(root, sym, &ver);
+            uint32_t ver; bool inherited;
+            val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
             PUSH(slot ? V_TRUE : V_FALSE);
             NEXT;
         }
