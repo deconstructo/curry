@@ -709,7 +709,7 @@ static const LspSym lsp_builtins[] = {
     {"∂", "builtin procedure"},
     {"∫", "builtin procedure"},
 };
-static const int lsp_builtins_n = 639;
+static const int lsp_builtins_n = 638;
 
 static const LspSyn lsp_akk_forms[] = {
     {"šakānum", "define", "special form"},
