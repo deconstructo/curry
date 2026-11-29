@@ -2,8 +2,9 @@
 
 Curry's evaluation path is a **stack-based bytecode virtual machine** that
 compiles Scheme ASTs to `Chunk` bytecode objects and executes them in a tight
-dispatch loop.  It replaces the original tree-walking interpreter for all
-code entered at the REPL, loaded from files, or passed via `-e`.
+dispatch loop.  It replaced the original tree-walking interpreter, which was deleted in
+phase B2; all code entered at the REPL, loaded from files, passed via `-e`
+or given to `eval` is compiled and run here.
 
 When built with `-DBUILD_LLVM=ON`, the VM gains a **tiered JIT layer**: hot
 `BcClosure` objects are compiled to native code by the LLVM ORC v2 backend
@@ -82,9 +83,8 @@ For **`BcClosure` callees** (`OP_CALL`), a new `CallFrame` is pushed.
 `frame->slots` is set to `sp - argc`, so the args are already in the right
 place as locals 0…N-1.
 
-For **non-BcClosure callees** (primitives, tree-walker closures, continuations)
-the VM calls `apply_arr()` from `eval.c`, pushes the result, and continues.
-This keeps both execution engines interoperable during the migration.
+For **non-BcClosure callees** (primitives, continuations)
+the VM calls `apply_arr()` from `runtime.c`, pushes the result, and continues.
 
 ---
 
@@ -162,7 +162,7 @@ At compile time, every name reference is resolved through three levels:
    `is_local=1`; each further level re-captures with `is_local=0`.
    Emits `OP_LOAD_UP A` / `OP_STORE_UP A`.
 3. **Global** — falls through to `GLOBAL_ENV` (the same environment
-   the tree-walker uses, keeping one shared namespace).
+   every compiled chunk uses, keeping one shared namespace).
    Emits `OP_LOAD_GLOBAL A` / `OP_STORE_GLOBAL A` where `A` indexes a
    symbol in the constant pool.
 
@@ -349,7 +349,7 @@ complex → quaternion → … → symbolic.
 
 `OP_NUMBERP`, `OP_STRINGP`, `OP_SYMBOLP`, `OP_CHARP`, `OP_BOOLP`,
 `OP_PROCP`, `OP_VECTORP` — each pops TOS and pushes `#t` or `#f`.
-`OP_PROCP` returns `#t` for both `BcClosure` and tree-walker `Closure`.
+`OP_PROCP` returns `#t` for any procedure.
 
 ### Vectors
 
@@ -418,19 +418,18 @@ conditional jump must not emit a separate `OP_POP` for the test value.
 
 ---
 
-## Interoperability with the tree-walker
+## Interoperability with C code
 
-Both execution engines coexist and call each other freely:
-
-- **VM → tree-walker**: Any non-`BcClosure` callable (tree-walker `Closure`,
-  primitive, continuation) is dispatched via `apply_arr()` from `eval.c`.
-  The VM pushes the result and continues.
-- **Tree-walker → VM**: `apply()` and `apply_arr()` in `eval.c` detect
-  `BcClosure` callees and dispatch to `vm_run()`.  This means that tree-walker
-  code (used by `import`, `define-syntax`, etc. via `tree-eval`) can call
-  compiled closures seamlessly.
-- **Shared global environment**: Both engines read and write `GLOBAL_ENV`, so
-  `define` from either side is immediately visible to the other.
+- **VM → C**: any non-`BcClosure` callable (primitive, continuation) is
+  dispatched via `apply_arr()` from `runtime.c`. The VM pushes the result
+  and continues.
+- **C → VM**: `apply()` and `apply_arr()` detect `BcClosure` callees and
+  dispatch to `vm_run()`, so primitives such as `map` can call compiled
+  closures.
+- **`eval`, `load`, `import`, module loading**: all compile (`vm_eval`) and
+  run on the VM. A compile error in a special form raises a Scheme error.
+  There is no tree-walking interpreter (it and the `tree-eval` primitive
+  were removed in phase B2).
 - **Thread-local VM**: `vm` is `_Thread_local`; each thread (including actor
   threads) must call `vm_init()` before invoking `vm_run()`.  This ensures
   actors don't race on a shared VM state.
@@ -439,206 +438,12 @@ Both execution engines coexist and call each other freely:
   `setjmp`/`longjmp` so that a `longjmp` that skips nested `vm_run` frames
   leaves the VM in a consistent state.
 
-### `tree-eval`
-
-`(tree-eval expr)` forces evaluation of `expr` through the **tree-walking interpreter** rather than the bytecode VM. This is used internally by `import`, `define-syntax`, and macro expansion, where the tree-walker must remain the authoritative evaluator. It is also available as a Scheme primitive for cases where you hold a raw expression tree (e.g. produced by `read` or a macro) and want to evaluate it without going through the compiler:
-
-```scheme
-(tree-eval '(+ 1 2))                ; => 3
-(tree-eval '(define x 42))          ; defines x in GLOBAL_ENV
-(tree-eval (list '+ 1 2))           ; => 3  — works on any list structure
-```
-
-Ordinary code should use `eval` instead; `tree-eval` bypasses compilation and is slower for code that runs many times.
-
----
-
-## Debugging
-
-`chunk_disasm(chunk, label)` pretty-prints a chunk's bytecode to `stderr`,
-showing byte offset, source line, opcode name, operand, and (for constant/
-global opcodes) the constant value.
-
-```
-=== fib (42 bytes, 5 consts) ===
-0000    1 CONST               0  ; 0
-0002    | LOAD_LOCAL           0
-0004    | EQ
-0005    | JUMP_FALSE          11
-0008    | CONST               0  ; 0
-0010    | RETURN
-0011    | LOAD_LOCAL           0
-...
-```
-
----
-
-## Bytecode cache (.scc files)
-
-When curry runs a `.scm` script it compiles each top-level form to a `Chunk`
-and immediately executes it.  After the last form it serialises all chunks to
-a `.scc` (Scheme Compiled Cache) file adjacent to the source, so subsequent
-runs skip recompilation.
-
-### Cache format
-
-```
-"CURRYBC" (7 bytes)  format-version (u8)
-version-string-len (u8)  version-string (N bytes)
-source-mtime (i64 LE)  source-size (i64 LE)
-n_chunks (u32 LE)
-chunk[0] … chunk[n_chunks-1]    -- each serialised with write_chunk()
-0xCAFEBEEF (u32 LE sentinel)
-```
-
-A cache hit requires an exact match on `CURRY_VERSION`, source `mtime`, and
-source byte-size.  Any mismatch falls through to recompilation.
-
-Compiled `.scc` files can also be made directly executable (`curry -c -x`),
-which prepends a `#!/usr/bin/env curry` shebang and sets the file's executable
-bit.  Extension-less executables are detected by the `CURRYBC` magic bytes.
-
-### Constant pool tags
-
-Each constant in a `Chunk`'s pool is preceded by a one-byte tag:
-
-| Tag | Type | Notes |
-|-----|------|-------|
-| 0 | Immediate | raw `val_t` (fixnum, bool, char, nil, void, eof) |
-| 1 | Flonum | 8-byte IEEE 754 double |
-| 2 | Bignum | hex string (GMP `mpz`) |
-| 3 | Rational | `"num/den"` hex string (GMP `mpq`) |
-| 4 | Complex | two recursive constants (real, imag) |
-| 5 | Quaternion | four doubles |
-| 6 | Octonion | eight doubles |
-| 7 | String | u32 byte-length + UTF-8 bytes |
-| 8 | Symbol | u32 byte-length + UTF-8 bytes; re-interned on load |
-| 9 | Chunk | recursive `write_chunk` / `read_chunk` (for `OP_CLOSURE`) |
-| 10 | Pair | two recursive constants (car, cdr) |
-| 11 | Vector | u32 element-count + recursive elements |
-| 12 | Bytevector | u32 byte-length + raw bytes |
-
-### GC note
-
-The `Chunk**` array returned by `scc_load` / `scc_load_direct` is allocated
-with `GC_MALLOC` (not plain `malloc`) so that Boehm GC's conservative heap
-scan finds the interior `Chunk*` pointers and keeps the chunk objects alive
-across GC collections that may occur while the run loop is executing them.
-
----
-
-## JIT backend (LLVM ORC v2)
-
-Available when the build is configured with `-DBUILD_LLVM=ON` (requires LLVM ≥ 15; tested with LLVM 22).
-
-### How it works
-
-Every `BcClosure` has an atomic `jit_val` field, initially `V_VOID`.  The
-VM's call dispatch checks this field on each `BcClosure` invocation:
-
-1. **Cold** (`jit_val == V_VOID`, call count < threshold): increment the
-   call counter on the chunk.
-2. **Warm** (call count ≥ `JIT_THRESHOLD = 50`): call `maybe_jit_bcc()`,
-   which fires `curry_llvm_jit_compile()` on the closure's `src_lambda` AST
-   (the original Scheme expression tree stored at compile time).  If
-   compilation succeeds the resulting `T_JITCLOSURE` is stored atomically in
-   `jit_val`.
-3. **Hot** (`jit_val` is a `T_JITCLOSURE`): call the native function pointer
-   directly, bypassing the bytecode interpreter entirely.
-
-Upvalues are handled by `jit_wrap_upvals()`: captured variable values are
-baked into a `(let ((name val) …) src_lambda)` wrapper before codegen, so
-the JIT-compiled function is self-contained and does not access the upvalue
-array at runtime.  This means JIT compilation is only safe for closures with
-**immutable** upvalues (the common case for pure functions).
-
-### Scheme API
-
-```scheme
-(curry-llvm-available?)   ; => #t if JIT is compiled in, #f otherwise
-(jit-compile! proc)       ; force-compile proc to native code now
-(jit-compiled? proc)      ; #t if proc has already been JIT-compiled
-```
-
-`jit-compile!` is a no-op if:
-- the closure has no `src_lambda` (some internal closures), or
-- the closure has upvalues but `upval_names` was not recorded (rare).
-
-### Detecting JIT at runtime
-
-```scheme
-(define jit?
-  (guard (e (#t #f))
-    (curry-llvm-available?)))
-
-(when jit?
-  (jit-compile! my-hot-fn))
-```
-
-Using `guard` avoids an "unbound variable" error when running the same
-script in a non-JIT build.
-
-### GC interaction
-
-Every call site in JIT IR is wrapped in an `llvm.experimental.gc.statepoint`
-with an empty root list. Boehm scans JIT stack frames conservatively and
-never moves objects, so JIT code needs no relocation. The statepoints are
-there so a future precise collector can enumerate JIT-frame roots.
-
-### Parallel-map interaction
-
-JIT-compiled closures are safe to use as the mapped function in parallel
-`map` — the `T_JITCLOSURE` dispatch path is lock-free.  However, `map`
-**inside** a JIT-compiled function will execute sequentially (the
-`pool_is_worker` flag prevents nested parallel dispatch, which would
-deadlock).
-
-### Build requirements
-
-Requires LLVM ≥ 15 with the ORC JIT components. The single package `llvm-XX-dev`
-provides headers, static libraries, and the CMake config file (`LLVMConfig.cmake`)
-that the build system needs.
-
-**macOS (Homebrew)**
-
-```bash
-brew install llvm
-cmake -B build -DBUILD_LLVM=ON \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix llvm)"
-```
-
-**Ubuntu 24.04 / Debian bookworm** — LLVM 18 is available in the main repository:
-
-```bash
-sudo apt install llvm-18-dev
-cmake -B build -DBUILD_LLVM=ON \
-  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
-```
-
-**Ubuntu 22.04 (jammy)** — the default repo only ships LLVM 14, which is too old.
-Add the LLVM project's apt repository first:
-
-```bash
-wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
-  | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" \
-  | sudo tee /etc/apt/sources.list.d/llvm.list
-sudo apt update
-sudo apt install llvm-18-dev
-cmake -B build -DBUILD_LLVM=ON \
-  -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
-```
-
-Replace `18` with any LLVM version ≥ 15 (e.g. `19`, `20`). The `-DLLVM_DIR` flag
-is needed whenever the system hosts multiple LLVM versions so CMake picks the right
-`LLVMConfig.cmake` rather than an older one on `PATH`.
-
 ---
 
 ## Known limitations
 
 - **`call/cc`**: escape (upward-only) continuations work from both the VM and
-  tree-walker paths via `prim_call_cc`, which uses `setjmp`/`longjmp` and
+  `prim_call_cc`, which uses `setjmp`/`longjmp` and
   saves/restores the VM stack state.  Full first-class (re-entrant) continuations
   are not implemented — they require a copying or CPS-transformed evaluator.
 - **Jump range**: jump targets are 16-bit absolute offsets, limiting chunk

@@ -663,16 +663,6 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         }
         port_write_char(port, ')'); return;
     }
-    if (vis_closure(v)) {
-        Closure *c = as_clos(v);
-        if (vis_symbol(c->name)) {
-            int n = snprintf(buf, sizeof(buf), "#<procedure %s>", sym_cstr(c->name));
-            port_write_string(port, buf, (uint32_t)n);
-        } else {
-            port_write_string(port, "#<procedure>", 12);
-        }
-        return;
-    }
     if (vis_prim(v))   { int n=snprintf(buf,sizeof(buf),"#<primitive %s>",as_prim(v)->name); port_write_string(port,buf,(uint32_t)n); return; }
     if (vis_actor(v))  { int n=snprintf(buf,sizeof(buf),"#<actor %"PRIu64">",as_actor(v)->id); port_write_string(port,buf,(uint32_t)n); return; }
     if (vis_port(v))   { port_write_string(port, "#<port>", 7); return; }

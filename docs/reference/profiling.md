@@ -253,7 +253,7 @@ profile report to Grafana via MQTT after each torture phase.
 - Anonymous lambdas `(lambda (x) ...)` with no binding name
 - C-level primitives (unless level 3)
 - Tail calls via TCO — counted but not timed (see above)
-- VM-compiled bytecode paths follow the same rules as the tree-walker
+- VM-compiled bytecode paths follow the rules above
 
 **Notes on ns-total accuracy:**
 - Includes time spent in callees (not exclusive time)

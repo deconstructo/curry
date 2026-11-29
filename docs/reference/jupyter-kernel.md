@@ -230,8 +230,7 @@ directory (never anything else under Cellar).
 ## Execution model
 
 Each cell's top-level forms run through the exact same path the REPL uses
-per input — `compiler_compile()` then `vm_run()` (`src/main.c`), not the
-tree-walker (`eval()`). One `curry_interpreter` instance, and therefore one
+per input — `compiler_compile()` then `vm_run()` (`src/main.c`). One `curry_interpreter` instance, and therefore one
 `GLOBAL_ENV`/VM, lives for the whole kernel process, so definitions persist
 across cells the same way they persist across REPL inputs.
 
@@ -326,11 +325,9 @@ during development -- worse than a hang, and the reason this field is
 required rather than optional).
 
 The interrupt safepoint only exists in `vm.c`'s bytecode dispatch loop,
-not in `eval()`'s tree-walker (`src/eval.c`) — the same structural gap
-the interactive debugger already has (its own doc notes it's invisible
-to tree-walked code). A cell whose hot loop happens to run through
-`eval()` rather than compiled VM bytecode (e.g. an infinite loop inside
-a `define-library` body) cannot currently be interrupted.
+(the tree-walker, which had no safepoint, was removed in phase B2; all
+code is bytecode now, so this gap no longer exists for `eval`, `load` and
+`define-library` bodies).
 
 ## Completion and inspect
 

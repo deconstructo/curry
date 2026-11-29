@@ -243,10 +243,7 @@ val_t sc_apply_transformer(val_t transformer, val_t form) {
 
     ScSaved sv = { sc_cur_mark, sc_cur_def_env };
     sc_cur_mark = (long)atomic_fetch_add(&sc_mark_counter, 1) + 1;
-    if (vis_closure(transformer))
-        sc_cur_def_env = vptr(as_clos(transformer)->env);
-    else
-        sc_cur_def_env = sr_get_current_env();
+    sc_cur_def_env = sr_get_current_env();
     val_t out = V_VOID;
     /* On the wind list, so a continuation escape out of the transformer puts
      * the mark and environment back too (#433). */

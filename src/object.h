@@ -58,7 +58,7 @@ typedef enum {
     T_OCTONION      = 10,  /* GC:MOVE */
     T_BYTEVECTOR    = 11,  /* GC:MOVE */
     T_PORT          = 12,  /* GC:PIN  — OS file descriptor */
-    T_CLOSURE       = 13,  /* GC:PIN val_t: params, body, name — eval.c holds raw Closure* */
+    T_CLOSURE       = 13,  /* unused since the tree-walker was deleted (B2); the number stays reserved */
     T_PRIMITIVE     = 14,  /* GC:PIN  — function pointer, no heap data */
     T_CONTINUATION  = 15,  /* GC:PIN val_t: result — setjmp buffer cannot move */
     T_ACTOR         = 16,  /* GC:PIN val_t: closure, name — POSIX thread reference */
@@ -188,7 +188,7 @@ static inline uint32_t vtype(val_t v) {
 #define vis_tuple(v)    (vis_up(v) || vis_down(v))
 
 #define vis_jitclosure(v) vis_type(v, T_JITCLOSURE)
-#define vis_proc(v)     (vis_closure(v) || vis_type(v, T_BCCLOSURE) || vis_prim(v) || vis_cont(v) || vis_traced(v) || vis_jitclosure(v))
+#define vis_proc(v)     (vis_type(v, T_BCCLOSURE) || vis_prim(v) || vis_cont(v) || vis_traced(v) || vis_jitclosure(v))
 
 #define vis_mpfr(v)     vis_type(v, T_MPFR)
 #define vis_ival(v)     vis_type(v, T_INTERVAL)

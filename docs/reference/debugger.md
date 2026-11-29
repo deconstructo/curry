@@ -105,11 +105,11 @@ While any breakpoint is set or a stepping mode is armed:
 
 ## Limitations
 
-- **Tree-walker code is invisible.** Code executed by the tree-walking
-  evaluator — `(load ...)`ed files, `tree-eval` passthrough forms —
-  never enters the VM dispatch loop, so breakpoints don't fire there.
-  Run files as scripts (`curry file.scm`) or paste definitions into the
-  REPL to debug them.
+- **Code run by `eval`, `load` or a module load is not covered by
+  breakpoints given by file and line unless it carries that source name.**
+  (The tree-walking evaluator, which never entered the VM dispatch loop,
+  was removed in phase B2; all code is bytecode now.) Run files as scripts
+  (`curry file.scm`) or paste definitions into the REPL to debug them.
 - **Main thread only.** Actor threads never stop at breakpoints; a
   breakpoint hit inside an actor is ignored rather than contending with
   the REPL for stdin.
