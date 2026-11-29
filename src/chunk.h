@@ -205,6 +205,10 @@ void chunk_patch16(Chunk *c, int at, uint16_t target);
 /* Record a local variable for the debugger; returns the entry index.
  * end_pc starts at -1; close it with chunk_local_debug_end when the local
  * leaves scope, or leave it for chunk_local_debug_finalize. */
+/* A boxed local (#448) is marked by this bit of its slot number; readers of
+ * LocalDebugEntry.slot mask it with LDBG_SLOT_MASK. */
+#define LDBG_BOXED     0x8000
+#define LDBG_SLOT_MASK 0x7fff
 int  chunk_local_debug_add(Chunk *c, val_t name, int slot, int start_pc);
 void chunk_local_debug_end(Chunk *c, int idx, int end_pc);
 /* Stamp code_len as end_pc on every still-open entry (params, top-levels). */
