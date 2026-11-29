@@ -190,6 +190,7 @@ val_t condition_with_restarts(val_t restarts, val_t thunk) {
     vm->sp            = saved_sp;
     vm->frame_count   = saved_frame_count;
     vm->handler_count = saved_handler_count;
+    vm_relax_landing();
 
     if (vis_restart(exn)) {
         /* Check if this restart belongs to us */

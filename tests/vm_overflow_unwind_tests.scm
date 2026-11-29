@@ -112,6 +112,34 @@
 (sem-wait! done)
 (check "in an actor" actor-out '(actor-after))
 
+;; An after thunk that catches an error of its own while the stack is full:
+;; the relaxation must stay on until the thunk returns, and end after it
+;; (landing sites that restore the VM by hand: with-exception-handler, guard).
+(set! out '())
+(check "an after thunk with its own guard catching"
+       (guard (e (#t 'caught))
+         (dynamic-wind (lambda () #f) (lambda () (deep 0))
+                       (lambda () (guard (x (#t (note 'inner))) (raise 'boom)) (note 'rest))))
+       'caught)
+(check "it ran to its end" out '(rest inner))
+(set! out '())
+(check "an after thunk with with-exception-handler and an escape"
+       (guard (e (#t 'caught))
+         (dynamic-wind (lambda () #f) (lambda () (deep 0))
+                       (lambda ()
+                         (call/cc (lambda (k)
+                           (with-exception-handler (lambda (x) (k (note 'handled)))
+                                                   (lambda () (raise 'boom)))))
+                         (note 'rest2))))
+       'caught)
+(check "that ran to its end too" out '(rest2 handled))
+(set! out '())
+(check "and a later overflow still gets its room"
+       (guard (e (#t 'caught))
+         (dynamic-wind (lambda () #f) (lambda () (deep 0)) (lambda () (note 'later))))
+       'caught)
+(check "its after thunk ran" out '(later))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

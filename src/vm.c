@@ -300,12 +300,14 @@ static GC_push_other_roots_proc g_prev_push_other_roots = NULL;
 
 static void vm_push_roots(void) {
     for (VM *v = g_vm_list; v; v = v->gc_next) {
+        /* Scan up to the mapped room, relaxed or not: a landing that ends the
+         * relaxation too early must not hide live slots from the collector. */
         val_t *top = v->sp + VM_GC_SLACK;
-        if (top > v->stack + v->stack_max + VM_STACK_GUARD)
-            top = v->stack + v->stack_max + VM_STACK_GUARD;
+        val_t *cap = v->stack + v->stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD;
+        if (top > cap) top = cap;
         if (v->sp >= v->stack) GC_push_all(v->stack, top);
         int nf = v->frame_count + 1;
-        if (nf > v->frames_max) nf = v->frames_max;
+        if (nf > v->frames_soft + VM_RELAX_FRAMES) nf = v->frames_soft + VM_RELAX_FRAMES;
         if (nf > 0) GC_push_all(v->frames, v->frames + nf);
     }
     if (g_prev_push_other_roots) g_prev_push_other_roots();
