@@ -814,6 +814,8 @@ static const char *const JIT_ARITH_WATCHED_NAMES[] = {
     "+", "-", "*", "/", "<", ">", "<=", ">=", "=",
     "inexact", "exact->inexact", "log", "exp", "sqrt",
     "sin", "cos", "abs", "floor", "ceiling", "truncate", "round",
+    /* the bytecode backend (bcjit.cpp) inlines these as well */
+    "car", "cdr", "null?", "pair?", "cons",
 };
 #define JIT_ARITH_WATCHED_COUNT \
     (sizeof(JIT_ARITH_WATCHED_NAMES) / sizeof(JIT_ARITH_WATCHED_NAMES[0]))

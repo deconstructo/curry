@@ -265,6 +265,61 @@
       (check "and the procedure still works"
              (call-with-values two-values list) '(1 2)))))
 
+;;; Inline fast paths (phase 2): fixnum arithmetic and comparison, car/cdr/
+;;; null?/pair?, each with its slow path ─────────────────────────────────────
+(define max-fix (- (expt 2 61) 1))
+(define min-fix (- (expt 2 61)))
+(define (f+ a b) (+ a b))
+(define (f- a b) (- a b))
+(define (f< a b) (< a b))
+(define (f<= a b) (<= a b))
+(define (f> a b) (> a b))
+(define (f>= a b) (>= a b))
+(define (f= a b) (= a b))
+(define (fcar x) (car x))
+(define (fcdr x) (cdr x))
+(define (fnull x) (null? x))
+(define (fpair x) (pair? x))
+(define (run-arith)
+  (list
+   (f+ 1 2) (f+ -5 5) (f+ max-fix 1) (f+ min-fix -1) (f+ max-fix max-fix)
+   (f- 1 2) (f- min-fix 1) (f- max-fix -1) (f- 0 min-fix)
+   (f+ 1 2.5) (f+ 1/2 1/2) (f+ (expt 10 30) 1) (f- 1.5 1)
+   (f< 1 2) (f< 2 1) (f< 1 1) (f< -3 -2) (f< min-fix max-fix) (f< 1 1.5) (f< (expt 10 30) 1)
+   (f<= 1 1) (f<= 2 1) (f> 2 1) (f> 1 2) (f>= 1 1) (f>= 0 1)
+   (f= 3 3) (f= 3 4) (f= 3 3.0) (f= max-fix max-fix)))
+(define arith-expected
+  (list 3 0 (+ max-fix 1) (- min-fix 1) (* 2 max-fix)
+        -1 (- min-fix 1) (+ max-fix 1) (- min-fix)
+        3.5 1 (+ (expt 10 30) 1) 0.5
+        #t #f #f #t #t #t #f
+        #t #f #t #f #t #f
+        #t #f #t #t))
+(check "fixnum arithmetic and comparison, overflow and other number types" (hot run-arith) arith-expected)
+(check "car and cdr of a pair" (hot (lambda () (list (fcar '(1 . 2)) (fcdr '(1 . 2)) (fcar '((a)))))) '(1 2 (a)))
+(check "null? and pair? on every kind of value"
+       (hot (lambda () (map (lambda (x) (list (fnull x) (fpair x)))
+                            (list '() '(1) 0 "s" 'sym #\a #t #f (vector 1) 1.5 car))))
+       '((#t #f) (#f #t) (#f #f) (#f #f) (#f #f) (#f #f) (#f #f) (#f #f) (#f #f) (#f #f) (#f #f)))
+(check "car of a non-pair raises" (guard (e (#t 'raised)) (hot (lambda () (fcar 5)))) 'raised)
+(check "cdr of the empty list raises" (guard (e (#t 'raised)) (hot (lambda () (fcdr '())))) 'raised)
+(check "+ of a non-number raises" (guard (e (#t 'raised)) (hot (lambda () (f+ 1 "a")))) 'raised)
+(check "< of a non-number raises" (guard (e (#t 'raised)) (hot (lambda () (f< 1 'x)))) 'raised)
+(check "inline code in a loop with an accumulator"
+       (hot (lambda () (let loop ((i 0) (s 0)) (if (< i 1000) (loop (+ i 1) (+ s i)) s)))) 499500)
+(check "a list walk with car, cdr, null?"
+       (hot (lambda () (let walk ((l (let mk ((i 0)) (if (= i 200) '() (cons i (mk (+ i 1)))))) (s 0)) (if (null? l) s (walk (cdr l) (+ s (car l))))))) 19900)
+;; Redefining + after the code ran must be seen (the taint flag keeps
+;; compiled closures from being entered again).
+(define (g+ a b) (+ a b))
+(hot (lambda () (g+ 1 2)))
+(define saved-plus +)
+(set! + (lambda (a b) 'redefined))
+(define redefined-result (g+ 1 2))   ; check itself uses +, so look first, check after
+(set! + saved-plus)
+(check "a redefined + is used by code compiled before" redefined-result 'redefined)
+(check "and the original again after restoring it" (g+ 1 2) 3)
+
 ;;; Summary ──────────────────────────────────────────────────────────────────
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

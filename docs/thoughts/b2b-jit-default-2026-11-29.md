@@ -31,6 +31,22 @@ Reading: the source backend only helps the two recursive benchmarks (it has dire
 
 The bytecode backend already compiles more than the source backend, so switching the default does not lose coverage. Everything it refuses is exception, multiple-value or `call/cc` code, which the interpreter keeps running correctly.
 
+## Phase 2 first result (inline fast paths, same day)
+
+Fixnum `+ - = < <= > >=` and `car cdr null? pair?` are now machine code in the translator, with the interpreter's helper as the slow path (non-fixnum operand, overflow, non-pair). Guard: the existing one-way taint flag (a redefined watched name stops all compiled code from being entered); chunks with their own target environment get no inline code. `car cdr null? pair? cons` were added to the watched names. Same benchmarks, ms:
+
+| Benchmark | source | bytecode before | bytecode now |
+|---|---|---|---|
+| fib(25) | 6.3 | 10.9 | 6.8 |
+| tak(18,12,6) | 2.3 | 2.6 | **1.7** |
+| count-down(3M) | 120 | 63.8 | **19.1** |
+| flonum-loop(1M) | 250 | 202 | **182** |
+| alloc-churn(1M) | 78 | 49.8 | **35.0** |
+| list-build-walk(500k) | 57 | 34.3 | **16.7** |
+| cont-capture(200k) | 198 | 190 | 186 |
+
+`fib` is within the 10% gate; every other row is faster than the source backend. Step 1 of the plan is met without a direct self-call.
+
 ## Plan
 
 1. **Phase 2: inline fast paths** (fixnum arithmetic and comparison, pair and vector access, direct global slot loads) and a **direct self-call** for a closure calling itself by its global name. Gate: `fib` and `tak` within 10% of the source backend. Measured with `bench_ci.scm`, best of 5.
