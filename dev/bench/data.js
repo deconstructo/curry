@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795944141699,
+  "lastUpdate": 1795945137363,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25459,6 +25459,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 50.085,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1d9cb39a4e8fac3e648bcf697b8ea7960887b47",
+          "message": "Merge pull request #489 from deconstructo/feat/448-compiler-boxing\n\nfeat(compiler): captured, assigned variables live in a box (#448 step 3)",
+          "timestamp": "2026-11-29T20:38:03+11:00",
+          "tree_id": "797fddb0d94b4ed1ef26081f7be662f03ede90f4",
+          "url": "https://github.com/deconstructo/curry/commit/c1d9cb39a4e8fac3e648bcf697b8ea7960887b47"
+        },
+        "date": 1795945136063,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.181,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.579,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.361,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 211.141,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 53.18,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 63.97,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 49.621,
             "unit": "ms"
           }
         ]
