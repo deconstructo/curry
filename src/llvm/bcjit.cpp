@@ -114,6 +114,7 @@ std::vector<Insn> decode(const Chunk *ch) {
         switch (in.op) {
         case OP_TRUE: case OP_FALSE: case OP_NIL: case OP_VOID:
         case OP_POP: case OP_DUP: case OP_SWAP: case OP_NOP:
+        case OP_UNBOX: case OP_BOX_SET:
         case OP_RETURN:
             break;
 
@@ -137,7 +138,7 @@ std::vector<Insn> decode(const Chunk *ch) {
             check_const(in.a, true);
             break;
 
-        case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
+        case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_BOX_LOCAL:
         case OP_LOAD_UP: case OP_STORE_UP:
         case OP_SLIDE: case OP_CLOSE_UP:
         case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
@@ -193,8 +194,10 @@ Effect effect_of(const Insn &in) {
         return {1, 0, true, false};
     case OP_DUP:   return {1, 2, true, false};
     case OP_SWAP:  return {2, 2, true, false};
-    case OP_NOP: case OP_CLOSE_UP:
+    case OP_NOP: case OP_CLOSE_UP: case OP_BOX_LOCAL:
         return {0, 0, true, false};
+    case OP_UNBOX: return {1, 1, true, false};
+    case OP_BOX_SET: return {2, 0, true, false};
     case OP_SLIDE: return {in.a + 1, 1, true, false};
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
     case OP_LT: case OP_LE: case OP_GT: case OP_GE: case OP_CONS:
@@ -261,7 +264,8 @@ Layout analyse(const Chunk *ch) {
         Effect e = effect_of(in);
         if (h < e.pops) refuse("stack underflow at offset " + std::to_string(in.pc));
         /* A local is a stack position below the operands being used. */
-        if ((in.op == OP_LOAD_LOCAL || in.op == OP_STORE_LOCAL || in.op == OP_CLOSE_UP) &&
+        if ((in.op == OP_LOAD_LOCAL || in.op == OP_STORE_LOCAL || in.op == OP_CLOSE_UP ||
+             in.op == OP_BOX_LOCAL) &&
             in.a >= h)
             refuse("local slot out of range at offset " + std::to_string(in.pc));
         if (in.op == OP_LOAD_UP || in.op == OP_STORE_UP) {
@@ -578,6 +582,43 @@ struct Emitter {
             break;
 
         case OP_POP: case OP_NOP: break;
+        case OP_BOX_LOCAL:
+            set_sp(h);
+            call("bcjit_box_local", voidt, {ptr}, {slot(in.a)});
+            break;
+        case OP_UNBOX: {
+            /* The compiler only emits UNBOX on a box; check anyway, as the
+             * interpreter does, so a bad chunk raises instead of reading
+             * arbitrary memory. */
+            Value *x = get(h - 1);
+            BasicBlock *dummy = nullptr;
+            Value *isp = is_pair_val(x, dummy);
+            auto *fast_bb = BasicBlock::Create(ctx, "ub_fast", fn);
+            auto *slow_bb = BasicBlock::Create(ctx, "ub_slow", fn);
+            auto *done_bb = BasicBlock::Create(ctx, "ub_done", fn);
+            int saved_sp_h = sp_h;
+            B.CreateCondBr(isp, fast_bb, slow_bb);
+            B.SetInsertPoint(fast_bb);
+            Value *field = B.CreateLoad(i64, B.CreateConstInBoundsGEP1_64(
+                Type::getInt8Ty(ctx), B.CreateIntToPtr(x, ptr), offsetof(Pair, car)));
+            B.CreateBr(done_bb);
+            B.SetInsertPoint(slow_bb);
+            set_sp(h);
+            Value *sr = call("bcjit_unbox_slow", i64, {i64}, {x});
+            BasicBlock *slow_end = B.GetInsertBlock();
+            B.CreateBr(done_bb);
+            B.SetInsertPoint(done_bb);
+            PHINode *phi = B.CreatePHI(i64, 2);
+            phi->addIncoming(field, fast_bb);
+            phi->addIncoming(sr, slow_end);
+            put(h - 1, phi);
+            sp_h = saved_sp_h;
+            break;
+        }
+        case OP_BOX_SET:
+            set_sp(h);
+            call("bcjit_box_set", voidt, {i64, i64}, {get(h - 1), get(h - 2)});
+            break;
         case OP_DUP: put(h, get(h - 1)); break;
         case OP_SWAP: {
             Value *top = get(h - 1), *below = get(h - 2);

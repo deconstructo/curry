@@ -882,6 +882,14 @@ static inline val_t open_coded_binary2(Chunk *chunk, uint8_t ci, val_t a, val_t 
     return call_foreign(current, 2, args2);
 }
 
+/* A box for an assigned, captured variable (#448): a pair used as a cell. */
+static inline val_t vm_make_box(val_t v) {
+    Pair *p = (Pair *)gc_alloc_obj(sizeof(Pair));
+    p->hdr.type = T_PAIR; p->hdr.flags = 0;
+    p->car = v; p->cdr = V_NIL;
+    return vptr(p);
+}
+
 /* OP_STORE_GLOBAL's body (also bcjit_store_global, for JIT-compiled code). */
 static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
     GlobCacheEntry *cache = chunk->glob_cache;
@@ -1078,6 +1086,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         [OP_DISPLAY]     = &&L_OP_DISPLAY,     [OP_WRITE]        = &&L_OP_WRITE,
         [OP_NEWLINE]     = &&L_OP_NEWLINE,     [OP_NOP]          = &&L_OP_NOP,
         [OP_CALL_CC]     = &&L_OP_CALL_CC,
+        [OP_BOX_LOCAL]   = &&L_OP_BOX_LOCAL,   [OP_UNBOX]        = &&L_OP_UNBOX,
+        [OP_BOX_SET]     = &&L_OP_BOX_SET,
     };
 #   define CASE(op)  L_##op:
 #   define NEXT      goto L_DISPATCH
@@ -1194,6 +1204,24 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         CASE(OP_DUP)  { val_t v = PEEK(0); PUSH(v); NEXT; }
         CASE(OP_SWAP) { val_t a = POP(), b = POP(); PUSH(a); PUSH(b); NEXT; }
         CASE(OP_NOP)  NEXT;
+        CASE(OP_BOX_LOCAL) {
+            uint8_t a = READ_U8();
+            frame->slots[a] = vm_make_box(frame->slots[a]);
+            NEXT;
+        }
+        CASE(OP_UNBOX) {
+            val_t b = PEEK(0);
+            if (__builtin_expect(!vis_pair(b), 0)) scm_raise(V_FALSE, "internal error: UNBOX of a non-box");
+            vm->sp[-1] = as_pair(b)->car;
+            NEXT;
+        }
+        CASE(OP_BOX_SET) {
+            val_t b = POP();
+            val_t v = POP();
+            if (__builtin_expect(!vis_pair(b), 0)) scm_raise(V_FALSE, "internal error: BOX_SET of a non-box");
+            gc_wb_slot(&as_pair(b)->car, v);
+            NEXT;
+        }
         CASE(OP_CALL_CC) {
             /* guard's own call/cc. Not a call of the variable call/cc: code
              * that uses guard need not have that name bound, or may have
@@ -2399,6 +2427,20 @@ val_t bcjit_unary(Chunk *ch, int32_t ci, val_t x, int32_t op) {
     default:       expected = prim_pair_p; break;   /* OP_PAIRP */
     }
     return open_coded_unary1(ch, (uint8_t)ci, x, expected);
+}
+
+void bcjit_box_local(val_t *slot) {
+    *slot = vm_make_box(*slot);
+}
+
+val_t bcjit_unbox_slow(val_t x) {
+    if (vis_pair(x)) return as_pair(x)->car;
+    scm_raise(V_FALSE, "internal error: UNBOX of a non-box");
+}
+
+void bcjit_box_set(val_t box, val_t v) {
+    if (!vis_pair(box)) scm_raise(V_FALSE, "internal error: BOX_SET of a non-box");
+    gc_wb_slot(&as_pair(box)->car, v);
 }
 
 val_t bcjit_cons(Chunk *ch, int32_t ci, val_t a, val_t b) {
