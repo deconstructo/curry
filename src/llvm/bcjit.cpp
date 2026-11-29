@@ -42,6 +42,7 @@ extern "C" {
 }
 
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -51,6 +52,8 @@ extern "C" {
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern "C" bool jit_arith_tainted(void);   /* runtime.c */
 
 using namespace llvm;
 
@@ -382,7 +385,150 @@ struct Emitter {
         leave_and_return(r);
     }
 
+    /* ── Inline fast paths (phase 2) ───────────────────────────────────
+     * Fixnum arithmetic and comparison, car/cdr/null?/pair?, written as
+     * machine code with the interpreter's helper kept as the slow path (a
+     * non-fixnum operand, an overflow, a non-pair).
+     *
+     * The helpers also check that the global (+, car, ...) still holds the
+     * primitive. The inline code does not: like the source backend it relies
+     * on the one-way taint flag (jit_arith_tainted, runtime.c), which is set
+     * the moment any watched name is redefined, and which keeps every
+     * compiled closure from being entered again. A chunk compiled after the
+     * taint, or one with its own target environment (a library may define its
+     * own +), gets no inline code. */
+    bool inline_ok() const {
+        return ch->target_env == V_VOID && !jit_arith_tainted();
+    }
+
+    Value *is_fixnum2(Value *a, Value *b) {
+        Value *both = B.CreateAnd(B.CreateAnd(a, b), c64(VTAG_MASK));
+        return B.CreateICmpEQ(both, c64(VTAG_FIX));
+    }
+    Value *is_pair_val(Value *x, BasicBlock *&checked_end) {
+        /* x is a heap pointer (tag 0, not null) whose header type is T_PAIR.
+         * The header is read only when the pointer test passed. */
+        (void)checked_end;
+        auto *ptr_bb  = BasicBlock::Create(ctx, "pair_hdr", fn);
+        auto *done_bb = BasicBlock::Create(ctx, "pair_done", fn);
+        BasicBlock *from = B.GetInsertBlock();
+        Value *tag0 = B.CreateICmpEQ(B.CreateAnd(x, c64(VTAG_MASK)), c64(0));
+        Value *nz   = B.CreateICmpNE(x, c64(0));
+        B.CreateCondBr(B.CreateAnd(tag0, nz), ptr_bb, done_bb);
+        B.SetInsertPoint(ptr_bb);
+        Value *type = B.CreateLoad(i32, B.CreateIntToPtr(x, ptr));
+        Value *isp  = B.CreateICmpEQ(type, ConstantInt::get(i32, (uint64_t)T_PAIR));
+        BasicBlock *ptr_end = B.GetInsertBlock();
+        B.CreateBr(done_bb);
+        B.SetInsertPoint(done_bb);
+        PHINode *phi = B.CreatePHI(Type::getInt1Ty(ctx), 2);
+        phi->addIncoming(ConstantInt::getFalse(ctx), from);
+        phi->addIncoming(isp, ptr_end);
+        return phi;
+    }
+    Value *tf(Value *cond) { return B.CreateSelect(cond, c64(V_TRUE), c64(V_FALSE)); }
+
+    /* [a, b] -> [a op b]. */
+    bool fast_binary(const Insn &in, int h) {
+        Value *a = get(h - 2), *b = get(h - 1);
+        auto *fast_bb = BasicBlock::Create(ctx, "fx_fast", fn);
+        auto *slow_bb = BasicBlock::Create(ctx, "fx_slow", fn);
+        auto *done_bb = BasicBlock::Create(ctx, "fx_done", fn);
+        int saved_sp_h = sp_h;
+        B.CreateCondBr(is_fixnum2(a, b), fast_bb, slow_bb);
+
+        B.SetInsertPoint(fast_bb);
+        Value *res = nullptr;
+        BasicBlock *fast_end = fast_bb;
+        if (in.op == OP_ADD || in.op == OP_SUB) {
+            Value *bm1 = B.CreateSub(b, c64(1));
+            Intrinsic::ID id = in.op == OP_ADD ? Intrinsic::sadd_with_overflow
+                                               : Intrinsic::ssub_with_overflow;
+            Value *r  = B.CreateIntrinsic(id, {i64}, {a, bm1});
+            Value *ov = B.CreateExtractValue(r, 1);
+            res = B.CreateExtractValue(r, 0);
+            auto *ok_bb = BasicBlock::Create(ctx, "fx_ok", fn);
+            B.CreateCondBr(ov, slow_bb, ok_bb);
+            B.SetInsertPoint(ok_bb);
+            fast_end = ok_bb;
+        } else {
+            CmpInst::Predicate pr =
+                in.op == OP_NUMEQ ? CmpInst::ICMP_EQ  :
+                in.op == OP_LT    ? CmpInst::ICMP_SLT :
+                in.op == OP_LE    ? CmpInst::ICMP_SLE :
+                in.op == OP_GT    ? CmpInst::ICMP_SGT : CmpInst::ICMP_SGE;
+            res = tf(B.CreateICmp(pr, a, b));
+        }
+        B.CreateBr(done_bb);
+
+        B.SetInsertPoint(slow_bb);
+        mark_ip(in);
+        set_sp(h);
+        Value *sr = call("bcjit_binary", i64, {ptr, i32, i64, i64, i32},
+                         {chunk_ptr(), c32(in.a), a, b, c32((int)in.op)});
+        BasicBlock *slow_end = B.GetInsertBlock();
+        B.CreateBr(done_bb);
+
+        B.SetInsertPoint(done_bb);
+        PHINode *phi = B.CreatePHI(i64, 2);
+        phi->addIncoming(res, fast_end);
+        phi->addIncoming(sr, slow_end);
+        put(h - 2, phi);
+        sp_h = saved_sp_h;
+        return true;
+    }
+
+    /* [x] -> [(op x)] for car, cdr, null?, pair?. */
+    bool fast_unary(const Insn &in, int h) {
+        Value *x = get(h - 1);
+        if (in.op == OP_NULLP) { put(h - 1, tf(B.CreateICmpEQ(x, c64(V_NIL)))); return true; }
+        BasicBlock *dummy = nullptr;
+        Value *isp = is_pair_val(x, dummy);
+        if (in.op == OP_PAIRP) { put(h - 1, tf(isp)); return true; }
+        auto *fast_bb = BasicBlock::Create(ctx, "pr_fast", fn);
+        auto *slow_bb = BasicBlock::Create(ctx, "pr_slow", fn);
+        auto *done_bb = BasicBlock::Create(ctx, "pr_done", fn);
+        int saved_sp_h = sp_h;
+        B.CreateCondBr(isp, fast_bb, slow_bb);
+
+        B.SetInsertPoint(fast_bb);
+        uint64_t off = in.op == OP_CAR ? offsetof(Pair, car) : offsetof(Pair, cdr);
+        Value *field = B.CreateLoad(i64, B.CreateConstInBoundsGEP1_64(
+            Type::getInt8Ty(ctx), B.CreateIntToPtr(x, ptr), off));
+        B.CreateBr(done_bb);
+
+        B.SetInsertPoint(slow_bb);
+        mark_ip(in);
+        set_sp(h);
+        Value *sr = call("bcjit_unary", i64, {ptr, i32, i64, i32},
+                         {chunk_ptr(), c32(in.a), x, c32((int)in.op)});
+        BasicBlock *slow_end = B.GetInsertBlock();
+        B.CreateBr(done_bb);
+
+        B.SetInsertPoint(done_bb);
+        PHINode *phi = B.CreatePHI(i64, 2);
+        phi->addIncoming(field, fast_bb);
+        phi->addIncoming(sr, slow_end);
+        put(h - 1, phi);
+        sp_h = saved_sp_h;
+        return true;
+    }
+
+    bool emit_fast(const Insn &in, int h) {
+        if (!inline_ok()) return false;
+        switch (in.op) {
+        case OP_ADD: case OP_SUB: case OP_NUMEQ:
+        case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+            return fast_binary(in, h);
+        case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
+            return fast_unary(in, h);
+        default:
+            return false;
+        }
+    }
+
     void emit_insn(const Insn &in, int h) {
+        if (emit_fast(in, h)) return;
         if (!pure(in.op) || (in.op == OP_JUMP && in.a <= in.pc) ||
             ((in.op == OP_JUMP_FALSE || in.op == OP_JUMP_TRUE) && in.a <= in.pc))
             mark_ip(in);   /* helpers, and the interrupt poll on a back edge */
