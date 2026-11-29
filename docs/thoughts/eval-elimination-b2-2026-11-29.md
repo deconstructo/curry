@@ -59,9 +59,15 @@ Recommendation: A. B2a is correctness work with a test oracle; B2b is performanc
 2. **`scm_load` and `-l` on the VM.** Compile and run each top-level form (macro definitions must take effect for the next form, so one form at a time).
 3. **`load_scheme_module` on `vm_eval` with the module's target env.** Check the `r6rs_tests` and `r7rs_tests` library cases.
 4. **`import`/`define-library`/`library` through a C path** (decision 2), removing `OP_TREE_EVAL_CACHED`, the two compiler `tree-eval` emitters, and the with-precision bootstrap.
-5. **`prim_eval` compiles.** An environment argument other than the global one uses `vm_eval` with that env as target env. Measure the cost of repeated small `eval` calls (compile time per call) before and after.
+5. **Compiler syntax errors raise** (see "Found while doing the steps"), then **`prim_eval` compiles** and the compiled `define-syntax` runtime definition replaces the `%tree-eval-in-env` call. An environment argument other than the global one uses `vm_eval` with that env as target env. Measure the cost of repeated small `eval` calls (compile time per call) before and after.
 6. **Remove the last tree-walked closures** (`eval_body` in `apply`/`apply_arr`): confirm nothing makes a tree-walked closure any more.
 7. **Delete** `eval()`, `eval_call_cc`, the `tree-eval` primitives (decision 1), and move the surviving helpers to `runtime.c`. Update `CLAUDE.md` (the Evaluator section, test table rows).
+
+## Found while doing the steps (2026-11-29)
+
+- **Compiled `eval` must raise on a malformed form.** Switching `prim_eval` to `vm_eval` made 24 `r7rs_tests` fail: the compiler reports a syntax error with `fprintf(stderr, ...)` and emits `#<void>`, where the tree-walker raised (`(eval '(cond (else . 2)) ...)`, `(let ((x)) ...)`, `(when . 1)`, ...). The compiler's syntax errors must become raised conditions first. This is a new step, before `prim_eval` and the runtime `define-syntax` definition move to compiled code.
+- **A bytecode syntax-case transformer used by tree-walked code expands wrongly** (`syntax_case_tests` "tree-walked use": `(swap! tmp y)` gave `(1 2)`). The compiled `define-syntax` runtime definition therefore stays on the tree-walker until `eval` itself is compiled; both go in the same step.
+- Done instead in step 5: a `define-algebra` with a computed operator name no longer uses `tree-eval` (it works now when the name comes from a local variable too).
 
 ## Risks
 
