@@ -1,14 +1,13 @@
 /*
- * Surviving runtime support for Curry Scheme, split out of eval.c
- * (docs/thoughts/eval-elimination-migration-plan-2026-07-23.md, phase 1).
+ * Runtime support for Curry Scheme (formerly the surviving half of eval.c;
+ * the tree-walking evaluator was deleted in phase B2,
+ * docs/thoughts/eval-elimination-b2-2026-11-29.md).
  *
- * This file holds everything eval.h exposes that is NOT the tree-walker's
- * special-form dispatch: the exception/condition system, dynamic-wind,
- * the JIT call-depth guard, apply/apply_arr (the universal call trampoline
- * used by the VM's call_foreign(), map/sort/for-each, FFI callbacks, etc.),
- * eval_body, scm_load, expand_qq (a genuine compile-time dependency of
- * compiler.c), and eval_init.  eval.c keeps only eval() itself, its
- * exclusively-internal helpers, and eval_call_cc.
+ * This file holds everything eval.h exposes: the control records and the
+ * exception/condition system, dynamic-wind, the JIT call-depth guard,
+ * apply/apply_arr (the universal call trampoline used by the VM's
+ * call_foreign(), map/sort/for-each, FFI callbacks, etc.), scm_load,
+ * expand_qq (a compile-time dependency of the compiler), and eval_init.
  */
 
 /* pthread_getattr_np (used by check_c_stack_depth below to query the real

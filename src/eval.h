@@ -2,17 +2,15 @@
 #define CURRY_EVAL_H
 
 /*
- * Evaluator for Curry Scheme (R7RS).
+ * Runtime interface for Curry Scheme (R7RS): apply, the control records
+ * (handlers, dynamic-wind, call/cc), raise, load. Code runs on the VM
+ * (vm.h); the tree-walking evaluator no longer exists.
  *
- * Uses an iterative trampoline with a `goto` for tail-call optimization.
- * All R7RS special forms are handled directly in eval().
+ * Continuations: escape-only (call/cc captures the C stack via setjmp; only
+ * upward escapes work).  Full first-class continuations are deferred.
  *
- * Continuations: escape-only in phase 1 (call/cc captures the C stack via
- * setjmp; only upward escapes work).  Full first-class continuations via
- * stack copying are deferred to phase 2.
- *
- * Error handling: scm_raise() throws a C exception via longjmp.  Each
- * eval() call site can install a handler with scm_with_exception_handler().
+ * Error handling: scm_raise() throws via longjmp to the nearest handler
+ * record; SCM_PROTECT installs one.
  */
 
 #include "value.h"
