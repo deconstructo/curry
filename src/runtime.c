@@ -171,8 +171,10 @@ static void ctl_pop_to(int depth) {
             current_wind = wf->prev;
             uintptr_t outer_relax = ctl_relax_from;
             if (!outer_relax) ctl_relax_from = (uintptr_t)__builtin_frame_address(0);
+            bool vm_owner = vm_relax_enter();   /* VM frames and slots too (#466) */
             if (wf->c_after) wf->c_after(wf->c_arg);
             else             apply(wf->after, V_NIL);
+            vm_relax_leave(vm_owner);
             ctl_relax_from = outer_relax;
             break;
         }

@@ -2879,6 +2879,7 @@ static val_t prim_call_cc(int ac, val_t *av, void *ud) {
         vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
         vm->frame_count   = saved_fc;
         vm->sp            = saved_sp;
+        vm_relax_landing();
         return *(volatile val_t *)&cont->result;
     }
     val_t cont_val = vptr(cont);

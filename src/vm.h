@@ -18,6 +18,13 @@
  * past the checked top (vm_bind_args). */
 #define VM_STACK_GUARD 64
 
+/* Extra room, reserved beyond the limits above, that exists only while an
+ * unwind action (a dynamic-wind after thunk, a cleanup) runs after a stack
+ * overflow raised it: the action needs frames and slots of its own, and
+ * running it at the raise point means the stack is full (#466). */
+#define VM_RELAX_FRAMES 1024
+#define VM_RELAX_SLOTS  (1 << 16)
+
 /*
  * Upvalue — a captured variable that may be open (still on the stack)
  * or closed (moved to the heap when the enclosing scope exits).
@@ -108,8 +115,12 @@ typedef struct VM {
     /* The limits this VM actually got: VM_STACK_MAX / VM_FRAMES_MAX, or a
      * fraction of them if that much address space could not be reserved
      * (strict overcommit, ulimit -v). See vm_init. */
-    int        stack_max;
+    int        stack_max;        /* the limit in force; raised while relaxed */
     int        frames_max;
+    int        stack_soft;       /* the normal limits (what stack_max/frames_max */
+    int        frames_soft;      /* return to when the relaxation ends)          */
+    bool       relaxed;          /* VM_RELAX_* extra room is in use              */
+    int        relax_floor;      /* frame_count when the relaxation began        */
 
     Upvalue   *open_upvalues;        /* linked list of open upvalues     */
 
@@ -178,6 +189,11 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals);
 
 /* Close all open upvalues up to and including `last` stack slot */
 void vm_close_upvalues(val_t *last);
+
+/* Room for an unwind action after an overflow (#466), see vm.c. */
+bool vm_relax_enter(void);
+void vm_relax_leave(bool owner);
+void vm_relax_landing(void);
 
 /* Build a private copy of `bc` — same chunk, but every upvalue replaced
  * with an independent, already-closed snapshot of its current value —
