@@ -412,6 +412,16 @@ if(BUILD_LLVM)
         set_tests_properties(jit_bc_force_${t} PROPERTIES
                              ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     endforeach()
+    # The source backend is no longer the default but stays selectable:
+    # the same suites with it forced.
+    foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
+              actors sexagesimal hash_tombstone string_case jit
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract)
+        add_test(NAME jit_src_force_${t}
+                 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
+        set_tests_properties(jit_src_force_${t} PROPERTIES
+                             ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=source")
+    endforeach()
     # #421: the source backend's per-call scratch arrays were dynamic
     # allocas, so a loop making a call per iteration overflowed the C
     # stack. The test compiles by hand, pinned to the source backend.

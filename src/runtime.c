@@ -916,7 +916,7 @@ static const char *const jit_refusal_text[JR_COUNT] = {
 
 static int            g_jit_mode = JIT_MODE_ON;
 static int            g_jit_log  = 0;
-static bool           g_jit_bytecode = false;   /* CURRY_JIT_BACKEND=bytecode */
+static bool           g_jit_bytecode = true;    /* CURRY_JIT_BACKEND=bytecode (default) or source */
 static pthread_once_t g_jit_config_once = PTHREAD_ONCE_INIT;
 static uint32_t       g_jit_n_compiled;
 static uint32_t       g_jit_n_refused[JR_COUNT];
@@ -940,9 +940,9 @@ static void jit_config_init(void) {
     else if (m && *m && strcmp(m, "on") != 0)
         fprintf(stderr, "[jit] CURRY_JIT=%s not understood (use on, off or force); using on\n", m);
     const char *b = getenv("CURRY_JIT_BACKEND");
-    if (b && strcmp(b, "bytecode") == 0) g_jit_bytecode = true;
-    else if (b && *b && strcmp(b, "source") != 0)
-        fprintf(stderr, "[jit] CURRY_JIT_BACKEND=%s not understood (use source or bytecode); using source\n", b);
+    if (b && strcmp(b, "source") == 0) g_jit_bytecode = false;
+    else if (b && *b && strcmp(b, "bytecode") != 0)
+        fprintf(stderr, "[jit] CURRY_JIT_BACKEND=%s not understood (use source or bytecode); using bytecode\n", b);
     const char *l = getenv("CURRY_JIT_LOG");
     if (l && *l) g_jit_log = (l[0] == '2') ? 2 : (l[0] == '0') ? 0 : 1;
     if (g_jit_log >= 1) atexit(jit_report_atexit);
