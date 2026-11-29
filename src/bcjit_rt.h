@@ -74,6 +74,7 @@ val_t bcjit_cons(Chunk *ch, int32_t ci, val_t a, val_t b);
 /* Boxes (#448): replace the value in a local slot with a box holding it; store into a box. */
 void  bcjit_box_local(val_t *slot);
 void  bcjit_box_set(val_t box, val_t v);
+val_t bcjit_unbox_slow(val_t x);   /* UNBOX of a non-box: raises */
 
 val_t bcjit_call(val_t callee, int32_t argc, val_t *args);
 

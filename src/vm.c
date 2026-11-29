@@ -2433,6 +2433,11 @@ void bcjit_box_local(val_t *slot) {
     *slot = vm_make_box(*slot);
 }
 
+val_t bcjit_unbox_slow(val_t x) {
+    if (vis_pair(x)) return as_pair(x)->car;
+    scm_raise(V_FALSE, "internal error: UNBOX of a non-box");
+}
+
 void bcjit_box_set(val_t box, val_t v) {
     if (!vis_pair(box)) scm_raise(V_FALSE, "internal error: BOX_SET of a non-box");
     gc_wb_slot(&as_pair(box)->car, v);
