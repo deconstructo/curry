@@ -1413,7 +1413,7 @@ val_t scm_load(const char *path, val_t env) {
     {
         val_t v;
         while (!vis_eof((v = scm_read(port)))) {
-            result = eval(v, env);
+            result = vm_eval(v, env);   /* one form at a time: a macro defined by a form is used by the next */
         }
     }
     wind_pop_cleanup(wf);
