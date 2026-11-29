@@ -185,10 +185,10 @@ still be checked as current:
   multi-shot `call/cc`) — real, measurable progress (`define-library`/
   R6RS-library bodies now compile through the VM instead of tree-walking;
   the JIT's compile-failure fallback now hits the VM instead of the
-  tree-walker) but not complete — `eval()` still has real callers
-  (`prim_eval`'s R7RS `eval`, `tree-eval` itself, `scm_load`,
-  `modules.c`'s `load_scheme_module`, any remaining tree-walker
-  closures).
+  tree-walker) and then **complete (2026-11-29, phase B2)**: `scm_load`,
+  `load_scheme_module`, `import`/`define-library`, `eval` and the
+  define-syntax runtime definition run on the VM, and `eval()`,
+  `tree-eval` and the tree-walker closures are deleted.
 - **Decided against**: NaN-boxing, a register-VM rewrite, CPS conversion
   for `call/cc` — see "Decided against" below for the reasoning on each.
 

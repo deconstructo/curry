@@ -3450,10 +3450,6 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
  * procedure-name/arity/arglist introspection to Scheme at all yet").
  * Three procedure representations exist and each carries different
  * metadata:
- *   - T_CLOSURE (tree-walker): params/body/name/env directly on the
- *     struct -- no separate source-location tracking exists for this
- *     path at all (confirmed by the debugger's own doc comment: "tree-
- *     walker code (load, tree-eval) is invisible to it").
  *   - T_BCCLOSURE (bytecode VM): wraps a Chunk, which already carries
  *     name/arity/source_name/lines/src_lambda for the debugger's sake
  *     -- this path has the richest metadata.
@@ -3478,53 +3474,16 @@ static val_t prim_procedure_name(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-name: not a procedure");
-    if (vis_closure(p)) return as_clos(p)->name;
     if (vis_bcclosure(p)) { const char *n = as_bcclosure(p)->chunk->name; return n ? sym_intern_cstr(n) : V_FALSE; }
     if (vis_prim(p)) return sym_intern_cstr(as_prim(p)->name);
     return V_FALSE;
 }
 
-/* Closure params: a symbol (all-rest), a proper list, or an improper
- * list ending in a rest symbol -- no separate "optional" arity concept
- * exists in curry, so min/max fall out of this shape alone.
- *
- * Floyd's cycle detection (tortoise/hare), not just a plain walk: a
- * closure's params is ordinary user-reachable data (nothing validates
- * it eagerly at closure-construction time), so `(eval (list 'lambda
- * circular-list body) env)` builds a real T_CLOSURE with circular
- * params -- confirmed by independent security review to hang this
- * function forever with a plain `while (vis_pair(p))` walk, a genuine
- * DoS reachable from pure Scheme (a REPL helper, notebook, MCP tool,
- * or LSP hover calling procedure-arity/inspect-properties on
- * attacker-influenced input). No hard iteration cap is used instead,
- * since that would reject legitimately long (if unusual) finite
- * parameter lists that happen to exceed the cap. */
-static void closure_params_arity(val_t params, int *min_out, bool *variadic_out) {
-    int n = 0;
-    val_t slow = params, fast = params;
-    while (vis_pair(fast)) {
-        n++; fast = vcdr(fast);
-        if (!vis_pair(fast)) break;
-        n++; fast = vcdr(fast);
-        slow = vcdr(slow);
-        if (fast == slow) { /* cycle: treat as an unbounded rest-arg list */
-            *min_out = n; *variadic_out = true;
-            return;
-        }
-    }
-    *min_out = n;
-    *variadic_out = !vis_nil(fast); /* symbol tail (rest) or the whole thing was a bare symbol */
-}
 
 static val_t prim_procedure_arity(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-arity: not a procedure");
-    if (vis_closure(p)) {
-        int min; bool variadic;
-        closure_params_arity(as_clos(p)->params, &min, &variadic);
-        return scm_cons(vfix(min), variadic ? V_FALSE : vfix(min));
-    }
     if (vis_bcclosure(p)) {
         int arity = as_bcclosure(p)->chunk->arity;
         if (arity >= 0) return scm_cons(vfix(arity), vfix(arity));
@@ -3542,7 +3501,6 @@ static val_t prim_procedure_arglist(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-arglist: not a procedure");
-    if (vis_closure(p)) return as_clos(p)->params;
     if (vis_bcclosure(p)) {
         val_t lam = as_bcclosure(p)->chunk->src_lambda;
         return vis_pair(lam) && vis_pair(vcdr(lam)) ? vcar(vcdr(lam)) : V_FALSE;
@@ -3576,10 +3534,6 @@ static val_t prim_procedure_lambda(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-lambda: not a procedure");
-    if (vis_closure(p)) {
-        Closure *c = as_clos(p);
-        return scm_cons(S_LAMBDA, scm_cons(c->params, c->body));
-    }
     if (vis_bcclosure(p)) {
         val_t lam = as_bcclosure(p)->chunk->src_lambda;
         return vis_pair(lam) ? lam : V_FALSE;
@@ -3607,14 +3561,6 @@ static val_t prim_procedure_closure(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-closure: not a procedure");
-    if (vis_closure(p)) {
-        EnvFrame *env = as_clos(p)->env;
-        if (env == NULL || env->parent == NULL) return V_NIL;
-        val_t out = V_NIL;
-        for (uint32_t i = env->size; i > 0; i--)
-            out = scm_cons(scm_cons(env->syms[i-1], env->vals[i-1]), out);
-        return out;
-    }
     if (vis_bcclosure(p)) {
         BcClosure *bc = as_bcclosure(p);
         val_t *names = bc->chunk->upval_names;
@@ -3773,8 +3719,6 @@ static val_t prim_disassemble(int ac, val_t *av, void *ud) {
         if (vis_prim(proc))
             scm_raise(V_FALSE, "disassemble: %s is a primitive procedure, no bytecode",
                       as_prim(proc)->name ? as_prim(proc)->name : "?");
-        if (vis_closure(proc))
-            scm_raise(V_FALSE, "disassemble: procedure is tree-walked, not compiled to bytecode");
         scm_raise(V_FALSE, "disassemble: not a procedure");
     }
     Chunk *chunk = as_bcclosure(proc)->chunk;

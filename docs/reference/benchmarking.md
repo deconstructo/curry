@@ -60,17 +60,14 @@ The everyday benchmark.  Calibrated to complete in under 5 minutes.
 ./build/curry tests/bench.scm --suite actors         # actor concurrency (~1 min)
 ```
 
-**Throughput suite** — same workloads as `vm_bench.scm`, run under both VM
-and tree-walker evaluators:
+**Throughput suite** — recursion and loop workloads on the VM (the `/tw`
+tree-walker rows were removed with the tree-walker, phase B2):
 
 | Benchmark | What it measures |
 |-----------|-----------------|
 | `fib(28)/vm` | Pure recursion, no allocation — CPU and call overhead |
-| `fib(28)/tw` | Same via tree-walker — evaluator overhead comparison |
 | `tak(18,12,6)/vm` | Tak benchmark — non-tail recursion, stack depth |
-| `tak(18,12,6)/tw` | Same via tree-walker |
 | `count-down(1M)/vm` | Tight tail-recursive loop — TCO quality |
-| `count-down(1M)/tw` | Same via tree-walker |
 
 **GC suite** — allocation patterns designed to isolate specific GC
 properties:
