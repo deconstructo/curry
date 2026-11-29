@@ -105,11 +105,11 @@ While any breakpoint is set or a stepping mode is armed:
 
 ## Limitations
 
-- **Code run by `eval`, `load` or a module load is not covered by
-  breakpoints given by file and line unless it carries that source name.**
-  (The tree-walking evaluator, which never entered the VM dispatch loop,
-  was removed in phase B2; all code is bytecode now.) Run files as scripts
-  (`curry file.scm`) or paste definitions into the REPL to debug them.
+- **The tree-walker no longer exists.** The tree-walking evaluator, which
+  never entered the VM dispatch loop and so was invisible to breakpoints,
+  was removed in phase B2; `eval`, `load` and module loading now compile to
+  bytecode like everything else. (Whether breakpoints by file and line
+  match code from `eval` or `load` has not been re-checked since the change.)
 - **Main thread only.** Actor threads never stop at breakpoints; a
   breakpoint hit inside an actor is ignored rather than contending with
   the REPL for stdin.
