@@ -349,7 +349,7 @@ An update that reads and then writes is two operations, and another thread can r
 (hash-table-set! h k (+ 1 (hash-table-ref h k (lambda () 0))))   ; two threads can both read 0
 ```
 
-Wrap such an update in a mutex from `(curry sync)`, or keep one writer. Plain variables are not protected: a `set!` on a global from a parallel `map` loses updates, and a `set!` on a captured local inside an actor is not seen by the code that spawned it (#448). The Bernoulli and Euler number caches are not yet locked (#454).
+Wrap such an update in a mutex from `(curry sync)`, or keep one writer. Plain variables are not protected: a `set!` on a global from a parallel `map` loses updates, and a `set!` on a captured local is shared with the actor that captured it and with the code that spawned it: such a variable lives in one heap box that every closure holds, so two threads writing it need a mutex, a tvar or a message just like a global (#448). The Bernoulli and Euler number caches are not yet locked (#454).
 
 ## Shared global state and actors
 

@@ -167,6 +167,8 @@ static void ir_emit_inline_call(Compiler *c, val_t params, val_t body,
         c->locals[base + i].name    = name;
         c->locals[base + i].dbg_idx = chunk_local_debug_add(
             c->chunk, name, base + i, chunk_pos(c->chunk));
+        c->locals[base + i].captured = false;
+        box_bind(c, base + i);   /* #448: box it if it is captured and assigned */
         p = vcdr(p);
     }
 
@@ -868,6 +870,7 @@ void ir_emit(Compiler *c, IRNode *n) {
              * created self-reference. */
             Compiler *outer = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
             init_compiler(outer, c, as_sym(loop_name0)->data);
+            outer->no_box = true;   /* its params are forwarded raw, see below */
             outer->chunk->arity = compile_params(outer, fwd0);
             add_local(outer, loop_name0);
             mark_initialised(outer);
