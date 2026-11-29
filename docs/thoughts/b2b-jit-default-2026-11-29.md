@@ -45,6 +45,8 @@ Fixnum `+ - = < <= > >=` and `car cdr null? pair?` are now machine code in the t
 | list-build-walk(500k) | 57 | 34.3 | **16.7** |
 | cont-capture(200k) | 198 | 190 | 186 |
 
+**Known limit (from the review):** taint stops compiled code from being *entered* again, but a native frame already running keeps using the built-in `+`/`car`/... if one of them is redefined while that frame is live (a self-tail loop, or a function that calls `g` and then does `(+ 1 2)`, where `g` redefines `+`). The source backend has the same limit; the old helper path re-read the global on every operation. A redefinition of a core primitive from inside running compiled code is not expected in practice.
+
 `fib` is within the 10% gate; every other row is faster than the source backend. Step 1 of the plan is met without a direct self-call.
 
 ## Plan
