@@ -1612,11 +1612,34 @@ static void test_special_form_arity_crashes(void) {
     }
 }
 
+/* The box opcodes (#448): a hand-assembled chunk, since the compiler does not
+ * emit them yet. Slot 0 holds 42, is boxed, 7 is stored through the box, and
+ * the box's contents are returned. */
+static void test_box_opcodes(void) {
+    Chunk *ch = chunk_new();
+    ch->arity = 0;
+    int k42 = chunk_add_const(ch, vfix(42));
+    int k7  = chunk_add_const(ch, vfix(7));
+    chunk_emit(ch, OP_CONST, 1);      chunk_emit(ch, (uint8_t)k42, 1);
+    chunk_emit(ch, OP_BOX_LOCAL, 1);  chunk_emit(ch, 0, 1);
+    chunk_emit(ch, OP_CONST, 1);      chunk_emit(ch, (uint8_t)k7, 1);
+    chunk_emit(ch, OP_LOAD_LOCAL, 1); chunk_emit(ch, 0, 1);
+    chunk_emit(ch, OP_BOX_SET, 1);
+    chunk_emit(ch, OP_LOAD_LOCAL, 1); chunk_emit(ch, 0, 1);
+    chunk_emit(ch, OP_UNBOX, 1);
+    chunk_emit(ch, OP_RETURN, 1);
+    BcClosure *cl = vm_make_closure(ch, 0);
+    vm_push(vptr(cl));
+    val_t r = vm_run(cl, 0);
+    CHECK(r == vfix(7), "BOX_LOCAL, BOX_SET and UNBOX: the value stored through the box comes back");
+}
+
 #define RUN_TEST(fn) do { fprintf(stderr, ">> " #fn "\n"); fn(); fflush(stdout); } while(0)
 
 int main(void) {
     init();
 
+    RUN_TEST(test_box_opcodes);
     RUN_TEST(test_fixnums);
     RUN_TEST(test_bignums);
     RUN_TEST(test_rationals);

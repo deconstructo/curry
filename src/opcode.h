@@ -235,6 +235,16 @@ typedef enum {
                        continuation, push the result (guard's own
                        call/cc: see compile_guard)                      */
 
+    /* Boxes for a variable that is captured by a closure and assigned
+     * (#448, docs/thoughts/assignment-conversion-448-2026-11-29.md). A box is
+     * a pair used as a cell: its car is the value. Added after OP_CALL_CC so
+     * that the numbers above do not change. */
+    OP_BOX_LOCAL,   /* A: replace the value in local slot A with a box
+                       holding it                                       */
+    OP_UNBOX,       /* replace the box on top of the stack with its
+                       contents                                         */
+    OP_BOX_SET,     /* [value, box] -> []: store value in the box       */
+
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;
 

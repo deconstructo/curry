@@ -117,6 +117,9 @@ const char *opcode_name[OP_COUNT] = {
     [OP_NEWLINE]        = "NEWLINE",
     [OP_NOP]            = "NOP",
     [OP_CALL_CC]        = "CALL_CC",
+    [OP_BOX_LOCAL]      = "BOX_LOCAL",
+    [OP_UNBOX]          = "UNBOX",
+    [OP_BOX_SET]        = "BOX_SET",
 };
 
 /* ── Chunk allocation ────────────────────────────────────────────────── */
@@ -344,7 +347,7 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
     case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
     case OP_CLOSE_UP:
     case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC: case OP_APPLY: case OP_TAIL_APPLY:
-    case OP_SLIDE: case OP_MODULE_FORM:
+    case OP_SLIDE: case OP_MODULE_FORM: case OP_BOX_LOCAL:
     case OP_CAR: case OP_CDR: case OP_CONS: case OP_NULLP: case OP_PAIRP:
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
     case OP_LT: case OP_LE: case OP_GT: case OP_GE: {
