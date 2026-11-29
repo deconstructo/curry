@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795928730660,
+  "lastUpdate": 1795929447588,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -24770,6 +24770,75 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 80.177,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0b7accb379ee80e84b8cf5b8d08136e2a475d8b5",
+          "message": "Merge pull request #477 from deconstructo/refactor/b2-step4-import-opcode\n\nrefactor(eval): import/define-library/library through modules_eval_form (B2 step 4)",
+          "timestamp": "2026-11-29T16:16:32+11:00",
+          "tree_id": "6e4400a1c4aeac511797a4332cc77c436e7d1633",
+          "url": "https://github.com/deconstructo/curry/commit/0b7accb379ee80e84b8cf5b8d08136e2a475d8b5"
+        },
+        "date": 1795929445925,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.478,
+            "unit": "ms"
+          },
+          {
+            "name": "fib(22)/tw",
+            "value": 32.556,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.772,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(16,10,4)/tw",
+            "value": 38.33,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 179.779,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 342.525,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 88.058,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 115.256,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 82.413,
             "unit": "ms"
           }
         ]
