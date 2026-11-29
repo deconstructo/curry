@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795937983524,
+  "lastUpdate": 1795939219987,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25223,6 +25223,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 42.415,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6b52c0c5ef7722293f71ce5d6403ae2d731c1a10",
+          "message": "Merge pull request #484 from deconstructo/docs/b2b-jit-measurement\n\nfeat(jit): B2b note and inline fast paths in the bytecode translator (phase 2)",
+          "timestamp": "2026-11-29T18:59:28+11:00",
+          "tree_id": "500646c68aae8c639cd7114dac513fa1e1e7c1a3",
+          "url": "https://github.com/deconstructo/curry/commit/6b52c0c5ef7722293f71ce5d6403ae2d731c1a10"
+        },
+        "date": 1795939218711,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.815,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.877,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 175.462,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 323.938,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 81.042,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 108.541,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 80.414,
             "unit": "ms"
           }
         ]
