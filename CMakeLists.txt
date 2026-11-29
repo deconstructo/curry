@@ -115,7 +115,6 @@ set(CORE_SOURCES
   src/port.c
   src/reader.c
   src/env.c
-  src/eval.c
   src/runtime.c
   src/record_type.c
   src/akkadian_lang.c

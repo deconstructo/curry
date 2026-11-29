@@ -1126,25 +1126,8 @@ static val_t prim_fourier(int ac, val_t *av, void *ud)
 static val_t prim_ifourier(int ac, val_t *av, void *ud)
     { (void)ac; (void)ud; return sx_ifourier(av[0], av[1], av[2]); }
 
-/* ---- tree-eval: force evaluation through the tree-walking interpreter ---- */
+/* ---- Definitions made by compiled code at run time ---- */
 
-static val_t prim_tree_eval(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    return eval(av[0], GLOBAL_ENV);
-}
-
-/* Issue #257: define-syntax's own compiled runtime-rebuild path (see
- * compile_define_syntax, compiler_classic.c) used to always route through
- * plain tree-eval above, which hardcodes GLOBAL_ENV -- so a macro defined
- * at the top level of a define-library body's (begin ...) clause was
- * actually bound into GLOBAL_ENV, not the library's own environment,
- * completely bypassing the module system's export/import machinery (the
- * SAME bug ordinary top-level `define` had until OP_DEF_GLOBAL was made
- * target_env-aware, and the exact bug class define-algebra's own header
- * comment already documents fixing once before). This variant takes the
- * env explicitly (compiler_classic.c passes c->chunk->target_env, falling
- * back to GLOBAL_ENV outside any library body, exactly like OP_DEF_GLOBAL
- * itself does at runtime) instead of assuming GLOBAL_ENV unconditionally. */
 /* (%define-syntax! name transformer env): what a compiled top-level define-syntax
  * runs when its bytecode executes (the compile-time definition came first). */
 static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
@@ -1163,12 +1146,6 @@ static val_t prim_define_global_bang(int ac, val_t *av, void *ud) {
     if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define: name must be a symbol");
     env_define(GLOBAL_ENV, av[0], av[1]);
     return V_VOID;
-}
-
-static val_t prim_tree_eval_in_env(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t env = av[1];
-    return eval(av[0], vis_env(env) ? env : GLOBAL_ENV);
 }
 
 /* ---- Parallel map, reduce, for-each/par — backed by work-stealing pool ---- */
@@ -1797,10 +1774,8 @@ void builtins_curry_register(val_t env) {
     DEF("quad",                 prim_quad,                  3, 4);
     DEF("quad-frac-diff",       prim_quad_frac_diff,        3, 4);
     DEF("quad-frac-int",        prim_quad_frac_int,         3, 4);
-    DEF("tree-eval",            prim_tree_eval,             1, 1);
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
-    DEF("%tree-eval-in-env",    prim_tree_eval_in_env,      2, 2);
 
     /* Parallel map / reduce */
     DEF("map",                        prim_map,               2,-1);

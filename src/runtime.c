@@ -1,14 +1,13 @@
 /*
- * Surviving runtime support for Curry Scheme, split out of eval.c
- * (docs/thoughts/eval-elimination-migration-plan-2026-07-23.md, phase 1).
+ * Runtime support for Curry Scheme (formerly the surviving half of eval.c;
+ * the tree-walking evaluator was deleted in phase B2,
+ * docs/thoughts/eval-elimination-b2-2026-11-29.md).
  *
- * This file holds everything eval.h exposes that is NOT the tree-walker's
- * special-form dispatch: the exception/condition system, dynamic-wind,
- * the JIT call-depth guard, apply/apply_arr (the universal call trampoline
- * used by the VM's call_foreign(), map/sort/for-each, FFI callbacks, etc.),
- * eval_body, scm_load, expand_qq (a genuine compile-time dependency of
- * compiler.c), and eval_init.  eval.c keeps only eval() itself, its
- * exclusively-internal helpers, and eval_call_cc.
+ * This file holds everything eval.h exposes: the control records and the
+ * exception/condition system, dynamic-wind, the JIT call-depth guard,
+ * apply/apply_arr (the universal call trampoline used by the VM's
+ * call_foreign(), map/sort/for-each, FFI callbacks, etc.), scm_load,
+ * expand_qq (a compile-time dependency of the compiler), and eval_init.
  */
 
 /* pthread_getattr_np (used by check_c_stack_depth below to query the real
@@ -575,20 +574,6 @@ val_t apply(val_t proc, val_t args) {
             profiling_record_prim(sym_intern_cstr(prim->name));
         val_t r = prim->fn(n, arr, prim->ud);
         return r;
-    }
-    if (vis_closure(proc)) {
-        Closure *c = as_clos(proc);
-        val_t env  = env_bind_args(vptr(c->env), c->params, args);
-        if (curry_profiling_level >= 1 && vis_symbol(c->name)) {
-            if (curry_profiling_level >= 2) {
-                uint64_t t0 = profiling_now_ns();
-                val_t r = eval_body(c->body, env);
-                profiling_record_timed(c->name, t0);
-                return r;
-            }
-            profiling_record_call(c->name);
-        }
-        return eval_body(c->body, env);
     }
     if (vis_cont(proc)) {
         Continuation *cont = as_cont(proc);
@@ -1203,20 +1188,6 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
         val_t r = prim->fn(argc, argv, prim->ud);
         return r;
     }
-    if (vis_closure(proc)) {
-        Closure *c = as_clos(proc);
-        val_t env = env_bind_arr(vptr(c->env), c->params, argc, argv);
-        if (curry_profiling_level >= 1 && vis_symbol(c->name)) {
-            if (curry_profiling_level >= 2) {
-                uint64_t t0 = profiling_now_ns();
-                val_t r = eval_body(c->body, env);
-                profiling_record_timed(c->name, t0);
-                return r;
-            }
-            profiling_record_call(c->name);
-        }
-        return eval_body(c->body, env);
-    }
     if (vis_traced(proc)) {
         val_t args = V_NIL;
         for (int i = argc - 1; i >= 0; i--) args = make_pair(argv[i], args);
@@ -1229,32 +1200,25 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
     return apply(proc, args);
 }
 
-val_t eval_body(val_t exprs, val_t env) {
-    if (vis_nil(exprs)) return V_VOID;
-    /* `(with-assumptions () . 5)` -- an improper (non-nil, non-pair)
-     * body -- found by a third round of independent review: this is
-     * the shared body-sequencing trampoline several eval.c special
-     * forms delegate to (with-assumptions among them), and unlike
-     * eval.c's own inlined body loops (see require_body_shape's
-     * comment there, same fix), this copy had never been guarded
-     * against a non-pair exprs that isn't nil either. Checked here
-     * once, in the shared function, rather than requiring every future
-     * caller to remember its own copy of the check. */
-    if (!vis_pair(exprs))
-        scm_raise(V_FALSE, "ill-formed special form: improper body");
-    bool in_body = false;
-    while (vis_pair(vcdr(exprs))) {
-        val_t form = vcar(exprs);
-        if (is_definition(form)) {
-            if (in_body)
-                scm_raise(V_FALSE, "internal definition after expression in body (R7RS violation)");
-        } else {
-            in_body = true;
-        }
-        eval(form, env);
-        exprs = vcdr(exprs);
-    }
-    return eval(vcar(exprs), env);
+
+/* Boxes argc >= 2 values into a T_VALUES object -- see eval.h's own
+ * comment on the shared declaration. Mirrors prim_values' allocation
+ * exactly (src/builtins.c), just with argc pre-validated by callers. */
+val_t make_values_from_arr(int argc, val_t *arr) {
+    Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)argc * sizeof(val_t));
+    mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = (uint32_t)argc;
+    for (int i = 0; i < argc; i++) mv->vals[i] = arr[i];
+    return vptr(mv);
+}
+
+val_t make_values_from_list(val_t lst) {
+    int n = 0;
+    for (val_t p = lst; vis_pair(p); p = vcdr(p)) n++;
+    Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)n * sizeof(val_t));
+    mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = (uint32_t)n;
+    int i = 0;
+    for (val_t p = lst; vis_pair(p); p = vcdr(p)) mv->vals[i++] = vcar(p);
+    return vptr(mv);
 }
 
 /* ---- Load file ----

@@ -2,17 +2,15 @@
 #define CURRY_EVAL_H
 
 /*
- * Evaluator for Curry Scheme (R7RS).
+ * Runtime interface for Curry Scheme (R7RS): apply, the control records
+ * (handlers, dynamic-wind, call/cc), raise, load. Code runs on the VM
+ * (vm.h); the tree-walking evaluator no longer exists.
  *
- * Uses an iterative trampoline with a `goto` for tail-call optimization.
- * All R7RS special forms are handled directly in eval().
+ * Continuations: escape-only (call/cc captures the C stack via setjmp; only
+ * upward escapes work).  Full first-class continuations are deferred.
  *
- * Continuations: escape-only in phase 1 (call/cc captures the C stack via
- * setjmp; only upward escapes work).  Full first-class continuations via
- * stack copying are deferred to phase 2.
- *
- * Error handling: scm_raise() throws a C exception via longjmp.  Each
- * eval() call site can install a handler with scm_with_exception_handler().
+ * Error handling: scm_raise() throws via longjmp to the nearest handler
+ * record; SCM_PROTECT installs one.
  */
 
 #include "value.h"
@@ -37,17 +35,11 @@ extern "C" {
 /* Initialize the evaluator (call after sym_init, env_init, num_init) */
 void eval_init(void);
 
-/* Evaluate expr in env.  Implements proper tail calls. */
-val_t eval(val_t expr, val_t env);
-
 /* Apply a procedure to an argument list */
 val_t apply(val_t proc, val_t args);
 
 /* Apply with a C array of arguments */
 val_t apply_arr(val_t proc, int argc, val_t *argv);
-
-/* Evaluate a list of expressions, return the last value */
-val_t eval_body(val_t exprs, val_t env);
 
 /* Boxes argc values (argc >= 2) into a T_VALUES object, matching
  * prim_values' own single-value-stays-unboxed convention -- shared by

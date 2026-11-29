@@ -4491,18 +4491,21 @@ void builtins_register(val_t env) {
     DEF("interval-width",       prim_interval_width,   1, 1);
     DEF("interval-contains?",   prim_interval_contains, 2, 2);
 
-    /* Install `(with-precision N body ...)` as syntax-rules sugar.
-     * Safety: the `form` argument is a fixed compile-time literal — it is the
-     * curry-Scheme syntax-rules definition of the macro itself.  No user input
-     * reaches this eval(); it is the standard mechanism for installing
-     * Scheme-level macros from C startup code. */
+    /* Install `(with-precision N body ...)` as syntax-rules sugar. The
+     * transformer is built straight from the rules (a fixed literal), without
+     * evaluating anything: the VM does not exist yet while builtins are
+     * registered. */
     {
-        val_t form = scm_read_cstr(
-            "(define-syntax with-precision"
-            "  (syntax-rules ()"
-            "    ((_ bits body ...)"
-            "     (call-with-precision bits (lambda () body ...)))))");
-        if (!vis_eof(form)) eval(form, env);
+        val_t rules = scm_read_cstr(
+            /* each rule is (pattern . template) */
+            "(((_ bits body ...)"
+            "  call-with-precision bits (lambda () body ...)))");
+        if (!vis_eof(rules)) {
+            Syntax *syn = CURRY_NEW(Syntax);
+            syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+            syn->transformer = sr_rebuild_syntax_env(V_NIL, rules, sr_default_ellipsis(), V_VOID);
+            env_define(env, sym_intern_cstr("with-precision"), vptr(syn));
+        }
     }
 
     mpfr_num_init();

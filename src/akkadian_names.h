@@ -831,8 +831,6 @@ AKK_PR("list->down",    "nindabûm-ana-šapil-malîm","𒇽𒀀𒆠𒉌")
 AKK_PR("quad",           "eqlu-nikkassim",       "𒀭𒆠𒈷𒉡")
 AKK_PR("quad-frac-diff", "māḫir-ḫepî-nikkassim", "𒄭𒊕𒇲𒈷𒉡")
 AKK_PR("quad-frac-int",  "eqlu-ḫepî-nikkassim",  "𒀭𒆠𒇲𒈷𒉡")
-/* iṣu: "tree, wood" — genuine noun, the fallback tree-walking evaluator. */
-AKK_PR("tree-eval",     "epēš-iṣim",       "𒇽𒄿𒍾")
 
 /* ---- Parallel map/reduce (src/workpool.c via builtins_curry.c) ---- */
 /* ēdiš: "alone, singly" — genuine adverb from ēdu, apt for sequential. */
