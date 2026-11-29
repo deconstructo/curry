@@ -1267,66 +1267,9 @@ tail:
     if (op == S_GUARD)
         return eval_guard(rest, env);
 
-    if (op == S_IMPORT) {
-        /* Handled in modules.c; forward to the module system.
-         *
-         * Supports both the traditional R7RS filter wrapper forms:
-         *   (import (prefix (curry redis) r/))
-         *   (import (only   (curry redis) connect get))
-         *
-         * And the keyword-argument forms (more readable for single imports):
-         *   (import (curry redis) #:prefix r/)
-         *   (import (curry redis) #:only   (connect get))
-         *   (import (curry redis) #:except (internal-helper))
-         *   (import (curry redis) #:rename ((connect r/connect)))
-         *
-         * After consuming a module spec, peek at the next element: if it is
-         * a #:keyword symbol (starts with "#:") treat it as a modifier and
-         * the element after it as the argument, then build the equivalent
-         * traditional filter form before passing to modules_import.
-         */
-        extern val_t modules_import(val_t spec, val_t env);
-        extern val_t scm_cons(val_t, val_t);
-        while (vis_pair(rest)) {
-            val_t spec = vcar(rest);
-            rest = vcdr(rest);
-
-            /* Check for an immediately following #:keyword modifier */
-            if (vis_pair(rest) && vis_symbol(vcar(rest))) {
-                const char *kw = sym_cstr(vcar(rest));
-                if (kw[0] == '#' && kw[1] == ':') {
-                    val_t kw_sym = vcar(rest); rest = vcdr(rest);
-                    /* Issue #132: a #:keyword modifier with no argument
-                     * after it at all (e.g. `(import (curry redis)
-                     * #:prefix)`) previously fell straight into
-                     * vcar(rest) below on a nil rest and SIGSEGVed. */
-                    if (!vis_pair(rest))
-                        scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
-                                        "import: missing argument after %s", sym_cstr(kw_sym));
-                    val_t kw_arg = vcar(rest); rest = vcdr(rest);
-                    const char *name = sym_cstr(kw_sym) + 2; /* skip "#:" */
-
-                    if (!strcmp(name, "prefix")) {
-                        /* (prefix spec pfx-sym) */
-                        spec = scm_cons(S_PREFIX,
-                               scm_cons(spec,
-                               scm_cons(kw_arg, V_NIL)));
-                    } else if (!strcmp(name, "only")) {
-                        /* (only spec sym...) — kw_arg is a list */
-                        spec = scm_cons(S_ONLY, scm_cons(spec, kw_arg));
-                    } else if (!strcmp(name, "except")) {
-                        spec = scm_cons(S_EXCEPT, scm_cons(spec, kw_arg));
-                    } else if (!strcmp(name, "rename")) {
-                        /* (rename spec (old new)...) — kw_arg is a list of pairs */
-                        spec = scm_cons(S_RENAME, scm_cons(spec, kw_arg));
-                    }
-                    /* Unknown #:keyword: fall through, import spec as-is */
-                }
-            }
-
-            modules_import(spec, env);
-        }
-        return V_VOID;
+    if (op == S_IMPORT || op == S_DEFINE_LIBRARY || op == S_LIBRARY) {
+        extern val_t modules_eval_form(val_t expr, val_t env);
+        return modules_eval_form(expr, env);
     }
 
     if (op == S_DEFINED_P) {
@@ -1335,16 +1278,6 @@ tail:
         if (!vis_pair(rest) || !vis_symbol(vcar(rest)))
             scm_raise(V_FALSE, "defined?: expected a symbol");
         return !vis_false(env_lookup_or_false(env, vcar(rest))) ? V_TRUE : V_FALSE;
-    }
-
-    if (op == S_DEFINE_LIBRARY) {
-        extern val_t modules_define_library(val_t form, val_t env);
-        return modules_define_library(expr, env);
-    }
-
-    if (op == S_LIBRARY) {
-        extern val_t modules_define_r6rs_library(val_t form, val_t env);
-        return modules_define_r6rs_library(expr, env);
     }
 
     /* ---- (symbolic x y z ...) — bind names as symbolic unknowns ---- */

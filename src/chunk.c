@@ -99,7 +99,7 @@ const char *opcode_name[OP_COUNT] = {
     [OP_SELF_TAIL_CALL]   = "SELF_TAIL_CALL",
     [OP_CALL_GLOBAL]      = "CALL_GLOBAL",
     [OP_TAIL_CALL_GLOBAL] = "TAIL_CALL_GLOBAL",
-    [OP_TREE_EVAL_CACHED] = "TREE_EVAL_CACHED",
+    [OP_MODULE_FORM] = "MODULE_FORM",
     [OP_CLOSURE]        = "CLOSURE",
     [OP_CLOSE_UP]       = "CLOSE_UP",
     [OP_APPLY]          = "APPLY",
@@ -134,7 +134,7 @@ Chunk *chunk_new(void) {
     c->source_name = NULL;
     c->glob_cache = NULL;
     c->glob_cache_lock = 0;
-    c->tree_eval_cache = NULL;
+    c->module_form_cache = NULL;
     c->local_debug = NULL;
     c->local_debug_len = 0;
     c->local_debug_cap = 0;
@@ -233,7 +233,7 @@ int chunk_add_const(Chunk *c, val_t v) {
     }
     /* Every bytecode operand indexing into constants[] is a single uint8_t
      * (OP_LOAD_GLOBAL/OP_STORE_GLOBAL/OP_CALL_GLOBAL/OP_TAIL_CALL_GLOBAL/
-     * OP_TREE_EVAL_CACHED/emit_const, ...) -- a chunk that accumulates a
+     * OP_MODULE_FORM/emit_const, ...) -- a chunk that accumulates a
      * 257th DISTINCT constant would silently wrap the returned index back
      * into uint8_t range and every later use of that index would load or
      * call the WRONG constant instead of failing loudly. This has always
@@ -257,13 +257,13 @@ int chunk_add_const(Chunk *c, val_t v) {
         memset(new_gc + c->const_len, 0,
                (size_t)(cap - c->const_len) * sizeof(GlobCacheEntry));
         c->glob_cache = new_gc;
-        /* Grow tree_eval_cache the same way, parallel to constants --
-         * see chunk.h's Chunk::tree_eval_cache comment. */
+        /* Grow module_form_cache the same way, parallel to constants --
+         * see chunk.h's Chunk::module_form_cache comment. */
         val_t *new_tc = (val_t *)gc_alloc_raw_pinned((size_t)cap * sizeof(val_t));
-        if (c->tree_eval_cache)
-            memcpy(new_tc, c->tree_eval_cache, (size_t)c->const_len * sizeof(val_t));
+        if (c->module_form_cache)
+            memcpy(new_tc, c->module_form_cache, (size_t)c->const_len * sizeof(val_t));
         memset(new_tc + c->const_len, 0, (size_t)(cap - c->const_len) * sizeof(val_t));
-        c->tree_eval_cache = new_tc;
+        c->module_form_cache = new_tc;
     }
     int idx = c->const_len++;
     c->constants[idx] = v;
@@ -344,7 +344,7 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
     case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
     case OP_CLOSE_UP:
     case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC: case OP_APPLY: case OP_TAIL_APPLY:
-    case OP_SLIDE: case OP_TREE_EVAL_CACHED:
+    case OP_SLIDE: case OP_MODULE_FORM:
     case OP_CAR: case OP_CDR: case OP_CONS: case OP_NULLP: case OP_PAIRP:
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
     case OP_LT: case OP_LE: case OP_GT: case OP_GE: {

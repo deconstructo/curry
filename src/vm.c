@@ -194,6 +194,7 @@
 #include <stdatomic.h>
 
 #include "vm.h"
+#include "modules.h"
 #include "debug.h"
 #include "interrupt.h"
 #include "profiling.h"
@@ -1029,7 +1030,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         [OP_SELF_TAIL_CALL]   = &&L_OP_SELF_TAIL_CALL,
         [OP_CALL_GLOBAL]      = &&L_OP_CALL_GLOBAL,
         [OP_TAIL_CALL_GLOBAL] = &&L_OP_TAIL_CALL_GLOBAL,
-        [OP_TREE_EVAL_CACHED] = &&L_OP_TREE_EVAL_CACHED,
+        [OP_MODULE_FORM] = &&L_OP_MODULE_FORM,
         [OP_CLOSURE]     = &&L_OP_CLOSURE,     [OP_CLOSE_UP]     = &&L_OP_CLOSE_UP,
         [OP_APPLY]       = &&L_OP_APPLY,       [OP_TAIL_APPLY]   = &&L_OP_TAIL_APPLY,
         [OP_VALUES]       = &&L_OP_VALUES,
@@ -1682,8 +1683,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
-        CASE(OP_TREE_EVAL_CACHED) {
-            /* See chunk.h's Chunk::tree_eval_cache and opcode.h's own
+        CASE(OP_MODULE_FORM) {
+            /* See chunk.h's Chunk::module_form_cache and opcode.h's own
              * comment. Not tail/non-tail-distinguished -- eval()'s
              * dispatch for import/define-library/library always returns
              * normally (side-effecting declarations, never altering
@@ -1715,13 +1716,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * barrier variant here. */
             uint8_t ci = READ_U8();
             Chunk *chunk = frame->closure->chunk;
-            _Atomic val_t *slot = chunk->tree_eval_cache
-                ? (_Atomic val_t *)&chunk->tree_eval_cache[ci] : NULL;
+            _Atomic val_t *slot = chunk->module_form_cache
+                ? (_Atomic val_t *)&chunk->module_form_cache[ci] : NULL;
             val_t cached = slot ? atomic_load_explicit(slot, memory_order_acquire) : 0;
             if (cached != 0) {
                 PUSH(cached);
             } else {
-                val_t result = eval(chunk->constants[ci], GLOBAL_ENV);
+                val_t result = modules_eval_form(chunk->constants[ci], TARGET_ENV);
                 if (slot)
                     atomic_store_explicit(slot, result, memory_order_release);
                 PUSH(result);

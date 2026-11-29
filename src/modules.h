@@ -51,6 +51,8 @@ val_t modules_define_library(val_t form, val_t env);
 
 /* R6RS library form */
 val_t modules_define_r6rs_library(val_t form, val_t env);
+/* import, define-library or library, evaluated in `env` (what OP_MODULE_FORM runs) */
+val_t modules_eval_form(val_t expr, val_t env);
 
 /* ---- C extension API ---- */
 
