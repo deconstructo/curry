@@ -72,7 +72,7 @@ typedef struct {
      * needed on the .scc-load path either. */
     int glob_cache_lock;
 
-    /* Per-call-site cache for OP_TREE_EVAL_CACHED (the tree-eval
+    /* Per-call-site cache for OP_MODULE_FORM (the tree-eval
      * passthrough for import/define-library/library -- see
      * compiler.c's tree-eval punt block). Parallel to constants[] like
      * glob_cache, grown alongside it in chunk_add_const. NULL/unset
@@ -95,7 +95,7 @@ typedef struct {
      * ever helps within one process's repeated execution of the same
      * chunk (e.g. an import nested inside a function called from a loop),
      * never across process boundaries anyway. */
-    val_t *tree_eval_cache;
+    val_t *module_form_cache;
 
     LocalDebugEntry *local_debug; /* debugger's slot→name map; may be NULL */
     int       local_debug_len;

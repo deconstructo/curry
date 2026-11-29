@@ -163,16 +163,16 @@ typedef enum {
                             OP_LOAD_GLOBAL uses) and call; B: argc, args
                             already on the stack, no callee pushed        */
     OP_TAIL_CALL_GLOBAL, /* same as OP_CALL_GLOBAL but tail (reuses frame) */
-    OP_TREE_EVAL_CACHED, /* A: constants[A] holds a raw form still punted to
+    OP_MODULE_FORM, /* A: constants[A] holds a raw form still punted to
                             the tree-walker (import/define-library/library
                             -- see compiler.c's tree-eval punt block);
-                            chunk->tree_eval_cache[A] memoizes the result
+                            chunk->module_form_cache[A] memoizes the result
                             of already having run it through eval() once,
                             so repeated executions of this exact bytecode
                             site (e.g. an import nested inside a function
                             called from a loop) only actually evaluate it
                             the first time. See chunk.h's Chunk::
-                            tree_eval_cache comment for why this cache is
+                            module_form_cache comment for why this cache is
                             deliberately not .scc-persisted             */
 
     /* ── Closures ───────────────────────────────────────────────────── */

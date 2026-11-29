@@ -2584,7 +2584,7 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_DEFINE_RULESET) return SF_DEFINE_RULESET;
     if (head == S_DEFINE_ALGEBRA) return SF_DEFINE_ALGEBRA;
     if (head == S_IMPORT || head == S_DEFINE_LIBRARY || head == S_LIBRARY)
-        return SF_TREE_EVAL;
+        return SF_MODULE_FORM;
     if (vis_symbol(head)) {
         val_t transformer;
         /* A match here means Chunk::uses_local_macro (chunk.h) is now set
@@ -2950,17 +2950,17 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* Forms the compiler delegates to the tree-walker at runtime:
        import, define-library, library.
-       Emitted as OP_TREE_EVAL_CACHED, not a (tree-eval '<form>) call --
-       see chunk.h's Chunk::tree_eval_cache and opcode.h's own comment.
+       Emitted as OP_MODULE_FORM, not a (tree-eval '<form>) call --
+       see chunk.h's Chunk::module_form_cache and opcode.h's own comment.
        Memoizes per call SITE (this exact bytecode instruction, keyed by
        constant-pool index), not globally: re-executing the SAME chunk
        (e.g. an import nested inside a function called from a loop) only
        actually runs the form through eval() once. No tail/non-tail
        distinction needed -- these forms are side-effecting declarations
        that always return normally, never altering control flow. */
-    case SF_TREE_EVAL: {
+    case SF_MODULE_FORM: {
         int ci = chunk_add_const(c->chunk, expr);
-        emit_ab(c, OP_TREE_EVAL_CACHED, (uint8_t)ci, line);
+        emit_ab(c, OP_MODULE_FORM, (uint8_t)ci, line);
         return;
     }
 

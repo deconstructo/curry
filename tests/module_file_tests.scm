@@ -3,7 +3,7 @@
 ;;; must follow the frame when it grows, a module may shadow a core name
 ;;; without changing it for others, and set! of an inherited global reaches
 ;;; the global.
-(import (scheme base) (scheme write) (mf counter))
+(import (scheme base) (scheme write) (mf counter) (mf importer))
 (define pass 0)
 (define fail 0)
 (define (check label got expected)
@@ -21,6 +21,8 @@
 (check "the module's iota is the module's" (iota) 'module-iota)
 (check "the core iota used from this file is unchanged elsewhere"
        (let ((r ((lambda () (guard (e (#t 'raised)) (list-tail '(1 2 3) 1)))))) r) '(2 3))
+(check "an import inside a module file works" (use-fold) 10)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
