@@ -260,8 +260,7 @@ static __attribute__((noinline)) val_t guard_finish(const GuardSel *sel) {
 typedef struct {
     val_t var, clauses, env;
     void *jmpbuf;       /* heap-allocated jmp_buf, set in the guard's frame (as call/cc does) */
-    void *wind_top;     /* current_wind when the guard was entered */
-    uintptr_t frame_mark; /* the guard's stack position, for cc_unwind_to */
+    void *frame;        /* the guard's ExnHandler: its record is the unwind target */
     GuardSel sel;       /* the clause that applied */
 } GuardInPlace;
 
@@ -277,10 +276,7 @@ static val_t guard_in_place(int argc, val_t *argv, void *ud) {
      * continuable keeps them while a handler runs in place); with them, an
      * after thunk that raised was caught by its own frame, run a second
      * time, and its exception then missed this guard's outer handlers. */
-    while (current_handler && current_handler->handler_proc == V_TRUE)
-        current_handler = current_handler->prev;
-    wind_unwind_to((WindFrame *)g->wind_top);
-    cc_unwind_to(g->frame_mark);
+    ctl_unwind_above(g->frame);
     longjmp(*(jmp_buf *)g->jmpbuf, 1);
 }
 
@@ -374,8 +370,7 @@ static __attribute__((noinline)) val_t eval_guard(val_t rest, val_t env) {
     GuardInPlace *gip = (GuardInPlace *)gc_alloc(sizeof(GuardInPlace));
     gip->var = var; gip->clauses = clauses; gip->env = env;
     gip->jmpbuf = gc_alloc_raw_pinned(sizeof(jmp_buf));
-    gip->wind_top = current_wind; gip->sel.kind = GS_NONE;
-    gip->frame_mark = (uintptr_t)&h;
+    gip->frame = &h; gip->sel.kind = GS_NONE;
     Primitive *gp = CURRY_NEW(Primitive);
     gp->hdr.type = T_PRIMITIVE; gp->hdr.flags = 0;
     gp->name = "guard"; gp->min_args = 1; gp->max_args = 1;
@@ -1255,37 +1250,22 @@ tail:
         CTL_LINK_WIND(wf);
 
         val_t result = V_VOID;
-        ExnHandler h;
-        bool raised = false;
-        val_t exn_val = V_VOID;
-        h.prev = current_handler;
-        h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-        if (setjmp(h.jmp) == 0) {
-            /* `(parameterize ((p v)))` / `(parameterize ())` -- no body
-             * forms at all -- previously reached vcar(body) on a nil
-             * body and crashed. The compiled path (compile_parameterize)
-             * is lenient here: it desugars to `(lambda () . body)`,
-             * and a zero-body lambda compiles to a no-op returning void
-             * (compile_seq's own vis_nil(list) case) rather than
-             * raising, so match that instead of introducing a stricter
-             * tree-walker-only rejection for the same input. Found via
-             * independent review of the #128 fix. */
-            if (!vis_nil(body)) {
-                while (vis_pair(vcdr(body))) { eval(vcar(body), env); body = vcdr(body); }
-                result = eval(vcar(body), env);
-            }
-            CTL_UNLINK_HANDLER(h);
-        } else {
-            CTL_UNLINK_HANDLER(h);
-            jit_depth_restore(h.saved_jit_depth);
-            raised = true; exn_val = h.exn;
+        /* `(parameterize ((p v)))` / `(parameterize ())` -- no body
+         * forms at all -- previously reached vcar(body) on a nil
+         * body and crashed. The compiled path (compile_parameterize)
+         * is lenient here: it desugars to `(lambda () . body)`,
+         * and a zero-body lambda compiles to a no-op returning void
+         * (compile_seq's own vis_nil(list) case) rather than
+         * raising, so match that instead of introducing a stricter
+         * tree-walker-only rejection for the same input. Found via
+         * independent review of the #128 fix. */
+        if (!vis_nil(body)) {
+            while (vis_pair(vcdr(body))) { eval(vcar(body), env); body = vcdr(body); }
+            result = eval(vcar(body), env);
         }
 
         CTL_UNLINK_WIND(wf);
         apply(wf->after, V_NIL);
-
-        if (raised) scm_raise_val(exn_val);
         return result;
     }
 
@@ -1549,19 +1529,7 @@ tail:
          * is re-raised), or a continuation escape (#428). */
         AssumptionRestore ar = { saved_vars, saved_flags, nv };
         WindFrame *wf = wind_push_cleanup(restore_assumptions, &ar);
-        ExnHandler h;
-        h.prev = current_handler;
-        h.saved_jit_depth = jit_depth_save();
-        h.handler_proc = V_TRUE; CTL_LINK_HANDLER(h);   /* cleanup and re-raise */
-        if (setjmp(h.jmp) == 0) {
-            result = eval_body(body, env);
-            CTL_UNLINK_HANDLER(h);
-        } else {
-            CTL_UNLINK_HANDLER(h);
-            jit_depth_restore(h.saved_jit_depth);
-            wind_pop_cleanup(wf);
-            scm_raise_val(h.exn);
-        }
+        result = eval_body(body, env);
         wind_pop_cleanup(wf);
         return result;
     }
@@ -1699,8 +1667,7 @@ tail:
              * eval_call_cc's volatile reload sees the correct value after longjmp. */
             __asm__ volatile("" ::: "memory");
             ctl_check("continuation call");
-            wind_unwind_to((WindFrame *)cont->wind_top);
-            cc_unwind_to(cont->frame_mark);
+            ctl_unwind_above(cont);
             longjmp(*(jmp_buf *)cont->jmpbuf, 1);
         }
 

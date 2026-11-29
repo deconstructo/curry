@@ -294,10 +294,11 @@ void vm_handler_count_set(int n);
  * so what was entered after p is gone when p is. It does nothing when p has
  * no record (a longjmp already removed it), which is why unlink sites need
  * no care about which exit path they are on. */
-typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3 } CtlKind;
+typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3, CTL_SKIP = 4 } CtlKind;
 void ctl_push(CtlKind kind, void *p);
 void ctl_remove(void *p);
 int  ctl_depth(void);
+void ctl_unwind_above(void *p); /* pop what was entered after p's record, running wind cleanups; p's record stays */
 void ctl_truncate(int depth);   /* drop records until `depth` remain (a retry that jumped past frames) */
 void ctl_check(const char *where);
 
@@ -310,36 +311,6 @@ void ctl_check(const char *where);
 #define SCM_PROTECT(h, body, on_exn) do {              \
     (h).prev           = current_handler;               \
     (h).handler_proc   = V_FALSE;                       \
-    (h).saved_jit_depth = jit_depth_save();             \
-    (h).saved_vm_handler_count = vm_handler_count_get(); \
-    vm_exn_state_save(&(h).saved_vm_frame_count,        \
-                       &(h).saved_vm_sp,                \
-                       &(h).saved_vm_open_upvalues);    \
-    ctl_push(CTL_HANDLER, &(h));                        \
-    current_handler    = &(h);                          \
-    if (setjmp((h).jmp) == 0) {                        \
-        body;                                           \
-        CTL_UNLINK_HANDLER(h);                          \
-    } else {                                            \
-        CTL_UNLINK_HANDLER(h);                          \
-        jit_depth_restore((h).saved_jit_depth);         \
-        vm_handler_count_set((h).saved_vm_handler_count); \
-        vm_exn_state_restore((h).saved_vm_frame_count,  \
-                              (h).saved_vm_sp,           \
-                              (h).saved_vm_open_upvalues); \
-        on_exn;                                         \
-    }                                                   \
-} while (0)
-
-/* SCM_PROTECT for a frame whose on_exn only restores state and re-raises the
- * same exception (scm_raise_val(h.exn)): it catches nothing. raise-continuable
- * looks through such frames and calls the handler in place, with the frame
- * still active, as R7RS requires; with SCM_PROTECT it would unwind to the
- * frame and the handler's return would be an error (#407). Do not use it for
- * a frame that handles the exception, converts it, or drops it. */
-#define SCM_PROTECT_CLEANUP(h, body, on_exn) do {              \
-    (h).prev           = current_handler;               \
-    (h).handler_proc   = V_TRUE;                        \
     (h).saved_jit_depth = jit_depth_save();             \
     (h).saved_vm_handler_count = vm_handler_count_get(); \
     vm_exn_state_save(&(h).saved_vm_frame_count,        \

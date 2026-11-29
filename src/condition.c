@@ -134,18 +134,8 @@ val_t condition_handler_bind(val_t type_sym, val_t proc, val_t thunk) {
     /* Unbind on every exit, including a continuation escape (#428). */
     WindFrame *wf = wind_push_cleanup(restore_cond_handler, &outer);
 
-    val_t result = V_VOID;
-    bool  raised = false;
-    val_t rexn   = V_FALSE;
-    ExnHandler eh;
-    SCM_PROTECT_CLEANUP(eh, {
-        result = apply_arr(thunk, 0, NULL);
-    }, {
-        raised = true; rexn = eh.exn;
-    });
-
+    val_t result = apply_arr(thunk, 0, NULL);
     wind_pop_cleanup(wf);
-    if (raised) scm_raise_val(rexn);
     return result;
 }
 
