@@ -324,7 +324,6 @@ val_t stm_atomically(val_t thunk) {
     current_tx  = tx;
     WindFrame *wf = wind_push_cleanup(restore_tx, &outer_tx);
 
-    ExnHandler *saved_handler = current_handler;
     int ctl_mark = ctl_depth();   /* a retry jumps past the frames above it */
 
     jmp_buf retry_jmp;
@@ -363,7 +362,6 @@ val_t stm_atomically(val_t thunk) {
 
     for (;;) {
         tx_reset(tx);
-        current_handler = saved_handler;
         ctl_truncate(ctl_mark);
 
         saved_jit_depth = jit_depth_save();
@@ -388,7 +386,6 @@ val_t stm_atomically(val_t thunk) {
         if (got_exn) {
             val_t exn   = h.exn;
             wind_pop_cleanup(wf);      /* restores current_tx */
-            current_handler = saved_handler;
             scm_raise_val(exn);
         }
 

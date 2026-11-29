@@ -178,7 +178,7 @@ val_t condition_with_restarts(val_t restarts, val_t thunk) {
     }, {
         raised = true; exn = eh.exn;
     });
-    /* SCM_PROTECT has restored current_handler before reaching here */
+    /* SCM_PROTECT has removed its handler record before reaching here */
 
     wind_pop_cleanup(wf);
 

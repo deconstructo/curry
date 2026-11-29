@@ -81,14 +81,12 @@ bool is_definition(val_t form) {
 
 /* ---- Exception handling and dynamic wind ---- */
 
-CURRY_THREAD_LOCAL ExnHandler  *current_handler      = NULL;
 CURRY_THREAD_LOCAL WindFrame   *current_wind         = NULL;
 CURRY_THREAD_LOCAL CondHandler *current_cond_handler = NULL;
 CURRY_THREAD_LOCAL RestartFrame *current_restart_frame = NULL;
 
 /* C accessors for TLS vars — used by C++ dylibs (eval.h) to avoid the
  * C++ TLS wrappers (__ZTW...) which are not exported from the main binary. */
-ExnHandler **curry_current_handler_ptr(void) { return &current_handler; }
 WindFrame  **curry_current_wind_ptr(void)    { return &current_wind; }
 
 static CURRY_THREAD_LOCAL Continuation *current_cc = NULL;
@@ -155,7 +153,7 @@ static int ctl_find_catch(void) {
     return -1;
 }
 
-static void *ctl_top_handler(void) {
+void *ctl_top_handler(void) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_HANDLER) return ctl_stack.recs[i].p;
     return NULL;
@@ -171,16 +169,12 @@ static void ctl_pop_to(int depth) {
     while (ctl_stack.n > depth) {
         CtlRec r = ctl_stack.recs[--ctl_stack.n];
         switch (r.kind) {
-        case CTL_HANDLER:
-            current_handler = ((ExnHandler *)r.p)->prev;
-            break;
         case CTL_ESCAPE:
             current_cc = ((Continuation *)r.p)->cc_prev;
             break;
         case CTL_WIND: {
             WindFrame *wf = r.p;
             current_wind = wf->prev;
-            current_handler = ctl_top_handler();
             uintptr_t outer_relax = ctl_relax_from;
             if (!outer_relax) ctl_relax_from = (uintptr_t)__builtin_frame_address(0);
             if (wf->c_after) wf->c_after(wf->c_arg);
@@ -196,6 +190,16 @@ static void ctl_pop_to(int depth) {
 static void ctl_remove_skip(void *lo) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_SKIP && ctl_stack.recs[i].p == lo) { ctl_stack.n = i; return; }
+}
+
+void *ctl_handler_below(void *h) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].p == h) {
+            for (int j = i - 1; j >= 0; j--)
+                if (ctl_stack.recs[j].kind == CTL_HANDLER) return ctl_stack.recs[j].p;
+            return NULL;
+        }
+    return NULL;
 }
 
 void ctl_unwind_above(void *p) {
@@ -220,14 +224,12 @@ static void ctl_check_chain(const char *where, const char *what, CtlKind kind,
         i--;
     }
 }
-static void *ctl_next_handler(void *p) { return ((ExnHandler *)p)->prev; }
 static void *ctl_next_wind(void *p)    { return ((WindFrame *)p)->prev; }
 static void *ctl_next_cc(void *p)      { return ((Continuation *)p)->cc_prev; }
 #endif
 
 void ctl_check(const char *where) {
 #ifndef NDEBUG
-    ctl_check_chain(where, "handler", CTL_HANDLER, current_handler, ctl_next_handler);
     ctl_check_chain(where, "wind frame", CTL_WIND, current_wind, ctl_next_wind);
     ctl_check_chain(where, "call/cc frame", CTL_ESCAPE, current_cc, ctl_next_cc);
 #else
@@ -287,7 +289,6 @@ WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {
     wf->before        = V_VOID;
     wf->after         = V_VOID;
     wf->prev          = current_wind;
-    wf->outer_handler = current_handler;
     wf->c_after       = fn;
     wf->c_arg         = arg;
     CTL_LINK_WIND(wf);
@@ -409,7 +410,7 @@ void scm_raise_val(val_t exn) {
      * itself deeply CAR-nested makes scm_write_shared below hit
      * check_c_stack_depth's guard (we're already deep in the C stack --
      * that's WHY it fired), which raises a stack-overflow condition by
-     * calling scm_raise_val again; with no current_handler that lands
+     * calling scm_raise_val again; with no handler record that lands
      * right back at this same "Unhandled: print" code, which tries to
      * print AGAIN while still at (or past) the same stack depth,
      * firing the guard again immediately -- an unbounded print-raise
@@ -1318,7 +1319,7 @@ val_t eval_body(val_t exprs, val_t env) {
  * too, not just files reached via -l/(include ...)/module loading.
  */
 
-/* CURRY_THREAD_LOCAL, matching current_handler/current_wind/g_jit_call_depth
+/* CURRY_THREAD_LOCAL, matching the control records/current_wind/g_jit_call_depth
  * above -- curry's actor system runs each actor in its own detached
  * POSIX thread (src/actors.c), any of which can call scm_load/
  * load_scheme_module concurrently. A plain (non-thread-local) static
@@ -1328,7 +1329,7 @@ val_t eval_body(val_t exprs, val_t env) {
  * scm_load(), a genuine use-after-free of the dir_of()-allocated
  * buffer, not just a lost-update. "What directory am I currently
  * loading relative to" is inherently per-thread call-stack context
- * anyway, the same way current_handler's exception-handler chain is. */
+ * anyway, the same way the handler records are. */
 #define MAX_LOAD_DEPTH 64
 static CURRY_THREAD_LOCAL char *load_dir_stack[MAX_LOAD_DEPTH];
 static CURRY_THREAD_LOCAL int   load_dir_depth = 0;

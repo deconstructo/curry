@@ -42,7 +42,7 @@
 #include <curry.h>
 #include <curry_checked_args.h>
 #include "mcp_auth.h"
-#include "eval.h"    /* SCM_PROTECT, ExnHandler, current_handler */
+#include "eval.h"    /* SCM_PROTECT, ExnHandler */
 #include "object.h"  /* ErrorObj, vis_error, as_err */
 #include "numeric.h" /* num_flonum_to_shortest_cstr */
 #include "gc.h"      /* gc_register_thread */
