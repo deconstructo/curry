@@ -1,0 +1,162 @@
+;;; Captured and assigned variables live in a box (#448,
+;;; docs/thoughts/assignment-conversion-448-2026-11-29.md). These checks are
+;;; about the compiler: every shape that binds a variable, captures it and
+;;; assigns it must behave as before, and only those variables pay for a box.
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+
+(define (has-op? proc name)
+  (let ((text (disassemble proc)) (n (string-length name)))
+    (let loop ((i 0))
+      (cond ((> (+ i n) (string-length text)) #f)
+            ((string=? (substring text i (+ i n)) name) #t)
+            (else (loop (+ i 1)))))))
+
+;; 1. A counter.
+(define (make-counter)
+  (let ((n 0)) (lambda () (set! n (+ n 1)) n)))
+(define c1 (make-counter))
+(define c2 (make-counter))
+(c1) (c1) (c2)
+(check "a counter closure" (list (c1) (c2)) '(3 2))
+(check "a counter has a box" (has-op? make-counter "BOX_LOCAL") #t)
+
+;; 2. Only variables that are both captured and assigned are boxed.
+(define (assigned-only) (let ((n 0)) (set! n (+ n 1)) n))
+(define (captured-only) (let ((n 5)) ((lambda () n))))
+(define (neither x) (+ x 1))
+(check "assigned but not captured: no box" (has-op? assigned-only "BOX_LOCAL") #f)
+(check "captured but not assigned: no box" (has-op? captured-only "BOX_LOCAL") #f)
+(check "neither: no box" (has-op? neither "BOX_LOCAL") #f)
+(check "their results" (list (assigned-only) (captured-only) (neither 1)) '(1 5 2))
+
+;; 3. A parameter that is assigned and captured.
+(define (param-box x)
+  (let ((get (lambda () x)) (put (lambda (v) (set! x v))))
+    (put (* x 10))
+    (get)))
+(check "an assigned, captured parameter" (param-box 4) 40)
+(define (rest-box . xs)
+  (let ((add (lambda (v) (set! xs (cons v xs)))))
+    (add 'a) (add 'b) xs))
+(check "an assigned, captured rest parameter" (rest-box 1) '(b a 1))
+
+;; 4. Closures in one scope share the variable, in both directions.
+(define (pair-of-closures)
+  (let ((n 0))
+    (let ((inc (lambda () (set! n (+ n 1))))
+          (get (lambda () n))
+          (reset (lambda () (set! n 100))))
+      (inc) (inc)
+      (let ((a (get)))
+        (reset)
+        (inc)
+        (list a (get) n)))))
+(check "siblings and the owning scope share" (pair-of-closures) '(2 101 101))
+
+;; 5. A grandchild assigns a variable of its grandparent.
+(define (grand)
+  (let ((n 0))
+    (let ((mid (lambda () (lambda () (set! n (+ n 7))))))
+      ((mid)) ((mid))
+      n)))
+(check "an assignment two closures deep" (grand) 14)
+
+;; 6. Loops: a fresh box per iteration of a named let.
+(define (loop-closures)
+  (let loop ((i 0) (acc '()))
+    (if (< i 3)
+        (loop (+ i 1) (cons (lambda () (set! i (+ i 100)) i) acc))
+        (map (lambda (f) (f)) (reverse acc)))))
+(check "closures of a named let each see their own iteration variable"
+       (loop-closures) '(100 101 102))
+(define (loop-assign)
+  (let loop ((i 0) (fs '()))
+    (if (< i 4)
+        (begin (set! i (+ i 0))
+               (loop (+ i 1) (cons (lambda () i) fs)))
+        (map (lambda (f) (f)) (reverse fs)))))
+(check "a named-let variable that is assigned and captured" (loop-assign) '(0 1 2 3))
+
+;; 7. do loops are not boxed; they behave as before.
+(check "do with a closure over the loop variable"
+       (let ((fs '()))
+         (do ((i 0 (+ i 1))) ((= i 3)) (set! fs (cons (lambda () i) fs)))
+         (length fs))
+       3)
+
+;; 8. Internal defines.
+(define (internal)
+  (define n 0)
+  (define (inc!) (set! n (+ n 1)))
+  (inc!) (inc!)
+  n)
+(check "an internal define that is assigned from a closure" (internal) 2)
+(define (mutual)
+  (define (ev? k) (if (= k 0) #t (od? (- k 1))))
+  (define (od? k) (if (= k 0) #f (ev? (- k 1))))
+  (ev? 10))
+(check "mutual recursion between internal defines" (mutual) #t)
+
+;; 9. A top-level let.
+(check "a top-level let with a counter"
+       (let ((n 0)) (let ((inc (lambda () (set! n (+ n 1))))) (inc) (inc) n))
+       2)
+
+;; 10. A macro that expands into a set! of a captured variable.
+(define-syntax bump! (syntax-rules () ((_ v) (set! v (+ v 1)))))
+(define (macro-counter)
+  (let ((n 0)) (let ((f (lambda () (bump! n)))) (f) (f) (f) n)))
+(check "set! introduced by a macro" (macro-counter) 3)
+
+;; 11. call/cc, dynamic-wind and guard around boxed variables.
+(define (with-escape)
+  (let ((n 0))
+    (call/cc (lambda (k) (set! n 5) (k 'out) (set! n 6)))
+    (let ((f (lambda () (set! n (+ n 1)))))
+      (f)
+      n)))
+(check "an escape and a boxed variable" (with-escape) 6)
+(define (guarded)
+  (let ((n 0))
+    (guard (e (#t (set! n (+ n 10))))
+      (set! n 1)
+      (raise 'x))
+    n))
+(check "guard and a variable assigned in its clause and its body" (guarded) 11)
+(check "guard in a loop"
+       (let loop ((i 0) (s 0)) (if (= i 200) s (loop (+ i 1) (+ s (guard (e (#t 1)) (raise 'x))))))
+       200)
+
+;; 12. Many boxed variables in one scope.
+(define (many)
+  (let ((a 1) (b 2) (c 3) (d 4) (e 5))
+    (let ((f (lambda () (set! a (+ a 1)) (set! b (+ b 1)) (set! c (+ c 1)) (set! d (+ d 1)) (set! e (+ e 1)))))
+      (f) (f)
+      (list a b c d e))))
+(check "five boxed variables" (many) '(3 4 5 6 7))
+
+;; 13. eval of a form with a boxed variable.
+(check "eval"
+       (eval '(let ((n 0)) (let ((f (lambda () (set! n (+ n 1))))) (f) (f) n)) (interaction-environment))
+       2)
+
+;; 14. The same variable name in nested scopes: only the shadowing one is assigned.
+(define (shadow)
+  (let ((x 1))
+    (let ((get (lambda () x)))
+      (let ((x 10)) (set! x 20) (list (get) x)))))
+(check "a shadowed name keeps its own variable" (shadow) '(1 20))
+
+(newline)
+(display pass) (display " passed, ") (display fail) (display " failed")
+(newline)
+(if (> fail 0) (exit 1) (exit 0))

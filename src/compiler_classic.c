@@ -989,6 +989,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         /* Outer wrapper, now with arity = argc instead of 0 */
         Compiler *outer = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
         init_compiler(outer, c, as_sym(loop_name)->data);
+        outer->no_box = true;   /* its params are forwarded raw, see below */
         /* Slots 0..argc-1 = the loop variables, matching an ordinary
          * function's own param-binding convention exactly (same helper
          * compile_lambda itself uses). */

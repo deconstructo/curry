@@ -61,6 +61,9 @@ typedef struct {
     int    depth;      /* scope depth at declaration                     */
     bool   captured;   /* captured by an inner closure?                  */
     int    dbg_idx;    /* index into chunk->local_debug for this local   */
+    int    box_id;     /* #448: identity of a boxable local within one top-level
+                          compile (BoxSession), or -1 for one that never is  */
+    bool   boxed;      /* #448: lives in a box (OP_BOX_LOCAL after binding)  */
 } Local;
 
 typedef struct {
@@ -68,6 +71,7 @@ typedef struct {
                           or from enclosing closure's upvalues (false)  */
     int   index;
     val_t name;        /* interned symbol — for JIT upval_names table   */
+    bool  boxed;       /* #448: the captured variable lives in a box       */
 } UpvalDesc;
 
 /* Tier 2.3 local inliner: recorded for a local slot bound by an internal
@@ -141,6 +145,11 @@ struct Compiler {
     val_t self_tail_name;
     bool  self_tail_mutated;
 
+    /* #448: this Compiler's parameters are read raw by generated code (a
+     * named-let's outer wrapper forwards them with OP_LOAD_LOCAL), so none
+     * of its locals may be boxed. */
+    bool  no_box;
+
     /* Tier 2.1 IR arena (src/ir.h) -- one per top-level compiled form,
      * shared by every nested Compiler in that form's compile tree (a
      * child Compiler inherits its enclosing's pointer rather than
@@ -192,6 +201,11 @@ void emit_ab(Compiler *c, uint8_t op, uint8_t a, int line);
 void emit_abc(Compiler *c, uint8_t op, uint8_t a, uint8_t b, int line);
 int  emit_jump(Compiler *c, uint8_t op, int line);
 void patch_jump(Compiler *c, int placeholder);
+
+/* #448: boxing of captured, assigned variables -- see compiler.c, BoxSession. */
+void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
+void box_mark_assigned(Compiler *c, val_t name);
+void box_mark_captured(Compiler *c, int slot);
 
 void begin_scope(Compiler *c);
 void end_scope(Compiler *c, int line);

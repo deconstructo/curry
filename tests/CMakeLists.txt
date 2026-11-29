@@ -63,6 +63,8 @@ add_test(NAME raise_continuable COMMAND curry --clear-cache ${CMAKE_CURRENT_SOUR
 add_test(NAME escape_restores COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/escape_restores_tests.scm)
 add_test(NAME exception_model COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/exception_model_tests.scm)
 add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_overflow_unwind_tests.scm)
+add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
+add_test(NAME actor_closure COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/actor_closure_tests.scm)
 add_test(NAME eval_contract COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_contract_tests.scm)
 add_test(NAME module_file COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/module_file_tests.scm)
 set_tests_properties(module_file PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/module_file")
@@ -391,7 +393,7 @@ if(BUILD_LLVM)
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")
@@ -407,7 +409,7 @@ if(BUILD_LLVM)
                          ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion)
         add_test(NAME jit_bc_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_bc_force_${t} PROPERTIES

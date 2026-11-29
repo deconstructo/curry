@@ -147,6 +147,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->chunk->target_env  = g_compile_target_env;
     c->self_tail_name     = g_compile_self_tail_name;
     c->self_tail_mutated  = g_compile_self_tail_mutated;
+    c->no_box             = false;
     g_compile_self_tail_name    = V_FALSE;
     g_compile_self_tail_mutated = false;
     /* Eagerly allocated for every root Compiler (enc == NULL): compile()
@@ -382,6 +383,8 @@ int add_local(Compiler *c, val_t name) {
     l->name     = name;
     l->depth    = c->scope_depth;
     l->captured = false;
+    l->box_id   = -1;
+    l->boxed    = false;
     l->dbg_idx  = chunk_local_debug_add(c->chunk, name, c->local_count,
                                         chunk_pos(c->chunk));
     /* Tier 2.3: this physical slot may have most recently held some other,
@@ -459,6 +462,8 @@ int reserve_pending_slot(Compiler *c) {
     int slot = c->local_count++;
     c->locals[slot].name     = V_FALSE;   /* never matches a real name */
     c->locals[slot].captured = false;
+    c->locals[slot].box_id   = -1;
+    c->locals[slot].boxed    = false;
     /* Must match c->scope_depth (the CURRENT depth, not deeper): this
      * physical array slot may retain a stale, deeper .depth value from
      * whatever local last occupied it (e.g. an earlier sibling argument's
@@ -499,6 +504,7 @@ int add_upvalue(Compiler *c, int index, bool is_local, val_t name) {
     c->upvals[c->upval_count].index    = index;
     c->upvals[c->upval_count].is_local = is_local;
     c->upvals[c->upval_count].name     = name;
+    c->upvals[c->upval_count].boxed    = false;
     c->chunk->upval_count = ++c->upval_count;
     return c->upval_count - 1;
 }
@@ -527,10 +533,17 @@ int resolve_upvalue(Compiler *c, val_t name) {
     int local = resolve_local(c->enclosing, name);
     if (local >= 0) {
         c->enclosing->locals[local].captured = true;
-        return add_upvalue(c, local, true, name);
+        box_mark_captured(c->enclosing, local);
+        int u = add_upvalue(c, local, true, name);
+        c->upvals[u].boxed = c->enclosing->locals[local].boxed;
+        return u;
     }
     int up = resolve_upvalue(c->enclosing, name);
-    if (up >= 0) return add_upvalue(c, up, false, name);
+    if (up >= 0) {
+        int u = add_upvalue(c, up, false, name);
+        c->upvals[u].boxed = c->enclosing->upvals[up].boxed;
+        return u;
+    }
     return -1;
 }
 
@@ -554,17 +567,42 @@ bool is_upvalue_reachable(Compiler *c, val_t name) {
 
 void emit_load(Compiler *c, val_t name, int line) {
     int local = resolve_local(c, name);
-    if (local >= 0) { emit_ab(c, OP_LOAD_LOCAL, (uint8_t)local, line); return; }
+    if (local >= 0) {
+        emit_ab(c, OP_LOAD_LOCAL, (uint8_t)local, line);
+        if (c->locals[local].boxed) emit(c, OP_UNBOX, line);
+        return;
+    }
     int up = resolve_upvalue(c, name);
-    if (up >= 0)    { emit_ab(c, OP_LOAD_UP,    (uint8_t)up,    line); return; }
+    if (up >= 0) {
+        emit_ab(c, OP_LOAD_UP, (uint8_t)up, line);
+        if (c->upvals[up].boxed) emit(c, OP_UNBOX, line);
+        return;
+    }
     emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
 }
 
 void emit_store(Compiler *c, val_t name, int line) {
+    box_mark_assigned(c, name);
     int local = resolve_local(c, name);
-    if (local >= 0) { emit_ab(c, OP_STORE_LOCAL, (uint8_t)local, line); return; }
+    if (local >= 0) {
+        if (c->locals[local].boxed) {   /* [value] -> [value, box] -> [] */
+            emit_ab(c, OP_LOAD_LOCAL, (uint8_t)local, line);
+            emit(c, OP_BOX_SET, line);
+        } else {
+            emit_ab(c, OP_STORE_LOCAL, (uint8_t)local, line);
+        }
+        return;
+    }
     int up = resolve_upvalue(c, name);
-    if (up >= 0)    { emit_ab(c, OP_STORE_UP,    (uint8_t)up,    line); return; }
+    if (up >= 0) {
+        if (c->upvals[up].boxed) {
+            emit_ab(c, OP_LOAD_UP, (uint8_t)up, line);
+            emit(c, OP_BOX_SET, line);
+        } else {
+            emit_ab(c, OP_STORE_UP, (uint8_t)up, line);
+        }
+        return;
+    }
     emit_ab(c, OP_STORE_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
 }
 
@@ -582,6 +620,7 @@ int compile_params(Compiler *c, val_t params) {
         }
         add_local(c, name);
         mark_initialised(c);
+        box_bind(c, c->local_count - 1);
         arity++;
         p = vcdr(p);
     }
@@ -590,6 +629,7 @@ int compile_params(Compiler *c, val_t params) {
         if (vis_symbol(p)) {
             add_local(c, p);
             mark_initialised(c);
+            box_bind(c, c->local_count - 1);
         }
         return -(arity + 1);  /* negative signals variadic */
     }
@@ -1015,10 +1055,123 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
 
 /* ── Public API ──────────────────────────────────────────────────────── */
 
-val_t compiler_compile(val_t expr) {
-    static bool lang_ready = false;
-    if (!lang_ready) { lang_registry_init(); lang_ready = true; }
+/* ── Boxes for captured, assigned variables (#448) ──────────────────────
+ * docs/thoughts/assignment-conversion-448-2026-11-29.md. A variable that a
+ * closure captures and a set! assigns lives in a box (a pair used as a
+ * cell), so every closure on every thread shares it. Whether a variable is
+ * both is known only after the whole top-level form is compiled, so the form
+ * is compiled twice: the first pass records, per boxable local (numbered in
+ * the order they are bound), whether it was captured and whether it was
+ * assigned; if any is both, the second pass compiles the same form with
+ * those locals boxed. A compile whose second pass binds a different number
+ * of locals than the first keeps the first result (unboxed, as before). */
+enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 
+typedef struct BoxSession {
+    int      next_id;      /* ids handed out so far in this pass            */
+    int      cap;
+    uint8_t *flags;        /* per id: BOX_CAPTURED | BOX_ASSIGNED            */
+    const uint8_t *plan;   /* per id, from the previous pass: box it (or NULL) */
+    int      plan_n;
+    struct BoxSession *prev;
+} BoxSession;
+
+static CURRY_THREAD_LOCAL BoxSession *g_box_session = NULL;
+
+void box_bind(Compiler *c, int slot) {
+    BoxSession *s = g_box_session;
+    Local *l = &c->locals[slot];
+    l->box_id = -1; l->boxed = false;
+    if (!s || c->no_box) return;
+    int id = s->next_id++;
+    if (id >= s->cap) {
+        int ncap = s->cap ? s->cap * 2 : 64;
+        uint8_t *nf = (uint8_t *)gc_alloc_atomic((size_t)ncap);
+        memset(nf, 0, (size_t)ncap);
+        if (s->flags) memcpy(nf, s->flags, (size_t)s->cap);
+        s->flags = nf; s->cap = ncap;
+    }
+    l->box_id = id;
+    if (s->plan && id < s->plan_n && s->plan[id]) {
+        l->boxed = true;
+        emit_ab(c, OP_BOX_LOCAL, (uint8_t)slot, 0);
+    }
+}
+
+void box_mark_captured(Compiler *c, int slot) {
+    BoxSession *s = g_box_session;
+    int id = c->locals[slot].box_id;
+    if (s && id >= 0 && id < s->cap) s->flags[id] |= BOX_CAPTURED;
+}
+
+/* The local that `name` resolves to from c, wherever up the chain it is. */
+void box_mark_assigned(Compiler *c, val_t name) {
+    BoxSession *s = g_box_session;
+    if (!s) return;
+    for (Compiler *cc = c; cc; cc = cc->enclosing) {
+        int slot = resolve_local(cc, name);
+        if (slot >= 0) {
+            int id = cc->locals[slot].box_id;
+            if (id >= 0 && id < s->cap) s->flags[id] |= BOX_ASSIGNED;
+            return;
+        }
+    }
+}
+
+/* Run one pass of a top-level compile under a session. `body` does the
+ * compile and returns the closure. On return `*need_plan` is a freshly
+ * allocated plan (one byte per id) if a second pass is wanted, else NULL;
+ * `*ids` is the number of boxable locals the pass bound. */
+typedef val_t (*CompilePass)(void *arg);
+static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int plan_n,
+                          uint8_t **need_plan, int *ids) {
+    BoxSession s = { 0, 0, NULL, plan, plan_n, g_box_session };
+    g_box_session = &s;
+    val_t result = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, { result = body(arg); }, { raised = true; });
+    g_box_session = s.prev;
+    if (raised) scm_raise_val(h.exn);
+    *ids = s.next_id;
+    *need_plan = NULL;
+    for (int i = 0; i < s.next_id; i++) {
+        if ((s.flags[i] & (BOX_CAPTURED | BOX_ASSIGNED)) == (BOX_CAPTURED | BOX_ASSIGNED)) {
+            if (!*need_plan) {
+                *need_plan = (uint8_t *)gc_alloc_atomic((size_t)s.next_id);
+                memset(*need_plan, 0, (size_t)s.next_id);
+            }
+            (*need_plan)[i] = 1;
+        }
+    }
+    return result;
+}
+
+/* Compile with boxes: pass 1, and a pass 2 when a captured, assigned local
+ * was found. */
+static val_t compile_boxed(CompilePass body, void *arg) {
+    uint8_t *plan; int ids1;
+    val_t r1 = compile_pass(body, arg, NULL, 0, &plan, &ids1);
+    if (!plan) return r1;
+    uint8_t *plan2; int ids2;
+    val_t r2 = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, { r2 = compile_pass(body, arg, plan, ids1, &plan2, &ids2); },
+                   { raised = true; });
+    if (raised || ids2 != ids1) {
+#ifndef NDEBUG
+        fprintf(stderr, "[compile] box pass %s (ids %d -> %d); keeping the unboxed code\n",
+                raised ? "raised" : "bound a different number of locals", ids1, ids2);
+#endif
+        return r1;
+    }
+    return r2;
+}
+
+typedef struct { val_t expr; } CompileOne;
+static val_t compile_one_pass(void *arg) {
+    CompileOne *a = (CompileOne *)arg;
     Compiler c;
     init_compiler(&c, NULL, "<toplevel>");
 
@@ -1035,7 +1188,7 @@ val_t compiler_compile(val_t expr) {
      * pattern. */
     ExnHandler h;
     SCM_PROTECT(h, {
-        compile(&c, expr, false, line);
+        compile(&c, a->expr, false, line);
         chunk_emit(c.chunk, OP_RETURN, line);
         c.chunk->upval_count = 0;
         result = vptr(vm_make_closure(c.chunk, 0));
@@ -1050,7 +1203,16 @@ val_t compiler_compile(val_t expr) {
     return result;
 }
 
-val_t compiler_compile_script(val_t expr_list) {
+val_t compiler_compile(val_t expr) {
+    static bool lang_ready = false;
+    if (!lang_ready) { lang_registry_init(); lang_ready = true; }
+    CompileOne a = { expr };
+    return compile_boxed(compile_one_pass, &a);
+}
+
+typedef struct { val_t list; } CompileScript;
+static val_t compile_script_pass(void *arg) {
+    CompileScript *a = (CompileScript *)arg;
     Compiler c;
     init_compiler(&c, NULL, "<script>");
     c.chunk->arity = 0;
@@ -1059,11 +1221,11 @@ val_t compiler_compile_script(val_t expr_list) {
     bool  raised = false;
     val_t exn    = V_FALSE;
 
-    /* SCM_PROTECT'd for the same reason compiler_compile is -- see its
+    /* SCM_PROTECT'd for the same reason compile_one_pass is -- see its
      * own comment. */
     ExnHandler h;
     SCM_PROTECT(h, {
-        compile_seq(&c, expr_list, false, 0);
+        compile_seq(&c, a->list, false, 0);
         chunk_emit(c.chunk, OP_RETURN, 0);
         c.chunk->upval_count = 0;
         result = vptr(vm_make_closure(c.chunk, 0));
@@ -1076,4 +1238,9 @@ val_t compiler_compile_script(val_t expr_list) {
 
     if (raised) scm_raise_val(exn);
     return result;
+}
+
+val_t compiler_compile_script(val_t expr_list) {
+    CompileScript a = { expr_list };
+    return compile_boxed(compile_script_pass, &a);
 }
