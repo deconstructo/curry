@@ -135,6 +135,19 @@
 (check "an else clause with no body is allowed"
        (eval '(guard (e (else)) (raise 1)) (interaction-environment)) (if #f #f))
 
+;;; define-syntax and define-algebra with a name known only at run time, run from
+;;; compiled code (they used to go through tree-eval)
+(define-syntax ct-twice (syntax-rules () ((_ e) (begin e e))))
+(define ct-n 0)
+(ct-twice (set! ct-n (+ ct-n 1)))
+(check "define-syntax at top level of compiled code, used by the next form" ct-n 2)
+(define-syntax ct-proc (lambda (stx) (syntax-case stx () ((_ a) #'(* a 10)))))
+(check "define-syntax with a procedural transformer" (ct-proc 4) 40)
+(define ct-name (string->symbol "ct-dyn-op"))
+(define-algebra ct-name #:commutative? #t)
+(check "define-algebra with a name computed at run time binds that name"
+       (procedure? (eval 'ct-dyn-op (interaction-environment))) #t)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

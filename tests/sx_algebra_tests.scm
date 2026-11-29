@@ -279,19 +279,18 @@
 (assert-equal "define-algebra: dynamic operator name referencing only globals works"
   (sym-expr? (use-dynamic-algebra-global!)) #t)
 
-;;; ...but confirmed UNCHANGED (not a regression introduced by native
-;;; codegen) when op-expr references an enclosing LOCAL variable: this
-;;; already raised unbound-variable before this migration too, since
-;;; tree-eval's env is always GLOBAL_ENV regardless of where the form
-;;; appears. compile_define_algebra's fallback branch preserves that
-;;; exact pre-existing limitation rather than silently changing it.
+;;; An operator name that comes from a local variable also works now: the
+;;; dynamic form used to go through tree-eval, whose environment was always
+;;; GLOBAL_ENV, so the local was unbound there (B2 step 5: it is compiled
+;;; like the quoted form; the operator is bound globally, as before).
 (define (use-dynamic-algebra-local! name-thunk)
   (define-algebra (name-thunk) #:commutative? #t)
   (dyn-op-local 1 2))
-(assert-equal "define-algebra: dynamic operator name referencing a LOCAL still fails (unchanged limitation, not a new regression)"
-  (guard (e (#t 'unbound-as-before))
-    (use-dynamic-algebra-local! (lambda () 'dyn-op-local)))
-  'unbound-as-before)
+(assert-equal "define-algebra: dynamic operator name computed from a LOCAL binds that name"
+  (guard (e (#t 'unbound))
+    (use-dynamic-algebra-local! (lambda () 'dyn-op-local))
+    'bound)
+  'bound)
 
 ;;; ============================================================
 ;;; 4. sym-var? / built-in assumption predicates still work

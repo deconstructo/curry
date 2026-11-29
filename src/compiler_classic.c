@@ -719,9 +719,8 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
          * eval()'s own S_DEFINE_SYNTAX case, which would silently re-
          * clobber the fix above back into GLOBAL_ENV the moment this
          * bytecode actually runs. %tree-eval-in-env takes the target
-         * env explicitly (mirroring how c->chunk->target_env is already
-         * threaded into %rebuild-syntax-rules's own quoted 4th argument
-         * just above) instead of assuming GLOBAL_ENV unconditionally. */
+         * env explicitly. Still the tree-walker until compiled eval
+         * raises on malformed forms (docs/thoughts/eval-elimination-b2-2026-11-29.md). */
         val_t tree_eval_sym = sym_intern_cstr("%tree-eval-in-env");
         emit_ab(c, OP_LOAD_GLOBAL,
                 (uint8_t)chunk_add_const(c->chunk, tree_eval_sym), line);
@@ -2247,12 +2246,19 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
 
     val_t sym;
     if (!is_quoted_symbol(op_expr, &sym)) {
-        /* Dynamic operator name: keep the existing tree-eval behavior. */
-        val_t tree_eval_sym = sym_intern_cstr("tree-eval");
-        emit_ab(c, OP_LOAD_GLOBAL,
-                (uint8_t)chunk_add_const(c->chunk, tree_eval_sym), line);
-        emit_const(c, scm_cons(S_DEFINE_ALGEBRA, rest), line);
-        emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
+        /* Dynamic operator name: registered at run time, and the name is bound
+         * in the global environment (see the comment above). */
+        val_t op_v   = sym_intern_cstr("%%da-op");
+        val_t reg    = scm_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
+        val_t lam_d  = scm_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
+                        scm_cons(scm_cons(sym_intern_cstr("apply"),
+                         scm_cons(sym_intern_cstr("sym-expr"),
+                          scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
+        val_t defg   = scm_cons(sym_intern_cstr("%define-global!"),
+                        scm_cons(op_v, scm_cons(lam_d, V_NIL)));
+        val_t let_f  = scm_cons(S_LET, scm_cons(scm_cons(scm_cons(op_v, scm_cons(op_expr, V_NIL)), V_NIL),
+                        scm_cons(reg, scm_cons(defg, V_NIL))));
+        compile_seq(c, scm_cons(let_f, V_NIL), tail, line);
         return;
     }
 
