@@ -873,6 +873,8 @@ static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
         val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
         if (!slot) fprintf(stderr, "vm: set! unbound variable\n");
         else {
+            /* the slot belongs to GLOBAL_ENV when it was inherited from it */
+            if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
             if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
         }
