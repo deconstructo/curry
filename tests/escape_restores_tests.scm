@@ -84,6 +84,24 @@
 (check "syntax-rules afterwards, tree-walked"
        (tree-eval '(let ((z 3)) (let-syntax ((m (syntax-rules () ((_) z)))) (m)))) 3)
 
+;;; A retry that leaves a call/cc and a dynamic-wind: the after thunk runs
+;;; after the jump, when that call/cc's frame is gone, so entering its
+;;; continuation must raise continuation-expired, not jump into the dead frame.
+(check "an after thunk run by a retry cannot enter a continuation the jump left"
+       (guard (e (#t 'expired))
+         (atomically
+           (lambda ()
+             (%or-else
+               (lambda ()
+                 (call/cc (lambda (k)
+                   (dynamic-wind (lambda () #f)
+                                 (lambda () (retry))
+                                 (lambda () (k 1))))))
+               (lambda () 'second)))))
+       'expired)
+(check "and the transaction machinery still works afterwards"
+       (atomically (lambda () (%or-else (lambda () (retry)) (lambda () 'ok)))) 'ok)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

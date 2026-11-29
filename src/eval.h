@@ -268,11 +268,11 @@ void vm_handler_count_set(int n);
 /* ---- Control records (phase B1, docs/thoughts/exception-model-design.md) ----
  *
  * One thread-local stack, in the order frames were entered, with one record
- * for each ExnHandler, WindFrame and live call/cc on this thread. Step 2 of
- * B1: the records run beside the old wind chain (current_wind), which still
- * decides what happens. In a debug build every raise and continuation call
- * checks that the wind chain is a subsequence of the records, so a link site that forgets to record, or a record left behind by
- * a missed unlink, is found by the test suite instead of by a user.
+ * for each ExnHandler, WindFrame and live call/cc on this thread. The wind
+ * chain (current_wind) is still kept beside them. In a debug build every
+ * raise and continuation call checks that the wind chain is a subsequence of
+ * the records, so a link site that forgets to record, or a record left behind
+ * by a missed unlink, is found by the test suite instead of by a user.
  *
  * ctl_remove(p) drops the record of p and every record above it: frames nest,
  * so what was entered after p is gone when p is. It does nothing when p has
@@ -283,6 +283,7 @@ void ctl_push(CtlKind kind, void *p);
 void ctl_remove(void *p);
 int  ctl_depth(void);
 void ctl_unwind_above(void *p); /* pop what was entered after p's record, running wind cleanups; p's record stays */
+void ctl_drop_dead(int depth);  /* a retry's landing: drop the records of frames the jump left, keep the wind ones */
 void ctl_truncate(int depth);   /* drop records until `depth` remain (a retry that jumped past frames) */
 void ctl_check(const char *where);
 

@@ -161,8 +161,7 @@ void *ctl_top_handler(void) {
 /* Leave the frames above `depth`, newest first. A record is popped before its
  * action runs, so an after thunk or a cleanup runs with exactly the records
  * outside it, and one that raises or escapes continues the unwinding from
- * there (it runs once). The old chains are kept in step until step 5 removes
- * them. */
+ * there (it runs once). The wind chain is still kept in step. */
 static void ctl_pop_to(int depth) {
     if (ctl_relax_from && (uintptr_t)__builtin_frame_address(0) > ctl_relax_from) ctl_relax_from = 0;
     while (ctl_stack.n > depth) {
@@ -186,6 +185,17 @@ static void ctl_pop_to(int depth) {
 static void ctl_remove_skip(void *lo) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_SKIP && ctl_stack.recs[i].p == lo) { ctl_stack.n = i; return; }
+}
+
+/* A retry jumped past frames: their handler, call/cc and skip records are dead
+ * (the frames are gone) but their wind records still owe an after thunk. Drop
+ * the dead ones above `depth` now, so the after thunks that run next cannot
+ * find a handler to jump to or a continuation to enter in a frame that is gone. */
+void ctl_drop_dead(int depth) {
+    int w = depth;
+    for (int i = depth; i < ctl_stack.n; i++)
+        if (ctl_stack.recs[i].kind == CTL_WIND) ctl_stack.recs[w++] = ctl_stack.recs[i];
+    if (ctl_stack.n > w) ctl_stack.n = w;
 }
 
 void *ctl_handler_below(void *h) {
