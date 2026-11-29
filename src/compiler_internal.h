@@ -206,6 +206,8 @@ void patch_jump(Compiler *c, int placeholder);
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
+bool box_cte_replay(val_t *out);   /* pass 2 of a boxed compile: reuse pass 1's result */
+void box_cte_record(val_t v);
 
 void begin_scope(Compiler *c);
 void end_scope(Compiler *c, int line);

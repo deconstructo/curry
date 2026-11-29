@@ -156,6 +156,14 @@
       (let ((x 10)) (set! x 20) (list (get) x)))))
 (check "a shadowed name keeps its own variable" (shadow) '(1 20))
 
+;; 15. A form that is compiled twice does its compile-time work once.
+(define cte-count 0)
+(begin
+  (define (mk-twice x) (set! x 1) (lambda () x))
+  (define-syntax m-once (begin (set! cte-count (+ cte-count 1)) (syntax-rules () ((_) 'once)))))
+(check "a macro transformer expression runs once in a form that needs two passes" cte-count 1)
+(check "and the macro works" (m-once) 'once)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
