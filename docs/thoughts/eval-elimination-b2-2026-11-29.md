@@ -63,6 +63,8 @@ Recommendation: A. B2a is correctness work with a test oracle; B2b is performanc
 6. **Remove the last tree-walked closures** (`eval_body` in `apply`/`apply_arr`): confirm nothing makes a tree-walked closure any more.
 7. **Delete** `eval()`, `eval_call_cc`, the `tree-eval` primitives (decision 1), and move the surviving helpers to `runtime.c`. Update `CLAUDE.md` (the Evaluator section, test table rows).
 
+**Step 6 done (compiler syntax errors raise, `prim_eval` compiles).** The compiler now raises on a malformed special form: operands of any special form must be a proper list (one check in `compile()`), cond/case clauses, `do` result clause, `set!` name, `define-values` without expression, `quasiquote` without operand, lambda body (also in `ir_lower`); the eight places that printed `compiler: ...` to stderr and carried on now raise. `eval` calls `vm_eval`; the whole suite passes with it, including `syntax_case`'s tree-walked-use check. The compiled `define-syntax` runtime definition (replacing `%tree-eval-in-env`) is the next change.
+
 ## Risks
 
 - **Environment semantics.** `eval` with an arbitrary env, internal defines in `load`ed files, and `define-syntax` inside bodies behave through env topology in the tree-walker; the VM uses `target_env` for libraries only. Step 1's tests are the guard; any difference is reported as a decision, not fixed silently.

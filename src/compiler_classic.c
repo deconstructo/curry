@@ -61,8 +61,18 @@
  * need this now that compile() itself routes through the IR. */
 static CURRY_THREAD_LOCAL bool g_force_classic_compile = false;
 
+/* Every clause of a cond/case/guard is a proper list: (cond (1 . 2)) is a
+ * syntax error, as it was for the tree-walker. */
+static void require_proper_clauses(val_t clauses, const char *form) {
+    for (val_t p = clauses; vis_pair(p); p = vcdr(p))
+        if (!vis_pair(vcar(p)) || scm_list_length(vcar(p)) < 0)
+            scm_raise(V_FALSE, "%s: malformed clause (not a proper list)", form);
+}
+
 static void compile_lambda(Compiler *parent, val_t params, val_t body,
                             const char *name, int line) {
+    if (scm_list_length(body) < 0)
+        scm_raise(V_FALSE, "lambda: malformed body (not a proper list)");
     Compiler *c = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
     init_compiler(c, parent, name);
 
@@ -167,9 +177,7 @@ static void compile_define(Compiler *c, val_t args, int line) {
         val_t params = vcdr(target);
         compile_lambda(c, params, rest, as_sym(name)->data, line);
     } else {
-        fprintf(stderr, "compiler: bad define form\n");
-        emit_const(c, V_VOID, line);
-        return;
+        scm_raise(V_FALSE, "define: malformed form");
     }
 
     emit_define_store(c, name, line);
@@ -204,8 +212,10 @@ static void compile_define_values(Compiler *c, val_t args, int line) {
      * repro: `curry -e '(define-values)'` crashed before this guard). */
     if (!vis_pair(args))
         scm_raise(V_FALSE, "define-values: missing formals and expression");
+    if (!vis_pair(vcdr(args)))
+        scm_raise(V_FALSE, "define-values: missing expression");
     val_t vars = vcar(args);
-    val_t expr = vis_pair(vcdr(args)) ? vcar(vcdr(args)) : V_VOID;
+    val_t expr = vcar(vcdr(args));
 
     int count = 0;
     for (val_t p = vars; vis_pair(p); p = vcdr(p)) {
@@ -436,8 +446,7 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
     for (val_t p = rest; vis_pair(p); p = vcdr(p)) {
         val_t name = vcar(p);
         if (!vis_symbol(name)) {
-            fprintf(stderr, "compiler: symbolic: expected symbol, got non-symbol\n");
-            continue;
+            scm_raise(V_FALSE, "symbolic: expected a symbol, got a non-symbol");
         }
         if (!first) emit(c, OP_POP, line); /* discard previous intermediate OP_VOID */
         emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, sym_var_sym), line);
@@ -793,6 +802,8 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
 static void compile_set(Compiler *c, val_t args, int line) {
     require_min_args(args, 2, "set!");
     val_t name = vcar(args);
+    if (!vis_symbol(name) && !vis_pair(name))
+        scm_raise(V_FALSE, "set!: the variable must be a symbol");
     val_t expr = vcar(vcdr(args));
     compile(c, expr, false, line);
     emit_store(c, name, line);
@@ -1290,6 +1301,7 @@ static void compile_cond(Compiler *c, val_t clauses, bool tail, int line) {
      * Guard shared with eval()'s/ir_emit's own identical call, not
      * duplicated -- same physical stack, same thread. */
     check_c_stack_depth("compile");
+    require_proper_clauses(clauses, "cond");
     /* (cond (test expr...) ... (else expr...)) */
     /* Every non-else clause now pushes exactly one end_patches entry
      * (the "jump past the trailing OP_VOID fallback" fix applies
@@ -1483,6 +1495,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "case");
     val_t key     = vcar(args);
     val_t clauses = vcdr(args);
+    require_proper_clauses(clauses, "case");
     val_t ksym    = sym_intern_cstr("%%case-key%%");
     val_t memv    = sym_intern_cstr("memv");
 
@@ -1582,6 +1595,8 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     val_t term      = vcar(vcdr(args));
     val_t body      = vcdr(vcdr(args));
     require_min_args(term, 1, "do");  /* do's own (test expr...) clause */
+    if (scm_list_length(term) < 0)
+        scm_raise(V_FALSE, "do: malformed result clause (not a proper list)");
     val_t test_expr = vcar(term);
     val_t result    = vcdr(term);
 
@@ -1817,6 +1832,10 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(var_and_clauses, 1, "guard");  /* guard's own (var clause...) */
     val_t var             = vcar(var_and_clauses);
     val_t clauses         = vcdr(var_and_clauses);
+    /* a clause is a pair; a dotted tail is tolerated (the test value is the result) */
+    for (val_t p = clauses; vis_pair(p); p = vcdr(p))
+        if (!vis_pair(vcar(p)))
+            scm_raise(V_FALSE, "guard: malformed clause");
 
     /* Names no program writes: a variable of the program's own called
      * %guard-unwound or %guard-k would otherwise be captured by this
@@ -1878,13 +1897,15 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
             scm_cons(scm_cons(S_SET, scm_cons(g_exn, scm_cons(var, V_NIL))), \
               scm_cons(scm_cons(S_SET, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL))), \
                 scm_cons(scm_cons(gk, scm_cons(scm_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)), V_NIL)))
-        if (!vis_pair(cbody)) {
+        if (test == S_ELSE2 && !vis_pair(cbody) && !vis_nil(cbody))
+            scm_raise(V_FALSE, "guard: malformed else clause");
+        if (!vis_pair(cbody) && test != S_ELSE2) {
             /* Bodyless clause (test) — return test's own value without
              * re-evaluating it, via cond's => arrow form (proc receives
              * the test's value as its one argument). The value is the
              * guard's; there is no body to defer. */
             rest = scm_cons(S_ARROW, scm_cons(gk, V_NIL));
-        } else if (vcar(cbody) == S_ARROW) {
+        } else if (vis_pair(cbody) && vcar(cbody) == S_ARROW) {
             if (!vis_pair(vcdr(cbody)) || !vis_nil(vcdr(vcdr(cbody))) || test == S_ELSE2)
                 scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "guard: a => clause takes one receiver");
             /* (test => receiver): the guard's value is (receiver v), v the
@@ -1907,7 +1928,8 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
             /* A clause body is (expr ...), an implicit begin; the case branch
              * has it as it is. */
             rest = PICK(ni);
-            case_arr[ni] = scm_cons(scm_cons(vfix(ni), V_NIL), cbody);
+            /* (else) with no body: the guard's value is void */
+            case_arr[ni] = scm_cons(scm_cons(vfix(ni), V_NIL), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL));
             ni++;
         }
         #undef PICK
@@ -2139,9 +2161,7 @@ static val_t build_define_rule_call(val_t pattern, val_t tmpl, val_t guard_expr,
  * has: ordinary closures over the real enclosing scope. */
 static void compile_define_rule(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest) || !vis_pair(vcdr(rest)) || !vis_pair(vcdr(vcdr(rest)))) {
-        fprintf(stderr, "compiler: define-rule: expected (define-rule pattern -> template)\n");
-        emit(c, OP_VOID, line);
-        return;
+        scm_raise(V_FALSE, "define-rule: expected (define-rule pattern -> template)");
     }
     val_t pattern, tmpl, guard_expr;
     parse_rule_clause(rest, &pattern, &tmpl, &guard_expr);
@@ -2156,9 +2176,7 @@ static void compile_define_rule(Compiler *c, val_t rest, bool tail, int line) {
  * Malformed clauses are skipped, matching eval.c's per-clause `continue`. */
 static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest)) {
-        fprintf(stderr, "compiler: define-ruleset: expected (define-ruleset name clause ...)\n");
-        emit(c, OP_VOID, line);
-        return;
+        scm_raise(V_FALSE, "define-ruleset: expected (define-ruleset name clause ...)");
     }
     val_t name         = vcar(rest);
     val_t name_quoted  = scm_cons(S_QUOTE, scm_cons(name, V_NIL));
@@ -2218,9 +2236,7 @@ static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line)
  * a genuinely dynamic top-level-only binding to live, not a bug to fix. */
 static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest)) {
-        fprintf(stderr, "compiler: define-algebra: expected operator as first argument\n");
-        emit(c, OP_VOID, line);
-        return;
+        scm_raise(V_FALSE, "define-algebra: expected operator as first argument");
     }
     val_t op_expr = vcar(rest);
     val_t kws     = vcdr(rest);
@@ -2286,9 +2302,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
  *         (lambda () (%assumption-restore! %%wa-v0 %%wa-o0) ...)))) */
 static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int line) {
     if (!vis_pair(args)) {
-        fprintf(stderr, "compiler: with-assumptions: missing binding list\n");
-        emit(c, OP_VOID, line);
-        return;
+        scm_raise(V_FALSE, "with-assumptions: missing binding list");
     }
     val_t clauses = vcar(args);
     val_t body    = vcdr(args);
@@ -2687,7 +2701,15 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     val_t args = vcdr(expr);
 
     val_t transformer = V_FALSE;
-    switch (classify_head(c, head, args, &transformer)) {
+    SpecialForm sf = classify_head(c, head, args, &transformer);
+    /* A special form's operands are a proper list: (when . 1) or
+     * (let ((x 1)) . 2) is a syntax error, raised here like the tree-walker
+     * did, not skipped over. A macro use may have a dotted tail by its own
+     * pattern, so SF_MACRO is left alone. */
+    if (sf != SF_NONE && sf != SF_MACRO && scm_list_length(args) < 0)
+        scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)",
+                  vis_symbol(head) ? sym_cstr(head) : "special form");
+    switch (sf) {
 
     /* quote */
     case SF_QUOTE:
@@ -2696,7 +2718,8 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* quasiquote — expand to list-construction code, then compile that */
     case SF_QUASIQUOTE: {
-        val_t expanded = expand_qq(vis_pair(args) ? vcar(args) : V_NIL, GLOBAL_ENV, 0);
+        if (!vis_pair(args)) scm_raise(V_FALSE, "quasiquote: missing operand");
+        val_t expanded = expand_qq(vcar(args), GLOBAL_ENV, 0);
         compile(c, expanded, tail, line);
         return;
     }

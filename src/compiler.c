@@ -237,7 +237,7 @@ int emit_jump(Compiler *c, uint8_t op, int line) {
 void patch_jump(Compiler *c, int placeholder) {
     int target = chunk_pos(c->chunk);
     if (target > 0xFFFF)
-        fprintf(stderr, "compiler: jump target out of range\n");
+        scm_raise(V_FALSE, "compiler: jump target out of range (the function is too large)");
     chunk_patch16(c->chunk, placeholder, (uint16_t)target);
 }
 
@@ -577,8 +577,7 @@ int compile_params(Compiler *c, val_t params) {
     while (vis_pair(p)) {
         val_t name = vcar(p);
         if (!vis_symbol(name)) {
-            fprintf(stderr, "compiler: lambda param must be symbol\n");
-            return arity;
+            scm_raise(V_FALSE, "lambda: a parameter must be a symbol");
         }
         add_local(c, name);
         mark_initialised(c);

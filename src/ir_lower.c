@@ -591,6 +591,8 @@ static IRNode *ir_lower_seq(Compiler *c, val_t list, bool tail, int line) {
 static IRNode *ir_lower_set(Compiler *c, val_t args, int line) {
     require_min_args(args, 2, "set!");
     val_t name = vcar(args);
+    if (!vis_symbol(name) && !vis_pair(name))
+        scm_raise(V_FALSE, "set!: the variable must be a symbol");
     val_t expr = vcar(vcdr(args));
     IRNode *n = ir_node_new(c->ir_arena, IR_SET, false, line);
     n->as.set.name  = name;
@@ -672,6 +674,8 @@ static IRNode *ir_lower_define(Compiler *c, val_t args, int line) {
  * to (a scope that doesn't exist, and can't be faked, until then). */
 IRNode *ir_lower_lambda(Compiler *c, val_t params, val_t body,
                                 const char *name, int line) {
+    if (scm_list_length(body) < 0)
+        scm_raise(V_FALSE, "lambda: malformed body (not a proper list)");
     IRNode *n = ir_node_new(c->ir_arena, IR_LAMBDA, false, line);
     n->as.lambda.params = params;
     n->as.lambda.body   = body;
