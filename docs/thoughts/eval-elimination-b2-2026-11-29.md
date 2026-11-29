@@ -69,6 +69,8 @@ Recommendation: A. B2a is correctness work with a test oracle; B2b is performanc
 - **A bytecode syntax-case transformer used by tree-walked code expands wrongly** (`syntax_case_tests` "tree-walked use": `(swap! tmp y)` gave `(1 2)`). The compiled `define-syntax` runtime definition therefore stays on the tree-walker until `eval` itself is compiled; both go in the same step.
 - Done instead in step 5: a `define-algebra` with a computed operator name no longer uses `tree-eval` (it works now when the name comes from a local variable too).
 
+**Step 6 done (compiler syntax errors raise, `prim_eval` compiles).** The compiler now raises on a malformed special form: operands of any special form must be a proper list (one check in `compile()`), cond/case clauses, `do` result clause, `set!` name, `define-values` without expression, `quasiquote` without operand, lambda body (also in `ir_lower`); the eight places that printed `compiler: ...` to stderr and carried on now raise. `eval` calls `vm_eval`; the whole suite passes with it, including `syntax_case`'s tree-walked-use check. The compiled `define-syntax` runtime definition (replacing `%tree-eval-in-env`) is the next change.
+
 ## Risks
 
 - **Environment semantics.** `eval` with an arbitrary env, internal defines in `load`ed files, and `define-syntax` inside bodies behave through env topology in the tree-walker; the VM uses `target_env` for libraries only. Step 1's tests are the guard; any difference is reported as a decision, not fixed silently.

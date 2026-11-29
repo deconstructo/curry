@@ -2247,13 +2247,16 @@ val_t vm_run(BcClosure *top_closure, int argc) {
    to the stack base), but nested evaluation — the debugger's p command
    runs inside a paused vm_run — corrupts the suspended frame without it. */
 val_t vm_eval(val_t expr, val_t env) {
+    /* Put back what was set, not clear it: eval can run while an outer
+     * compile (a define-library body, a macro transformer) has its own target. */
+    val_t outer_env = compiler_get_target_env();
     compiler_set_target_env(env);
     val_t cl_val = V_VOID;
     ExnHandler h;
     SCM_PROTECT(h,
         cl_val = compiler_compile(expr),
-        { compiler_clear_target_env(); scm_raise_val(h.exn); });
-    compiler_clear_target_env();
+        { compiler_set_target_env(outer_env); scm_raise_val(h.exn); });
+    compiler_set_target_env(outer_env);
     BcClosure *cl = as_bcclosure(cl_val);
     vm_push(cl_val);
     return vm_run(cl, 0);

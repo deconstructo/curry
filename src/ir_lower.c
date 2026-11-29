@@ -591,6 +591,8 @@ static IRNode *ir_lower_seq(Compiler *c, val_t list, bool tail, int line) {
 static IRNode *ir_lower_set(Compiler *c, val_t args, int line) {
     require_min_args(args, 2, "set!");
     val_t name = vcar(args);
+    if (!vis_symbol(name) && !vis_pair(name))
+        scm_raise(V_FALSE, "set!: the variable must be a symbol");
     val_t expr = vcar(vcdr(args));
     IRNode *n = ir_node_new(c->ir_arena, IR_SET, false, line);
     n->as.set.name  = name;
@@ -672,6 +674,10 @@ static IRNode *ir_lower_define(Compiler *c, val_t args, int line) {
  * to (a scope that doesn't exist, and can't be faked, until then). */
 IRNode *ir_lower_lambda(Compiler *c, val_t params, val_t body,
                                 const char *name, int line) {
+    if (scm_list_length(body) < 0) {
+        g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
+        scm_raise(V_FALSE, "lambda: malformed body (not a proper list)");
+    }
     IRNode *n = ir_node_new(c->ir_arena, IR_LAMBDA, false, line);
     n->as.lambda.params = params;
     n->as.lambda.body   = body;
@@ -688,6 +694,7 @@ static IRNode *ir_lower_define_lambda_sugar(Compiler *c, val_t args, int line) {
     val_t target = vcar(args);
     val_t rest   = vcdr(args);
     val_t name   = vcar(target);
+    if (!vis_symbol(name)) scm_raise(V_FALSE, "define: the procedure name must be a symbol");
     val_t params = vcdr(target);
     IRNode *n = ir_node_new(c->ir_arena, IR_DEFINE, false, line);
     n->as.def.name  = name;
@@ -1016,6 +1023,14 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     /* ── Compound form ── */
     val_t head = lang_translate(vcar(expr));
     val_t args = vcdr(expr);
+
+    /* The forms lowered natively below never reach compile(), so the check
+     * there (operands of a special form are a proper list) is repeated here
+     * for them: (if #t (and 1 . 2)) is a syntax error like (and 1 . 2). */
+    if ((head == S_IF || head == S_BEGIN || head == S_SET || head == S_AND ||
+         head == S_OR || head == S_LET || head == S_LET_STAR || head == S_LETREC ||
+         head == S_LAMBDA || head == S_DEFINE) && scm_list_length(args) < 0)
+        scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)", sym_cstr(head));
 
     if (head == S_QUOTE) {
         IRNode *n = ir_node_new(c->ir_arena, IR_CONST, tail, line);

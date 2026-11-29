@@ -2819,7 +2819,7 @@ static val_t prim_control_depth(int ac, val_t *av, void *ud) {
 static val_t prim_eval(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t env = (ac >= 2 && vis_env(av[1])) ? av[1] : GLOBAL_ENV;
-    return eval(av[0], env);
+    return vm_eval(av[0], env);
 }
 static val_t prim_interaction_env(int ac, val_t *av, void *ud) { (void)ac;(void)av;(void)ud; return GLOBAL_ENV; }
 static val_t prim_error_message(int ac, val_t *av, void *ud) {

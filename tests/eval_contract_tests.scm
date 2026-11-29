@@ -120,6 +120,21 @@
          (apply + (map f (iota 100))))
        5050)
 
+;;; Compiled eval raises on a malformed form (B2 step 6): the compiler reports a
+;;; syntax error as a raised condition, not a message on stderr and a void.
+(for-each
+  (lambda (form)
+    (check (list "malformed form raises:" form)
+           (raises? (lambda () (eval form (interaction-environment)))) #t))
+  '((when . 1) (let ((x 1)) . 2) (cond (1 . 2)) (case 1 ((1) . 2)) (set! 1 2)
+    (do () (#t . 2)) (lambda () . 5) (define-values (a)) (quasiquote) (guard (e 1))
+    (if #t (and 1 . 2)) (if #t (let loop ((i 0)) . 5)) (define (5 x) 1) (define ((f a) b) 1)))
+(check "the interpreter works after those errors" (eval '(+ 1 1) (interaction-environment)) 2)
+(check "eval inside an eval'd form restores nothing it did not set"
+       (eval '(+ 1 (eval '(* 2 3) (interaction-environment))) (interaction-environment)) 7)
+(check "an else clause with no body is allowed"
+       (eval '(guard (e (else)) (raise 1)) (interaction-environment)) (if #f #f))
+
 ;;; define-syntax and define-algebra with a name known only at run time, run from
 ;;; compiled code (they used to go through tree-eval)
 (define-syntax ct-twice (syntax-rules () ((_ e) (begin e e))))

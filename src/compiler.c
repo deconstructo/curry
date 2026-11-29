@@ -131,6 +131,7 @@ bool currently_inlining(val_t body) {
 void compiler_set_source_name(const char *name) { g_compile_source_name = name; }
 
 void compiler_set_target_env(val_t env) { g_compile_target_env = env; }
+val_t compiler_get_target_env(void)     { return g_compile_target_env; }
 void compiler_clear_target_env(void)    { g_compile_target_env = V_VOID; }
 
 void init_compiler(Compiler *c, Compiler *enc, const char *name) {
@@ -237,7 +238,7 @@ int emit_jump(Compiler *c, uint8_t op, int line) {
 void patch_jump(Compiler *c, int placeholder) {
     int target = chunk_pos(c->chunk);
     if (target > 0xFFFF)
-        fprintf(stderr, "compiler: jump target out of range\n");
+        scm_raise(V_FALSE, "compiler: jump target out of range (the function is too large)");
     chunk_patch16(c->chunk, placeholder, (uint16_t)target);
 }
 
@@ -577,8 +578,7 @@ int compile_params(Compiler *c, val_t params) {
     while (vis_pair(p)) {
         val_t name = vcar(p);
         if (!vis_symbol(name)) {
-            fprintf(stderr, "compiler: lambda param must be symbol\n");
-            return arity;
+            scm_raise(V_FALSE, "lambda: a parameter must be a symbol");
         }
         add_local(c, name);
         mark_initialised(c);
