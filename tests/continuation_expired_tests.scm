@@ -69,9 +69,9 @@
        '(continuation-expired 1))
 
 ;;; From the tree-walker.
-(check "from tree-eval"
-       (tree-eval '(guard (e ((error-object? e) (error-object-code e)))
-                     (k-normal 1)))
+(check "from eval"
+       (eval '(guard (e ((error-object? e) (error-object-code e)))
+                     (k-normal 1)) (interaction-environment))
        'continuation-expired)
 
 ;;; From another thread: the call/cc's frame is on this thread's stack.
@@ -93,8 +93,8 @@
 ;;; frames between the raise and the guard.
 (define k-in-guard #f)
 (check "a guard clause run in place, with a call/cc frame in between"
-       (tree-eval '(guard (e (#t 'caught))
-                     (call/cc (lambda (k) (set! k-in-guard k) (raise-continuable 'x)))))
+       (eval '(guard (e (#t 'caught))
+                     (call/cc (lambda (k) (set! k-in-guard k) (raise-continuable 'x)))) (interaction-environment))
        'caught)
 (check "that continuation is expired afterwards"
        (code-of (lambda () (k-in-guard 1))) 'continuation-expired)

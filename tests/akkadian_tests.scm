@@ -847,7 +847,7 @@
 (check-true "PR translit: qabûm binding (assume!)" (procedure? qabûm))
 (check-true "PR translit: elû-malîm binding (up)" (procedure? elû-malîm))
 (check-true "PR translit: šapil-malîm binding (down)" (procedure? šapil-malîm))
-(check-true "PR translit: epēš-iṣim binding (tree-eval)" (procedure? epēš-iṣim))
+(check-true "PR translit: epēš-iṣim binding" (procedure? epēš-iṣim))
 
 ;; JIT introspection is compiled in only with -DBUILD_LLVM=ON (off by
 ;; default, per CLAUDE.md's cmake flags); guard like ldap/rpi.

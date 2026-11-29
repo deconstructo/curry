@@ -75,14 +75,14 @@
 (define esc #f)
 (define-syntax boom (lambda (stx) (esc 'escaped-from-transformer)))
 (check "escape out of a procedural transformer"
-       (call/cc (lambda (k) (set! esc k) (tree-eval '(boom)))) 'escaped-from-transformer)
+       (call/cc (lambda (k) (set! esc k) (eval '(boom) (interaction-environment)))) 'escaped-from-transformer)
 (check "syntax-rules afterwards"
        (let ((y 10)) (let-syntax ((m (syntax-rules () ((_) y)))) (m))) 10)
 (define-syntax boom2 (lambda (stx) (syntax-case stx () ((_) (esc 'escaped-2)))))
 (check "escape out of a syntax-case transformer"
-       (call/cc (lambda (k) (set! esc k) (tree-eval '(boom2)))) 'escaped-2)
+       (call/cc (lambda (k) (set! esc k) (eval '(boom2) (interaction-environment)))) 'escaped-2)
 (check "syntax-rules afterwards, tree-walked"
-       (tree-eval '(let ((z 3)) (let-syntax ((m (syntax-rules () ((_) z)))) (m)))) 3)
+       (eval '(let ((z 3)) (let-syntax ((m (syntax-rules () ((_) z)))) (m))) (interaction-environment)) 3)
 
 ;;; A retry that leaves a call/cc and a dynamic-wind: the after thunk runs
 ;;; after the jump, when that call/cc's frame is gone, so entering its

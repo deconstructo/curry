@@ -181,26 +181,11 @@
 (define (count-down n)
   (let lp ((i n)) (if (= i 0) i (lp (- i 1)))))
 
-(tree-eval '(define (fib-tw n)
-  (if (< n 2) n (+ (fib-tw (- n 1)) (fib-tw (- n 2))))))
-
-(tree-eval '(define (tak-tw x y z)
-  (if (not (< y x)) z
-      (tak-tw (tak-tw (- x 1) y z)
-              (tak-tw (- y 1) z x)
-              (tak-tw (- z 1) x y)))))
-
-(tree-eval '(define (count-down-tw n)
-  (let lp ((i n)) (if (= i 0) i (lp (- i 1))))))
-
 (define (run-throughput-suite)
   (display "── Heavy throughput ─────────────────────────────────────────────\n")
   (run-bench "fib(33)/vm"           (lambda () (fib 33))                3 "vm")
-  (run-bench "fib(30)/tw"           (lambda () (fib-tw 30))             3 "tw")
   (run-bench "tak(24,16,8)/vm"      (lambda () (tak 24 16 8))           5 "vm")
-  (run-bench "tak(24,16,8)/tw"      (lambda () (tak-tw 24 16 8))        5 "tw")
-  (run-bench "count-down(10M)/vm"   (lambda () (count-down 10000000))   5 "vm")
-  (run-bench "count-down(10M)/tw"   (lambda () (count-down-tw 10000000)) 5 "tw"))
+  (run-bench "count-down(10M)/vm"   (lambda () (count-down 10000000))   5 "vm"))
 
 ;; ── Heavy GC suite ───────────────────────────────────────────────────────────
 ;;
