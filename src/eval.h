@@ -157,15 +157,13 @@ extern CURRY_THREAD_LOCAL int g_jit_call_depth;
 int  jit_depth_save(void);
 void jit_depth_restore(int saved);
 
-/* Live call/cc frames (runtime.c, #443). A call/cc pushes its continuation
- * with its frame's stack position and pops it when it returns; every
- * longjmp drops the frames it jumps past (cc_unwind_to, given the target
- * frame's stack position). Invoking a continuation not on the list raises
- * continuation-expired instead of jumping into a frame that is gone. */
+/* Live call/cc frames (runtime.c, #443): a call/cc is live while its
+ * CTL_ESCAPE record is on the control stack. Invoking a continuation that is
+ * not live raises continuation-expired instead of jumping into a frame that is
+ * gone. */
 struct Continuation;
-void cc_push(struct Continuation *cont, uintptr_t frame_mark);
+void cc_push(struct Continuation *cont);
 void cc_pop(struct Continuation *cont);
-void cc_unwind_to(uintptr_t target_mark);
 void cc_check_live(struct Continuation *cont);
 
 /* Shared C-stack-depth guard (runtime.c) -- raises EC_STACK_OVERFLOW,
@@ -271,10 +269,9 @@ void vm_handler_count_set(int n);
  *
  * One thread-local stack, in the order frames were entered, with one record
  * for each ExnHandler, WindFrame and live call/cc on this thread. Step 2 of
- * B1: the records run beside the old chains (current_wind,
- * current_cc), which still decide what happens. In a debug build every raise
- * and continuation call checks that each remaining old chain is a subsequence of the
- * records, so a link site that forgets to record, or a record left behind by
+ * B1: the records run beside the old wind chain (current_wind), which still
+ * decides what happens. In a debug build every raise and continuation call
+ * checks that the wind chain is a subsequence of the records, so a link site that forgets to record, or a record left behind by
  * a missed unlink, is found by the test suite instead of by a user.
  *
  * ctl_remove(p) drops the record of p and every record above it: frames nest,

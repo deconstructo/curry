@@ -125,7 +125,6 @@ static val_t eval_call_cc(val_t proc) {
     cont->hdr.type = T_CONTINUATION; cont->hdr.flags = 0;
     cont->jmpbuf   = gc_alloc_raw_pinned(sizeof(jmp_buf));
     cont->result   = V_VOID;
-    cont->wind_top = current_wind;
     /* VM state — only meaningful when the VM is active (vm may be NULL in
      * pure tree-walker mode, e.g. test_core.c which skips vm_init). */
     int saved_fc   = vm ? vm->frame_count : 0;
@@ -138,7 +137,7 @@ static val_t eval_call_cc(val_t proc) {
      * downgrading this closure to the bytecode interpreter. */
     int   saved_jit_depth = jit_depth_save();
     int   saved_hcount = vm ? vm->handler_count : 0;
-    cc_push(cont, (uintptr_t)__builtin_frame_address(0));
+    cc_push(cont);
     if (setjmp(*(jmp_buf *)cont->jmpbuf) != 0) {
         cc_pop(cont);
         jit_depth_restore(saved_jit_depth);
