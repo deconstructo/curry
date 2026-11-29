@@ -250,7 +250,7 @@
        12)
 (check "through tree-walked parameterize"
        (let ((p (make-parameter 1)))
-         (list (wch (lambda () (tree-eval (list 'parameterize (list (list p 5)) '(+ 1 (raise-continuable 'x))))))
+         (list (wch (lambda () (eval (list 'parameterize (list (list p 5)) '(+ 1 (raise-continuable 'x))) (interaction-environment))))
                (p)))
        '(11 1))
 (define rc-load-file

@@ -6,7 +6,7 @@
 ;;; the value of the whole with-exception-handler call, and the code after the
 ;;; raise-continuable was skipped (the first check below gave 42, not 43).
 ;;;
-;;; Each case runs compiled (this file), tree-walked (tree-eval, eval, a
+;;; Each case runs compiled (this file), evaluated (eval, a
 ;;; loaded file) and inside a define-library body.
 
 (define pass 0)
@@ -110,47 +110,14 @@
 (define issue-example
   '(with-exception-handler (lambda (e) 42)
      (lambda () (+ 1 (guard (x ((string? x) 'str)) (raise-continuable 'oops))))))
-(check "tree-eval: the issue's example" (tree-eval issue-example) 43)
 (check "eval: the issue's example" (eval issue-example (interaction-environment)) 43)
-(check "tree-eval: a clause that applies"
-       (tree-eval '(with-exception-handler (lambda (e) 42)
-                     (lambda () (+ 1 (guard (x ((symbol? x) 10)) (raise-continuable 'oops))))))
-       11)
-(check "tree-eval: two guards"
-       (tree-eval '(with-exception-handler (lambda (e) 5)
-                     (lambda ()
-                       (* 2 (guard (a ((string? a) 0))
-                              (+ 1 (guard (b ((number? b) 0)) (raise-continuable 'x))))))))
-       12)
-(check "tree-eval: a plain raise goes to the outer guard"
-       (tree-eval '(guard (o (#t (list 'outer o))) (guard (x ((string? x) 'str)) (raise 'boom))))
-       '(outer boom))
-(check "tree-eval: through dynamic-wind"
-       (tree-eval '(let ((log '()))
-                     (list (guard (x ((symbol? x) 'caught))
-                             (dynamic-wind
-                               (lambda () (set! log (cons 'in log)))
-                               (lambda () (raise-continuable 'q))
-                               (lambda () (set! log (cons 'out log)))))
-                           log)))
-       '(caught (out in)))
-(check "tree-eval: => clause"
-       (tree-eval '(guard (x ((assq 'a x) => cdr)) (raise (list (cons 'a 42))))) 42)
-(check "tree-eval: in a loop"
-       (tree-eval '(let loop ((i 0) (sum 0))
-                     (if (= i 1000)
-                         sum
-                         (loop (+ i 1)
-                               (+ sum (with-exception-handler (lambda (e) 1)
-                                        (lambda () (guard (x ((string? x) 0)) (raise-continuable 'x)))))))))
-       1000)
 (check "a tree-walked guard inside a compiled handler frame"
        (with-exception-handler (lambda (e) 42)
-         (lambda () (+ 1 (tree-eval '(guard (x ((string? x) 'str)) (raise-continuable 'oops))))))
+         (lambda () (+ 1 (eval '(guard (x ((string? x) 'str)) (raise-continuable 'oops)) (interaction-environment)))))
        43)
 (check "a compiled guard inside a tree-walked handler frame"
        (let ((thunk (lambda () (+ 1 (guard (x ((string? x) 'str)) (raise-continuable 'oops))))))
-         (tree-eval (list 'with-exception-handler '(lambda (e) 42) (list 'quote thunk))))
+         (eval (list 'with-exception-handler '(lambda (e) 42) (list 'quote thunk)) (interaction-environment)))
        43)
 
 ;;; ---- a loaded file ----
@@ -207,7 +174,7 @@
        (let loop ((i 0) (acc 0))
          (if (= i 1000)
              acc
-             (loop (+ i 1) (+ acc (tree-eval '(guard (e ((string? e) 1)) (compiled-pass-on "s")))))))
+             (loop (+ i 1) (+ acc (eval '(guard (e ((string? e) 1)) (compiled-pass-on "s")) (interaction-environment))))))
        1000)
 (check "the same inside a compiled guard"
        (let loop ((i 0) (acc 0))
@@ -215,7 +182,7 @@
              acc
              (loop (+ i 1)
                    (+ acc (guard (o ((symbol? o) 1))
-                            (tree-eval '(guard (e ((string? e) 2)) (compiled-pass-on "s"))))))))
+                            (eval '(guard (e ((string? e) 2)) (compiled-pass-on "s")) (interaction-environment)))))))
        2000)
 (check "a compiled handler that raises on, caught by the with-exception-handler procedure"
        (let ((weh with-exception-handler))
@@ -249,24 +216,24 @@
              (taken))
        '(v (in out clause)))
 (check "tree-walked: the same order for raise-continuable"
-       (list (tree-eval '(guard (e (#t (L 'clause) 'v))
-                           (dynamic-wind (lambda () (L 'in)) (lambda () (raise-continuable 'x)) (lambda () (L 'out)))))
+       (list (eval '(guard (e (#t (L 'clause) 'v))
+                           (dynamic-wind (lambda () (L 'in)) (lambda () (raise-continuable 'x)) (lambda () (L 'out)))) (interaction-environment))
              (taken))
        '(v (in out clause)))
 (check "tree-walked: the same order for raise"
-       (list (tree-eval '(guard (e (#t (L 'clause) 'v))
-                           (dynamic-wind (lambda () (L 'in)) (lambda () (raise 'x)) (lambda () (L 'out)))))
+       (list (eval '(guard (e (#t (L 'clause) 'v))
+                           (dynamic-wind (lambda () (L 'in)) (lambda () (raise 'x)) (lambda () (L 'out)))) (interaction-environment))
              (taken))
        '(v (in out clause)))
 ;; The after thunk runs with the handlers outside its dynamic-wind (#425), so
 ;; the inner guard, which is outside it, handles the thunk's raise as well; the
 ;; clause runs once, for that exception (R7RS), after the after thunk.
 (check "tree-walked: an after thunk that raises runs once"
-       (list (tree-eval '(guard (o (#t (list 'outer o)))
+       (list (eval '(guard (o (#t (list 'outer o)))
                            (guard (e (#t (L 'clause) 'v))
                              (dynamic-wind (lambda () (L 'in))
                                            (lambda () (raise-continuable 'x))
-                                           (lambda () (L 'out) (raise 'from-after))))))
+                                           (lambda () (L 'out) (raise 'from-after))))) (interaction-environment))
              (taken))
        '(v (in out clause)))
 
@@ -293,10 +260,10 @@
              (taken))
        '(42 (in out receiver)))
 (check "tree-walked: => receiver is called after the after thunk"
-       (list (tree-eval '(guard (e ((assq 'a e) => (lambda (p) (L 'receiver) (cdr p))))
+       (list (eval '(guard (e ((assq 'a e) => (lambda (p) (L 'receiver) (cdr p))))
                            (dynamic-wind (lambda () (L 'in))
                                          (lambda () (raise-continuable (list (cons 'a 42))))
-                                         (lambda () (L 'out)))))
+                                         (lambda () (L 'out)))) (interaction-environment))
              (taken))
        '(42 (in out receiver)))
 (check "compiled: else clause after the after thunk"
@@ -367,11 +334,11 @@
                          (lambda () (k 'escaped))))))
        'escaped)
 (check "tree-walked: the same"
-       (tree-eval '(guard (e (#t 'clause))
+       (eval '(guard (e (#t 'clause))
                      (call/cc (lambda (k)
                        (dynamic-wind (lambda () #f)
                                      (lambda () (raise-continuable 'x))
-                                     (lambda () (k 'escaped)))))))
+                                     (lambda () (k 'escaped)))))) (interaction-environment))
        'escaped)
 (check "compiled: a later raise picks a bodyless clause after an abandoned pick"
        (guard (e ((memq e '(a b))) ((symbol? e) (list 'first e)))
@@ -402,7 +369,7 @@
          (lambda () (guard (e ((raise-continuable (list 'test e)) (list 'matched e))) (+ 1 (raise-continuable 10)))))
        '(matched 10))
 (check "tree-walked: a clause test that raises"
-       (tree-eval '(guard (o (#t (list 'outer o))) (guard (e ((raise 'from-test) 1)) (raise-continuable 'x))))
+       (eval '(guard (o (#t (list 'outer o))) (guard (e ((raise 'from-test) 1)) (raise-continuable 'x))) (interaction-environment))
        '(outer from-test))
 
 ;;; Clause shapes.

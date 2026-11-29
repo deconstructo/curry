@@ -197,26 +197,11 @@
   (let lp ((i 999) (acc '()))
     (if (< i 0) acc (lp (- i 1) (cons i acc)))))
 
-(tree-eval '(define (fib-tw n)
-  (if (< n 2) n (+ (fib-tw (- n 1)) (fib-tw (- n 2))))))
-
-(tree-eval '(define (tak-tw x y z)
-  (if (not (< y x)) z
-      (tak-tw (tak-tw (- x 1) y z)
-              (tak-tw (- y 1) z x)
-              (tak-tw (- z 1) x y)))))
-
-(tree-eval '(define (count-down-tw n)
-  (let lp ((i n)) (if (= i 0) i (lp (- i 1))))))
-
 (define (run-throughput-suite)
   (display "── Throughput ───────────────────────────────────────────────────\n")
   (run-bench "fib(28)/vm"          (lambda () (fib 28))               5  "vm")
-  (run-bench "fib(28)/tw"          (lambda () (fib-tw 28))            5  "tw")
   (run-bench "tak(18,12,6)/vm"     (lambda () (tak 18 12 6))          5  "vm")
-  (run-bench "tak(18,12,6)/tw"     (lambda () (tak-tw 18 12 6))       5  "tw")
-  (run-bench "count-down(1M)/vm"   (lambda () (count-down 1000000))   5  "vm")
-  (run-bench "count-down(1M)/tw"   (lambda () (count-down-tw 1000000)) 5 "tw"))
+  (run-bench "count-down(1M)/vm"   (lambda () (count-down 1000000))   5  "vm"))
 
 ;; ── GC-specific benchmarks ──────────────────────────────────────────────────
 

@@ -72,15 +72,6 @@
 (define (count-down n)
   (let lp ((i n)) (if (= i 0) i (lp (- i 1)))))
 
-(tree-eval '(define (fib-tw n)
-  (if (< n 2) n (+ (fib-tw (- n 1)) (fib-tw (- n 2))))))
-
-(tree-eval '(define (tak-tw x y z)
-  (if (not (< y x)) z
-      (tak-tw (tak-tw (- x 1) y z)
-              (tak-tw (- y 1) z x)
-              (tak-tw (- z 1) x y)))))
-
 ;; flonum loop: every iteration produces heap-allocated flonums; measures
 ;; both FP arithmetic and allocation pressure (performance doc §3.6)
 (define (flonum-loop n)
@@ -115,9 +106,7 @@
 (define benchmarks
   (list
     (list "fib(25)/vm"        (lambda () (fib 25)))
-    (list "fib(22)/tw"        (lambda () (fib-tw 22)))
     (list "tak(18,12,6)/vm"   (lambda () (tak 18 12 6)))
-    (list "tak(16,10,4)/tw"   (lambda () (tak-tw 16 10 4)))
     (list "count-down(3M)/vm" (lambda () (count-down 3000000)))
     (list "flonum-loop(1M)"   (lambda () (flonum-loop 1000000)))
     (list "cont-capture(200k)" (lambda () (cont-capture 200000)))

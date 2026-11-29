@@ -2,7 +2,7 @@
 ;;;
 ;;; Every scenario is one expression that records what happens through (note x)
 ;;; and returns a value. It runs three ways: as compiled code, through
-;;; tree-eval, and through eval. The value and the trace must be the same in all
+;;; eval (which compiles the form again). The value and the trace must be the same in all
 ;;; three, and equal to the expected one. These are the behaviours the single
 ;;; exception model must keep: raise unwinds to the nearest catching frame,
 ;;; running dynamic-wind after thunks innermost first; raise-continuable calls
@@ -42,8 +42,6 @@
          (d0 (%control-depth))
          (a (run-one thunk))
          (d1 (begin (check-depth name 'compiled d0) (%control-depth)))
-         (b (run-one (lambda () (tree-eval form))))
-         (d2 (begin (check-depth name 'tree-eval d0) (%control-depth)))
          (c (run-one (lambda () (eval form (interaction-environment)))))
          (d3 (check-depth name 'eval d0)))
     (for-each
@@ -53,7 +51,7 @@
             (begin (display "FAIL: ") (display name) (display " [") (display mode) (display "] got ")
                    (write got) (display " expected ") (write expected) (newline)
                    (set! fail (+ fail 1)))))
-      '(compiled tree-eval eval) (list a b c))))
+      '(compiled eval) (list a c))))
 
 ;;; ---- raise and guard ----
 (scenario "guard catches a raise" (caught ()) (guard (e (#t 'caught)) (raise 'x)))

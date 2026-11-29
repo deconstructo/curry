@@ -385,20 +385,6 @@
 (check "procedure-file: primitive is #f" (procedure-file car) #f)
 (check "procedure-line: primitive is #f" (procedure-line car) #f)
 
-;; A genuine tree-walker closure (T_CLOSURE, not T_BCCLOSURE) via
-;; tree-eval, curry's own primitive for forcing evaluation through the
-;; tree-walking interpreter rather than the bytecode VM -- an ordinary
-;; internal (define ...) is NOT this path (it still compiles to a
-;; BcClosure, confirmed via procedure-file returning a real filename
-;; for one rather than #f).
-(tree-eval '(define (tw-fn p q) (* p q)))
-(check "procedure-arity works for a tree-walker closure too"
-  (procedure-arity tw-fn) '(2 . 2))
-(check "procedure-arglist works for a tree-walker closure too"
-  (procedure-arglist tw-fn) '(p q))
-(check "tree-walker closures have no source-location tracking (procedure-file)"
-  (procedure-file tw-fn) #f)
-
 (let ((p (inspect-properties add-two)))
   (has   "procedure: procedure-name"     p 'procedure-name 'add-two)
   (has   "procedure: procedure-arity"    p 'procedure-arity '(2 . 2))
