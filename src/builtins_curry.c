@@ -1145,6 +1145,18 @@ static val_t prim_tree_eval(int ac, val_t *av, void *ud) {
  * env explicitly (compiler_classic.c passes c->chunk->target_env, falling
  * back to GLOBAL_ENV outside any library body, exactly like OP_DEF_GLOBAL
  * itself does at runtime) instead of assuming GLOBAL_ENV unconditionally. */
+/* (%define-syntax! name transformer env): what a compiled top-level define-syntax
+ * runs when its bytecode executes (the compile-time definition came first). */
+static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define-syntax: name must be a symbol");
+    Syntax *syn = CURRY_NEW(Syntax);
+    syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+    syn->transformer = av[1];
+    env_define(vis_env(av[2]) ? av[2] : GLOBAL_ENV, av[0], vptr(syn));
+    return V_VOID;
+}
+
 /* (%define-global! name value): define in the global environment. */
 static val_t prim_define_global_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -1786,6 +1798,7 @@ void builtins_curry_register(val_t env) {
     DEF("quad-frac-diff",       prim_quad_frac_diff,        3, 4);
     DEF("quad-frac-int",        prim_quad_frac_int,         3, 4);
     DEF("tree-eval",            prim_tree_eval,             1, 1);
+    DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
     DEF("%tree-eval-in-env",    prim_tree_eval_in_env,      2, 2);
 

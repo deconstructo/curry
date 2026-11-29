@@ -710,23 +710,17 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
             runtime_xfm_expr = xfm_expr;
         }
 
-        val_t whole_form    = scm_cons(S_DEFINE_SYNTAX,
-                                scm_cons(name, scm_cons(runtime_xfm_expr, V_NIL)));
         /* Issue #257 (continued): this SECOND definition is the one that
-         * actually sticks once this chunk's bytecode runs (it executes
-         * after the immediate compile-time env_define above, and both
-         * write the same name) -- plain tree-eval hardcodes GLOBAL_ENV in
-         * eval()'s own S_DEFINE_SYNTAX case, which would silently re-
-         * clobber the fix above back into GLOBAL_ENV the moment this
-         * bytecode actually runs. %tree-eval-in-env takes the target
-         * env explicitly. Still the tree-walker until compiled eval
-         * raises on malformed forms (docs/thoughts/eval-elimination-b2-2026-11-29.md). */
-        val_t tree_eval_sym = sym_intern_cstr("%tree-eval-in-env");
-        emit_ab(c, OP_LOAD_GLOBAL,
-                (uint8_t)chunk_add_const(c->chunk, tree_eval_sym), line);
-        emit_const(c, whole_form, line);
-        emit_const(c, c->chunk->target_env, line);
-        emit_ab(c, OP_CALL, 2, line);
+         * actually sticks once this chunk's bytecode runs (it executes after
+         * the immediate compile-time env_define above, and both write the
+         * same name), so it goes into the same environment: the chunk's
+         * target_env (a define-library body), or GLOBAL_ENV when it is
+         * unset (V_VOID, which also keeps the chunk serializable). */
+        val_t call = scm_cons(sym_intern_cstr("%define-syntax!"),
+                      scm_cons(scm_cons(S_QUOTE, scm_cons(name, V_NIL)),
+                       scm_cons(runtime_xfm_expr,
+                        scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
+        compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
         add_syntax_local(c, name, transformer);
         emit(c, OP_VOID, line); /* define-syntax returns void */
