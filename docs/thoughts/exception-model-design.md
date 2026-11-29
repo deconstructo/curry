@@ -74,7 +74,7 @@ Review: independent review agent after steps 2, 3 and 4, plus Debug, Release, `C
 ## Risks
 
 - **`setjmp` and optimisation.** Locals read after `longjmp` need `volatile` or a separate noinline function (see the comments at `eval.c:116` and `builtins.c:2868`). The new macro must keep that rule; one place is better than 250.
-- **Modules and C++.** `current_handler` is accessed by C++ modules through `curry_current_handler_ptr` (the TLS wrapper problem described in `eval.h`). The new stack needs the same accessor, and the module ABI changes: `.so` modules built against the old header must be rebuilt. This is a breaking change for third-party C modules and goes in the CHANGELOG.
+- **Modules and C++.** `current_handler` is accessed by C++ modules through `curry_current_handler_ptr` (the TLS wrapper problem described in `eval.h`). The handler chain pointer is gone (step 4); modules reach the records through `ctl_top_handler`/`ctl_handler_below`, and the module ABI changes: `.so` modules built against the old header must be rebuilt. This is a breaking change for third-party C modules and goes in the CHANGELOG.
 - **Actors and the work pool.** Each thread has its own stack. A continuation or exception does not cross threads today and must not start to.
 - **JIT.** Neither `jit.cpp` nor `bcjit.cpp` touches `current_handler`; they raise through the same C functions, so they need no record code of their own. They do save and restore `g_jit_call_depth`, which moves into the record. `CURRY_JIT=force` must be in every test run.
 - **Size.** About 250 sites and about 1.3k lines in `runtime.c`, plus handler parts of `vm.c` and `eval.c`. Step 2 is large but mechanical; step 3 is the small, risky one.

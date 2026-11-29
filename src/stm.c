@@ -386,7 +386,7 @@ val_t stm_atomically(val_t thunk) {
         if (got_exn) {
             val_t exn   = h.exn;
             wind_pop_cleanup(wf);      /* restores current_tx */
-                scm_raise_val(exn);
+            scm_raise_val(exn);
         }
 
         if (tx_commit(tx)) {

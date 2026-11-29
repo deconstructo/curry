@@ -392,7 +392,7 @@ static void eval_port_exprs(val_t port, bool print) {
                     ExnHandler eh;
                     eh.handler_proc = V_FALSE; CTL_LINK_HANDLER(eh);
                     if (setjmp(eh.jmp) == 0) {
-                        /* Restore current_handler AFTER the write, not
+                        /* Unlink the handler AFTER the write, not
                          * before -- scm_write_shared can itself raise
                          * (found by independent review), and restoring
                          * first would leave that raise with nowhere to go

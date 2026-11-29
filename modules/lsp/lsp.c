@@ -22,7 +22,7 @@
  */
 
 #include <curry.h>
-#include "eval.h"    /* SCM_PROTECT, ExnHandler, current_handler */
+#include "eval.h"    /* SCM_PROTECT, ExnHandler */
 #include "object.h"  /* ErrorObj, vis_error, as_err */
 #include "gc.h"      /* gc_register_thread */
 #include "reader.h"  /* scm_read */

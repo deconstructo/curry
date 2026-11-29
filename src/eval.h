@@ -27,7 +27,7 @@
  * extern "C" here, so qt6.cpp's C++ compilation mangled the names while
  * vm.c (compiled as C) exported them unmangled, and qt6.so failed to dlopen
  * with an undefined symbol at runtime. The per-declaration extern "C" blocks
- * below (for WindFrame/current_handler/jit_depth/etc.) still special-case
+ * below (for WindFrame/jit_depth/etc.) still special-case
  * their own C-vs-C++ ABI differences (thread_local wrapper avoidance) and
  * are left as-is; this outer wrap is a backstop for everything else. */
 #ifdef __cplusplus
@@ -271,9 +271,9 @@ void vm_handler_count_set(int n);
  *
  * One thread-local stack, in the order frames were entered, with one record
  * for each ExnHandler, WindFrame and live call/cc on this thread. Step 2 of
- * B1: the records run beside the old chains (current_handler, current_wind,
+ * B1: the records run beside the old chains (current_wind,
  * current_cc), which still decide what happens. In a debug build every raise
- * and continuation call checks that each old chain is a subsequence of the
+ * and continuation call checks that each remaining old chain is a subsequence of the
  * records, so a link site that forgets to record, or a record left behind by
  * a missed unlink, is found by the test suite instead of by a user.
  *

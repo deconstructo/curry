@@ -410,7 +410,7 @@ void scm_raise_val(val_t exn) {
      * itself deeply CAR-nested makes scm_write_shared below hit
      * check_c_stack_depth's guard (we're already deep in the C stack --
      * that's WHY it fired), which raises a stack-overflow condition by
-     * calling scm_raise_val again; with no current_handler that lands
+     * calling scm_raise_val again; with no handler record that lands
      * right back at this same "Unhandled: print" code, which tries to
      * print AGAIN while still at (or past) the same stack depth,
      * firing the guard again immediately -- an unbounded print-raise
@@ -1319,7 +1319,7 @@ val_t eval_body(val_t exprs, val_t env) {
  * too, not just files reached via -l/(include ...)/module loading.
  */
 
-/* CURRY_THREAD_LOCAL, matching current_handler/current_wind/g_jit_call_depth
+/* CURRY_THREAD_LOCAL, matching the control records/current_wind/g_jit_call_depth
  * above -- curry's actor system runs each actor in its own detached
  * POSIX thread (src/actors.c), any of which can call scm_load/
  * load_scheme_module concurrently. A plain (non-thread-local) static
@@ -1329,7 +1329,7 @@ val_t eval_body(val_t exprs, val_t env) {
  * scm_load(), a genuine use-after-free of the dir_of()-allocated
  * buffer, not just a lost-update. "What directory am I currently
  * loading relative to" is inherently per-thread call-stack context
- * anyway, the same way current_handler's exception-handler chain is. */
+ * anyway, the same way the handler records are. */
 #define MAX_LOAD_DEPTH 64
 static CURRY_THREAD_LOCAL char *load_dir_stack[MAX_LOAD_DEPTH];
 static CURRY_THREAD_LOCAL int   load_dir_depth = 0;
