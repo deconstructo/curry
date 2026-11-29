@@ -2861,14 +2861,13 @@ static val_t prim_call_cc(int ac, val_t *av, void *ud) {
     cont->hdr.type = T_CONTINUATION; cont->hdr.flags = 0;
     cont->jmpbuf   = gc_alloc_raw_pinned(sizeof(jmp_buf));
     cont->result   = V_VOID;
-    cont->wind_top = current_wind;
     int saved_fc   = vm->frame_count;
     val_t *saved_sp = vm->sp;
     /* Mirrors SCM_PROTECT's own save/restore (eval.h) and eval_call_cc's
      * identical code (eval.c) -- see that comment. */
     int   saved_jit_depth = jit_depth_save();
     int   saved_hcount = vm->handler_count;
-    cc_push(cont, (uintptr_t)__builtin_frame_address(0));
+    cc_push(cont);
     if (setjmp(*(jmp_buf *)cont->jmpbuf) != 0) {
         cc_pop(cont);
         vm->handler_count = saved_hcount;

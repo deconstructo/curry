@@ -370,6 +370,7 @@ val_t stm_atomically(val_t thunk) {
         if (setjmp(retry_jmp) == RETRY_SIG) {
             jit_depth_restore(saved_jit_depth);
             vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
+            ctl_drop_dead(ctl_mark);
             wind_unwind_to(wf);        /* the cleanups of the with-... forms the retry left */
             tx_wait_for_change(tx);
             continue;
@@ -430,6 +431,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     }
     jit_depth_restore(saved_jit_depth);
     vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
+    ctl_drop_dead(ctl_mark);
     wind_unwind_to(saved_wind);        /* a retry left the cleanups of with-... forms */
     ctl_truncate(ctl_mark);
 
@@ -455,13 +457,11 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     tx->wlen     = saved_wlen;
     tx->read_ver = saved_read_ver;
     tx->retry_jmp = saved_retry;
-    cc_unwind_to((uintptr_t)saved_retry);
     longjmp(*saved_retry, RETRY_SIG);
 }
 
 void stm_retry(void) {
     if (!current_tx)
         scm_raise(V_FALSE, "retry called outside atomically");
-    cc_unwind_to((uintptr_t)current_tx->retry_jmp);
     longjmp(*current_tx->retry_jmp, RETRY_SIG);
 }

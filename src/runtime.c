@@ -89,7 +89,6 @@ CURRY_THREAD_LOCAL RestartFrame *current_restart_frame = NULL;
  * C++ TLS wrappers (__ZTW...) which are not exported from the main binary. */
 WindFrame  **curry_current_wind_ptr(void)    { return &current_wind; }
 
-static CURRY_THREAD_LOCAL Continuation *current_cc = NULL;
 
 /* ---- Control records (see eval.h) ---- */
 
@@ -162,16 +161,12 @@ void *ctl_top_handler(void) {
 /* Leave the frames above `depth`, newest first. A record is popped before its
  * action runs, so an after thunk or a cleanup runs with exactly the records
  * outside it, and one that raises or escapes continues the unwinding from
- * there (it runs once). The old chains are kept in step until step 5 removes
- * them. */
+ * there (it runs once). The wind chain is still kept in step. */
 static void ctl_pop_to(int depth) {
     if (ctl_relax_from && (uintptr_t)__builtin_frame_address(0) > ctl_relax_from) ctl_relax_from = 0;
     while (ctl_stack.n > depth) {
         CtlRec r = ctl_stack.recs[--ctl_stack.n];
         switch (r.kind) {
-        case CTL_ESCAPE:
-            current_cc = ((Continuation *)r.p)->cc_prev;
-            break;
         case CTL_WIND: {
             WindFrame *wf = r.p;
             current_wind = wf->prev;
@@ -190,6 +185,17 @@ static void ctl_pop_to(int depth) {
 static void ctl_remove_skip(void *lo) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_SKIP && ctl_stack.recs[i].p == lo) { ctl_stack.n = i; return; }
+}
+
+/* A retry jumped past frames: their handler, call/cc and skip records are dead
+ * (the frames are gone) but their wind records still owe an after thunk. Drop
+ * the dead ones above `depth` now, so the after thunks that run next cannot
+ * find a handler to jump to or a continuation to enter in a frame that is gone. */
+void ctl_drop_dead(int depth) {
+    int w = depth;
+    for (int i = depth; i < ctl_stack.n; i++)
+        if (ctl_stack.recs[i].kind == CTL_WIND) ctl_stack.recs[w++] = ctl_stack.recs[i];
+    if (ctl_stack.n > w) ctl_stack.n = w;
 }
 
 void *ctl_handler_below(void *h) {
@@ -225,13 +231,11 @@ static void ctl_check_chain(const char *where, const char *what, CtlKind kind,
     }
 }
 static void *ctl_next_wind(void *p)    { return ((WindFrame *)p)->prev; }
-static void *ctl_next_cc(void *p)      { return ((Continuation *)p)->cc_prev; }
 #endif
 
 void ctl_check(const char *where) {
 #ifndef NDEBUG
     ctl_check_chain(where, "wind frame", CTL_WIND, current_wind, ctl_next_wind);
-    ctl_check_chain(where, "call/cc frame", CTL_ESCAPE, current_cc, ctl_next_cc);
 #else
     (void)where;
 #endif
@@ -250,35 +254,16 @@ void wind_unwind_to(WindFrame *target) {
     }
 }
 
-/* Live call/cc frames on this thread, newest (deepest) first (#443). A
- * frame mark is a stack position: on every supported target the stack grows
- * down, so a frame deeper than the target of a longjmp has a smaller mark
- * and is gone once the jump lands. Only positions are compared; no stack
- * address is ever dereferenced through this list. */
+/* A call/cc is live while its CTL_ESCAPE record is on the stack (#443): the
+ * record goes when the call/cc returns, and when a jump or an unwind leaves
+ * its frame. */
+void cc_push(Continuation *cont) { ctl_push(CTL_ESCAPE, cont); }
 
-void cc_push(Continuation *cont, uintptr_t frame_mark) {
-    cont->frame_mark = frame_mark;
-    cont->cc_prev    = current_cc;
-    current_cc       = cont;
-    ctl_push(CTL_ESCAPE, cont);
-}
-
-void cc_unwind_to(uintptr_t target_mark) {
-    while (current_cc && current_cc->frame_mark < target_mark) {
-        ctl_remove(current_cc);
-        current_cc = current_cc->cc_prev;
-    }
-}
-
-void cc_pop(Continuation *cont) {
-    cc_unwind_to(cont->frame_mark);
-    if (current_cc == cont) current_cc = cont->cc_prev;
-    ctl_remove(cont);
-}
+void cc_pop(Continuation *cont) { ctl_remove(cont); }
 
 void cc_check_live(Continuation *cont) {
-    for (Continuation *c = current_cc; c; c = c->cc_prev)
-        if (c == cont) return;
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].kind == CTL_ESCAPE && ctl_stack.recs[i].p == cont) return;
     scm_raise_code(EC_CONTINUATION_EXPIRED,
                    "continuation invoked after its call/cc returned "
                    "(curry continuations are escape-only)");
