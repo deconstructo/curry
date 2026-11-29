@@ -37,17 +37,11 @@ extern "C" {
 /* Initialize the evaluator (call after sym_init, env_init, num_init) */
 void eval_init(void);
 
-/* Evaluate expr in env.  Implements proper tail calls. */
-val_t eval(val_t expr, val_t env);
-
 /* Apply a procedure to an argument list */
 val_t apply(val_t proc, val_t args);
 
 /* Apply with a C array of arguments */
 val_t apply_arr(val_t proc, int argc, val_t *argv);
-
-/* Evaluate a list of expressions, return the last value */
-val_t eval_body(val_t exprs, val_t env);
 
 /* Boxes argc values (argc >= 2) into a T_VALUES object, matching
  * prim_values' own single-value-stays-unboxed convention -- shared by

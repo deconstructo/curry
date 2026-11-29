@@ -52,7 +52,7 @@ static val_t run(const char *src) {
     val_t result = V_VOID;
     val_t datum;
     while (!vis_eof(datum = scm_read(port)))
-        result = eval(datum, GLOBAL_ENV);
+        result = vm_eval(datum, GLOBAL_ENV);
     return result;
 }
 
@@ -1058,7 +1058,7 @@ static void test_ir_wrapper_elision_max_locals_guard(void) {
     val_t def_expr = scm_read(port);
     val_t let_expr = scm_read(port);
 
-    eval(def_expr, GLOBAL_ENV);  /* curry's own tree-walking Scheme evaluator (src/eval.c), not JS eval */
+    vm_eval(def_expr, GLOBAL_ENV);
 
     ExnHandler h;
     bool raised = false;
