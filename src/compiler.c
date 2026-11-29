@@ -131,6 +131,7 @@ bool currently_inlining(val_t body) {
 void compiler_set_source_name(const char *name) { g_compile_source_name = name; }
 
 void compiler_set_target_env(val_t env) { g_compile_target_env = env; }
+val_t compiler_get_target_env(void)     { return g_compile_target_env; }
 void compiler_clear_target_env(void)    { g_compile_target_env = V_VOID; }
 
 void init_compiler(Compiler *c, Compiler *enc, const char *name) {

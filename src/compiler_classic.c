@@ -71,8 +71,11 @@ static void require_proper_clauses(val_t clauses, const char *form) {
 
 static void compile_lambda(Compiler *parent, val_t params, val_t body,
                             const char *name, int line) {
-    if (scm_list_length(body) < 0)
+    if (scm_list_length(body) < 0) {
+        /* the caller of a named let armed these for the child compiler */
+        g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
         scm_raise(V_FALSE, "lambda: malformed body (not a proper list)");
+    }
     Compiler *c = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
     init_compiler(c, parent, name);
 
@@ -174,6 +177,7 @@ static void compile_define(Compiler *c, val_t args, int line) {
     } else if (vis_pair(target)) {
         /* (define (f params...) body...) → lambda sugar */
         name = vcar(target);
+        if (!vis_symbol(name)) scm_raise(V_FALSE, "define: the procedure name must be a symbol");
         val_t params = vcdr(target);
         compile_lambda(c, params, rest, as_sym(name)->data, line);
     } else {

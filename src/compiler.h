@@ -45,6 +45,7 @@ void compiler_set_source_name(const char *name);
    compiler_set_source_name -- must be reset (or explicitly re-set) before
    the next unrelated compile, since it otherwise stays in effect. */
 void compiler_set_target_env(val_t env);
+val_t compiler_get_target_env(void);
 void compiler_clear_target_env(void);
 
 /* Compile a list of top-level expressions as a script chunk.
