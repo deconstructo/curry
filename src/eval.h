@@ -70,12 +70,6 @@ typedef struct WindFrame {
     val_t             before;
     val_t             after;
     struct WindFrame *prev;
-    /* current_handler when the dynamic-wind was entered: the handlers
-     * outside it.  wind_unwind_to installs this while it runs the after
-     * thunk, so the dynamic-wind's own cleanup frame, still on the chain
-     * during an escape, does not catch an exception raised by the thunk
-     * and run it a second time (#425). */
-    struct ExnHandler *outer_handler;
     /* A native cleanup in place of `after` (#428): when c_after is set,
      * wind_unwind_to calls it instead of applying `after`. */
     void             (*c_after)(void *);
@@ -95,15 +89,13 @@ extern CURRY_THREAD_LOCAL WindFrame *current_wind;
 typedef struct ExnHandler {
     jmp_buf         jmp;
     val_t           exn;    /* filled on raise */
-    struct ExnHandler *prev;
     val_t           handler_proc; /* the handler procedure of a with-exception-handler
-                                     frame; V_TRUE for a frame that only cleans up and re-raises
-                                     (dynamic-wind, with-output-to-string, handler-bind,
-                                     load, ...: SCM_PROTECT_CLEANUP); V_FALSE for every
+                                     frame; V_TRUE is no longer used (cleanups are wind
+                                     records); V_FALSE for every
                                      other kind of frame (one that really catches).
                                      raise-continuable calls it in place, without
                                      unwinding, and returns its value (#377). Every
-                                     site that links a frame into current_handler
+                                     site that pushes a handler record
                                      must set it (SCM_PROTECT does). */
     int             saved_jit_depth; /* g_jit_call_depth at setjmp time — restored on longjmp;
                                          without this, an exception raised from inside a
@@ -136,21 +128,16 @@ typedef struct ExnHandler {
                                          whatever unrelated code runs after the handler catches. */
 } ExnHandler;
 
-/* Thread-local current exception handler chain.
- * Use __thread (not C++ thread_local) in both branches so that C++ callers
- * (e.g. qt6.so) reference the TLV descriptor symbol _current_handler directly
- * rather than generating a __ZTW wrapper call.  thread_local in C++ emits a
- * lazy-init wrapper (__ZTW15current_handler) that is never defined by the main
- * binary (which compiles eval.c as C), so the dynamic lookup resolves to null
- * and the first SCM_PROTECT in a .so crashes at 0x0. */
+/* The handler records live in the control stack (runtime.c); these read it.
+ * ctl_top_handler is the innermost handler record's ExnHandler, ctl_handler_below
+ * the one outside h (NULL at the end). */
 #ifdef __cplusplus
-/* current_handler is a C CURRY_THREAD_LOCAL defined in eval.c.  The C++ TLS
- * wrapper (__ZTW...) is NOT exported from the main binary, so C++ dylibs
- * must access it via this plain C function instead. */
-extern "C" ExnHandler **curry_current_handler_ptr(void);
-#define current_handler (*curry_current_handler_ptr())
-#else
-extern CURRY_THREAD_LOCAL ExnHandler *current_handler;
+extern "C" {
+#endif
+void *ctl_top_handler(void);
+void *ctl_handler_below(void *h);
+#ifdef __cplusplus
+}
 #endif
 
 /* JIT call depth guard — defined in eval.c, C-linkage helpers used by jit.cpp
@@ -302,14 +289,13 @@ void ctl_unwind_above(void *p); /* pop what was entered after p's record, runnin
 void ctl_truncate(int depth);   /* drop records until `depth` remain (a retry that jumped past frames) */
 void ctl_check(const char *where);
 
-#define CTL_LINK_HANDLER(h)   do { ctl_push(CTL_HANDLER, &(h)); current_handler = &(h); } while (0)
-#define CTL_UNLINK_HANDLER(h) do { current_handler = (h).prev; ctl_remove(&(h)); } while (0)
+#define CTL_LINK_HANDLER(h)   do { ctl_push(CTL_HANDLER, &(h)); } while (0)
+#define CTL_UNLINK_HANDLER(h) do { ctl_remove(&(h)); } while (0)
 #define CTL_LINK_WIND(wf)     do { ctl_push(CTL_WIND, (wf)); current_wind = (wf); } while (0)
 #define CTL_UNLINK_WIND(wf)   do { current_wind = (wf)->prev; ctl_remove(wf); } while (0)
 
 /* Install/remove a handler frame (used by guard, with-exception-handler) */
 #define SCM_PROTECT(h, body, on_exn) do {              \
-    (h).prev           = current_handler;               \
     (h).handler_proc   = V_FALSE;                       \
     (h).saved_jit_depth = jit_depth_save();             \
     (h).saved_vm_handler_count = vm_handler_count_get(); \
@@ -317,7 +303,6 @@ void ctl_check(const char *where);
                        &(h).saved_vm_sp,                \
                        &(h).saved_vm_open_upvalues);    \
     ctl_push(CTL_HANDLER, &(h));                        \
-    current_handler    = &(h);                          \
     if (setjmp((h).jmp) == 0) {                        \
         body;                                           \
         CTL_UNLINK_HANDLER(h);                          \

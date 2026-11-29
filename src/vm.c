@@ -2069,12 +2069,11 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             vm->handler_stack[hi].frame_idx     = (int)(frame - vm->frames);
             vm->handler_count++;
 
-            /* Link ExnHandler into the current_handler chain.  The jmp_buf
+            /* Record the ExnHandler in the control records.  The jmp_buf
              * lives in vm_exn_handlers[] on this C frame (valid until vm_run
              * returns), so longjmp back here is always safe. */
             ExnHandler *eh = &vm_exn_handlers[hi];
             eh->exn  = V_FALSE;
-            eh->prev = current_handler;
             /* the handler: on the stack just below the thunk. #t and #f are the
              * frame markers (see ExnHandler::handler_proc): a non-procedure
              * handler becomes #<void>, which raise-continuable then reports
@@ -2082,7 +2081,6 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             eh->handler_proc = (vm->sp[-1] == V_TRUE || vm->sp[-1] == V_FALSE) ? V_VOID : vm->sp[-1];
             eh->saved_jit_depth = jit_depth_save();
             ctl_push(CTL_HANDLER, eh);
-            current_handler = eh;
 
             if (setjmp(eh->jmp) != 0) {
                 /* An exception was raised and caught by this handler.
@@ -2091,14 +2089,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                  * calls a handler in place while entries above this one may exist
                  * (guard inside the handler), and a raise from there lands here
                  * with handler_count already past them. Every raise longjmps to
-                 * current_handler without changing it, so it is this frame's own
+                 * the catching record with this frame's handler on top, so it is its own
                  * entry. Not `hi`: that is local to this case's block, whose
                  * stack slot other cases reuse once it has been left, so after a
                  * longjmp it holds whatever a later case wrote (unoptimised
                  * builds crashed). */
-                int chi = (int)(current_handler - vm_exn_handlers);
+                int chi = (int)((ExnHandler *)ctl_top_handler() - vm_exn_handlers);
                 val_t caught = vm_exn_handlers[chi].exn;
-                current_handler   = vm_exn_handlers[chi].prev;
                 ctl_remove(&vm_exn_handlers[chi]);
                 jit_depth_restore(vm_exn_handlers[chi].saved_jit_depth);
                 vm_close_upvalues(vm->handler_stack[chi].sp);
@@ -2120,7 +2117,6 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             /* Normal exit from a protected region — remove the handler. */
             if (vm->handler_count > 0) {
                 vm->handler_count--;
-                current_handler = vm_exn_handlers[vm->handler_count].prev;
                 ctl_remove(&vm_exn_handlers[vm->handler_count]);
             }
             NEXT;

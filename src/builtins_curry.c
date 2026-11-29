@@ -1205,9 +1205,9 @@ static val_t prim_map_seq(int ac, val_t *av, void *ud) {
  * handler of that same shape is taken for a guard, which only means it is not
  * made sequential. */
 static bool under_exception_handler(void) {
-    for (ExnHandler *h = current_handler; h; h = h->prev) {
+    for (ExnHandler *h = ctl_top_handler(); h; h = ctl_handler_below(h)) {
         val_t p = h->handler_proc;
-        if (p == V_TRUE || p == V_FALSE) continue;
+        if (p == V_FALSE) continue;
         if (vis_prim(p)) continue;
         if (vis_type(p, T_BCCLOSURE) && as_bcclosure(p)->chunk->arity == -2) continue;
         return true;

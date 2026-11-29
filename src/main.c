@@ -213,7 +213,6 @@ static char *rl_read_expr(void) {
  * second form this way. */
 static bool safe_read(val_t port, val_t *out) {
     ExnHandler h;
-    h.prev = current_handler;
     h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
     if (setjmp(h.jmp) == 0) {
         *out = scm_read(port);
@@ -232,7 +231,7 @@ static void eval_port_exprs(val_t port, bool print) {
     for (;;) {
         val_t expr;
         ExnHandler h;
-        h.prev = current_handler; h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
+        h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
         if (setjmp(h.jmp) == 0) {
             expr = scm_read(port);
@@ -391,7 +390,6 @@ static void eval_port_exprs(val_t port, bool print) {
                     if (!safe_read(port, &arg)) continue;
                     if (vis_eof(arg)) break;
                     ExnHandler eh;
-                    eh.prev = current_handler;
                     eh.handler_proc = V_FALSE; CTL_LINK_HANDLER(eh);
                     if (setjmp(eh.jmp) == 0) {
                         /* Restore current_handler AFTER the write, not
@@ -446,7 +444,6 @@ static void eval_port_exprs(val_t port, bool print) {
         }
 
     eval_expr:
-        h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
         h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {
@@ -726,7 +723,7 @@ int main(int argc, char **argv) {
             for (;;) {
                 val_t expr;
                 ExnHandler h;
-                h.prev = current_handler; h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
+                h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
                 uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
                 if (setjmp(h.jmp) == 0) {
                     expr = scm_read(str_port);
@@ -736,7 +733,6 @@ int main(int argc, char **argv) {
                 }
                 else { CTL_UNLINK_HANDLER(h); break; }
                 if (vis_eof(expr)) { break; }
-                h.prev = current_handler;
                 h.saved_jit_depth = jit_depth_save();
                 h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
                 if (setjmp(h.jmp) == 0) {
@@ -765,7 +761,6 @@ int main(int argc, char **argv) {
         }
         case 'l': {
             ExnHandler h;
-            h.prev = current_handler;
             h.saved_jit_depth = jit_depth_save();
             h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
             if (setjmp(h.jmp) == 0) { scm_load(optarg, GLOBAL_ENV); CTL_UNLINK_HANDLER(h); }
@@ -795,7 +790,6 @@ int main(int argc, char **argv) {
         int n_chunks = 0;
         compiler_set_source_name(compile_file);
         ExnHandler h;
-        h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
         h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {
@@ -855,7 +849,6 @@ int main(int argc, char **argv) {
         env_define(GLOBAL_ENV, sym_intern_cstr("command-line"), vptr(cmd_prim));
 
         ExnHandler h;
-        h.prev = current_handler;
         h.saved_jit_depth = jit_depth_save();
         h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         if (setjmp(h.jmp) == 0) {

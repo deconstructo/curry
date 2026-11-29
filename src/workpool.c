@@ -121,7 +121,6 @@ CURRY_THREAD_LOCAL bool pool_is_worker = false;
 
 static void execute_item(WorkItem *item) {
     ExnHandler h;
-    h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
     /* A raise inside the work item longjmps here from wherever it was in
      * the worker's VM; rewind the VM (and close captured variables) the

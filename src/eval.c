@@ -137,13 +137,11 @@ static val_t eval_call_cc(val_t proc) {
      * boundary leaves g_jit_call_depth incremented, permanently
      * downgrading this closure to the bytecode interpreter. */
     int   saved_jit_depth = jit_depth_save();
-    ExnHandler *saved_handler = current_handler;     /* see prim_call_cc */
     int   saved_hcount = vm ? vm->handler_count : 0;
     cc_push(cont, (uintptr_t)__builtin_frame_address(0));
     if (setjmp(*(jmp_buf *)cont->jmpbuf) != 0) {
         cc_pop(cont);
         jit_depth_restore(saved_jit_depth);
-        current_handler = saved_handler;
         if (vm) vm->handler_count = saved_hcount;
         if (vm) {
             vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
@@ -359,7 +357,6 @@ static __attribute__((noinline)) val_t eval_guard(val_t rest, val_t env) {
 
     val_t result = V_VOID;
     ExnHandler h;
-    h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
     vm_exn_state_save(&h.saved_vm_frame_count, &h.saved_vm_sp, &h.saved_vm_open_upvalues);
     h.saved_vm_handler_count = vm_handler_count_get();
@@ -1244,7 +1241,6 @@ tail:
         wf->before = make_prim_thunk(param_before_fn, pb);
         wf->after  = make_prim_thunk(param_after_fn,  pb);
         wf->prev   = current_wind;
-        wf->outer_handler = current_handler;
 
         apply(wf->before, V_NIL);
         CTL_LINK_WIND(wf);

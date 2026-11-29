@@ -228,7 +228,6 @@ static void *actor_thread(void *arg) {
     ExnHandler h;
     val_t result = V_VOID;
 
-    h.prev = current_handler;
     h.saved_jit_depth = jit_depth_save();
     h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
     uint64_t t0 = mono_ns();
