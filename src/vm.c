@@ -300,12 +300,14 @@ static GC_push_other_roots_proc g_prev_push_other_roots = NULL;
 
 static void vm_push_roots(void) {
     for (VM *v = g_vm_list; v; v = v->gc_next) {
+        /* Scan up to the mapped room, relaxed or not: a landing that ends the
+         * relaxation too early must not hide live slots from the collector. */
         val_t *top = v->sp + VM_GC_SLACK;
-        if (top > v->stack + v->stack_max + VM_STACK_GUARD)
-            top = v->stack + v->stack_max + VM_STACK_GUARD;
+        val_t *cap = v->stack + v->stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD;
+        if (top > cap) top = cap;
         if (v->sp >= v->stack) GC_push_all(v->stack, top);
         int nf = v->frame_count + 1;
-        if (nf > v->frames_max) nf = v->frames_max;
+        if (nf > v->frames_soft + VM_RELAX_FRAMES) nf = v->frames_soft + VM_RELAX_FRAMES;
         if (nf > 0) GC_push_all(v->frames, v->frames + nf);
     }
     if (g_prev_push_other_roots) g_prev_push_other_roots();
@@ -344,11 +346,11 @@ static void *vm_try_reserve(size_t bytes) {
     return p == MAP_FAILED ? NULL : p;
 }
 
-static size_t vm_stack_bytes(int stack_max) {
-    return ((size_t)stack_max + VM_STACK_GUARD) * sizeof(val_t);
+static size_t vm_stack_bytes(int stack_soft) {
+    return ((size_t)stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD) * sizeof(val_t);
 }
-static size_t vm_frames_bytes(int frames_max) {
-    return (size_t)frames_max * sizeof(CallFrame);
+static size_t vm_frames_bytes(int frames_soft) {
+    return ((size_t)frames_soft + VM_RELAX_FRAMES) * sizeof(CallFrame);
 }
 
 void vm_init(void) {
@@ -370,8 +372,8 @@ void vm_init(void) {
         void *st = vm_try_reserve(vm_stack_bytes(sm));
         void *fr = st ? vm_try_reserve(vm_frames_bytes(fm)) : NULL;
         if (st && fr) {
-            vm->stack = (val_t *)st;   vm->stack_max  = sm;
-            vm->frames = (CallFrame *)fr; vm->frames_max = fm;
+            vm->stack = (val_t *)st;   vm->stack_max  = vm->stack_soft  = sm;
+            vm->frames = (CallFrame *)fr; vm->frames_max = vm->frames_soft = fm;
             break;
         }
         if (st) munmap(st, vm_stack_bytes(sm));
@@ -402,8 +404,8 @@ void vm_free_vm(VM *v) {
         v->open_upvalues = up->next;
     }
     GC_call_with_alloc_lock(vm_list_remove, v);
-    munmap(v->stack,  vm_stack_bytes(v->stack_max));
-    munmap(v->frames, vm_frames_bytes(v->frames_max));
+    munmap(v->stack,  vm_stack_bytes(v->stack_soft));
+    munmap(v->frames, vm_frames_bytes(v->frames_soft));
     GC_FREE(v);
 }
 
@@ -457,8 +459,39 @@ static void vm_release_range(void *from, void *end) {
 static void vm_release_overflow_pages(void) {
     if (!vm || !vm->overflowed) return;
     vm->overflowed = false;
-    vm_release_range(vm->sp + VM_GC_SLACK, vm->stack + vm->stack_max + VM_STACK_GUARD);
-    vm_release_range(vm->frames + vm->frame_count + 1, vm->frames + vm->frames_max);
+    vm_release_range(vm->sp + VM_GC_SLACK, vm->stack + vm->stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD);
+    vm_release_range(vm->frames + vm->frame_count + 1, vm->frames + vm->frames_soft + VM_RELAX_FRAMES);
+}
+
+/* ── Room for an unwind action after an overflow (#466) ───────────────
+ * An unwind action runs at the raise point, where the stack may be exactly
+ * full. vm_relax_enter raises the limits by VM_RELAX_* for the duration of
+ * the action; it returns true if this call did it (the caller then calls
+ * vm_relax_leave), false if an enclosing action already had. An action
+ * that escapes leaves the relaxation on: the landing code calls
+ * vm_relax_landing, which ends it when the VM is back at or below the depth
+ * where it began (a landing inside the action keeps it). */
+bool vm_relax_enter(void) {
+    if (!vm || vm->relaxed) return false;
+    vm->relaxed = true;
+    vm->relax_floor = vm->frame_count;
+    vm->frames_max = vm->frames_soft + VM_RELAX_FRAMES;
+    vm->stack_max  = vm->stack_soft  + VM_RELAX_SLOTS;
+    return true;
+}
+
+static void vm_relax_end(void) {
+    vm->relaxed = false;
+    vm->frames_max = vm->frames_soft;
+    vm->stack_max  = vm->stack_soft;
+}
+
+void vm_relax_leave(bool owner) {
+    if (owner && vm && vm->relaxed) vm_relax_end();
+}
+
+void vm_relax_landing(void) {
+    if (vm && vm->relaxed && vm->frame_count <= vm->relax_floor) vm_relax_end();
 }
 
 void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues) {
@@ -471,6 +504,7 @@ void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues) {
     vm_close_upvalues((val_t *)sp);
     vm->frame_count = frame_count;
     vm->sp = (val_t *)sp;
+    vm_relax_landing();
     vm_release_overflow_pages();
 }
 
@@ -480,6 +514,7 @@ void vm_reset(void) {
     vm->frame_count = 0;
     vm->open_upvalues = NULL;
     vm->handler_count = 0;
+    vm_relax_landing();
     vm_release_overflow_pages();
 }
 
@@ -2123,6 +2158,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 /* open_upvalues: not restored from the snapshot -- see
                  * vm_exn_state_restore. vm_close_upvalues above left the
                  * list exactly right. */
+                vm_relax_landing();
                 vm_release_overflow_pages();
                 frame = &vm->frames[vm->handler_stack[chi].frame_idx];
                 PUSH(caught);
