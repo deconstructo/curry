@@ -151,7 +151,11 @@ void emit_define_store_novoid(Compiler *c, val_t name, int line) {
              * define assigns it, as it does at top level. */
             emit_store(c, name, line);
         } else {
-            /* New local */
+            /* No slot was reserved for this name: the define is not at the
+             * start of a body (inside when, if, a do body, ...), which R7RS
+             * does not allow (#497). */
+            scm_raise(V_FALSE, "define: a definition must be at the start of a body, not here (%s)",
+                      sym_cstr(name));
             add_local(c, name);
             mark_initialised(c);
             /* value already on stack; STORE_LOCAL to new slot */
@@ -497,7 +501,7 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
  * longjmps out of this function. SCM_PROTECT restores the VM state and JIT
  * call depth, then this re-raises the same exception so normal error
  * reporting (REPL, guard, etc.) is unaffected. */
-static val_t compile_time_eval(val_t expr) {
+val_t compile_time_eval(val_t expr) {
     val_t replayed;
     if (box_cte_replay(&replayed)) return replayed;   /* second pass of a boxed compile */
     ExnHandler h;
@@ -2298,6 +2302,13 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
                     scm_cons(args_sym, V_NIL))));
     val_t lam      = scm_cons(S_LAMBDA, scm_cons(args_sym, scm_cons(body, V_NIL)));
     val_t def_form = scm_cons(S_DEFINE, scm_cons(sym, scm_cons(lam, V_NIL)));
+    /* Not at the start of a body (no slot was reserved for the name): a local
+     * define is not possible there (#497), so bind the operator globally, as
+     * the dynamic-name case above does. */
+    int rslot = resolve_local(c, sym);
+    if (c->scope_depth > 0 && !(rslot >= 0 && c->locals[rslot].depth < 0))
+        def_form = scm_cons(sym_intern_cstr("%define-global!"),
+                            scm_cons(op_quoted, scm_cons(lam, V_NIL)));
 
     compile_seq(c, scm_cons(reg_call, scm_cons(def_form, V_NIL)), tail, line);
 }
