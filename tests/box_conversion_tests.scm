@@ -275,6 +275,25 @@
   n)
 (check "a local macro used in an expression" (local-macro-effect) 2)
 
+;; 21. A let-syntax / letrec-syntax body is a body: its defines get slots (#500).
+(check "define in a let-syntax body"
+       (let-syntax ((m (syntax-rules () ((_ n) (define n 1))))) (define a 5) a) 5)
+(check "a macro defining a name, and a define, in a let-syntax body"
+       (let-syntax ((m (syntax-rules () ((_ n) (define n 1))))) (define a 5) (m b) (+ a b)) 6)
+(check "that, as a call argument"
+       (+ 1 (let-syntax ((m (syntax-rules () ((_ n) (define n 1))))) (define a 5) (m b) (+ a b))) 7)
+(define (ls-captured x)
+  (let-syntax ((m (syntax-rules () ((_ n v) (define n v)))))
+    (define a x) (m b 10)
+    (let ((g (lambda () (set! a (+ a b)) a))) (g) (g))))
+(check "a let-syntax body define, captured and assigned" (ls-captured 1) 21)
+(check "letrec-syntax body define"
+       (letrec-syntax ((m (syntax-rules () ((_ e) e)))) (define q 3) (m q)) 3)
+(check "a let-syntax body with an expression before a define raises"
+       (guard (e (#t 'raised))
+         (eval '(let-syntax ((m (syntax-rules () ((_) 1)))) (display "") (define a 5) a) (interaction-environment)))
+       'raised)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
