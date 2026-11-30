@@ -156,11 +156,6 @@ void emit_define_store_novoid(Compiler *c, val_t name, int line) {
              * does not allow (#497). */
             scm_raise(V_FALSE, "define: a definition must be at the start of a body, not here (%s)",
                       sym_cstr(name));
-            add_local(c, name);
-            mark_initialised(c);
-            /* value already on stack; STORE_LOCAL to new slot */
-            emit_ab(c, OP_STORE_LOCAL,
-                    (uint8_t)(c->local_count - 1), line);
         }
     }
 }
