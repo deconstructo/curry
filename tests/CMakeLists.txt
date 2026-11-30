@@ -74,6 +74,7 @@ set_tests_properties(c_stack_overflow PROPERTIES TIMEOUT 120)
 add_test(NAME list_traversal_arguments COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/list_traversal_arguments_tests.scm)
 set_tests_properties(list_traversal_arguments PROPERTIES TIMEOUT 60)
 add_test(NAME list_arguments COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/list_arguments_tests.scm)
+add_test(NAME environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/environment_tests.scm)
 add_test(NAME nan_bounds COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nan_bounds_tests.scm)
 # A loop that is not given a reachable bound would hang rather than fail.
 set_tests_properties(nan_bounds PROPERTIES TIMEOUT 60)

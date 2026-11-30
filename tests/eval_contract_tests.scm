@@ -46,8 +46,7 @@
        (guard (e ((error-object? e) (error-object-message e))) (eval '(error "oops" 1) (interaction-environment)))
        "oops")
 
-;;; (R7RS `environment` is not defined yet, so eval is only tested with
-;;; (interaction-environment); see the issue linked from the B2 note.)
+;;; (`environment` is tested in environment_tests.scm.)
 
 ;;; load of a file: macros, internal defines, state
 (load "fixtures/eval_contract/loaded.scm")

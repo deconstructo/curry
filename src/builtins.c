@@ -6,6 +6,7 @@
 #include "syntax_rules.h"
 #include "syntax_case.h"
 #include "env.h"
+#include "modules.h"
 #include "symbol.h"
 #include "numeric.h"
 #include "symbolic.h"
@@ -2822,6 +2823,19 @@ static val_t prim_eval(int ac, val_t *av, void *ud) {
     return vm_eval(av[0], env);
 }
 static val_t prim_interaction_env(int ac, val_t *av, void *ud) { (void)ac;(void)av;(void)ud; return GLOBAL_ENV; }
+/* R7RS 6.12 (environment import-set ...): a new environment holding exactly
+ * what those import sets provide. Each set is imported as (import set), so
+ * only/except/rename/prefix and the module path work as for a real import. */
+static val_t prim_environment(int ac, val_t *av, void *ud) {
+    (void)ud;
+    val_t env = env_new_root();
+    for (int i = 0; i < ac; i++) {
+        if (!vis_pair(av[i]))
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "environment: an import set must be a list");
+        modules_eval_form(scm_cons(S_IMPORT, scm_cons(av[i], V_NIL)), env);
+    }
+    return env;
+}
 static val_t prim_error_message(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_error(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "error-object-message: not an error object");
@@ -4194,6 +4208,7 @@ void builtins_register(val_t env) {
     /* Control */
     DEF("%control-depth", prim_control_depth, 0, 0);
     DEF("eval",prim_eval,1,2); DEF("interaction-environment",prim_interaction_env,0,0);
+    DEF("environment",prim_environment,0,-1);
     DEF("apply",prim_apply,2,-1);
     DEF("for-each",prim_for_each,2,-1);
     DEF("filter",prim_filter,2,2); DEF("fold-left",prim_fold,3,3); DEF("fold-right",prim_fold_right,3,3);
