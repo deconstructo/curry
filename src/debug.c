@@ -202,6 +202,14 @@ static void cmd_backtrace(const CallFrame *cur) {
     }
 }
 
+/* The value of a local: a boxed one (#448) is shown by what is in its box,
+ * and by the box itself while the slot does not hold one yet. */
+static val_t local_slot_value(const CallFrame *fr, const LocalDebugEntry *e) {
+    val_t v = fr->slots[e->slot & LDBG_SLOT_MASK];
+    if ((e->slot & LDBG_BOXED) && vis_pair(v)) return as_pair(v)->car;
+    return v;
+}
+
 /* A local is shown iff its declaration range covers the current ip and
  * its slot is within the frame's live stack window. */
 static void cmd_locals(const CallFrame *fr) {
@@ -211,9 +219,9 @@ static void cmd_locals(const CallFrame *fr) {
     for (int i = 0; i < ch->local_debug_len; i++) {
         const LocalDebugEntry *e = &ch->local_debug[i];
         if (off < e->start_pc || off >= e->end_pc) continue;
-        if (fr->slots + e->slot >= vm->sp) continue;
+        if (fr->slots + (e->slot & LDBG_SLOT_MASK) >= vm->sp) continue;
         printf("  %s = ", sym_cstr(e->name));
-        scm_write(fr->slots[e->slot], PORT_STDOUT);
+        scm_write(local_slot_value(fr, e), PORT_STDOUT);
         putchar('\n');
         shown++;
     }
@@ -251,9 +259,9 @@ static bool local_by_name(const CallFrame *fr, const char *name, val_t *out) {
     for (int i = ch->local_debug_len - 1; i >= 0; i--) {
         const LocalDebugEntry *e = &ch->local_debug[i];
         if (off < e->start_pc || off >= e->end_pc) continue;
-        if (fr->slots + e->slot >= vm->sp) continue;
+        if (fr->slots + (e->slot & LDBG_SLOT_MASK) >= vm->sp) continue;
         if (strcmp(sym_cstr(e->name), name) == 0) {
-            *out = fr->slots[e->slot];
+            *out = local_slot_value(fr, e);
             return true;
         }
     }

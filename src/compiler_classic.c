@@ -140,7 +140,12 @@ void emit_define_store_novoid(Compiler *c, val_t name, int line) {
         if (slot >= 0 && c->locals[slot].depth < 0) {
             /* Initialise the pre-declared slot */
             c->locals[slot].depth = c->scope_depth;
-            emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
+            if (c->locals[slot].boxed) {   /* #448: the box was made at the reservation */
+                emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
+                emit(c, OP_BOX_SET, line);
+            } else {
+                emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
+            }
         } else {
             /* New local */
             add_local(c, name);
@@ -489,6 +494,8 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
  * call depth, then this re-raises the same exception so normal error
  * reporting (REPL, guard, etc.) is unaffected. */
 static val_t compile_time_eval(val_t expr) {
+    val_t replayed;
+    if (box_cte_replay(&replayed)) return replayed;   /* second pass of a boxed compile */
     ExnHandler h;
     val_t result = V_VOID;
     bool  raised = false;
@@ -501,6 +508,7 @@ static val_t compile_time_eval(val_t expr) {
         raised = true;
     });
     if (raised) scm_raise_val(h.exn);
+    box_cte_record(result);
     return result;
 }
 
@@ -1622,6 +1630,7 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
         compile(d, init, false, line);
         add_local(d, vcar(spec));
         mark_initialised(d);
+        box_bind(d, d->local_count - 1);   /* #448 */
         vs = vcdr(vs);
     }
 
@@ -1679,8 +1688,16 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     }
     int base = saved - nv;
     release_pending_slots(d, saved);
-    for (int i = nv - 1; i >= 0; i--)
+    /* Each iteration binds fresh variables (R7RS): a closure that captured
+     * one keeps that iteration's value, so its upvalue is closed before the
+     * slot is reused, and a boxed variable gets a new box. (A step
+     * expression is compiled, so every capture is known by now.) */
+    for (int i = nv - 1; i >= 0; i--) {
+        Local *lv = &d->locals[base + i];
+        if (lv->captured) emit_ab(d, OP_CLOSE_UP, (uint8_t)(base + i), line);
         emit_ab(d, OP_STORE_LOCAL, (uint8_t)(base + i), line);
+        if (lv->boxed) emit_ab(d, OP_BOX_LOCAL, (uint8_t)(base + i), line);
+    }
 
     /* Jump back to loop head */
     int back = emit_jump(d, OP_JUMP, line);

@@ -771,6 +771,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                 add_local(c, vcar(p));
                 c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                 emit(c, OP_VOID, line); /* reserve stack slot */
+                box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
             }
         }
 
@@ -790,6 +791,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, spec.bindings[i].name);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_SYNTAX) {
                 /* Macro registration is pure compile-time bookkeeping (see
@@ -828,6 +830,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, sym);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_VALUES) {
                 /* (define-values (var...) expr) binds N names, not one --
@@ -848,6 +851,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, vcar(p));
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else {
                 val_t defname = vcar(vcdr(form));
@@ -856,11 +860,13 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, defname);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 } else if (vis_pair(defname)) {
                     /* (define (f ...) ...) sugar */
                     add_local(c, vcar(defname));
                     c->locals[c->local_count - 1].depth = -1;
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             }
         } else {
@@ -1067,12 +1073,19 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
  * of locals than the first keeps the first result (unboxed, as before). */
 enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 
+/* The results of the compile-time evaluations (macro transformers) a
+ * compile makes, in order. Pass 1 records them and pass 2 replays them, so
+ * a transformer with a side effect runs once. */
+typedef struct { val_t *v; int n, cap; } CteLog;
+
 typedef struct BoxSession {
     int      next_id;      /* ids handed out so far in this pass            */
     int      cap;
     uint8_t *flags;        /* per id: BOX_CAPTURED | BOX_ASSIGNED            */
     const uint8_t *plan;   /* per id, from the previous pass: box it (or NULL) */
     int      plan_n;
+    CteLog  *log;          /* compile-time evaluations: recorded by pass 1, replayed by pass 2 */
+    int      cte_next;     /* replay position */
     struct BoxSession *prev;
 } BoxSession;
 
@@ -1095,6 +1108,8 @@ void box_bind(Compiler *c, int slot) {
     if (s->plan && id < s->plan_n && s->plan[id]) {
         l->boxed = true;
         emit_ab(c, OP_BOX_LOCAL, (uint8_t)slot, 0);
+        if (l->dbg_idx >= 0 && l->dbg_idx < c->chunk->local_debug_len)
+            c->chunk->local_debug[l->dbg_idx].slot |= LDBG_BOXED;
     }
 }
 
@@ -1118,14 +1133,35 @@ void box_mark_assigned(Compiler *c, val_t name) {
     }
 }
 
+/* The compile-time evaluations (compile_time_eval in compiler_classic.c):
+ * pass 2 replays pass 1's results. Returns true and sets *out when it did. */
+bool box_cte_replay(val_t *out) {
+    BoxSession *s = g_box_session;
+    if (!s || !s->plan || !s->log || s->cte_next >= s->log->n) return false;
+    *out = s->log->v[s->cte_next++];
+    return true;
+}
+
+void box_cte_record(val_t v) {
+    BoxSession *s = g_box_session;
+    if (!s || s->plan || !s->log) return;
+    if (s->log->n == s->log->cap) {
+        int ncap = s->log->cap ? s->log->cap * 2 : 8;
+        val_t *nv = (val_t *)gc_alloc_raw_pinned((size_t)ncap * sizeof(val_t));
+        if (s->log->v) memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));
+        s->log->v = nv; s->log->cap = ncap;
+    }
+    s->log->v[s->log->n++] = v;
+}
+
 /* Run one pass of a top-level compile under a session. `body` does the
  * compile and returns the closure. On return `*need_plan` is a freshly
  * allocated plan (one byte per id) if a second pass is wanted, else NULL;
  * `*ids` is the number of boxable locals the pass bound. */
 typedef val_t (*CompilePass)(void *arg);
-static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int plan_n,
+static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int plan_n, CteLog *log,
                           uint8_t **need_plan, int *ids) {
-    BoxSession s = { 0, 0, NULL, plan, plan_n, g_box_session };
+    BoxSession s = { 0, 0, NULL, plan, plan_n, log, 0, g_box_session };
     g_box_session = &s;
     val_t result = V_VOID;
     ExnHandler h;
@@ -1151,14 +1187,18 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
  * was found. */
 static val_t compile_boxed(CompilePass body, void *arg) {
     uint8_t *plan; int ids1;
-    val_t r1 = compile_pass(body, arg, NULL, 0, &plan, &ids1);
+    CteLog log = { NULL, 0, 0 };
+    val_t r1 = compile_pass(body, arg, NULL, 0, &log, &plan, &ids1);
     if (!plan) return r1;
     uint8_t *plan2; int ids2;
     val_t r2 = V_VOID;
     ExnHandler h;
     bool raised = false;
-    SCM_PROTECT(h, { r2 = compile_pass(body, arg, plan, ids1, &plan2, &ids2); },
+    SCM_PROTECT(h, { r2 = compile_pass(body, arg, plan, ids1, &log, &plan2, &ids2); },
                    { raised = true; });
+    if (raised) {   /* a raise can leave the self-tail state armed for a Compiler that never ran */
+        g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
+    }
     if (raised || ids2 != ids1) {
 #ifndef NDEBUG
         fprintf(stderr, "[compile] box pass %s (ids %d -> %d); keeping the unboxed code\n",

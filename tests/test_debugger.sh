@@ -133,6 +133,20 @@ else
     echo "FAIL: q exits non-zero (got 0)"; (( fail++ )) || true
 fi
 
+# ── a boxed variable (captured and assigned, #448) is shown by its value ────
+cat > "$TMP/box.scm" <<'EOF2'
+(define (mk x)
+  (set! x (+ x 1))
+  (let ((g (lambda () x)))
+    (breakpoint)
+    g))
+(display ((mk 5)))
+(newline)
+EOF2
+out=$(printf 'locals\np x\nc\n' | "$CURRY" "$TMP/box.scm" 2>&1)
+check "locals shows a boxed variable's value"  "$out" "x = 6"
+check_absent "locals does not show the box"    "$out" "x = (6)"
+
 # ── inactive debugger leaves programs untouched ─────────────────────────────
 out=$("$CURRY" -e '(display (+ 40 2))' 2>&1)
 check "no debugger: -e unaffected"         "$out" "42"
