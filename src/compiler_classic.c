@@ -803,6 +803,8 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     sr_set_current_local_macros(saved_locals);
     sr_set_current_local_vars(saved_vars);
 
+    /* The body is a real body (R7RS), so its defines get slots (#500). */
+    lambda_prescan(c, body, line);
     compile_seq(c, body, tail, line);
     end_scope(c, line);
 }
