@@ -240,6 +240,41 @@
 (check "do inits that bind locals, with steps"
        (do ((i 0 (+ i 1)) (j (let ((k 5)) (* k 2)) (+ j 1))) ((= i 2) (list i j))) '(2 12))
 
+;; 19. A define must start a body (#497); (begin (define ...)) in a body counts (R7RS).
+(define (raises-form? form) (guard (e (#t #t)) (eval form (interaction-environment)) #f))
+(check "define inside when raises" (raises-form? '(define (d1) (when #t (define x 2)) 1)) #t)
+(check "define inside if raises" (raises-form? '(define (d2) (if #t (define y 1)) 5)) #t)
+(check "define in a do body raises (it used to hang)"
+       (raises-form? '(define (d3) (do ((i 0 (+ i 1))) ((= i 2) 1) (define z 1)))) #t)
+(check "the interpreter works after those errors" (eval '(+ 1 1) (interaction-environment)) 2)
+(define (begin-defs) (begin (define a 1) (begin (define b 2) (define c 3))) (+ a b c))
+(check "begin with defines at the start of a body" (begin-defs) 6)
+(define (begin-then-def) (define p 1) (begin (define q 2)) (define r 3) (+ p q r))
+(check "defines on both sides of a begin" (begin-then-def) 6)
+(define (begin-captured)
+  (begin (define n 0) (define (inc!) (set! n (+ n 1)) n))
+  (inc!) (inc!))
+(check "a define inside begin, captured and assigned" (begin-captured) 2)
+(check "a top-level begin with a define still works" (begin (begin (define top-b 4)) top-b) 4)
+
+;; 20. A macro expanding to a define, after a body-local define-syntax (#498).
+(define (local-macro-define)
+  (define-syntax def (syntax-rules () ((_ n v) (define n v))))
+  (def x 1) (def y 2)
+  (+ x y))
+(check "a local macro that expands to a define" (local-macro-define) 3)
+(define (local-macro-twice)
+  (define-syntax def (syntax-rules () ((_ n v) (define n v))))
+  (def x 1) (def x 2)
+  x)
+(check "that macro defining one name twice" (local-macro-twice) 2)
+(define (local-macro-effect)
+  (define-syntax two (syntax-rules () ((_ e) (begin e e))))
+  (define n 0)
+  (two (set! n (+ n 1)))
+  n)
+(check "a local macro used in an expression" (local-macro-effect) 2)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

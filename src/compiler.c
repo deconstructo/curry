@@ -738,6 +738,39 @@ static bool prescan_reserved(Compiler *c, val_t name) {
     return false;
 }
 
+/* The forms of a body as the prescan sees them: a (begin ...) at body level
+ * is spliced in (R7RS: its definitions are the body's definitions, #497), and
+ * a macro use that expands to a define or a begin is expanded. Used only to
+ * find what to reserve; the real compile still sees the original forms. */
+static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
+    for (; vis_pair(body); body = vcdr(body)) {
+        val_t form = prescan_macroexpand_defines(c, vcar(body));
+        if (vis_pair(form) && vis_symbol(vcar(form)) &&
+            lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
+            prescan_flatten(c, vcdr(form), rev);
+        else {
+            /* A body-local (define-syntax n (syntax-rules ...)) is registered
+             * now, so a later macro use in the same body that expands to a
+             * define is expanded here too (#498); compile_define_syntax
+             * registers it again when the body is compiled. A failure is
+             * left for that real pass to report. */
+            if (vis_pair(form) && vis_symbol(vcar(form)) &&
+                lang_translate(vcar(form)) == S_DEFINE_SYNTAX &&
+                scm_list_length(form) == 3 && vis_symbol(vcar(vcdr(form)))) {
+                val_t xfm = vcar(vcdr(vcdr(form)));
+                if (vis_pair(xfm) && vcar(xfm) == S_SYNTAX_RULES) {
+                    ExnHandler h;
+                    bool raised = false;
+                    val_t t = V_VOID;
+                    SCM_PROTECT(h, t = compile_time_eval(xfm), raised = true);
+                    if (!raised) add_syntax_local(c, vcar(vcdr(form)), t);
+                }
+            }
+            *rev = scm_cons(form, *rev);
+        }
+    }
+}
+
 /* Scan a lambda body for internal defines and pre-declare them as locals
  * (letrec* semantics), enforcing R7RS's "definitions must precede all
  * expressions in the body". Factored out of compile_lambda so ir_emit's
@@ -748,7 +781,10 @@ static bool prescan_reserved(Compiler *c, val_t name) {
  * reservation carved out) and has no natural IR-tree representation, so
  * both callers just run it directly rather than duplicating it. */
 void lambda_prescan(Compiler *c, val_t body, int line) {
-    val_t bscan = body;
+    val_t rev = V_NIL;
+    prescan_flatten(c, body, &rev);
+    val_t bscan = V_NIL;
+    for (; vis_pair(rev); rev = vcdr(rev)) bscan = scm_cons(vcar(rev), bscan);
     bool body_has_expr = false;
     while (vis_pair(bscan)) {
         val_t form = prescan_macroexpand_defines(c, vcar(bscan));
