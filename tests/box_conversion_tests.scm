@@ -216,6 +216,30 @@
 (check "a macro transformer expression runs once in a form that needs two passes" cte-count 1)
 (check "and the macro works" (m-once) 'once)
 
+;; 17. A name defined twice in one body: the second define assigns (#494).
+(define (twice-def) (define x 1) (define x 2) x)
+(check "a body defines a name twice" (twice-def) 2)
+(define (twice-def-closure)
+  (define x 1) (define x 2)
+  (define (f) (set! x (+ x 1)) x)
+  (f))
+(check "a name defined twice, then captured and assigned" (twice-def-closure) 3)
+(define (twice-def-fn) (define (g) 1) (define (g) 2) (g))
+(check "a procedure defined twice" (twice-def-fn) 2)
+(define (twice-def-mixed) (define x 1) (define y 5) (define x 2) (+ x y))
+(check "a name defined twice with another define between" (twice-def-mixed) 7)
+(define (def-shadows-param x) (define x 7) x)
+(check "a body define shadows a parameter" (def-shadows-param 1) 7)
+
+;; 18. do inits are evaluated outside the loop's variables (#495).
+(define do-a 99)
+(check "a do init does not see the variables before it"
+       (do ((do-a 1) (b (lambda () do-a))) (#t (b))) 99)
+(check "a do init with a let still works"
+       (do ((i 0 (+ i 1)) (acc 0 (+ acc (let ((x 1)) x)))) ((= i 3) acc)) 3)
+(check "do inits that bind locals, with steps"
+       (do ((i 0 (+ i 1)) (j (let ((k 5)) (* k 2)) (+ j 1))) ((= i 2) (list i j))) '(2 12))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
