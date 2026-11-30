@@ -402,37 +402,38 @@ val_t sx_poly_resultant(val_t p, val_t q, val_t var) {
     if (!cp || !cq) scm_raise(V_FALSE, "poly-resultant: arguments must be polynomials");
     if (dp < 0 || dq < 0) return Q(0);
 
-    /* res(p,q) = (-1)^(dp*dq) * lc(q)^(dp-dq) * res(q, p mod q) for dp > dq */
-    /* Use subresultant PRS to compute resultant */
+    /* Euclid's algorithm on the true remainder (division over Q):
+     *   res(a, b) = (-1)^(da*db) * lc(b)^(da - dr) * res(b, a mod b)
+     * with dr = deg(a mod b), res(a, 0) = 0, and res(a, c) = c^da for a
+     * constant c. (An earlier version used the pseudo-remainder, which is
+     * scaled by a power of lc(b), without undoing the scale: non-monic
+     * inputs gave a wrong value, #461.) */
     val_t *a = poly_copy(cp, dp); int da = dp;
     val_t *b = poly_copy(cq, dq); int db = dq;
-
     val_t res = Q(1);
-    int sign = 1;
+    bool neg = false;
 
-    while (db >= 0) {
-        if (da < db) {
-            /* swap */
-            val_t *tmp = a; a = b; b = tmp;
-            int td = da; da = db; db = td;
-            if (da % 2 == 1 && db % 2 == 1) sign = -sign;
+    if (da < db) {                       /* res(a, b) = (-1)^(da*db) res(b, a) */
+        val_t *t = a; a = b; b = t;
+        int td = da; da = db; db = td;
+        if ((da % 2 == 1) && (db % 2 == 1)) neg = !neg;
+    }
+    for (;;) {
+        if (db == 0) {                   /* b is a nonzero constant */
+            res = num_mul(res, num_expt(b[0], Q(da)));
+            break;
         }
-
         val_t *rem; int dr;
         val_t *quot; int dqt;
-        poly_pseudo_div(a, da, b, db, &quot, &dqt, &rem, &dr);
+        poly_div(a, da, b, db, &quot, &dqt, &rem, &dr);
         (void)quot; (void)dqt;
-
-        res = num_mul(res, num_expt(b[db], Q(da - db)));
-        if ((da % 2 == 1) && (db % 2 == 1)) sign = -sign;
-
+        if (dr < 0) return Q(0);         /* b divides a: a common factor */
+        res = num_mul(res, num_expt(b[db], Q(da - dr)));
+        if ((da % 2 == 1) && (db % 2 == 1)) neg = !neg;
         a = b; da = db;
         b = rem; db = dr;
     }
-    if (da == 0) res = num_mul(res, num_expt(a[0], Q(db + 1)));
-    /* (db is -1 here, so exponent is 0, so result is just res) */
-    val_t out = sign < 0 ? num_neg(res) : res;
-    return out;
+    return neg ? num_neg(res) : res;
 }
 
 /* ========================================================================== */

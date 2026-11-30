@@ -81,6 +81,54 @@
   (assert-equal "resultant(x^2+1, x-1) = 2"
     (simplify r) 2))
 
+;;; #461: non-monic polynomials. The resultant is checked against the Sylvester
+;;; determinant, computed here with exact arithmetic, for degrees in either
+;;; order, a constant, a common root, rational and negative coefficients.
+(define (coef->expr coefs)             ; descending coefficients -> expression in x
+  (let loop ((cs coefs) (deg (- (length coefs) 1)) (acc 0))
+    (if (null? cs) acc (loop (cdr cs) (- deg 1) (+ acc (* (car cs) (expt x deg)))))))
+(define (sylvester p q)                ; descending coefficient lists -> matrix as list of rows
+  (let* ((m (- (length p) 1)) (n (- (length q) 1)) (size (+ m n)))
+    (define (row coefs shift)
+      (let ((pad-right (- size (length coefs) shift)))
+        (append (make-list shift 0) coefs (make-list pad-right 0))))
+    (append (let loop ((i 0)) (if (= i n) '() (cons (row p i) (loop (+ i 1)))))
+            (let loop ((i 0)) (if (= i m) '() (cons (row q i) (loop (+ i 1))))))))
+(define (row-minus row pivot f)        ; row - f * pivot
+  (map (lambda (r pv) (- r (* f pv))) row pivot))
+(define (det rows)                     ; exact Gaussian elimination, determinant by pivots
+  (cond ((null? rows) 1)
+        (else
+         (let* ((pivot-pos (let find ((rs rows) (i 0))
+                             (cond ((null? rs) #f)
+                                   ((zero? (car (car rs))) (find (cdr rs) (+ i 1)))
+                                   (else i)))))
+           (if (not pivot-pos)
+               0
+               (let* ((pivot (list-ref rows pivot-pos))
+                      (others (append (list-head rows pivot-pos) (list-tail rows (+ pivot-pos 1))))
+                      (sign (if (even? pivot-pos) 1 -1))
+                      (reduced (map (lambda (r) (cdr (row-minus r pivot (/ (car r) (car pivot))))) others)))
+                 (* sign (car pivot) (det reduced))))))))
+(for-each
+  (lambda (case)
+    (let ((p (car case)) (q (cadr case)))
+      (assert-equal (list "resultant against the Sylvester determinant" p q)
+        (simplify (poly-resultant (coef->expr p) (coef->expr q) x))
+        (det (sylvester p q)))))
+  '(((2 0 -2) (3 -6))            ; the issue: 54
+    ((3 0 1) (2 5 -1))
+    ((1 0 0 -2) (5 3))
+    ((4 -1 7) (2 0 3 1))         ; the first has the lower degree
+    ((6 5 1) (3 1))              ; a common root: 0
+    ((5) (2 3 1))                ; a constant
+    ((2 3 1) (5))
+    ((7 0 0 0 1) (3 2 1))
+    ((-2 3 0 4) (-5 1))
+    ((1/2 1/3 1) (2/3 5))
+    ((3 2 1) (3 2 1))            ; equal polynomials: 0
+    ((9 0 -1) (3 -1))))          ; 9x^2-1 = (3x-1)(3x+1), q = 3x-1: 0
+
 ;;; ============================================================
 ;;; 3. poly-squarefree
 ;;; ============================================================
