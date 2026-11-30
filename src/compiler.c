@@ -730,6 +730,14 @@ static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
     return form; /* expansion budget exhausted -- back off, let the real pass report it */
 }
 
+/* True if a body define of `name` already has its slot reserved in this
+ * prescan (a name defined twice in one body gets one slot, #494). */
+static bool prescan_reserved(Compiler *c, val_t name) {
+    for (int i = c->local_count - 1; i >= 0 && c->locals[i].depth < 0; i--)
+        if (c->locals[i].name == name) return true;
+    return false;
+}
+
 /* Scan a lambda body for internal defines and pre-declare them as locals
  * (letrec* semantics), enforcing R7RS's "definitions must precede all
  * expressions in the body". Factored out of compile_lambda so ir_emit's
@@ -855,12 +863,17 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                 }
             } else {
                 val_t defname = vcar(vcdr(form));
-                if (vis_symbol(defname)) {
+                if (vis_symbol(defname) && prescan_reserved(c, defname)) {
+                    /* defined twice: the first reservation serves both */
+                } else if (vis_symbol(defname)) {
                     /* simple (define x ...) */
                     add_local(c, defname);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
                     box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                } else if (vis_pair(defname) && vis_symbol(vcar(defname)) &&
+                           prescan_reserved(c, vcar(defname))) {
+                    /* defined twice, see above */
                 } else if (vis_pair(defname)) {
                     /* (define (f ...) ...) sugar */
                     add_local(c, vcar(defname));

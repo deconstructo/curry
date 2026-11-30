@@ -146,6 +146,10 @@ void emit_define_store_novoid(Compiler *c, val_t name, int line) {
             } else {
                 emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
             }
+        } else if (slot >= 0 && c->locals[slot].depth == c->scope_depth) {
+            /* The name is already defined in this scope (#494): the second
+             * define assigns it, as it does at top level. */
+            emit_store(c, name, line);
         } else {
             /* New local */
             add_local(c, name);
@@ -1622,13 +1626,20 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     Compiler *d = lc;       /* alias so the rest of the function is readable */
     begin_scope(d);
 
-    /* Evaluate and bind init values */
+    /* Evaluate every init first, each in the scope outside the loop (an init
+     * does not see the variables before it, #495): the values wait on the
+     * stack as pending slots, then become the variables. */
+    int init_base = d->local_count;
     val_t vs = var_specs;
     while (vis_pair(vs)) {
-        val_t spec = vcar(vs);
-        val_t init = vcar(vcdr(spec));
-        compile(d, init, false, line);
-        add_local(d, vcar(spec));
+        compile(d, vcar(vcdr(vcar(vs))), false, line);
+        reserve_pending_slot(d);
+        vs = vcdr(vs);
+    }
+    release_pending_slots(d, init_base);
+    vs = var_specs;
+    while (vis_pair(vs)) {
+        add_local(d, vcar(vcar(vs)));
         mark_initialised(d);
         box_bind(d, d->local_count - 1);   /* #448 */
         vs = vcdr(vs);
