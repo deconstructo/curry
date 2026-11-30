@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796023421331,
+  "lastUpdate": 1796024061753,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25813,6 +25813,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 77.379,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a10eafc21dfb1df2c0fc1696c4c4f8a53d31fcae",
+          "message": "Merge pull request #503 from deconstructo/fix/500-let-syntax-body-defines\n\nfix(compiler): a let-syntax / letrec-syntax body gets its defines prescanned (#500)",
+          "timestamp": "2026-11-30T18:33:39+11:00",
+          "tree_id": "7c3abb5bb0d05c19b0742db868b7c9178c519744",
+          "url": "https://github.com/deconstructo/curry/commit/a10eafc21dfb1df2c0fc1696c4c4f8a53d31fcae"
+        },
+        "date": 1796024060526,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.327,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.461,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 142.616,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 277.92,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 63.788,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 87.552,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 64.851,
             "unit": "ms"
           }
         ]
