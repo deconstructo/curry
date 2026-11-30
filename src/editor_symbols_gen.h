@@ -258,6 +258,7 @@ static const LspSym lsp_builtins[] = {
     {"elliptic-k", "builtin procedure"},
     {"elliptic-pi", "builtin procedure"},
     {"emergency-exit", "builtin procedure"},
+    {"environment", "builtin procedure"},
     {"eof-object", "builtin procedure"},
     {"eof-object?", "builtin procedure"},
     {"eq?", "builtin procedure"},
@@ -709,7 +710,7 @@ static const LspSym lsp_builtins[] = {
     {"∂", "builtin procedure"},
     {"∫", "builtin procedure"},
 };
-static const int lsp_builtins_n = 638;
+static const int lsp_builtins_n = 639;
 
 static const LspSyn lsp_akk_forms[] = {
     {"šakānum", "define", "special form"},
