@@ -771,6 +771,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                 add_local(c, vcar(p));
                 c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                 emit(c, OP_VOID, line); /* reserve stack slot */
+                box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
             }
         }
 
@@ -790,6 +791,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, spec.bindings[i].name);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_SYNTAX) {
                 /* Macro registration is pure compile-time bookkeeping (see
@@ -828,6 +830,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, sym);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_VALUES) {
                 /* (define-values (var...) expr) binds N names, not one --
@@ -848,6 +851,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, vcar(p));
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             } else {
                 val_t defname = vcar(vcdr(form));
@@ -856,11 +860,13 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     add_local(c, defname);
                     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 } else if (vis_pair(defname)) {
                     /* (define (f ...) ...) sugar */
                     add_local(c, vcar(defname));
                     c->locals[c->local_count - 1].depth = -1;
                     emit(c, OP_VOID, line); /* reserve stack slot */
+                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
                 }
             }
         } else {
