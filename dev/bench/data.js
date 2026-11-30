@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796020402596,
+  "lastUpdate": 1796021469039,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -25695,6 +25695,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 77.298,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2e15ef53d6764cf9c4eaa6e20778a4d603e99645",
+          "message": "Merge pull request #499 from deconstructo/fix/494-495-defines-do\n\nfix(compiler): a body that defines a name twice assigns it (#494); do inits do not see the loop variables (#495)",
+          "timestamp": "2026-11-30T17:50:17+11:00",
+          "tree_id": "4b433bc5e04e00e6a6069f0b0e68a48b3b9e7ec8",
+          "url": "https://github.com/deconstructo/curry/commit/2e15ef53d6764cf9c4eaa6e20778a4d603e99645"
+        },
+        "date": 1796021467657,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.9,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.054,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 179.889,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 351.969,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 82.764,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 111.701,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 89.099,
             "unit": "ms"
           }
         ]
