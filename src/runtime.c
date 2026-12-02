@@ -173,7 +173,16 @@ static void ctl_pop_to(int depth) {
             if (!outer_relax) ctl_relax_from = (uintptr_t)__builtin_frame_address(0);
             bool vm_owner = vm_relax_enter();   /* VM frames and slots too (#466) */
             if (wf->c_after) wf->c_after(wf->c_arg);
-            else             apply(wf->after, V_NIL);
+            /* A Scheme after thunk runs only while there is C stack for it,
+             * margin included (#517). After thunks that raise each start an
+             * unwind inside the one before, so the stack grows once per wind
+             * frame; when even the margin is used up, a thunk could only fail
+             * the check again one level deeper, and so on until the process
+             * crashed. It is skipped instead, and the raise (a stack-overflow
+             * by then) reaches its handler. A C cleanup needs little stack
+             * and always runs. Measured here, below ctl_relax_from, so the
+             * margin counts. */
+            else if (!c_stack_exhausted()) apply(wf->after, V_NIL);
             vm_relax_leave(vm_owner);
             ctl_relax_from = outer_relax;
             break;

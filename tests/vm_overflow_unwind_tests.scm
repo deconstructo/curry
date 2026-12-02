@@ -140,6 +140,49 @@
        'caught)
 (check "its after thunk ran" out '(later))
 
+;; After thunks that each raise (#517): every raise starts an unwind inside
+;; the after thunk before it, so the C stack grows once per wind frame. Once
+;; even the margin is used up, the remaining Scheme after thunks are skipped
+;; and the guard gets a stack-overflow, instead of a segmentation fault.
+(define (code e) (if (error-object? e) (error-object-code e) e))
+(define (raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1) (raising-afters (- n 1))))
+                (lambda () (raise 2))))
+(check "raising after thunks, shallow: the last raise wins"
+       (guard (e (#t (code e))) (raising-afters 10)) 2)
+;; At the issue's depth the answer depends on the stack size (ctest raises the
+;; limit to 64 MB): the last raise if everything fits, else the overflow.
+(check "raising after thunks, the issue's depth"
+       (and (memv (guard (e (#t (code e))) (raising-afters 300)) '(2 stack-overflow)) #t) #t)
+(check "raising after thunks, far too deep"
+       (guard (e (#t (code e))) (raising-afters 100000)) 'stack-overflow)
+(define afters-run 0)
+(define (counting-raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1) (counting-raising-afters (- n 1))))
+                (lambda () (set! afters-run (+ afters-run 1)) (raise 2))))
+(guard (e (#t #f)) (counting-raising-afters 3000))
+(check "the after thunks run while there is stack" (> afters-run 10) #t)
+(define mx517 (make-mutex))
+(define (mutex-raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1)
+                               (with-mutex mx517 (lambda () (mutex-raising-afters (- n 1))))))
+                (lambda () (raise 2))))
+(check "with-mutex inside raising after thunks"
+       (guard (e (#t (code e))) (mutex-raising-afters 1)) 2)
+(check "the mutex is free afterwards"
+       (with-mutex mx517 (lambda () 'locked-again)) 'locked-again)
+(define sem517 (make-semaphore 0))
+(define actor517 #f)
+(spawn (lambda ()
+         (set! actor517 (guard (e (#t (code e))) (raising-afters 3000)))
+         (sem-post! sem517)))
+(sem-wait! sem517)
+(check "raising after thunks in an actor" actor517 'stack-overflow)
+(check "the interpreter works afterwards" (let loop ((i 0)) (if (= i 10) i (loop (+ i 1)))) 10)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
