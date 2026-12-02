@@ -3125,7 +3125,32 @@ static val_t prim_set_find(int ac, val_t *av, void *ud) {
 }
 
 /* ---- Hash tables ---- */
-static val_t prim_make_hash(int ac, val_t *av, void *ud) {(void)ud; int cmp=ac>0?(int)vunfix(av[0]):SET_CMP_EQUAL; return hash_make(cmp);}
+/* (make-hash-table [equivalence [hash]]) (#530). The equivalence is a
+ * procedure, as SRFI 69/125 and most code pass it: eq?, eqv?, equal?, or
+ * string=? (equal? mode compares strings by content). The integer modes
+ * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken. A hash function is ignored:
+ * the table hashes to match its mode. It used to vunfix whatever came, so
+ * (make-hash-table equal?) made a table with an arbitrary mode. */
+static val_t prim_string_eq(int ac, val_t *av, void *ud);
+static val_t prim_make_hash(int ac, val_t *av, void *ud) {
+    (void)ud;
+    int cmp = SET_CMP_EQUAL;
+    if (ac > 0) {
+        val_t e = av[0];
+        if (vis_fixnum(e) && vunfix(e) >= SET_CMP_EQ && vunfix(e) <= SET_CMP_EQUAL)
+            cmp = (int)vunfix(e);
+        else if (vis_prim(e) && as_prim(e)->fn == prim_eq)        cmp = SET_CMP_EQ;
+        else if (vis_prim(e) && as_prim(e)->fn == prim_eqv)       cmp = SET_CMP_EQV;
+        else if (vis_prim(e) && (as_prim(e)->fn == prim_equal ||
+                                 as_prim(e)->fn == prim_string_eq)) cmp = SET_CMP_EQUAL;
+        else
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "make-hash-table: the equivalence must be eq?, eqv?, equal? or string=?");
+    }
+    if (ac > 1 && !(vis_proc(av[1]) || vis_bcclosure(av[1])))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-hash-table: the hash function is not a procedure");
+    return hash_make(cmp);
+}
 static val_t prim_hash_set(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-set!: not a hash table");
@@ -4285,7 +4310,7 @@ void builtins_register(val_t env) {
     DEF("set-count",       prim_set_count,   2,2); DEF("set-find",     prim_set_find,    2,3);
 
     /* Hash tables */
-    DEF("make-hash-table", prim_make_hash,   0,1); DEF("hash-table-set!", prim_hash_set, 3,3);
+    DEF("make-hash-table", prim_make_hash,   0,2); DEF("hash-table-set!", prim_hash_set, 3,3);
     DEF("hash-table-ref",  prim_hash_ref,    2,3); DEF("hash-table-delete!", prim_hash_del, 2,2);
     DEF("hash-table-exists?", prim_hash_has, 2,2);
     DEF("hash-table-keys", prim_hash_keys,   1,1); DEF("hash-table-values", prim_hash_vals, 1,1);
