@@ -170,6 +170,16 @@
        '("0x" "-0x1" "0xdeadbeef"))
 (check "number->string of a flonum ignores a valid radix (as before)" (number->string 1.5 2) "1.5")
 
+;;; ---- quaternion coefficients follow the radix (#531) ----
+(check "quaternion: #x" (s->n "#x10+2j+3k") (s->n "16+0i+2j+3k"))
+(check "quaternion: #b" (s->n "#b10+1k") (s->n "2+0i+0j+1k"))
+(check "quaternion: hex digit coefficient" (s->n "#xa+2j+3k") (s->n "10+0i+2j+3k"))
+(check "quaternion: #o, all four terms" (s->n "#o17+7i+1j+2k") (s->n "15+7i+1j+2k"))
+(check "quaternion: decimal unchanged" (list (s->n "1+2i+3j+4k") (s->n "1e2+3k")) (list (s->n "1+2i+3j+4k") (s->n "100+0i+0j+3k")))
+(check "quaternion: from radix 19 not taken (i j k are digits)" (s->n "1+2j+3k" 36) #f)
+(check "quaternion: a coefficient ending in k" (s->n "#x1kk") #f)
+(check "quaternion: a long run of k does not recurse" (s->n (string-append "#x1" (make-string 100000 #\k))) #f)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
