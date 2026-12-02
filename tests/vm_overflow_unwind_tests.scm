@@ -181,6 +181,52 @@
          (sem-post! sem517)))
 (sem-wait! sem517)
 (check "raising after thunks in an actor" actor517 'stack-overflow)
+;; parameterize and with-assumptions restore through a C cleanup, which runs
+;; even where the Scheme after thunks are skipped.
+(define p517 (make-parameter 'outer))
+(check "parameterize around raising after thunks: the overflow arrives"
+       (guard (e (#t (code e))) (parameterize ((p517 'inner)) (raising-afters 3000)))
+       'stack-overflow)
+(check "and the parameter is restored" (p517) 'outer)
+(define x517 (sym-var 'x517))
+(guard (e (#t #f)) (with-assumptions ((x517 positive)) (raising-afters 3000)))
+(check "with-assumptions around raising after thunks: the assumption is removed"
+       (equal? (simplify (sqrt (* x517 x517))) (abs x517)) #t)
+
+;; What parameterize keeps doing.
+(define conv-calls 0)
+(define pc (make-parameter 1 (lambda (v) (set! conv-calls (+ conv-calls 1)) (* v 10))))
+(define pc-before (pc))
+(set! conv-calls 0)
+(check "parameterize converts the new value" (parameterize ((pc 2)) (pc)) 20)
+(check "and runs the converter once, not again to restore" conv-calls 1)
+(check "the old value is back, unconverted" (pc) pc-before)
+(check "restored after a raise"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in)) (raise 'x))) (p517)) 'outer)
+(check "restored after an escape"
+       (begin (call/cc (lambda (k) (parameterize ((p517 'in)) (k #f)))) (p517)) 'outer)
+(check "nested, same parameter"
+       (parameterize ((p517 'a)) (list (parameterize ((p517 'b)) (p517)) (p517))) '(b a))
+(define (upto n) (let loop ((i (- n 1)) (acc '())) (if (< i 0) acc (loop (- i 1) (cons i acc)))))
+(define many (map (lambda (i) (make-parameter i)) (upto 40)))
+(check "more than 32 bindings"
+       (eval `(parameterize ,(map (lambda (p) (list p 0)) many) (apply + (map (lambda (p) (p)) ',many)))
+             (interaction-environment))
+       0)
+(check "all 40 restored" (apply + (map (lambda (p) (p)) many)) (apply + (upto 40)))
+(check "a procedure that is not a parameter object raises, does not crash"
+       (guard (e (#t 'raised)) (parameterize ((car 5)) 1)) 'raised)
+(check "dynamic-wind with a primitive of the wrong arity raises, does not crash"
+       (guard (e (#t 'raised)) (dynamic-wind car (lambda () 1) car)) 'raised)
+(define bad-conv (make-parameter 1 (lambda (v) (if (eq? v 'bad) (raise 'no) v))))
+(check "a converter that raises changes nothing"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in) (bad-conv 'bad)) 'body)) (list (p517) (bad-conv)))
+       '(outer 1))
+(check "with-assumptions, a variable in two clauses"
+       (begin (with-assumptions ((x517 positive) (x517 integer)) #t)
+              (equal? (simplify (sqrt (* x517 x517))) (abs x517)))
+       #t)
+
 (check "the interpreter works afterwards" (let loop ((i 0)) (if (= i 10) i (loop (+ i 1)))) 10)
 
 (newline)

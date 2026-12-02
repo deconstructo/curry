@@ -580,6 +580,16 @@ val_t apply(val_t proc, val_t args) {
     if (vis_prim(proc)) {
         Primitive *prim = as_prim(proc);
         int n = list_length(args);
+        /* The same arity check as apply_arr: a primitive reads its declared
+         * arguments from the array without counting, so (car) through here
+         * read past it, and a C caller that passes a user's procedure
+         * ((dynamic-wind car ...), (parameterize ((car 5)) ...)) crashed. */
+        if (prim->min_args >= 0 && n < prim->min_args)
+            scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "%s: too few arguments (got %d, need %d)",
+                      prim->name, n, prim->min_args);
+        if (prim->max_args >= 0 && n > prim->max_args)
+            scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "%s: too many arguments (got %d, max %d)",
+                      prim->name, n, prim->max_args);
         val_t stack_arr[64];
         val_t *arr = args_to_arr(args, n, stack_arr, 64);
         if (curry_profiling_level >= 3 && prim->name)
