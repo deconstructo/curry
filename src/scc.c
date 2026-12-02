@@ -493,6 +493,7 @@ static bool read_const_body(FILE *f, val_t *out) {
     case CTAG_COMPLEX: {
         val_t re, im;
         if (!read_const(f, &re) || !read_const(f, &im)) return false;
+        if (!num_is_complex_part(re) || !num_is_complex_part(im)) return false;   /* parts are real (#513) */
         *out = num_make_complex(re, im);
         return true;
     }

@@ -38,14 +38,10 @@
 (check "#i on a complex literal" (list (real-part #i1+2i) (imag-part #i1+2i)) '(1.0 2.0))
 (check "#e on a complex literal" (list (real-part #e1.5+2.5i) (imag-part #e1.5+2.5i)) '(3/2 5/2))
 
-;; A value nested very deeply (make-rectangular accepts complex parts) raises a
-;; catchable error instead of overflowing the C stack.
-(define deep
-  (let loop ((i 0) (z 1)) (if (< i 200000) (loop (+ i 1) (make-rectangular z 1)) z)))
-(check "inexact of a very deeply nested complex does not crash"
-       (guard (e (#t 'done)) (inexact deep) 'done) 'done)
-(check "exact of a very deeply nested complex does not crash"
-       (guard (e (#t 'done)) (exact deep) 'done) 'done)
+;; The parts of a complex number are real (#513), so a complex value cannot
+;; nest: make-rectangular raises on a complex part.
+(check "make-rectangular raises on a complex part"
+       (raises? (lambda () (make-rectangular 1+2i 1))) #t)
 
 (check "a round trip" (exact (inexact 3+4i)) 3+4i)
 (check "numerically equal after conversion" (= (inexact 1+2i) 1+2i) #t)

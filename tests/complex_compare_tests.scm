@@ -36,14 +36,34 @@
 (check "eqv? and equal? are unchanged" (list (eqv? 1+2i 1+2i) (equal? 1+2i 1+2i)) '(#t #t))
 (check "zero? is unchanged" (list (zero? 0+1i) (zero? 0.+0.i)) '(#f #t))
 
-;;; make-rectangular accepts complex parts, so a value can nest very deeply;
-;;; comparing two of them raises a catchable error instead of overflowing the
-;;; C stack.
-(define deep
-  (let loop ((i 0) (z 1)) (if (< i 200000) (loop (+ i 1) (make-rectangular z 1)) z)))
-(check "= on a very deeply nested complex does not crash"
-       (guard (e (#t 'raised-or-answered)) (= deep deep) 'raised-or-answered)
-       'raised-or-answered)
+;;; The parts of a complex number are real (#513): make-rectangular and
+;;; make-polar raise on anything else, and complex text with a complex part
+;;; is not a number, so a complex value cannot nest.
+(check "make-rectangular: complex real part" (raises? (lambda () (make-rectangular 1+2i 3))) #t)
+(check "make-rectangular: complex imaginary part" (raises? (lambda () (make-rectangular 1 1+i))) #t)
+(check "make-rectangular: not a number" (raises? (lambda () (make-rectangular "a" 1))) #t)
+(check "make-rectangular: real parts of every kind"
+       (list (make-rectangular 1 2) (make-rectangular 1/2 -3/4) (make-rectangular 1.5 0.25)
+             (= (make-rectangular (expt 10 30) 1) (+ (expt 10 30) +i)))
+       (list 1+2i 1/2-3/4i 1.5+0.25i #t))
+(check "make-rectangular: a real symbolic part"
+       (number? (make-rectangular (sym-var 'x 'real) 1)) #t)
+(check "make-polar: complex magnitude" (raises? (lambda () (make-polar 1+2i 1))) #t)
+(check "make-polar: complex angle" (raises? (lambda () (make-polar 2 1+i))) #t)
+(check "make-polar: real arguments" (make-polar 2 0) 2.0+0.0i)
+(check "string->number: a complex part is not a number"
+       (map string->number '("1+2i+3i" "2ii" "1+2ii")) '(#f #f #f))
+(check "string->number: ordinary complex text"
+       (map string->number '("1+2i" "+i" "1-i" "1/2-3/4i" "1.5e3-2.5e-1i")) (list 1+2i +i 1-i 1/2-3/4i 1500.0-0.25i))
+(check "make-rectangular: a surreal with a complex coefficient"
+       (raises? (lambda () (make-rectangular (* 1+2i epsilon) 1))) #t)
+(check "make-rectangular: a real surreal part" (number? (make-rectangular epsilon 1)) #t)
+(check "string->number: radix 36, where i is a digit"
+       (list (string->number "ai+bi" 36) (string->number "1+ii" 36)) (list 378+11i 1+18i))
+(check "string->number: radix 36, a chain of terms is not a number"
+       (string->number (apply string-append "1" (make-list 200000 "+1i")) 36) #f)
+(check "string->number: a long chain of terms is not a number, without recursing"
+       (string->number (apply string-append "1" (make-list 200000 "+1i"))) #f)
 
 ;;; Ordering is not defined ──────────────────────────────────────────────────
 (check "< raises for a complex operand" (raises? (lambda () (< 1+2i 3))) #t)

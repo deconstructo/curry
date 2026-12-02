@@ -197,6 +197,8 @@ const uint8_t *curry_bytevector_data(curry_val v)              { return as_bytes
 /* ---- Numeric tower ---- */
 
 curry_val curry_make_complex(curry_val real, curry_val imag) {
+    if (!num_is_complex_part(real) || !num_is_complex_part(imag))   /* #513 */
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "curry_make_complex: the parts must be real numbers");
     return num_make_complex(real, imag);
 }
 

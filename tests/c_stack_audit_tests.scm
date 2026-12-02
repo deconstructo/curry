@@ -4,7 +4,7 @@
 ;;; functions that had no check_c_stack_depth: the compiler (compile,
 ;;; ir_lower, ir_optimize, the body prescan), quasiquote expansion,
 ;;; syntax-rules, define-library and cond-expand clauses, and arithmetic on
-;;; complex numbers whose parts are complex numbers nested deeply. Each case
+;;; quantum values nested deeply. Each case
 ;;; runs on an actor thread (see outcome).
 
 (import (curry sync))   ; semaphores, to wait for the actor that runs each case
@@ -70,25 +70,9 @@
        (outcome (lambda () ((eval '(lambda () (if #t (self-loop 1))) env))))
        'overflow)
 
-;; 3. Complex numbers whose parts are complex, nested deeply.
-(define z (let loop ((i 0) (z 1)) (if (= i 300000) z (loop (+ i 1) (make-rectangular z 1)))))
-(for-each
- (lambda (op)
-   (check (string-append "nested complex: " (car op)) (outcome (cdr op)) 'overflow))
- (list (cons "+" (lambda () (+ z z)))
-       (cons "-" (lambda () (- z)))
-       (cons "*" (lambda () (* z z)))
-       (cons "/" (lambda () (/ z 2)))
-       (cons "expt" (lambda () (expt z 2)))
-       (cons "square" (lambda () (square z)))
-       (cons "asin" (lambda () (asin z)))
-       (cons "acos" (lambda () (acos z)))
-       (cons "atan" (lambda () (atan z)))
-       (cons "zero?" (lambda () (zero? z)))
-       (cons "exact?" (lambda () (exact? z)))
-       (cons "inexact?" (lambda () (inexact? z)))
-       (cons "finite?" (lambda () (finite? z)))
-       (cons "eqv?" (lambda () (eqv? z (make-rectangular z 1))))))
+;; 3. Complex numbers cannot nest since #513 (make-rectangular takes real
+;;    parts), so the complex-branch checks are defensive only; see
+;;    complex_compare_tests.scm for the rejection itself.
 
 ;; 3b. Quantum values whose states are quantum values, nested deeply: the
 ;;     arithmetic recurses through quantum_map_fn's function pointer.

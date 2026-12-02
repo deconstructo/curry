@@ -403,6 +403,26 @@ bool num_is_nan(val_t v)      {
 /* R7RS real?: a number with no imaginary part. complex?, quaternion and
  * octonion values are not real (a normalized complex with an exact zero
  * imaginary part is already a plain real). */
+/* What a complex number may hold as its real or imaginary part (#513): a
+ * plain real, a symbolic value assumed real, or a surreal whose
+ * coefficients are plain reals. Not a complex number, and not a surreal
+ * with a complex coefficient (a surreal times a complex keeps the complex
+ * as a coefficient, and real? accepts any surreal), so a complex number
+ * cannot nest. */
+static bool plain_real(val_t v) {
+    return vis_fixnum(v) || vis_bignum(v) || vis_rational(v) || vis_flonum(v) || vis_mpfr(v);
+}
+bool num_is_complex_part(val_t v) {
+    if (plain_real(v) || sym_is_real(v)) return true;
+    if (vis_surreal(v)) {
+        Surreal *s = as_surreal(v);
+        for (int i = 0; i < s->nterms; i++)
+            if (!plain_real(s->data[2*i + 1])) return false;
+        return true;
+    }
+    return false;
+}
+
 bool num_is_real(val_t v) {
     return vis_number(v) && !NUM_MULTI_COMPONENT(v);
 }
