@@ -309,22 +309,24 @@ void wind_pop_cleanup(WindFrame *wf) {
     }
 }
 
-static void restore_cond_chain(void *a) { current_cond_handler = *(CondHandler **)a; }
+static void raise_unwind(val_t exn) __attribute__((noreturn));
 
 /* Walk the non-unwinding handler chain.  Each matching handler is called
  * with the chain below it active (prevents re-entrance on the same handler).
  * If a handler calls invoke-restart it longjmps away and never returns here.
  * If all handlers return normally, this function returns.
  *
- * A handler that raises: the new raise is offered only to the handlers
- * outside it (as in CL: a handler runs with the bindings that were in effect
- * when its handler-bind was entered). It used to be offered to the whole
- * chain again, this handler included, so a handler that raised was called
- * again with its own condition; on a stack overflow it failed the check
- * again one level deeper each time, until the process crashed (#523). The
- * whole chain is put back by a C cleanup as soon as the raise unwinds, so it
- * is right wherever the raise lands (a guard inside the handler-bind keeps
- * the handler-bind's handler).
+ * A handler that raises: its raise ran with only the handlers outside it
+ * bound (as in CL: a handler runs with the bindings in effect when its
+ * handler-bind was entered), so those have seen the new condition already.
+ * It is not offered again: it goes straight on to its catch frame. It used
+ * to be raised again over the whole chain, this handler included, so the
+ * handler was called again with its own condition; on a stack overflow it
+ * failed the check again one level deeper each time, until the process
+ * crashed (#523), and the outer handlers saw each condition twice (2^n
+ * calls for n nested raising handlers). The chain is whole again before the
+ * unwind, so after thunks see it and a guard inside the handler-bind keeps
+ * the handler-bind's handler.
  *
  * With the C stack used up, no handler is called: it could only fail the
  * stack check again. The raise goes on to its catch frame (#523). */
@@ -347,13 +349,8 @@ void walk_cond_handlers(val_t exn, CondHandler *h) {
         SCM_PROTECT(eh, { apply_arr(h->proc, 1, &exn); }, {
             raised = true; rexn = eh.exn;
         });
-        if (raised) {
-            /* Still h->prev while the new raise is offered to the handlers;
-             * the cleanup restores the chain when it unwinds. */
-            wind_push_cleanup(restore_cond_chain, &saved);
-            scm_raise_val(rexn);
-        }
         current_cond_handler = saved;
+        if (raised) raise_unwind(rexn);
         /* Handler returned normally: continue with handlers below h */
     }
 }
@@ -406,8 +403,15 @@ void scm_raise_val(val_t exn) {
      * If any handler calls invoke-restart, we never reach step 2. */
     if (current_cond_handler)
         walk_cond_handlers(exn, current_cond_handler);
+    raise_unwind(exn);
+}
 
-    /* Step 2: unwind to the nearest ExnHandler (guard / handler-case). */
+/* Step 2 of a raise: unwind to the nearest ExnHandler (guard /
+ * handler-case), or report the exception and abort when there is none. The
+ * handler-bind handlers are not offered it here: walk_cond_handlers sends a
+ * handler's own raise on through this, its outer handlers having seen it
+ * already (#523). */
+static void raise_unwind(val_t exn) {
     ctl_check("raise");
     int ti = ctl_find_catch();
     if (ti >= 0) {

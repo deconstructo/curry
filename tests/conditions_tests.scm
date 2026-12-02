@@ -284,6 +284,34 @@
          later-hits)
        2)
 
+;; The outer handlers see a raising handler's condition once, not twice
+;; (2^n calls for n nested raising handlers before), also when they allocate
+;; heavily while the raise is in progress.
+(define outer-count 0)
+(guard (e (#t #f))
+  (handler-bind (('error (lambda (c) (set! outer-count (+ outer-count 1)) #f)))
+    (handler-bind (('error (lambda (c) (error "from handler"))))
+      (error "original"))))
+;; The inner handler raises before the walk reaches the outer one, so the
+;; outer handler sees only the handler's condition.
+(check "the outer handler runs once for a raising inner handler" outer-count 1)
+(define (nest-raising n thunk)
+  (if (= n 0) (thunk)
+      (handler-bind (('error (lambda (c) (error "level")))) (nest-raising (- n 1) thunk))))
+(define calls 0)
+(check "20 nested raising handlers finish (were 2^20 calls)"
+       (guard (e (#t 'caught))
+         (handler-bind (('error (lambda (c) (set! calls (+ calls 1)) #f)))
+           (nest-raising 20 (lambda () (error "x")))))
+       'caught)
+(check "and the outermost handler ran once" calls 1)
+(define (churn) (let loop ((i 0)) (when (< i 100000) (make-vector 8 i) (loop (+ i 1)))))
+(check "an outer handler that allocates heavily while a handler's raise is on its way"
+       (guard (e (#t 'caught))
+         (handler-bind (('error (lambda (c) (churn) (gc) (churn) #f)))
+           (nest-raising 10 (lambda () (error "x")))))
+       'caught)
+
 ;; Each of these was a segmentation fault: a handler called at the raise point
 ;; of a stack overflow overflowed again, one level deeper each time. Run on
 ;; an actor thread, whose stack size is fixed (ctest raises the process limit).
