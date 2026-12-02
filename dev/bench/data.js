@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796188832587,
+  "lastUpdate": 1796192699225,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26108,6 +26108,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 82.108,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fbf29733dfc17e1ae5d4fc8c2e8daeb4ed8b3e6b",
+          "message": "Merge pull request #516 from deconstructo/fix/stack-check-audit\n\nfix: stack checks for the recursive C functions that had none (#510, #511)",
+          "timestamp": "2026-12-02T17:23:59+11:00",
+          "tree_id": "8eb45861f9dca2e63330ec83e23df2c4423c6e2b",
+          "url": "https://github.com/deconstructo/curry/commit/fbf29733dfc17e1ae5d4fc8c2e8daeb4ed8b3e6b"
+        },
+        "date": 1796192697178,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.478,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.621,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 124.472,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 302.11,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 76.334,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 88.11,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 64.104,
             "unit": "ms"
           }
         ]
