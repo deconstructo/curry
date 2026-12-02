@@ -116,6 +116,9 @@ val_t quantum_observe(val_t q) {
 /* ---- Map operation ---- */
 
 val_t quantum_map_fn(val_t q, val_t (*fn)(val_t, void *), void *ud) {
+    /* fn is num_add and friends through add_s/mul_s/..., which come back
+     * here for a state that is itself a quantum value, nested deeply. */
+    check_c_stack_depth("quantum");
     Quantum *qv = as_quantum(q);
     val_t *amps = (val_t *)gc_alloc_raw_pinned((size_t)qv->n * sizeof(val_t));
     val_t *vals = (val_t *)gc_alloc_raw_pinned((size_t)qv->n * sizeof(val_t));
@@ -141,7 +144,6 @@ val_t quantum_div_scalar(val_t q, val_t s) { return quantum_map_fn(q, div_s, &s)
 /* ---- Combine two quantum values (superposition; renormalize) ---- */
 
 val_t quantum_superpose(val_t a, val_t b) {
-    check_c_stack_depth("quantum");
     Quantum *qa = as_quantum(a), *qb = as_quantum(b);
     int na = qa->n, nb = qb->n, n = na + nb;
     /* Scale each by 1/√2 to maintain normalization */

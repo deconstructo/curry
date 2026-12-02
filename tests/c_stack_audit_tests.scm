@@ -90,6 +90,13 @@
        (cons "finite?" (lambda () (finite? z)))
        (cons "eqv?" (lambda () (eqv? z (make-rectangular z 1))))))
 
+;; 3b. Quantum values whose states are quantum values, nested deeply: the
+;;     arithmetic recurses through quantum_map_fn's function pointer.
+(define q (nest 300000 (lambda (v) (superpose (list (cons 1 v)))) 1))
+(check "nested quantum: +" (outcome (lambda () (+ q 1))) 'overflow)
+(check "nested quantum: *" (outcome (lambda () (* q 2))) 'overflow)
+(check "nested quantum: -" (outcome (lambda () (- q))) 'overflow)
+
 ;; 4. append walks its first list in a loop.
 (check "append of a long first list"
        (length (append (make-list 2000000 1) '(2)))
