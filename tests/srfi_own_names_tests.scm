@@ -93,6 +93,16 @@
 (check "srfi 1 member with a predicate" (s1:member 2.0 '(1 2 3) =) '(2 3))
 (check "srfi 1 assoc with a predicate" (s1:assoc 2.0 '((1 . a) (2 . b)) =) '(2 . b))
 
+;; 4b. The order of the imports does not matter: a (scheme X) import after
+;;     the SRFI does not put the core names back, at top level or in a library.
+(define-library (own-names order)
+  (import (srfi 125) (scheme write) (scheme base) (scheme char))
+  (export order-make-hash-table)
+  (begin (define (order-make-hash-table) make-hash-table)))
+(import (own-names order))
+(check "a library importing (scheme write) after srfi 125"
+       (eq? (order-make-hash-table) s125:make-hash-table) #t)
+
 ;; 5. Unprefixed imports of 69 and 125 at the top level do not change what a
 ;;    library sees: srfi 113 (built on hash tables) still works afterwards.
 (import (srfi 69))

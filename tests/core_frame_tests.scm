@@ -75,10 +75,27 @@
        (eval '(map 1) (interaction-environment))
        'program-map)
 
-;; 7. A later top-level import of (scheme base) gives the core binding back:
-;;    the last import of a name wins.
-(import (only (scheme base) map))
-(check "re-importing (scheme base) restores the core map" (eq? map core-map) #t)
+;; 7. A built-in library never replaces a name the importer already binds:
+;;    a later top-level import of (scheme base), or one at the top of a
+;;    loaded file, keeps the program's definitions (it did nothing before).
+(import (scheme base) (scheme write) (scheme char))
+(check "re-importing (scheme base) keeps the program's map" (map 1) 'program-map)
+(check "and the program's set! of member" (member 1 '(1)) 'program-member)
+(define helper-file
+  (let* ((script (car (command-line)))
+         (cut (let loop ((i (- (string-length script) 1)))
+                (cond ((< i 0) 0)
+                      ((char=? (string-ref script i) #\/) (+ i 1))
+                      (else (loop (- i 1)))))))
+    (string-append (substring script 0 cut) "core-frame-helper.tmp.scm")))
+(call-with-output-file helper-file
+  (lambda (p) (write '(import (scheme base) (scheme write)) p)
+              (write '(define (core-frame-helper) (map 2)) p)))
+;; load resolves a relative name against this script's own directory
+(load "core-frame-helper.tmp.scm")
+(delete-file helper-file)
+(check "a loaded file importing (scheme base) keeps the program's map" (map 1) 'program-map)
+(check "and sees it itself" (core-frame-helper) 'program-map)
 
 ;; 8. A core name the program never touched is the same object everywhere.
 (define-library (core-frame f)
