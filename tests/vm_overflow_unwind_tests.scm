@@ -140,6 +140,98 @@
        'caught)
 (check "its after thunk ran" out '(later))
 
+;; After thunks that each raise (#517): every raise starts an unwind inside
+;; the after thunk before it, so the C stack grows once per wind frame. Once
+;; even the margin is used up, the remaining Scheme after thunks are skipped
+;; and the guard gets a stack-overflow, instead of a segmentation fault.
+(define (code e) (if (error-object? e) (error-object-code e) e))
+(define (raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1) (raising-afters (- n 1))))
+                (lambda () (raise 2))))
+(check "raising after thunks, shallow: the last raise wins"
+       (guard (e (#t (code e))) (raising-afters 10)) 2)
+;; At the issue's depth the answer depends on the stack size (ctest raises the
+;; limit to 64 MB): the last raise if everything fits, else the overflow.
+(check "raising after thunks, the issue's depth"
+       (and (memv (guard (e (#t (code e))) (raising-afters 300)) '(2 stack-overflow)) #t) #t)
+(check "raising after thunks, far too deep"
+       (guard (e (#t (code e))) (raising-afters 100000)) 'stack-overflow)
+(define afters-run 0)
+(define (counting-raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1) (counting-raising-afters (- n 1))))
+                (lambda () (set! afters-run (+ afters-run 1)) (raise 2))))
+(guard (e (#t #f)) (counting-raising-afters 3000))
+(check "the after thunks run while there is stack" (> afters-run 10) #t)
+(define mx517 (make-mutex))
+(define (mutex-raising-afters n)
+  (dynamic-wind (lambda () #f)
+                (lambda () (if (= n 0) (raise 1)
+                               (with-mutex mx517 (lambda () (mutex-raising-afters (- n 1))))))
+                (lambda () (raise 2))))
+(check "with-mutex inside raising after thunks"
+       (guard (e (#t (code e))) (mutex-raising-afters 1)) 2)
+(check "the mutex is free afterwards"
+       (with-mutex mx517 (lambda () 'locked-again)) 'locked-again)
+(define sem517 (make-semaphore 0))
+(define actor517 #f)
+(spawn (lambda ()
+         (set! actor517 (guard (e (#t (code e))) (raising-afters 3000)))
+         (sem-post! sem517)))
+(sem-wait! sem517)
+(check "raising after thunks in an actor" actor517 'stack-overflow)
+;; parameterize and with-assumptions restore through a C cleanup, which runs
+;; even where the Scheme after thunks are skipped.
+(define p517 (make-parameter 'outer))
+(check "parameterize around raising after thunks: the overflow arrives"
+       (guard (e (#t (code e))) (parameterize ((p517 'inner)) (raising-afters 3000)))
+       'stack-overflow)
+(check "and the parameter is restored" (p517) 'outer)
+(define x517 (sym-var 'x517))
+(guard (e (#t #f)) (with-assumptions ((x517 positive)) (raising-afters 3000)))
+(check "with-assumptions around raising after thunks: the assumption is removed"
+       (equal? (simplify (sqrt (* x517 x517))) (abs x517)) #t)
+
+;; What parameterize keeps doing.
+(define conv-calls 0)
+(define pc (make-parameter 1 (lambda (v) (set! conv-calls (+ conv-calls 1)) (* v 10))))
+(define pc-before (pc))
+(set! conv-calls 0)
+(check "parameterize converts the new value" (parameterize ((pc 2)) (pc)) 20)
+(check "and runs the converter once, not again to restore" conv-calls 1)
+(check "the old value is back, unconverted" (pc) pc-before)
+(check "restored after a raise"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in)) (raise 'x))) (p517)) 'outer)
+(check "restored after an escape"
+       (begin (call/cc (lambda (k) (parameterize ((p517 'in)) (k #f)))) (p517)) 'outer)
+(check "nested, same parameter"
+       (parameterize ((p517 'a)) (list (parameterize ((p517 'b)) (p517)) (p517))) '(b a))
+(define (upto n) (let loop ((i (- n 1)) (acc '())) (if (< i 0) acc (loop (- i 1) (cons i acc)))))
+(define many (map (lambda (i) (make-parameter i)) (upto 40)))
+(check "more than 32 bindings"
+       (eval `(parameterize ,(map (lambda (p) (list p 0)) many) (apply + (map (lambda (p) (p)) ',many)))
+             (interaction-environment))
+       0)
+(check "all 40 restored" (apply + (map (lambda (p) (p)) many)) (apply + (upto 40)))
+(check "a procedure that is not a parameter object raises, does not crash"
+       (guard (e (#t 'raised)) (parameterize ((car 5)) 1)) 'raised)
+(check "dynamic-wind with a primitive of the wrong arity raises, does not crash"
+       (guard (e (#t 'raised)) (dynamic-wind car (lambda () 1) car)) 'raised)
+(define bad-conv (make-parameter 1 (lambda (v) (if (eq? v 'bad) (raise 'no) v))))
+(check "a converter that raises changes nothing"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in) (bad-conv 'bad)) 'body)) (list (p517) (bad-conv)))
+       '(outer 1))
+(define (bad-setter . a) (if (null? a) 0 (error "no")))
+(check "a setter that raises: the bindings set before it are restored"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in) (bad-setter 3)) 1)) (p517)) 'outer)
+(check "with-assumptions, a variable in two clauses"
+       (begin (with-assumptions ((x517 positive) (x517 integer)) #t)
+              (equal? (simplify (sqrt (* x517 x517))) (abs x517)))
+       #t)
+
+(check "the interpreter works afterwards" (let loop ((i 0)) (if (= i 10) i (loop (+ i 1)))) 10)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

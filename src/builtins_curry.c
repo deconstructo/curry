@@ -204,6 +204,106 @@ static val_t prim_assumption_restore(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 
+/* ---- parameterize and with-assumptions (#517) ----
+ * Both used to compile to a dynamic-wind whose after thunk restored the old
+ * values in Scheme. An after thunk is skipped when the C stack is used up
+ * (ctl_pop_to, #517), and a skipped restore left a parameter or an
+ * assumption set for good. The restore is a C cleanup now, which always
+ * runs. Escape-only continuations mean the body is never re-entered, so
+ * there is no before step to redo. */
+
+typedef struct { int n; val_t *obj; val_t *old; } SavedBindings;
+
+/* A parameter object's cell is set directly: no Scheme code runs, and the
+ * old value is not passed through the converter again (R7RS). A procedure
+ * that is not a parameter object is called with the old value, as before. */
+static void restore_parameters(void *arg) {
+    SavedBindings *sb = arg;
+    /* Source order, as the old after thunk did. sb->n counts the bindings
+     * set so far, so a setter that raised part way restores just those. */
+    for (int i = 0; i < sb->n; i++) {
+        if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, sb->old[i]);
+        else apply(sb->obj[i], scm_cons(sb->old[i], V_NIL));
+    }
+}
+
+/* (%parameterize thunk p1 v1 p2 v2 ...): the compiled form of parameterize. */
+static val_t prim_parameterize(int ac, val_t *av, void *ud) {
+    (void)ud;
+    if (ac % 2 == 0) scm_raise(V_FALSE, "parameterize: a parameter without a value");
+    int n = (ac - 1) / 2;
+    SavedBindings *sb = gc_alloc(sizeof(SavedBindings));
+    sb->n   = n;
+    sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    val_t *newv = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    /* Old values and converted new values first, then set them all: a
+     * converter that raises leaves nothing changed. */
+    for (int i = 0; i < n; i++) {
+        val_t p = av[1 + 2*i], v = av[2 + 2*i];
+        sb->obj[i] = p;
+        if (vis_param(p)) {
+            Parameter *pp = as_param(p);
+            sb->old[i] = pp->init;
+            newv[i] = vis_false(pp->converter) ? v : apply(pp->converter, scm_cons(v, V_NIL));
+        } else {
+            sb->old[i] = apply(p, V_NIL);
+            newv[i] = v;
+        }
+    }
+    /* The cleanup goes on before anything is set: a procedure that is not a
+     * parameter object may raise as it is set, and the ones set before it
+     * must still be restored. */
+    sb->n = 0;
+    WindFrame *wf = wind_push_cleanup(restore_parameters, sb);
+    for (int i = 0; i < n; i++) {
+        if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, newv[i]);
+        else apply(sb->obj[i], scm_cons(newv[i], V_NIL));
+        sb->n = i + 1;
+    }
+    val_t result = apply(av[0], V_NIL);
+    wind_pop_cleanup(wf);
+    return result;
+}
+
+static void restore_assumptions(void *arg) {
+    SavedBindings *sb = arg;
+    for (int i = 0; i < sb->n; i++) {
+        if (!vis_symvar(sb->obj[i])) continue;
+        as_symvar(sb->obj[i])->hdr.flags = (uint32_t)vunfix(sb->old[i]);
+        sx_invalidate_simplify_cache_var(as_symvar(sb->obj[i])->name);
+    }
+}
+
+/* (%with-assumptions thunk var1 flags1 var2 flags2 ...): the compiled form
+ * of with-assumptions. Every variable's flags are taken before any is set,
+ * so a variable named twice is restored to its true original state. A
+ * target that is not a SymVar is skipped, as before. */
+static val_t prim_with_assumptions(int ac, val_t *av, void *ud) {
+    (void)ud;
+    if (ac % 2 == 0) scm_raise(V_FALSE, "with-assumptions: a variable without flags");
+    int n = (ac - 1) / 2;
+    SavedBindings *sb = gc_alloc(sizeof(SavedBindings));
+    sb->n   = n;
+    sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    for (int i = 0; i < n; i++) {
+        val_t v = av[1 + 2*i];
+        sb->obj[i] = v;
+        sb->old[i] = vis_symvar(v) ? vfix((intptr_t)as_symvar(v)->hdr.flags) : vfix(0);
+    }
+    for (int i = 0; i < n; i++) {
+        val_t v = av[1 + 2*i];
+        if (!vis_symvar(v)) continue;
+        as_symvar(v)->hdr.flags |= (uint32_t)vunfix(av[2 + 2*i]);
+        sx_invalidate_simplify_cache_var(as_symvar(v)->name);
+    }
+    WindFrame *wf = wind_push_cleanup(restore_assumptions, sb);
+    val_t result = apply(av[0], V_NIL);
+    wind_pop_cleanup(wf);
+    return result;
+}
+
 /* ---- define-rule / define-ruleset support (native compiler codegen,
  * compiler.c: build_define_rule_call) ----
  * (pattern pvars guard-fn action-fn ruleset) — argument order matches
@@ -1852,6 +1952,8 @@ void builtins_curry_register(val_t env) {
     DEF("%assumption-flags",   prim_assumption_flags,   1, 1);
     DEF("%assumption-set!",    prim_assumption_set,     2, 2);
     DEF("%assumption-restore!",prim_assumption_restore, 2, 2);
+    DEF("%parameterize",       prim_parameterize,       1, -1);
+    DEF("%with-assumptions",   prim_with_assumptions,   1, -1);
 
     /* define-rule / define-ruleset / define-algebra support — see
      * build_define_rule_call / compile_define_algebra (compiler.c) */

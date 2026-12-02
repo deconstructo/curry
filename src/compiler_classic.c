@@ -2022,98 +2022,36 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
 
 static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
     /* (parameterize ((p1 v1) (p2 v2) ...) body ...)
-     * Desugar to:
-     *   (let ((%%p0 p1) (%%p1 p2) ...)
-     *     (let ((%%old0 (%%p0)) (%%old1 (%%p1)) ...)
-     *       (dynamic-wind
-     *         (lambda () (%%p0 v1) (%%p1 v2) ...)
-     *         (lambda () body ...)
-     *         (lambda () (%%p0 %%old0) (%%p1 %%old1) ...))))
-     * so local variables in body are captured as upvalues, not looked up
-     * in GLOBAL_ENV. */
+     * compiles to
+     *   (%parameterize (lambda () body ...) p1 v1 p2 v2 ...)
+     * %parameterize (builtins_curry.c) takes the old values, converts and
+     * sets the new ones, and restores the old ones through a C cleanup,
+     * which runs even where a Scheme after thunk would be skipped because
+     * the C stack is used up (#517). It used to be a dynamic-wind with a
+     * Scheme after thunk, and took at most 32 bindings (the rest were
+     * dropped without a word). The body is a lambda, so its local
+     * variables are captured as upvalues. */
     require_min_args(args, 1, "parameterize");
     val_t param_list = vcar(args);
     val_t body       = vcdr(args);
-
-    /* Count bindings */
-    int n = 0;
-    { val_t b = param_list; while (vis_pair(b)) { n++; b = vcdr(b); } }
-
-    if (n == 0) {
+    if (scm_list_length(param_list) < 0)
+        scm_raise(V_FALSE, "parameterize: the bindings are not a proper list");
+    if (vis_nil(param_list)) {
         compile_seq(c, body, tail, line);
         return;
     }
-
-    /* Extract per-binding data and generate gensym names */
-#define MAX_PARAMS 32
-    val_t pref[MAX_PARAMS], oref[MAX_PARAMS];
-    val_t param_expr[MAX_PARAMS], val_expr[MAX_PARAMS];
-    char namebuf[32];
-    if (n > MAX_PARAMS) n = MAX_PARAMS;
-
-    val_t b = param_list;
-    for (int i = 0; i < n; i++, b = vcdr(b)) {
+    val_t rev = V_NIL;   /* p1 v1 p2 v2 ..., reversed */
+    for (val_t b = param_list; vis_pair(b); b = vcdr(b)) {
         val_t binding = vcar(b);
         require_min_args(binding, 2, "parameterize");  /* one (param val) pair */
-        param_expr[i] = vcar(binding);
-        val_expr[i]   = vcar(vcdr(binding));
-        snprintf(namebuf, sizeof(namebuf), "%%prm%d", i);
-        pref[i] = sym_intern_cstr(namebuf);
-        snprintf(namebuf, sizeof(namebuf), "%%old%d", i);
-        oref[i] = sym_intern_cstr(namebuf);
+        rev = scm_cons(vcar(binding), rev);
+        rev = scm_cons(vcar(vcdr(binding)), rev);
     }
-#undef MAX_PARAMS
-
-    val_t S_DW = sym_intern_cstr("dynamic-wind");
-
-    /* Build outer let bindings: ((%%p0 p1) ...) */
-    val_t outer_bindings = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        outer_bindings = scm_cons(scm_cons(pref[i],
-                                  scm_cons(param_expr[i], V_NIL)),
-                                  outer_bindings);
-
-    /* Build inner let bindings: ((%%old0 (%%p0)) ...) */
-    val_t inner_bindings = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        inner_bindings = scm_cons(scm_cons(oref[i],
-                                  scm_cons(scm_cons(pref[i], V_NIL), V_NIL)),
-                                  inner_bindings);
-
-    /* before-lambda body: ((%%p0 v1) ...) */
-    val_t before_body = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        before_body = scm_cons(scm_cons(pref[i], scm_cons(val_expr[i], V_NIL)),
-                               before_body);
-    val_t before_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, before_body));
-
-    /* after-lambda body: ((%%p0 %%old0) ...) */
-    val_t after_body = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        after_body = scm_cons(scm_cons(pref[i], scm_cons(oref[i], V_NIL)),
-                              after_body);
-    val_t after_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, after_body));
-
-    /* thunk-lambda: (lambda () body ...) */
+    val_t call_args = V_NIL;
+    for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
     val_t thunk_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, body));
-
-    /* (dynamic-wind before thunk after) */
-    val_t dwind = scm_cons(S_DW,
-                   scm_cons(before_lam,
-                    scm_cons(thunk_lam,
-                     scm_cons(after_lam, V_NIL))));
-
-    /* (let inner-bindings (dynamic-wind ...)) */
-    val_t inner_let = scm_cons(S_LET,
-                       scm_cons(inner_bindings,
-                        scm_cons(dwind, V_NIL)));
-
-    /* (let outer-bindings inner-let) */
-    val_t outer_let = scm_cons(S_LET,
-                       scm_cons(outer_bindings,
-                        scm_cons(inner_let, V_NIL)));
-
-    compile(c, outer_let, tail, line);
+    val_t call = scm_cons(sym_intern_cstr("%parameterize"), scm_cons(thunk_lam, call_args));
+    compile(c, call, tail, line);
 }
 
 /* True iff expr is literally (quote SYM) for some symbol SYM — the shape a
@@ -2316,122 +2254,48 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     compile_seq(c, scm_cons(reg_call, scm_cons(def_form, V_NIL)), tail, line);
 }
 
-/* (with-assumptions ((var assumption...) ...) body...) — mirrors
- * compile_parameterize immediately above almost exactly: same
- * capture-old/set-new/dynamic-wind-restore shape, just swapping the
- * parameter-procedure call for two tiny new primitives
- * (%assumption-flags, %assumption-set!, %assumption-restore! — see
- * builtins_curry.c) that read/OR-in/overwrite a SymVar's assumption
- * bits directly, matching the tree-walker's S_WITH_ASSUMPTIONS case
- * (eval.c) which this replaces for compiled code. Each clause's
- * assumption keywords (bare symbols, never evaluated — matching the
- * tree-walker) are resolved to a flag bitmask at COMPILE time via
- * sx_assumption_flag and embedded as a self-evaluating fixnum
- * constant, so there's no runtime keyword-lookup cost per entry.
- *
- * One deliberate behavioral divergence from the tree-walker, found by
- * review: eval.c's S_WITH_ASSUMPTIONS interleaves each clause's
- * snapshot-then-set, so if the SAME SymVar appears in two clauses of
- * one with-assumptions form, the second clause's snapshot already
- * includes the first clause's flags, and only the first clause's
- * original value is restored — leaving a residual flag set after the
- * form exits. Here all clauses' original flags are snapshotted
- * upfront (the inner let, before any %assumption-set! runs), so a
- * repeated var is restored to its TRUE original state. Strictly more
- * correct; not expected to be relied upon either way, so not treated
- * as a compatibility break — see tests/sx_algebra_tests.scm.
- * Desugars to:
- *   (let ((%%wa-v0 var-expr0) ...)
- *     (let ((%%wa-o0 (%assumption-flags %%wa-v0)) ...)
- *       (dynamic-wind
- *         (lambda () (%assumption-set! %%wa-v0 FLAGS0) ...)
- *         (lambda () body...)
- *         (lambda () (%assumption-restore! %%wa-v0 %%wa-o0) ...)))) */
+/* (with-assumptions ((var assumption...) ...) body...) compiles to
+ *   (%with-assumptions (lambda () body...) var1 FLAGS1 var2 FLAGS2 ...)
+ * Each clause's assumption keywords (bare symbols, never evaluated) are
+ * resolved to a flag bitmask at compile time via sx_assumption_flag and
+ * embedded as a fixnum constant. %with-assumptions (builtins_curry.c) takes
+ * every variable's flags before setting any, so a variable named in two
+ * clauses is restored to its true original state, and restores them through
+ * a C cleanup, which runs even where a Scheme after thunk would be skipped
+ * because the C stack is used up (#517). It used to be a dynamic-wind with
+ * a Scheme after thunk, and took at most 32 clauses. A clause that is not a
+ * list is ignored, as before. */
 static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int line) {
     if (!vis_pair(args)) {
         scm_raise(V_FALSE, "with-assumptions: missing binding list");
     }
     val_t clauses = vcar(args);
     val_t body    = vcdr(args);
+    if (scm_list_length(clauses) < 0)
+        scm_raise(V_FALSE, "with-assumptions: the clauses are not a proper list");
 
+    val_t rev = V_NIL;   /* var1 FLAGS1 var2 FLAGS2 ..., reversed */
     int n = 0;
-    { val_t cl = clauses; while (vis_pair(cl)) { n++; cl = vcdr(cl); } }
-
-#define WA_MAX_CLAUSES 32
-    val_t vref[WA_MAX_CLAUSES], oref[WA_MAX_CLAUSES];
-    val_t var_expr[WA_MAX_CLAUSES], flags_const[WA_MAX_CLAUSES];
-    char namebuf[32];
-    if (n > WA_MAX_CLAUSES) n = WA_MAX_CLAUSES;
-
-    val_t cl = clauses;
-    for (int i = 0; i < n; i++, cl = vcdr(cl)) {
+    for (val_t cl = clauses; vis_pair(cl); cl = vcdr(cl)) {
         val_t clause = vcar(cl);
-        if (!vis_pair(clause)) { i--; n--; continue; }
-        var_expr[i] = vcar(clause);
+        if (!vis_pair(clause)) continue;
         uint32_t flags = 0;
         for (val_t a = vcdr(clause); vis_pair(a); a = vcdr(a))
             flags |= sx_assumption_flag(vcar(a));
-        flags_const[i] = vfix((intptr_t)flags);
-        snprintf(namebuf, sizeof(namebuf), "%%wa-v%d", i);
-        vref[i] = sym_intern_cstr(namebuf);
-        snprintf(namebuf, sizeof(namebuf), "%%wa-o%d", i);
-        oref[i] = sym_intern_cstr(namebuf);
+        rev = scm_cons(vcar(clause), rev);
+        rev = scm_cons(vfix((intptr_t)flags), rev);
+        n++;
     }
-#undef WA_MAX_CLAUSES
-
     if (n == 0) {
         compile_seq(c, body, tail, line);
         return;
     }
-
-    val_t flags_sym   = sym_intern_cstr("%assumption-flags");
-    val_t set_sym     = sym_intern_cstr("%assumption-set!");
-    val_t restore_sym = sym_intern_cstr("%assumption-restore!");
-    val_t S_DW        = sym_intern_cstr("dynamic-wind");
-
-    /* Outer let bindings: ((%wa-v0 var-expr0) ...) */
-    val_t outer_bindings = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        outer_bindings = scm_cons(scm_cons(vref[i], scm_cons(var_expr[i], V_NIL)),
-                                  outer_bindings);
-
-    /* Inner let bindings: ((%wa-o0 (%assumption-flags %wa-v0)) ...) */
-    val_t inner_bindings = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        inner_bindings = scm_cons(
-            scm_cons(oref[i],
-             scm_cons(scm_cons(flags_sym, scm_cons(vref[i], V_NIL)), V_NIL)),
-            inner_bindings);
-
-    /* before-lambda body: ((%assumption-set! %wa-v0 FLAGS0) ...) */
-    val_t before_body = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        before_body = scm_cons(
-            scm_cons(set_sym, scm_cons(vref[i], scm_cons(flags_const[i], V_NIL))),
-            before_body);
-    val_t before_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, before_body));
-
-    /* after-lambda body: ((%assumption-restore! %wa-v0 %wa-o0) ...) */
-    val_t after_body = V_NIL;
-    for (int i = n - 1; i >= 0; i--)
-        after_body = scm_cons(
-            scm_cons(restore_sym, scm_cons(vref[i], scm_cons(oref[i], V_NIL))),
-            after_body);
-    val_t after_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, after_body));
-
-    /* thunk-lambda: (lambda () body...) */
+    val_t call_args = V_NIL;
+    for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
     if (body == V_NIL) body = scm_cons(V_VOID, V_NIL);
     val_t thunk_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, body));
-
-    val_t dwind = scm_cons(S_DW,
-                   scm_cons(before_lam,
-                    scm_cons(thunk_lam,
-                     scm_cons(after_lam, V_NIL))));
-
-    val_t inner_let = scm_cons(S_LET, scm_cons(inner_bindings, scm_cons(dwind, V_NIL)));
-    val_t outer_let = scm_cons(S_LET, scm_cons(outer_bindings, scm_cons(inner_let, V_NIL)));
-
-    compile(c, outer_let, tail, line);
+    val_t call = scm_cons(sym_intern_cstr("%with-assumptions"), scm_cons(thunk_lam, call_args));
+    compile(c, call, tail, line);
 }
 
 /* (receive formals producer-expr body...) — R7RS sugar over
