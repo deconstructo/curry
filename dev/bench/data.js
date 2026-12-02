@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796192699225,
+  "lastUpdate": 1796198162538,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26167,6 +26167,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 64.104,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a1e98da7124239cce1d2ff90912dfeabdec2fae3",
+          "message": "Merge pull request #527 from deconstructo/fix/517-after-thunk-overflow\n\nfix: after thunks that each raise no longer crash the unwinder (#517)",
+          "timestamp": "2026-12-02T18:55:11+11:00",
+          "tree_id": "abfd41d91e40e2e99246f87bd9b6bbd6040aa93e",
+          "url": "https://github.com/deconstructo/curry/commit/a1e98da7124239cce1d2ff90912dfeabdec2fae3"
+        },
+        "date": 1796198161048,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.215,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.419,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 134.098,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 271.935,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 64.305,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 87.186,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 67.4,
             "unit": "ms"
           }
         ]
