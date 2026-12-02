@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796198162538,
+  "lastUpdate": 1796200013566,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26226,6 +26226,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 67.4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4201277d9b8bfd7148843a3887fd2466135812f1",
+          "message": "Merge pull request #528 from deconstructo/fix/523-handler-bind-overflow\n\nfix: handler-bind no longer crashes on a C-stack overflow (#523)",
+          "timestamp": "2026-12-02T19:25:51+11:00",
+          "tree_id": "7469c27b9c76130949c90dddd84010324e8320e2",
+          "url": "https://github.com/deconstructo/curry/commit/4201277d9b8bfd7148843a3887fd2466135812f1"
+        },
+        "date": 1796200012700,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.25,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.581,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 98.928,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 207.494,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 52.314,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 64.151,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 51.349,
             "unit": "ms"
           }
         ]
