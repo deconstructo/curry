@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796025416622,
+  "lastUpdate": 1796188832587,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26049,6 +26049,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 62.266,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cbd6e33b7e1c431f96076e036a9c146b5a5668da",
+          "message": "Merge pull request #512 from deconstructo/fix/501-prescan-expansions\n\nfix(compiler): the real compile uses the body prescan's macro expansions (#501)",
+          "timestamp": "2026-12-02T16:19:34+11:00",
+          "tree_id": "d2e6cefa603103c520be2c7eaf17a5074a0df961",
+          "url": "https://github.com/deconstructo/curry/commit/cbd6e33b7e1c431f96076e036a9c146b5a5668da"
+        },
+        "date": 1796188830790,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 22.008,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.049,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 165.401,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 352.435,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 84.733,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 110.774,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 82.108,
             "unit": "ms"
           }
         ]
