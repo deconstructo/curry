@@ -416,7 +416,9 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
     /* Try quaternion literal: ends with 'k', e.g. 4k, 1+2i+3j+4k, +k, -k
      * Terms: a (real), bi, cj, dk — any subset, in order.
      * Bare unit suffixes (+k, -j) get coefficient 1. */
-    if (slen >= 2 && s[slen-1] == 'k') {
+    /* From radix 19 on i, j and k are digits: quaternion text would be
+     * ambiguous there, so it is not taken (#531). */
+    if (slen >= 2 && s[slen-1] == 'k' && radix < 19) {
         char *buf = (char *)gc_alloc_atomic(slen + 1);
         memcpy(buf, s, slen);
         buf[slen] = '\0';
@@ -439,7 +441,21 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             if (buf[ts] == '+' || buf[ts] == '-') { sign = buf[ts]; ns++; }
             int nl = (te - ns) - (suffix=='i' || suffix=='j' || suffix=='k' ? 1 : 0);
             double val = 1.0;
-            if (nl > 0) {
+            if (nl > 0 && radix != 10) {
+                /* The coefficient in the literal's radix (#531): it was read
+                 * as decimal whatever the radix (#x10+2j+3k was 10+0i+2j+3k).
+                 * A coefficient ending in i/j/k is not one, refused before
+                 * parsing so that "1kkk..." does not recurse per letter. */
+                char last = buf[ns + nl - 1];
+                if (last == 'i' || last == 'j' || last == 'k') { ok = false; break; }
+                char *term = (char *)gc_alloc_atomic((size_t)nl + 1);
+                memcpy(term, buf + ns, (size_t)nl); term[nl] = '\0';
+                val_t tv = parse_number(term, radix, false, false);
+                if (!(vis_fixnum(tv) || vis_bignum(tv) || vis_rational(tv) || vis_flonum(tv))) {
+                    ok = false; break;
+                }
+                val = num_to_double(tv);
+            } else if (nl > 0) {
                 /* strtod takes more than a decimal number: white space, a C
                  * hex float, "inf", "nan". "1+ 5k", "1+0x10k" and the
                  * identifier nank were quaternions (#410). */
