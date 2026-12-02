@@ -89,27 +89,42 @@ bool scm_eqv(val_t a, val_t b) {
     return false;
 }
 
-bool scm_equal(val_t a, val_t b) {
-    /* Same unbounded-recursion class as symbolic.c's own tree-walkers
-     * (issue #134, found via independent security review of that fix):
-     * self-recurses into pair/vector/etc structure with no bound, and
-     * is reachable from ordinary Scheme data with no symbolic module
-     * involved at all -- a deeply nested list built via `(list e)` in
-     * a loop and compared with `equal?` SIGSEGVed. */
-    check_c_stack_depth("equal?");
+/* equal? (#519). R7RS: it must terminate on circular structure.
+ *
+ * Phase 1 is the plain walk, a list's cdr spine in a loop. It gives up,
+ * instead of raising, when the C stack is used up (a cycle through a car or
+ * a vector element goes deeper without end), after EQUAL_SPINE spine steps
+ * (a circular spine never ends) or after EQUAL_BUDGET containers (structure
+ * shared very many times). Phase 2 then compares again with union-find over
+ * the containers met (Adams and Dybvig, "Efficient nondestructive equality
+ * checking for trees and graphs"): two containers already found in one
+ * class are taken as equal, so a cycle is entered once. The result is #t
+ * for structures that unfold to the same (possibly infinite) tree. Phase 1
+ * keeps the old frame, so acyclic data reaches as deep as before; deeper
+ * than the stack allows, phase 2 raises a stack-overflow condition, as
+ * before (issue #134). */
+#define EQUAL_BUDGET 10000000
+#define EQUAL_SPINE  20000000
+
+/* Comparisons that do not look inside containers: 1 equal, 0 not equal, -1
+ * when a and b are containers of the same kind whose elements are still to
+ * compare. One int, not a flag through a pointer, which would need a stack
+ * slot in the caller's frame. */
+static __attribute__((noinline)) int equal_leaf(val_t a, val_t b) {
     if (scm_eqv(a, b)) return true;
-    if (vis_pair(a) && vis_pair(b))
-        return scm_equal(vcar(a), vcar(b)) && scm_equal(vcdr(a), vcdr(b));
+    if (vis_pair(a) && vis_pair(b)) return -1;
+    if (vis_vector(a) && vis_vector(b)) {
+        if (as_vec(a)->len != as_vec(b)->len) return false;
+        return -1;
+    }
+    if (vis_tuple(a) && vis_tuple(b)) {
+        Tuple *ta = as_tuple(a), *tb = as_tuple(b);
+        if (ta->hdr.type != tb->hdr.type || ta->len != tb->len) return false;
+        return -1;
+    }
     if (vis_string(a) && vis_string(b)) {
         String *sa = as_str(a), *sb = as_str(b);
         return sa->len == sb->len && memcmp(str_data(sa), str_data(sb), sa->len) == 0;
-    }
-    if (vis_vector(a) && vis_vector(b)) {
-        Vector *va = as_vec(a), *vb = as_vec(b);
-        if (va->len != vb->len) return false;
-        for (uint32_t i = 0; i < va->len; i++)
-            if (!scm_equal(va->data[i], vb->data[i])) return false;
-        return true;
     }
     if (vis_bytes(a) && vis_bytes(b)) {
         Bytevector *ba = as_bytes(a), *bb = as_bytes(b);
@@ -120,19 +135,131 @@ bool scm_equal(val_t a, val_t b) {
                as_synobj(a)->mark == as_synobj(b)->mark;
     if (vis_symbolic(a) && vis_symbolic(b))
         return sx_equal(a, b);
-    if (vis_tuple(a) && vis_tuple(b)) {
-        Tuple *ta = as_tuple(a), *tb = as_tuple(b);
-        if (ta->hdr.type != tb->hdr.type || ta->len != tb->len) return false;
-        for (uint32_t i = 0; i < ta->len; i++)
-            if (!scm_equal(ta->data[i], tb->data[i])) return false;
-        return true;
-    }
     if (vis_f64vec(a) && vis_f64vec(b)) {
         F64Vec *fa = as_f64v(a), *fb = as_f64v(b);
         return fa->len == fb->len &&
                memcmp(fa->data, fb->data, fa->len * sizeof(double)) == 0;
     }
     return false;
+}
+
+/* Elements of a vector or tuple (both are a len plus a data array). */
+static uint32_t container_len(val_t v) {
+    return vis_vector(v) ? as_vec(v)->len : as_tuple(v)->len;
+}
+static val_t container_ref(val_t v, uint32_t i) {
+    return vis_vector(v) ? as_vec(v)->data[i] : as_tuple(v)->data[i];
+}
+
+#define leaf3 equal_leaf
+
+/* Union-find over containers: container -> parent, in a private open-
+ * addressing table keyed by address. Not a curry hash table: scm_equal runs
+ * inside the operations of equal?-keyed tables, with that table's spinlock
+ * held, and a thread holds one such lock at a time (spinlock.h). */
+typedef struct { val_t *key, *val; size_t cap, n; } UfMap;
+
+static size_t uf_slot(const UfMap *m, val_t k) {
+    size_t i = (size_t)(((uint64_t)k * 0x9e3779b97f4a7c15ULL) >> 20) & (m->cap - 1);
+    while (m->key[i] && m->key[i] != k) i = (i + 1) & (m->cap - 1);
+    return i;
+}
+static val_t uf_get(const UfMap *m, val_t k) {
+    size_t i = uf_slot(m, k);
+    return m->key[i] ? m->val[i] : V_VOID;
+}
+static void uf_put(UfMap *m, val_t k, val_t v) {
+    if (2 * (m->n + 1) > m->cap) {            /* keep it at most half full */
+        UfMap old = *m;
+        m->cap = old.cap * 2; m->n = 0;
+        m->key = gc_alloc(m->cap * sizeof(val_t));
+        m->val = gc_alloc(m->cap * sizeof(val_t));
+        for (size_t i = 0; i < old.cap; i++)
+            if (old.key[i]) { size_t s2 = uf_slot(m, old.key[i]); m->key[s2] = old.key[i]; m->val[s2] = old.val[i]; m->n++; }
+    }
+    size_t i = uf_slot(m, k);
+    if (!m->key[i]) { m->key[i] = k; m->n++; }
+    m->val[i] = v;
+}
+static val_t uf_find(UfMap *m, val_t x) {
+    val_t root = x;
+    for (;;) {
+        val_t p = uf_get(m, root);
+        if (p == V_VOID || p == root) break;
+        root = p;
+    }
+    while (x != root) {                       /* path compression */
+        val_t p = uf_get(m, x);
+        if (p == V_VOID || p == root) break;
+        uf_put(m, x, root);
+        x = p;
+    }
+    return root;
+}
+
+/* Phase 1's budgets, per thread, not passed down: equal_fast's frame then
+ * holds just its two arguments, as the old equal?'s did, and nesting reaches
+ * as deep as before. scm_equal saves and restores them around a comparison,
+ * since symbolic values compare through sx_equal, which may call it again. */
+static CURRY_THREAD_LOCAL long eq_budget, eq_spine;
+
+static int equal_fast(val_t a, val_t b);
+
+/* The elements of two vectors or tuples, out of line for the same reason. */
+static __attribute__((noinline)) int equal_fast_elements(val_t a, val_t b) {
+    uint32_t n = container_len(a);
+    for (uint32_t i = 0; i < n; i++) {
+        int c = equal_fast(container_ref(a, i), container_ref(b, i));
+        if (c != 1) return c;
+    }
+    return 1;
+}
+
+/* Phase 1: 1 equal, 0 not equal, -1 gave up. */
+static int equal_fast(val_t a, val_t b) {
+    if (c_stack_exhausted()) return -1;
+    for (;;) {
+        int c = leaf3(a, b);
+        if (c >= 0) return c;
+        if (--eq_budget < 0) return -1;
+        if (!vis_pair(a)) return equal_fast_elements(a, b);
+        c = equal_fast(vcar(a), vcar(b));
+        if (c != 1) return c;
+        a = vcdr(a); b = vcdr(b);             /* the spine in a loop */
+        if (--eq_spine < 0) return -1;
+    }
+}
+
+/* Phase 2. */
+static bool equal_uf(val_t a, val_t b, UfMap *m) {
+    check_c_stack_depth("equal?");
+    for (;;) {
+        int c = leaf3(a, b);
+        if (c >= 0) return c;
+        val_t ra = uf_find(m, a), rb = uf_find(m, b);
+        if (ra == rb) return true;            /* already taken as equal */
+        uf_put(m, ra, rb);                    /* assume equal while comparing */
+        if (!vis_pair(a)) {
+            uint32_t n = container_len(a);
+            for (uint32_t i = 0; i < n; i++)
+                if (!equal_uf(container_ref(a, i), container_ref(b, i), m)) return false;
+            return true;
+        }
+        if (!equal_uf(vcar(a), vcar(b), m)) return false;
+        a = vcdr(a); b = vcdr(b);
+    }
+}
+
+bool scm_equal(val_t a, val_t b) {
+    long saved_budget = eq_budget, saved_spine = eq_spine;
+    eq_budget = EQUAL_BUDGET; eq_spine = EQUAL_SPINE;
+    int r = equal_fast(a, b);
+    eq_budget = saved_budget; eq_spine = saved_spine;
+    if (r >= 0) return r;
+    UfMap m = { .cap = 1024, .n = 0 };
+    m.key = gc_alloc(m.cap * sizeof(val_t));
+    m.val = gc_alloc(m.cap * sizeof(val_t));
+    return equal_uf(a, b, &m);
 }
 
 /* ---- Hashing ---- */
