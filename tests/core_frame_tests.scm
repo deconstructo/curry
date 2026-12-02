@@ -82,20 +82,36 @@
 (check "re-importing (scheme base) keeps the program's map" (map 1) 'program-map)
 (check "and the program's set! of member" (member 1 '(1)) 'program-member)
 (define helper-file
-  (let* ((script (car (command-line)))
-         (cut (let loop ((i (- (string-length script) 1)))
-                (cond ((< i 0) 0)
-                      ((char=? (string-ref script i) #\/) (+ i 1))
-                      (else (loop (- i 1)))))))
-    (string-append (substring script 0 cut) "core-frame-helper.tmp.scm")))
+  (string-append (or (get-environment-variable "TMPDIR") "/tmp")
+                 "/core-frame-helper-" (number->string (current-jiffy)) ".scm"))
 (call-with-output-file helper-file
   (lambda (p) (write '(import (scheme base) (scheme write)) p)
               (write '(define (core-frame-helper) (map 2)) p)))
-;; load resolves a relative name against this script's own directory
-(load "core-frame-helper.tmp.scm")
-(delete-file helper-file)
+(dynamic-wind (lambda () #f)
+              (lambda () (load helper-file))
+              (lambda () (delete-file helper-file)))
 (check "a loaded file importing (scheme base) keeps the program's map" (map 1) 'program-map)
 (check "and sees it itself" (core-frame-helper) 'program-map)
+
+;; 7b. An explicit rename or only asks for the binding, so it is defined
+;;     even over an existing name.
+(define (head x) 'program-head)
+(import (rename (scheme base) (car head)))
+(check "rename over an existing name" (head '(1 2)) 1)
+(define cadr 'program-cadr)
+(import (only (scheme base) cadr))
+(check "only over an existing name" (cadr '(1 2)) 2)
+
+;; 7c. A library's own car keeps its Akkadian aliases with it.
+(define-library (core-frame alias)
+  (export alias-pair)
+  (begin (define (car x) 'local-car))
+  (import (scheme base))
+  (begin (define (alias-pair) (list (car '(1)) (rēšum '(1))))))
+(import (core-frame alias))
+(check "an alias names the same procedure as its English name"
+       (let ((p (alias-pair))) (eq? (car p) (cadr p)))
+       #t)
 
 ;; 8. A core name the program never touched is the same object everywhere.
 (define-library (core-frame f)

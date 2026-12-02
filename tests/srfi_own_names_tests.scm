@@ -102,6 +102,9 @@
 (import (own-names order))
 (check "a library importing (scheme write) after srfi 125"
        (eq? (order-make-hash-table) s125:make-hash-table) #t)
+(import (srfi 125) (scheme write) (scheme char))
+(check "a top-level (scheme write) import after srfi 125"
+       (eq? make-hash-table s125:make-hash-table) #t)
 
 ;; 5. Unprefixed imports of 69 and 125 at the top level do not change what a
 ;;    library sees: srfi 113 (built on hash tables) still works afterwards.

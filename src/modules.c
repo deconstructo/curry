@@ -461,13 +461,15 @@ bool modules_available(val_t name_list) {
  * at the top of a loaded file, did nothing before the core frame existed);
  * in a library it keeps an SRFI's own definitions whatever the order of the
  * imports, since every (scheme X) alias exports the whole core. */
-static void define_import(val_t env, val_t sym, val_t val, bool keep_existing) {
-    if (keep_existing && frame_lookup(as_env(env), sym)) return;
+static bool define_import(val_t env, val_t sym, val_t val, bool keep_existing) {
+    if (keep_existing && frame_lookup(as_env(env), sym)) return false;
     env_define(env, sym, val);
+    return true;
 }
 
-static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env,
-                           bool keep_existing) {
+/* The name orig_sym is bound to in the importer after the spec's filter, or
+ * V_FALSE when the filter leaves it out. */
+static val_t import_local_name(val_t orig_sym, val_t spec, val_t filter) {
     val_t sym = orig_sym;
 
     if (filter == S_ONLY) {
@@ -475,13 +477,13 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         val_t syms = vcddr(spec);
         bool found = false;
         while (vis_pair(syms)) { if (vcar(syms) == sym) { found = true; break; } syms = vcdr(syms); }
-        if (!found) return;
+        if (!found) return V_FALSE;
     } else if (filter == S_EXCEPT) {
         /* (except name sym...) */
         val_t syms = vcddr(spec);
         bool found = false;
         while (vis_pair(syms)) { if (vcar(syms) == sym) { found = true; break; } syms = vcdr(syms); }
-        if (found) return;
+        if (found) return V_FALSE;
     } else if (filter == S_RENAME) {
         /* (rename name (old new)...) - translate sym */
         val_t renames = vcddr(spec);
@@ -497,7 +499,84 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         snprintf(buf, sizeof(buf), "%s%s", sym_cstr(pfx), sym_cstr(sym));
         sym = sym_intern_cstr(buf);
     }
-    define_import(env, sym, val, keep_existing);
+    return sym;
+}
+
+/* A small map from symbol to value (open addressing on the symbol pointer),
+ * for the aliases a core-frame import binds to the importer's own value. */
+typedef struct { val_t *keys; val_t *vals; uint32_t cap; } SymMap;
+
+static val_t *symmap_find(const SymMap *map, val_t sym) {
+    if (!map || !map->cap) return NULL;
+    uint32_t h = (uint32_t)((sym >> 3) * 2654435761u) & (map->cap - 1);
+    while (map->keys[h]) {
+        if (map->keys[h] == sym) return &map->vals[h];
+        h = (h + 1) & (map->cap - 1);
+    }
+    return NULL;
+}
+
+static void symmap_put(SymMap *map, val_t sym, val_t val) {
+    uint32_t h = (uint32_t)((sym >> 3) * 2654435761u) & (map->cap - 1);
+    while (map->keys[h]) {
+        if (map->keys[h] == sym) { map->vals[h] = val; return; }
+        h = (h + 1) & (map->cap - 1);
+    }
+    map->keys[h] = sym;
+    map->vals[h] = val;
+}
+
+/* #533: before a core-frame import, the foreign-language forms of every
+ * English name the importer already binds, each mapped to the importer's own
+ * value for that name. The core frame holds these forms as names of their
+ * own (builtins.c binds them at startup), so without this an importer that
+ * defined car and then imported (scheme base) would keep its car but get the
+ * core one under rēšum. Forms already bound are kept by keep_existing anyway
+ * and are not added. */
+static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
+    SymMap set = { NULL, NULL, 0 };
+    int n = lang_pr_count();
+    if (n <= 0) return set;
+    uint32_t cap = 16;
+    while (cap < (uint32_t)n * 2u * LANG_PR_MAX_FORMS) cap <<= 1;
+    EnvFrame *f = as_env(env);
+    for (int i = 0; i < n; i++) {
+        val_t english, forms[LANG_PR_MAX_FORMS];
+        int nforms = 0;
+        if (!lang_pr_at(i, &english, forms, &nforms)) continue;
+        val_t local = import_local_name(english, spec, filter);
+        if (local == V_FALSE) continue;
+        val_t *own = frame_lookup(f, local);
+        if (!own) continue;
+        val_t own_val = env_slot_load(own);
+        for (int k = 0; k < nforms && k < LANG_PR_MAX_FORMS; k++) {
+            val_t form = import_local_name(forms[k], spec, filter);
+            if (form == V_FALSE || frame_lookup(f, form)) continue;
+            if (!set.keys) {
+                set.keys = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
+                set.vals = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
+                set.cap = cap;
+            }
+            symmap_put(&set, form, own_val);
+        }
+    }
+    return set;
+}
+
+static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env,
+                           bool keep_existing, const SymMap *kept_forms) {
+    val_t sym = import_local_name(orig_sym, spec, filter);
+    if (sym == V_FALSE) return;
+    if (keep_existing) {
+        val_t *own = symmap_find(kept_forms, sym);
+        if (own) { define_import(env, sym, *own, true); return; }
+    }
+    /* An explicit (only ...) or (rename ...) asks for this binding, so it is
+     * defined even over an existing one; a whole-library import is not. */
+    if (filter == S_ONLY || filter == S_RENAME) keep_existing = false;
+    /* A name kept from the importer keeps its foreign-language aliases too,
+     * so an alias never names a different procedure from its English name. */
+    if (!define_import(env, sym, val, keep_existing)) return;
 
     /* Foreign-language aliases (Akkadian and any other registered
      * language pack — see lang_registry.h): builtins.c's own startup
@@ -574,7 +653,7 @@ val_t modules_import(val_t spec, val_t env) {
             /* issue #153: mod->env is a root frame (env_new_root()),
              * concurrently writable by another actor still loading/
              * defining into this module. */
-            import_binding(sym, env_slot_load(slot), spec, filter, env, false);
+            import_binding(sym, env_slot_load(slot), spec, filter, env, false, NULL);
         }
     } else {
         /* No export list: every binding in the module's own environment is
@@ -614,11 +693,14 @@ val_t modules_import(val_t spec, val_t env) {
          * implementation lost the SRFI's own make-hash-table, map, ... */
         EnvFrame *f = module_source_frame(mod);
         bool keep_existing = core_frame && f == core_frame;
+        SymMap kept_forms = { NULL, NULL, 0 };
+        if (keep_existing && filter != S_ONLY && filter != S_RENAME)
+            kept_forms = kept_alias_forms(spec, filter, env);
         {
             val_t *syms, *vals;
             uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
             for (uint32_t i = 0; i < n; i++)
-                import_binding(syms[i], vals[i], spec, filter, env, keep_existing);
+                import_binding(syms[i], vals[i], spec, filter, env, keep_existing, &kept_forms);
         }
     }
     return mod_val;
