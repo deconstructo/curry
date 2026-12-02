@@ -3209,8 +3209,9 @@ static val_t prim_make_parameter(int ac, val_t *av, void *ud) {
     (void)ud;
     Parameter *p = CURRY_NEW(Parameter);
     p->hdr.type=T_PARAMETER; p->hdr.flags=0;
-    p->init = av[0];
     p->converter = ac>1 ? av[1] : V_FALSE;
+    /* R7RS 4.2.6: the initial value is (converter value) (#525). */
+    p->init = vis_false(p->converter) ? av[0] : apply(p->converter, scm_cons(av[0], V_NIL));
     /* A parameter is a procedure: called with no args returns value, with 1 arg sets it */
     /* We return the Parameter object; the evaluator handles parameterize */
     return vptr(p);
