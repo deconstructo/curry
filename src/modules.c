@@ -591,13 +591,18 @@ val_t modules_import(val_t spec, val_t env) {
          * rehash. Uses frame_snapshot_bindings (env.c) instead, the same
          * seqlock-validated copy frame_lookup_versioned already does for
          * a single symbol, just for the whole frame at once. */
+        /* #533: only the module's own frame. A C module or a plain .scm
+         * module runs in a child of GLOBAL_ENV; walking on into that parent
+         * re-imported every core name (and, at top level, the program's own
+         * definitions) over what the importer had already bound -- e.g. an
+         * SRFI library importing (curry private lang-aliases) after its
+         * implementation lost the SRFI's own make-hash-table, map, ... */
         EnvFrame *f = module_source_frame(mod);
-        while (f) {
+        {
             val_t *syms, *vals;
             uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
             for (uint32_t i = 0; i < n; i++)
                 import_binding(syms[i], vals[i], spec, filter, env);
-            f = f->parent;
         }
     }
     return mod_val;

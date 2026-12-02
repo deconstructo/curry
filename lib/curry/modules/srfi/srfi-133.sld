@@ -1,4 +1,5 @@
 (define-library (srfi srfi-133)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s133 vectors))
   (import (curry private lang-aliases))
   (export

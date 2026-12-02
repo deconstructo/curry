@@ -1,4 +1,5 @@
 (define-library (srfi 64)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s64 testing))
   (import (curry private lang-aliases))
   (export

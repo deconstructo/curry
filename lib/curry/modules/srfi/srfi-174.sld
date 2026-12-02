@@ -1,4 +1,5 @@
 (define-library (srfi srfi-174)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s174 posix-timespecs))
   (import (curry private lang-aliases))
   (export

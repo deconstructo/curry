@@ -1,4 +1,5 @@
 (define-library (srfi 19)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s19 time))
   (import (curry private lang-aliases))
   (export
