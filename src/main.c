@@ -511,6 +511,7 @@ static void repl(void) {
    characteristic of compiling this language, not a gap this filter is meant
    to close — Curry source is fully trusted, comparable to any Scheme eval. */
 static bool affects_compile_env(val_t form) {
+    check_c_stack_depth("read");
     if (!vis_pair(form)) return false;
     val_t head = vcar(form);
     if (head == S_IMPORT || head == S_DEFINE_SYNTAX) return true;

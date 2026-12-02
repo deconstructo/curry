@@ -623,6 +623,7 @@ static void register_library(val_t name_list, val_t mod_env, val_t exports,
  * handed to eval() the way S_BEGIN's body is. */
 static void define_library_clause(val_t clause, val_t *exports, bool *has_exports,
                                    val_t lib_env) {
+    check_c_stack_depth("define-library");
     if (!vis_pair(clause))
         scm_raise(V_FALSE, "define-library: malformed declaration (not a list)");
     val_t clause_type = vcar(clause);

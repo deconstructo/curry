@@ -3,6 +3,7 @@
 #include "object.h"
 #include "builtins.h"  /* scm_cons */
 #include "set.h"       /* scm_equal */
+#include "eval.h"      /* check_c_stack_depth */
 #include <string.h>
 
 /* ---- helpers ---- */
@@ -25,6 +26,7 @@ static val_t list_adjoin(val_t lst, val_t item) {
 /* Collect pvars in left-to-right DFS order into acc (reversed).
    We build reversed then reverse at the end for correct order. */
 static val_t collect_pvars(val_t pattern, val_t acc) {
+    check_c_stack_depth("define-rule");
     if (sx_is_pvar(pattern))
         return list_adjoin(acc, pattern);
     if (vis_pair(pattern)) {
@@ -88,6 +90,7 @@ static int literal_eq(val_t pat, val_t expr) {
 /* ---- main matcher ---- */
 
 val_t sx_pattern_match(val_t pattern, val_t expr) {
+    check_c_stack_depth("symbolic");
     /* Pattern variable: matches anything, emits one binding */
     if (sx_is_pvar(pattern))
         return scm_cons(scm_cons(pattern, expr), V_NIL);

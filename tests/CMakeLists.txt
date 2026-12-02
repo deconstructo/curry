@@ -65,6 +65,7 @@ add_test(NAME exception_model COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE
 add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_overflow_unwind_tests.scm)
 add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
+add_test(NAME c_stack_audit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/c_stack_audit_tests.scm)
 add_test(NAME actor_closure COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/actor_closure_tests.scm)
 add_test(NAME eval_contract COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_contract_tests.scm)
 add_test(NAME module_file COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/module_file_tests.scm)

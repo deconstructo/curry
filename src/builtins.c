@@ -142,8 +142,19 @@ static val_t scm_append_inner(val_t a, val_t b) {
      * which for most heap objects walks off into unrelated struct fields
      * and can segfault the whole process rather than raise a catchable
      * Scheme error. See GH issue #84. */
-    if (!vis_pair(a)) scm_raise(V_FALSE, "append: not a list");
-    return scm_cons(vcar(a), scm_append_inner(vcdr(a), b));
+    if (!vis_pair(a) || scm_list_length(a) < 0)   /* improper or circular */
+        scm_raise(V_FALSE, "append: not a list");
+    /* A loop, not recursion: a long first list used to take one C frame
+     * per element and overflow the stack. */
+    val_t head = scm_cons(vcar(a), V_NIL), tail = head;
+    for (a = vcdr(a); !vis_nil(a); a = vcdr(a)) {
+        if (!vis_pair(a)) scm_raise(V_FALSE, "append: not a list");
+        val_t cell = scm_cons(vcar(a), V_NIL);
+        as_pair(tail)->cdr = cell;
+        tail = cell;
+    }
+    as_pair(tail)->cdr = b;
+    return head;
 }
 val_t scm_append(val_t a, val_t b) {
     val_t r = scm_append_inner(a, b);
@@ -258,11 +269,13 @@ PRED1(complex_p,  sx_number_p)
  * a quaternion or octonion holds doubles, so it is inexact. The surreal,
  * symbolic and multivector types are neither (as before). */
 static bool num_exact_p(val_t v) {
-    if (vis_complex(v)) return num_exact_p(as_cpx(v)->real) && num_exact_p(as_cpx(v)->imag);
+    if (vis_complex(v)) {
+        check_c_stack_depth("number"); return num_exact_p(as_cpx(v)->real) && num_exact_p(as_cpx(v)->imag); }
     return vis_exact(v);
 }
 static bool num_inexact_p(val_t v) {
-    if (vis_complex(v)) return num_inexact_p(as_cpx(v)->real) || num_inexact_p(as_cpx(v)->imag);
+    if (vis_complex(v)) {
+        check_c_stack_depth("number"); return num_inexact_p(as_cpx(v)->real) || num_inexact_p(as_cpx(v)->imag); }
     return vis_inexact(v) || vis_quat(v) || vis_oct(v);
 }
 PRED1(exact_p,    num_exact_p)

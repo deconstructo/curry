@@ -468,6 +468,7 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
 val_t expand_qq(val_t form, val_t env, int depth) {
+    check_c_stack_depth("quasiquote");
     if (!vis_pair(form)) return make_pair(S_QUOTE, make_pair(form, V_NIL));
 
     val_t head = vcar(form);
@@ -724,9 +725,10 @@ static size_t query_thread_stack_size(void) {
     return size;
 }
 
-/* `context` names the caller for the raised error message (e.g. "eval",
- * "compile") -- purely diagnostic, no behavioral difference. */
-void check_c_stack_depth(const char *context) {
+/* True when this thread's C stack is used past the guard's limit: the
+ * test check_c_stack_depth raises on, for callers that report failure by
+ * a return value instead (the .scc reader). */
+bool c_stack_exhausted(void) {
     if (__builtin_expect(!c_stack_base, 0)) {
         struct GC_stack_base sb;
         /* GC_get_stack_base can fail (GC_UNIMPLEMENTED) on a platform
@@ -756,7 +758,13 @@ void check_c_stack_depth(const char *context) {
     size_t used = (size_t)((uintptr_t)c_stack_base - (uintptr_t)&stack_probe);
     size_t limit = c_stack_limit;
     if (ctl_relax_from && (uintptr_t)&stack_probe <= ctl_relax_from) limit += c_stack_extra;
-    if (__builtin_expect(used > limit, 0)) {
+    return used > limit;
+}
+
+/* `context` names the caller for the raised error message (e.g. "eval",
+ * "compile") -- purely diagnostic, no behavioral difference. */
+void check_c_stack_depth(const char *context) {
+    if (__builtin_expect(c_stack_exhausted(), 0)) {
         vm_note_overflow();
         spin_release_held();    /* raised from inside a table or port section (#452) */
         scm_raise_code(EC_STACK_OVERFLOW, "%s: call stack overflow", context);

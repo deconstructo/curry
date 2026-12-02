@@ -9,6 +9,7 @@
  * coefficient of var^i.  All computation is over ℚ (exact).
  */
 
+#include "eval.h"
 #include "sx_poly.h"
 #include "symbolic.h"
 #include "object.h"
@@ -921,6 +922,7 @@ val_t sx_partial_fractions(val_t num_expr, val_t den_expr, val_t var) {
 /* ========================================================================== */
 
 val_t sx_solve(val_t expr, val_t var) {
+    check_c_stack_depth("symbolic");
     /* Normalise: expand and collect */
     val_t p = sx_simplify(sx_expand(expr));
     int dp;
@@ -1116,6 +1118,7 @@ static val_t mono_from_degs(long *degs, val_t *vars, int nvars) {
 
 /* Extract (numerical coefficient, degree vector) from a single term. */
 static val_t term_split(val_t t, val_t *vars, int nvars, long *degs) {
+    check_c_stack_depth("symbolic");
     for (int i = 0; i < nvars; i++) degs[i] = sx_degree_long(t, vars[i]);
     if (vis_number(t)) return t;
     if (vis_symvar(t)) return Q(1);
@@ -1313,6 +1316,7 @@ void sx_poly_init(void) { /* no-op for now */ }
  * Returns V_VOID if the term can't be handled here.
  */
 static val_t integrate_pf_term(val_t A, val_t f, long k, val_t var) {
+    check_c_stack_depth("symbolic");
     int df; val_t *cf = expr_to_poly(f, var, &df);
     if (!cf) return V_VOID;
 

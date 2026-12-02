@@ -1,3 +1,4 @@
+#include "eval.h"
 #include "surreal.h"
 #include "object.h"
 #include "gc.h"
@@ -131,6 +132,7 @@ static int merge_equal(int n, val_t *exps, val_t *coeffs) {
 /* ---- Arithmetic ---- */
 
 val_t sur_neg(val_t a) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(a)) a = sur_from_val(a);
     Surreal *sa = as_surreal(a);
     int n = sa->nterms;
@@ -144,6 +146,7 @@ val_t sur_neg(val_t a) {
 }
 
 val_t sur_add(val_t a, val_t b) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(a)) a = sur_from_val(a);
     if (!vis_surreal(b)) b = sur_from_val(b);
     Surreal *sa = as_surreal(a), *sb = as_surreal(b);
@@ -183,10 +186,12 @@ val_t sur_add(val_t a, val_t b) {
 }
 
 val_t sur_sub(val_t a, val_t b) {
+    check_c_stack_depth("surreal");
     return sur_add(a, sur_neg(b));
 }
 
 val_t sur_mul(val_t a, val_t b) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(a)) a = sur_from_val(a);
     if (!vis_surreal(b)) b = sur_from_val(b);
     Surreal *sa = as_surreal(a), *sb = as_surreal(b);
@@ -228,6 +233,7 @@ val_t sur_mul(val_t a, val_t b) {
 }
 
 val_t sur_div(val_t a, val_t b) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(a)) a = sur_from_val(a);
     if (!vis_surreal(b)) b = sur_from_val(b);
     Surreal *sb = as_surreal(b);
@@ -267,6 +273,7 @@ val_t sur_abs(val_t a) {
 }
 
 val_t sur_expt(val_t base, val_t exp) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(base)) base = sur_from_val(base);
     Surreal *sb = as_surreal(base);
 
@@ -310,6 +317,7 @@ val_t sur_expt(val_t base, val_t exp) {
 /* ---- Comparison ---- */
 
 int sur_compare(val_t a, val_t b) {
+    check_c_stack_depth("surreal");
     if (!vis_surreal(a)) a = sur_from_val(a);
     if (!vis_surreal(b)) b = sur_from_val(b);
     val_t d = sur_sub(a, b);
@@ -320,10 +328,12 @@ int sur_compare(val_t a, val_t b) {
 
 bool sur_is_zero(val_t a)     { return as_surreal(a)->nterms == 0; }
 bool sur_is_positive(val_t a) {
+    check_c_stack_depth("surreal");
     Surreal *s = as_surreal(a);
     return s->nterms > 0 && num_is_positive(s->data[1]);
 }
 bool sur_is_negative(val_t a) {
+    check_c_stack_depth("surreal");
     Surreal *s = as_surreal(a);
     return s->nterms > 0 && num_is_negative(s->data[1]);
 }
@@ -371,6 +381,7 @@ val_t sur_epsilon_part(val_t a) { return coeff_at_exp(a, vfix(-1)); }
 /* ---- Conversion ---- */
 
 double sur_to_double(val_t a) {
+    check_c_stack_depth("surreal");
     Surreal *s = as_surreal(a);
     if (s->nterms == 0) return 0.0;
     /* If leading exponent > 0, surreal is infinite */

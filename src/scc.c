@@ -25,6 +25,7 @@
  * format degrades gracefully for — see const_kind()'s default case.
  */
 
+#include "eval.h"
 #include "scc.h"
 #include "version.h"
 #include "gc.h"
@@ -214,10 +215,35 @@ static char *rstr(FILE *f, uint32_t *len_out) {
 
 /* ── Forward declarations ───────────────────────────────────────────────── */
 
-static bool write_const(FILE *f, val_t v);
 static bool write_chunk(FILE *f, const Chunk *c);
-static bool read_const(FILE *f, val_t *out);
 static bool read_chunk(FILE *f, Chunk *c);
+static bool write_const_body(FILE *f, val_t v);
+static bool read_const_body(FILE *f, val_t *out);
+
+/* Constants (and the chunks inside them) nest at most this deep in a .scc
+ * file. The writer and the reader share the limit, so a file the writer
+ * produces is one the reader accepts: with only a stack check on each side,
+ * a constant nested 50000 deep was written and then refused on every load,
+ * since the reader's frames are bigger. A deeper constant is not cached
+ * (the script still runs from source). The stack check stays as well, for
+ * a thread whose stack is small. */
+#define SCC_MAX_DEPTH 10000
+static CURRY_THREAD_LOCAL int scc_depth;
+
+static bool write_const(FILE *f, val_t v) {
+    if (scc_depth >= SCC_MAX_DEPTH || c_stack_exhausted()) return false;
+    scc_depth++;
+    bool ok = write_const_body(f, v);
+    scc_depth--;
+    return ok;
+}
+static bool read_const(FILE *f, val_t *out) {
+    if (scc_depth >= SCC_MAX_DEPTH || c_stack_exhausted()) return false;
+    scc_depth++;
+    bool ok = read_const_body(f, out);
+    scc_depth--;
+    return ok;
+}
 
 /* ── Classify a constant-pool value ────────────────────────────────────── */
 
@@ -259,7 +285,7 @@ static int const_kind(val_t v) {
 
 /* ── Write one constant ─────────────────────────────────────────────────── */
 
-static bool write_const(FILE *f, val_t v) {
+static bool write_const_body(FILE *f, val_t v) {
     int kind = const_kind(v);
     if (!wb(f, (uint8_t)kind)) return false;
     switch (kind) {
@@ -349,6 +375,7 @@ static bool write_const(FILE *f, val_t v) {
 /* ── Write a Chunk ──────────────────────────────────────────────────────── */
 
 static bool write_chunk(FILE *f, const Chunk *c) {
+    if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!wi32(f, c->arity))       return false;
     if (!wi32(f, c->local_count)) return false;
     if (!wi32(f, c->upval_count)) return false;
@@ -412,7 +439,7 @@ static bool write_chunk(FILE *f, const Chunk *c) {
 
 /* ── Read one constant ──────────────────────────────────────────────────── */
 
-static bool read_const(FILE *f, val_t *out) {
+static bool read_const_body(FILE *f, val_t *out) {
     uint8_t kind;
     if (!rb(f, &kind)) return false;
 
@@ -586,6 +613,7 @@ static bool read_const(FILE *f, val_t *out) {
 /* ── Read a Chunk ───────────────────────────────────────────────────────── */
 
 static bool read_chunk(FILE *f, Chunk *c) {
+    if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!ri32(f, &c->arity))       return false;
     if (!ri32(f, &c->local_count)) return false;
     if (!ri32(f, &c->upval_count)) return false;
@@ -848,6 +876,7 @@ static int write_scc(const char *scc_path, const char *src_path,
     ok = ok && wu64(f, hash);
 
     ok = ok && wu32(f, (uint32_t)n_chunks);
+    scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
     for (int i = 0; i < n_chunks && ok; i++)
         ok = write_chunk(f, chunks[i]);
 
@@ -902,6 +931,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
 
     for (uint32_t i = 0; i < n_chunks; i++) {
         chunks[i] = chunk_new();
+        scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
         if (!read_chunk(f, chunks[i])) { n = (int)i; goto done; }
     }
     n = (int)n_chunks;

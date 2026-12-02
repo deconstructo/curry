@@ -238,7 +238,10 @@ double num_to_double(val_t v) {
     if (vis_flonum(v))   return vfloat(v);
     if (vis_bignum(v))   return mpz_to_double_nearest(as_big(v)->z);
     if (vis_rational(v)) return mpq_to_double_nearest(as_rat(v)->q);
-    if (vis_complex(v))  return num_to_double(as_cpx(v)->real); /* drop imag */
+    if (vis_complex(v)) {  /* drop imag; the real part may be complex, nested deeply */
+        check_c_stack_depth("number");
+        return num_to_double(as_cpx(v)->real);
+    }
     if (vis_surreal(v))  return sur_to_double(v);
     if (vis_mpfr(v))     return mpfr_to_double(v);
     scm_raise(V_FALSE, "not a number: %s",
@@ -306,7 +309,8 @@ bool num_is_zero(val_t v) {
     if (vis_flonum(v))   return vfloat(v) == 0.0;
     if (vis_bignum(v))   return mpz_sgn(as_big(v)->z) == 0;
     if (vis_rational(v)) return mpq_sgn(as_rat(v)->q) == 0;
-    if (vis_complex(v))  return num_is_zero(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag);
+    if (vis_complex(v)) {  /* parts may be complex (make-rectangular), nested deeply */
+        check_c_stack_depth("number"); return num_is_zero(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag); }
     if (vis_quat(v))    { Quaternion *q = as_quat(v); return q->a==0.0 && q->b==0.0 && q->c==0.0 && q->d==0.0; }
     if (vis_surreal(v))  return sur_is_zero(v);
     if (vis_mpfr(v))     return mpfr_is_zero(v);
@@ -318,7 +322,8 @@ bool num_is_one(val_t v) {
     if (vis_flonum(v))   return vfloat(v) == 1.0;
     if (vis_bignum(v))   return mpz_cmp_si(as_big(v)->z, 1) == 0;
     if (vis_rational(v)) return mpq_cmp_si(as_rat(v)->q, 1, 1) == 0;
-    if (vis_complex(v))  return num_is_one(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag);
+    if (vis_complex(v)) {
+        check_c_stack_depth("number"); return num_is_one(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag); }
     if (vis_quat(v))    { Quaternion *q = as_quat(v); return q->a==1.0 && q->b==0.0 && q->c==0.0 && q->d==0.0; }
     return false;
 }
@@ -347,7 +352,8 @@ bool num_is_negative(val_t v) {
  * octonion: a finite number has every component finite; an infinite or NaN
  * one has at least one such component (R7RS: (infinite? 3.0+inf.0i) is #t). */
 static bool num_components_all_finite(val_t v) {
-    if (vis_complex(v)) return num_is_finite(as_cpx(v)->real) && num_is_finite(as_cpx(v)->imag);
+    if (vis_complex(v)) {
+        check_c_stack_depth("number"); return num_is_finite(as_cpx(v)->real) && num_is_finite(as_cpx(v)->imag); }
     if (vis_quat(v)) {
         Quaternion *q = as_quat(v);
         return isfinite(q->a) && isfinite(q->b) && isfinite(q->c) && isfinite(q->d);
@@ -575,6 +581,7 @@ val_t num_add(val_t a, val_t b) {
         val_t ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b;
         val_t bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
         return num_make_complex(num_add(ar, br), num_add(ai, bi));
     }
     if (vis_oct(a) || vis_oct(b)) {
@@ -649,6 +656,7 @@ val_t num_sub(val_t a, val_t b) {
         !vis_quat(a) && !vis_quat(b) && !vis_oct(a) && !vis_oct(b)) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a,  ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b,  bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
         return num_make_complex(num_sub(ar, br), num_sub(ai, bi));
     }
     if (vis_oct(a) || vis_oct(b)) {
@@ -747,6 +755,7 @@ val_t num_mul(val_t a, val_t b) {
     if ((vis_complex(a) || vis_complex(b)) && !vis_oct(a) && !vis_oct(b)) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
         return num_make_complex(
             num_sub(num_mul(ar,br), num_mul(ai,bi)),
             num_add(num_mul(ar,bi), num_mul(ai,br))
@@ -810,6 +819,7 @@ val_t num_div(val_t a, val_t b) {
     if (vis_complex(a) || vis_complex(b)) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
         val_t denom = num_add(num_mul(br, br), num_mul(bi, bi));
         return num_make_complex(
             num_div(num_add(num_mul(ar, br), num_mul(ai, bi)), denom),
