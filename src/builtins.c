@@ -3128,7 +3128,8 @@ static val_t prim_set_find(int ac, val_t *av, void *ud) {
 /* (make-hash-table [equivalence [hash]]) (#530). The equivalence is a
  * procedure, as SRFI 69/125 and most code pass it: eq?, eqv?, equal?, or
  * string=? (equal? mode compares strings by content). The integer modes
- * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken. A hash function is ignored:
+ * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken, and a comparator record
+ * gets equal? mode (see below). A hash function is ignored:
  * the table hashes to match its mode. It used to vunfix whatever came, so
  * (make-hash-table equal?) made a table with an arbitrary mode. */
 static val_t prim_string_eq(int ac, val_t *av, void *ud);
@@ -3143,6 +3144,11 @@ static val_t prim_make_hash(int ac, val_t *av, void *ud) {
         else if (vis_prim(e) && as_prim(e)->fn == prim_eqv)       cmp = SET_CMP_EQV;
         else if (vis_prim(e) && (as_prim(e)->fn == prim_equal ||
                                  as_prim(e)->fn == prim_string_eq)) cmp = SET_CMP_EQUAL;
+        /* An SRFI 128 comparator (a record) that reaches the builtin: the
+         * (srfi 69)/(srfi 125) shims can lose their own make-hash-table to
+         * this one (#533), so map it as (srfi 125) does for any comparator
+         * other than eq-/eqv-comparator: equal? mode. */
+        else if (vis_record(e)) cmp = SET_CMP_EQUAL;
         else
             scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
                            "make-hash-table: the equivalence must be eq?, eqv?, equal? or string=?");

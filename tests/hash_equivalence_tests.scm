@@ -25,6 +25,10 @@
 (check "the integer modes still work" (list (lookups 2) (lookups 0)) '((list string) (none none)))
 (check "eqv? keeps numbers by value" (let ((h (make-hash-table eqv?))) (hash-table-set! h 100000000000000000000 'big) (hash-table-ref h 100000000000000000000 'none)) 'big)
 (define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(define-record-type <cmp> (make-cmp) cmp?)
+(check "a comparator record gets equal? mode (the shims can lose their own make-hash-table, #533)"
+       (let ((h (make-hash-table (make-cmp)))) (hash-table-set! h (list 1) 'r) (hash-table-ref h (list 1) 'none))
+       'r)
 (check "another procedure raises" (raises? (lambda () (make-hash-table (lambda (a b) #t)))) #t)
 (check "an integer out of range raises" (raises? (lambda () (make-hash-table 7))) #t)
 (check "a hash function is taken and ignored"
