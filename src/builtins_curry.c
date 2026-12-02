@@ -219,7 +219,9 @@ typedef struct { int n; val_t *obj; val_t *old; } SavedBindings;
  * that is not a parameter object is called with the old value, as before. */
 static void restore_parameters(void *arg) {
     SavedBindings *sb = arg;
-    for (int i = sb->n - 1; i >= 0; i--) {
+    /* Source order, as the old after thunk did. sb->n counts the bindings
+     * set so far, so a setter that raised part way restores just those. */
+    for (int i = 0; i < sb->n; i++) {
         if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, sb->old[i]);
         else apply(sb->obj[i], scm_cons(sb->old[i], V_NIL));
     }
@@ -249,11 +251,16 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
             newv[i] = v;
         }
     }
+    /* The cleanup goes on before anything is set: a procedure that is not a
+     * parameter object may raise as it is set, and the ones set before it
+     * must still be restored. */
+    sb->n = 0;
+    WindFrame *wf = wind_push_cleanup(restore_parameters, sb);
     for (int i = 0; i < n; i++) {
         if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, newv[i]);
         else apply(sb->obj[i], scm_cons(newv[i], V_NIL));
+        sb->n = i + 1;
     }
-    WindFrame *wf = wind_push_cleanup(restore_parameters, sb);
     val_t result = apply(av[0], V_NIL);
     wind_pop_cleanup(wf);
     return result;
@@ -261,7 +268,7 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
 
 static void restore_assumptions(void *arg) {
     SavedBindings *sb = arg;
-    for (int i = sb->n - 1; i >= 0; i--) {
+    for (int i = 0; i < sb->n; i++) {
         if (!vis_symvar(sb->obj[i])) continue;
         as_symvar(sb->obj[i])->hdr.flags = (uint32_t)vunfix(sb->old[i]);
         sx_invalidate_simplify_cache_var(as_symvar(sb->obj[i])->name);

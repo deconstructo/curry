@@ -222,6 +222,9 @@
 (check "a converter that raises changes nothing"
        (begin (guard (e (#t #f)) (parameterize ((p517 'in) (bad-conv 'bad)) 'body)) (list (p517) (bad-conv)))
        '(outer 1))
+(define (bad-setter . a) (if (null? a) 0 (error "no")))
+(check "a setter that raises: the bindings set before it are restored"
+       (begin (guard (e (#t #f)) (parameterize ((p517 'in) (bad-setter 3)) 1)) (p517)) 'outer)
 (check "with-assumptions, a variable in two clauses"
        (begin (with-assumptions ((x517 positive) (x517 integer)) #t)
               (equal? (simplify (sqrt (* x517 x517))) (abs x517)))
