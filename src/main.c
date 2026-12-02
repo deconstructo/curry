@@ -842,12 +842,12 @@ int main(int argc, char **argv) {
         val_t cmd_line = V_NIL;
         for (int j = argc-1; j >= i; j--)
             cmd_line = scm_cons(scm_symbol_to_string(sym_intern_cstr(argv[j])), cmd_line);
-        env_define(GLOBAL_ENV, sym_intern_cstr("command-line-args"), cmd_line);
+        modules_define_core(sym_intern_cstr("command-line-args"), cmd_line);
         Primitive *cmd_prim = CURRY_NEW_PINNED(Primitive);
         cmd_prim->hdr.type = T_PRIMITIVE; cmd_prim->hdr.flags = 0;
         cmd_prim->name = "command-line"; cmd_prim->min_args = 0; cmd_prim->max_args = 0;
         cmd_prim->fn = prim_command_line; cmd_prim->ud = (void *)(uintptr_t)cmd_line;
-        env_define(GLOBAL_ENV, sym_intern_cstr("command-line"), vptr(cmd_prim));
+        modules_define_core(sym_intern_cstr("command-line"), vptr(cmd_prim));
 
         ExnHandler h;
         h.saved_jit_depth = jit_depth_save();

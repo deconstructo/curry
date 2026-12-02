@@ -1,0 +1,105 @@
+;;; The built-in libraries ((scheme base), (rnrs), ...) export the core
+;;; bindings as they were at startup, not the program's global environment
+;;; (#533). A program's top-level define, set! or import changes what the
+;;; program sees, and a library that imports (scheme base) still gets the
+;;; core procedures.
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+
+(define core-map map)
+(define core-member member)
+(define core-assoc assoc)
+
+;; 1. A top-level define of a core name.
+(define (map . args) 'program-map)
+(define-library (core-frame a)
+  (import (scheme base))
+  (export lib-map use-map)
+  (begin (define (lib-map) map)
+         (define (use-map) (map car '((1) (2))))))
+(import (core-frame a))
+(check "the program sees its own map" (map 1) 'program-map)
+(check "a library gets the core map" (eq? (lib-map) core-map) #t)
+(check "a library's map works" (use-map) '(1 2))
+
+;; 2. A top-level set! of a core name.
+(set! member (lambda args 'program-member))
+(define-library (core-frame b)
+  (import (scheme base))
+  (export lib-member)
+  (begin (define (lib-member x l) (member x l))))
+(import (core-frame b))
+(check "the program sees its set!" (member 1 '(1)) 'program-member)
+(check "a library gets the core member" (lib-member 2 '(1 2 3)) '(2 3))
+
+;; 3. A top-level import of a library that exports its own assoc.
+(define-library (core-frame c)
+  (import (scheme base))
+  (export assoc)
+  (begin (define (assoc . args) 'library-assoc)))
+(import (core-frame c))
+(define-library (core-frame d)
+  (import (scheme base))
+  (export lib-assoc)
+  (begin (define (lib-assoc) assoc)))
+(import (core-frame d))
+(check "the program sees the imported assoc" (assoc 1 '()) 'library-assoc)
+(check "a later library gets the core assoc" (eq? (lib-assoc) core-assoc) #t)
+
+;; 4. A program's own new name is not visible through (scheme base).
+(define program-only-name 42)
+(define-library (core-frame e)
+  (import (scheme base))
+  (export probe)
+  (begin (define (probe) program-only-name)))
+(import (core-frame e))
+(check "a program's name does not reach a library"
+       (guard (e (#t 'unbound)) (probe))
+       'unbound)
+
+;; 5. (environment '(scheme base)) gets the core bindings.
+(check "environment gets the core map"
+       (eval '(map car '((1) (2))) (environment '(scheme base)))
+       '(1 2))
+
+;; 6. eval in the interaction environment sees the program's bindings.
+(check "eval sees the program's map"
+       (eval '(map 1) (interaction-environment))
+       'program-map)
+
+;; 7. A later top-level import of (scheme base) gives the core binding back:
+;;    the last import of a name wins.
+(import (only (scheme base) map))
+(check "re-importing (scheme base) restores the core map" (eq? map core-map) #t)
+
+;; 8. A core name the program never touched is the same object everywhere.
+(define-library (core-frame f)
+  (import (scheme base))
+  (export lib-car)
+  (begin (define (lib-car) car)))
+(import (core-frame f))
+(check "an untouched core name is shared" (eq? (lib-car) car) #t)
+
+;; 9. command-line, defined after startup, reaches a library.
+(define-library (core-frame g)
+  (import (scheme base) (scheme process-context))
+  (export lib-command-line)
+  (begin (define (lib-command-line) (command-line))))
+(import (core-frame g))
+(check "a library sees the script's command line"
+       (equal? (lib-command-line) (command-line)) #t)
+(check "the command line names this script"
+       (and (pair? (command-line)) (string? (car (command-line)))) #t)
+
+(newline)
+(display pass) (display " passed, ") (display fail) (display " failed")
+(newline)
+(if (> fail 0) (exit 1) (exit 0))

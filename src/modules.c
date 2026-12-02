@@ -503,6 +503,8 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     for (int f = 0; f < nforms; f++) env_define(env, forms[f], val);
 }
 
+static EnvFrame *module_source_frame(Module *mod);
+
 /* Import a single spec into env.
  * Specs: (name) | (only name sym...) | (except name sym...) |
  *        (rename name (old new)...) | (prefix name pfx) */
@@ -529,7 +531,7 @@ val_t modules_import(val_t spec, val_t env) {
          * smaller than the module's full set of internal bindings, so look
          * each exported name up directly instead of scanning every binding
          * the module happens to define. */
-        val_t mod_env_val = vptr(mod->env);
+        val_t mod_env_val = vptr(module_source_frame(mod));
         /* Issues #150/#203: copy the export list under the registry read
          * lock, then work from the copy. The original reason (the removed
          * generational GC moving these list cells during another actor's
@@ -589,7 +591,7 @@ val_t modules_import(val_t spec, val_t env) {
          * rehash. Uses frame_snapshot_bindings (env.c) instead, the same
          * seqlock-validated copy frame_lookup_versioned already does for
          * a single symbol, just for the whole frame at once. */
-        EnvFrame *f = mod->env;
+        EnvFrame *f = module_source_frame(mod);
         while (f) {
             val_t *syms, *vals;
             uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
@@ -603,6 +605,31 @@ val_t modules_import(val_t spec, val_t env) {
 
 void modules_register_builtin(val_t name_list, val_t mod_env) {
     registry_insert(name_list, make_module(name_list, mod_env, V_NIL, false, NULL));
+}
+
+/* #533: the core bindings, copied out of GLOBAL_ENV at the end of startup.
+ * Set once, before any user code or second thread runs, and never again. */
+static EnvFrame *core_frame = NULL;
+
+void modules_seal_core(void) {
+    if (core_frame) return;
+    val_t core = env_new_root();
+    val_t *syms, *vals;
+    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
+    for (uint32_t i = 0; i < n; i++) frame_define(as_env(core), syms[i], vals[i]);
+    core_frame = as_env(core);
+}
+
+void modules_define_core(val_t sym, val_t val) {
+    env_define(GLOBAL_ENV, sym, val);
+    if (core_frame) frame_define(core_frame, sym, val);
+}
+
+/* The frame a module's bindings are imported from: the core frame for a
+ * built-in library registered on GLOBAL_ENV, once sealed. */
+static EnvFrame *module_source_frame(Module *mod) {
+    if (core_frame && mod->env == as_env(GLOBAL_ENV)) return core_frame;
+    return mod->env;
 }
 
 /* Register a library whose export list has already been determined by an
