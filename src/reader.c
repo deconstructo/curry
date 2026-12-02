@@ -324,6 +324,32 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
           return num_exact(num_make_float(d));
       } }
     not_a_float: ;
+    /* Polar notation, magnitude@angle (R7RS, #522): both parts real. An
+     * exact zero angle gives the magnitude itself; otherwise the value is
+     * computed in doubles, as make-polar does, and #e makes it exact. */
+    {
+        const char *at = strchr(s, '@');
+        if (at) {
+            if (at == s || at[1] == '\0' || strchr(at + 1, '@')) return V_FALSE;
+            size_t ml = (size_t)(at - s);
+            char *mstr = (char *)gc_alloc_atomic(ml + 1);
+            memcpy(mstr, s, ml); mstr[ml] = '\0';
+            val_t mag = parse_number(mstr, radix, exact_force, inexact_force);
+            val_t ang = parse_number(at + 1, radix, exact_force, inexact_force);
+            if (vis_false(mag) || vis_false(ang) || !num_is_complex_part(mag) ||
+                !num_is_complex_part(ang) || vis_surreal(mag) || vis_surreal(ang) ||
+                vis_symbolic(mag) || vis_symbolic(ang))
+                return V_FALSE;
+            if (vis_fixnum(ang) && vunfix(ang) == 0) return mag;
+            double r = num_to_double(mag), th = num_to_double(ang);
+            double re = r * cos(th), im = r * sin(th);
+            if (exact_force) {
+                if (!isfinite(re) || !isfinite(im)) return V_FALSE;
+                return num_make_complex(num_exact(num_make_float(re)), num_exact(num_make_float(im)));
+            }
+            return num_make_complex(num_make_float(re), num_make_float(im));
+        }
+    }
     /* Try complex literal: ends with 'i', e.g. +2i, 3+4i, 3-4i, +i, -i */
     size_t slen = strlen(s);
     if (slen >= 2 && s[slen-1] == 'i') {
@@ -337,7 +363,10 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
         int split = -1;
         for (int k = (int)slen - 2; k > 0; k--) {
             char prev = buf[k - 1];
-            if ((buf[k] == '+' || buf[k] == '-') && prev != 'e' && prev != 'E') {
+            /* A sign after e/E is an exponent's, where e is not a digit:
+             * from radix 15 on it is ("#x1e+2i" is 30+2i, #521). */
+            bool exp_sign = radix < 15 && (prev == 'e' || prev == 'E');
+            if ((buf[k] == '+' || buf[k] == '-') && !exp_sign) {
                 split = k;
                 break;
             }
@@ -387,7 +416,7 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
         splits[nsplits++] = 0;
         for (int ki = 1; ki < (int)slen && nsplits < 8; ki++) {
             if ((buf[ki] == '+' || buf[ki] == '-') &&
-                buf[ki-1] != 'e' && buf[ki-1] != 'E')
+                !(radix < 15 && (buf[ki-1] == 'e' || buf[ki-1] == 'E')))   /* #521 */
                 splits[nsplits++] = ki;
         }
         double qa = 0, qb = 0, qc = 0, qd = 0;
