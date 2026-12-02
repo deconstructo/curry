@@ -302,9 +302,19 @@ static uint32_t hash_mpz(mpz_srcptr z) {
  * large structure costs proportionally more to hash than to compare for
  * inequality at the first differing element — an accepted tradeoff, same
  * as every other Scheme's equal-hash implementation. */
-uint32_t val_hash(val_t v, int cmp_type) {
-    /* Same unbounded-recursion class as scm_equal above (issue #134). */
-    check_c_stack_depth("equal?");
+/* An equal? hash looks at part of a value (#529): the unfolded tree in a
+ * fixed order, a list's spine in a loop, at most HASH_DEPTH levels deep and
+ * HASH_BUDGET nodes in all. It used to recurse into car and cdr without a
+ * bound, so a circular, very long or very deep key raised a stack-overflow
+ * from hash-table-set!/ref. Two equal? values unfold to the same tree, so
+ * the same walk under the same budget gives the same hash, also for
+ * circular values of different periods; values that differ only past the
+ * hashed part collide, and equal? tells them apart. */
+#define HASH_DEPTH  64
+#define HASH_BUDGET 4096
+
+static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
+    if (depth > HASH_DEPTH || *budget <= 0) return 0x9e3779b9u;   /* past the part hashed */
     if (cmp_type == SET_CMP_EQ || vis_imm(v) || vis_fixnum(v) || vis_char(v))
         return hash_u64((uint64_t)v);
     if (vis_flonum(v)) {
@@ -333,8 +343,8 @@ uint32_t val_hash(val_t v, int cmp_type) {
     if (vis_bignum(v))   return hash_mpz(as_big(v)->z);
     if (vis_rational(v)) return hash_combine(hash_mpz(mpq_numref(as_rat(v)->q)),
                                               hash_mpz(mpq_denref(as_rat(v)->q)));
-    if (vis_complex(v))  return hash_combine(val_hash(as_cpx(v)->real, cmp_type),
-                                              val_hash(as_cpx(v)->imag, cmp_type));
+    if (vis_complex(v))  return hash_combine(hash_walk(as_cpx(v)->real, cmp_type, budget, depth + 1),
+                                              hash_walk(as_cpx(v)->imag, cmp_type, budget, depth + 1));
     if (vis_oct(v)) {
         uint64_t bits;
         memcpy(&bits, &as_oct(v)->e[0], 8);
@@ -352,12 +362,22 @@ uint32_t val_hash(val_t v, int cmp_type) {
         return h;
     }
     if (cmp_type != SET_CMP_EQUAL) return hash_u64((uint64_t)v);
-    if (vis_pair(v))
-        return hash_combine(val_hash(vcar(v), cmp_type), val_hash(vcdr(v), cmp_type));
+    if (vis_pair(v)) {
+        /* The spine in a loop, one budget unit per pair: a long or circular
+         * list ends here, and two equal lists, of any period, hash the same
+         * prefix the same way. */
+        uint32_t h = 0x811c9dc5u;
+        for (; vis_pair(v) && *budget > 0; v = vcdr(v)) {
+            (*budget)--;
+            h = hash_combine(h, hash_walk(vcar(v), cmp_type, budget, depth + 1));
+        }
+        return vis_pair(v) ? h : hash_combine(h, hash_walk(v, cmp_type, budget, depth + 1));
+    }
     if (vis_vector(v)) {
         Vector *vec = as_vec(v);
         uint32_t h = 2166136261u;
-        for (uint32_t i = 0; i < vec->len; i++) h = hash_combine(h, val_hash(vec->data[i], cmp_type));
+        for (uint32_t i = 0; i < vec->len && *budget > 0; i++, (*budget)--)
+            h = hash_combine(h, hash_walk(vec->data[i], cmp_type, budget, depth + 1));
         return h;
     }
     if (vis_bytes(v)) {
@@ -367,7 +387,8 @@ uint32_t val_hash(val_t v, int cmp_type) {
     if (vis_tuple(v)) {
         Tuple *t = as_tuple(v);
         uint32_t h = hash_u64(t->hdr.type);
-        for (uint32_t i = 0; i < t->len; i++) h = hash_combine(h, val_hash(t->data[i], cmp_type));
+        for (uint32_t i = 0; i < t->len && *budget > 0; i++, (*budget)--)
+            h = hash_combine(h, hash_walk(t->data[i], cmp_type, budget, depth + 1));
         return h;
     }
     if (vis_f64vec(v)) {
@@ -383,6 +404,11 @@ uint32_t val_hash(val_t v, int cmp_type) {
      * the codebase today (sets/hash-tables of raw symbolic expressions
      * aren't a normal usage pattern), flagged rather than silently left. */
     return hash_u64((uint64_t)v);
+}
+
+uint32_t val_hash(val_t v, int cmp_type) {
+    long budget = HASH_BUDGET;
+    return hash_walk(v, cmp_type, &budget, 0);
 }
 
 /* ---- Open-addressing hash set ---- */
