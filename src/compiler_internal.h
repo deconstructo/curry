@@ -145,6 +145,21 @@ struct Compiler {
     val_t self_tail_name;
     bool  self_tail_mutated;
 
+    /* #501: macro expansions the body prescan made (lambda_prescan), as an
+     * alist (use-form . expansion) keyed by the identity of the form. The
+     * real compile takes an expansion from here instead of expanding the
+     * use again: a template-introduced name gets a fresh rename on every
+     * expansion, so a second expansion would define a different name from
+     * the one the prescan reserved a slot for. */
+    val_t prescan_expansions;
+    /* #501: while true the prescan only collects the names a body defines
+     * (into a list, see lambda_prescan) and records no expansions. */
+    bool  prescan_dry;
+    /* #501: the names the body defines, found by that dry pass; a body-
+     * local syntax-rules macro registered by the prescan treats them as
+     * local variables, as compile_define_syntax will (visible_local_names). */
+    val_t prescan_vars;
+
     /* #448: this Compiler's parameters are read raw by generated code (a
      * named-let's outer wrapper forwards them with OP_LOAD_LOCAL), so none
      * of its locals may be boxed. */
@@ -232,6 +247,8 @@ void emit_store(Compiler *c, val_t name, int line);
 
 int  compile_params(Compiler *c, val_t params);
 void lambda_prescan(Compiler *c, val_t body, int line);
+val_t take_prescan_expansion(Compiler *c, val_t form);
+val_t visible_local_names(Compiler *c);
 
 void require_min_args(val_t args, int min, const char *form_name);
 bool currently_inlining(val_t body);

@@ -148,6 +148,9 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->self_tail_name     = g_compile_self_tail_name;
     c->self_tail_mutated  = g_compile_self_tail_mutated;
     c->no_box             = false;
+    c->prescan_expansions = V_NIL;
+    c->prescan_dry        = false;
+    c->prescan_vars       = V_NIL;
     g_compile_self_tail_name    = V_FALSE;
     g_compile_self_tail_mutated = false;
     /* Eagerly allocated for every root Compiler (enc == NULL): compile()
@@ -725,9 +728,30 @@ static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
             raised = true);
         sr_set_current_env(saved_sr_env);
         if (raised) return form;
+        /* Kept for the real compile, which must use this expansion (#501). */
+        if (!c->prescan_dry)
+            c->prescan_expansions = scm_cons(scm_cons(form, expanded),
+                                             c->prescan_expansions);
         form = expanded;
     }
     return form; /* expansion budget exhausted -- back off, let the real pass report it */
+}
+
+/* The expansion the body prescan made for the macro use `form` (the same
+ * cell, compared by identity), removed from the table; V_VOID if there is
+ * none. Each entry is used once: a cell compiled a second time (a template
+ * that copies a subform) is expanded afresh, as before. (#501) */
+val_t take_prescan_expansion(Compiler *c, val_t form) {
+    val_t prev = V_FALSE;
+    for (val_t p = c->prescan_expansions; vis_pair(p); prev = p, p = vcdr(p)) {
+        val_t entry = vcar(p);
+        if (vcar(entry) == form) {
+            if (prev == V_FALSE) c->prescan_expansions = vcdr(p);
+            else as_pair(prev)->cdr = vcdr(p);
+            return vcdr(entry);
+        }
+    }
+    return V_VOID;
 }
 
 /* True if a body define of `name` already has its slot reserved in this
@@ -735,6 +759,28 @@ static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
 static bool prescan_reserved(Compiler *c, val_t name) {
     for (int i = c->local_count - 1; i >= 0 && c->locals[i].depth < 0; i--)
         if (c->locals[i].name == name) return true;
+    return false;
+}
+
+/* Reserve an uninitialised local slot for a body define of `name`; in the
+ * dry pass (#501) only add the name to *collect. */
+static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
+    if (collect) { *collect = scm_cons(name, *collect); return; }
+    add_local(c, name);
+    c->locals[c->local_count - 1].depth = -1; /* uninitialised */
+    emit(c, OP_VOID, line); /* reserve stack slot */
+    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+}
+
+/* True if the body (or a begin in it) has a define-syntax. */
+static bool body_has_define_syntax(val_t body) {
+    for (; vis_pair(body); body = vcdr(body)) {
+        val_t form = vcar(body);
+        if (!vis_pair(form) || !vis_symbol(vcar(form))) continue;
+        val_t head = lang_translate(vcar(form));
+        if (head == S_DEFINE_SYNTAX) return true;
+        if (head == S_BEGIN && body_has_define_syntax(vcdr(form))) return true;
+    }
     return false;
 }
 
@@ -759,11 +805,25 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                 scm_list_length(form) == 3 && vis_symbol(vcar(vcdr(form)))) {
                 val_t xfm = vcar(vcdr(vcdr(form)));
                 if (vis_pair(xfm) && vcar(xfm) == S_SYNTAX_RULES) {
+                    /* Built as compile_define_syntax builds it: its own name
+                     * and the body's variables are not renamed in its
+                     * templates. The real compile uses the expansions made
+                     * with it (#501), so they must be the same. */
+                    val_t name = vcar(vcdr(form));
+                    val_t saved_locals = sr_get_current_local_macros();
+                    val_t saved_vars   = sr_get_current_local_vars();
+                    val_t vars = visible_local_names(c);
+                    for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
+                        vars = scm_cons(vcar(p), vars);
+                    sr_set_current_local_macros(scm_cons(name, saved_locals));
+                    sr_set_current_local_vars(vars);
                     ExnHandler h;
                     bool raised = false;
                     val_t t = V_VOID;
                     SCM_PROTECT(h, t = compile_time_eval(xfm), raised = true);
-                    if (!raised) add_syntax_local(c, vcar(vcdr(form)), t);
+                    sr_set_current_local_macros(saved_locals);
+                    sr_set_current_local_vars(saved_vars);
+                    if (!raised) add_syntax_local(c, name, t);
                 }
             }
             *rev = scm_cons(form, *rev);
@@ -780,7 +840,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
  * lockstep, so a later real store lands on the exact stack slot the
  * reservation carved out) and has no natural IR-tree representation, so
  * both callers just run it directly rather than duplicating it. */
-void lambda_prescan(Compiler *c, val_t body, int line) {
+static void prescan_body(Compiler *c, val_t body, int line, val_t *collect) {
     val_t rev = V_NIL;
     prescan_flatten(c, body, &rev);
     val_t bscan = V_NIL;
@@ -812,10 +872,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
             lang_translate(vcar(form)) == S_SYMBOLIC) {
             for (val_t p = vcdr(form); vis_pair(p); p = vcdr(p)) {
                 if (!vis_symbol(vcar(p))) continue;
-                add_local(c, vcar(p));
-                c->locals[c->local_count - 1].depth = -1; /* uninitialised */
-                emit(c, OP_VOID, line); /* reserve stack slot */
-                box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                prescan_reserve(c, vcar(p), line, collect);
             }
         }
 
@@ -832,10 +889,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                 RecordTypeSpec spec;
                 record_type_build_spec(vcdr(form), V_FALSE, &spec);
                 for (int i = 0; i < spec.count; i++) {
-                    add_local(c, spec.bindings[i].name);
-                    c->locals[c->local_count - 1].depth = -1; /* uninitialised */
-                    emit(c, OP_VOID, line); /* reserve stack slot */
-                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                    prescan_reserve(c, spec.bindings[i].name, line, collect);
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_SYNTAX) {
                 /* Macro registration is pure compile-time bookkeeping (see
@@ -871,10 +925,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                 val_t op_expr = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_FALSE;
                 val_t sym;
                 if (is_quoted_symbol(op_expr, &sym)) {
-                    add_local(c, sym);
-                    c->locals[c->local_count - 1].depth = -1; /* uninitialised */
-                    emit(c, OP_VOID, line); /* reserve stack slot */
-                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                    prescan_reserve(c, sym, line, collect);
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_VALUES) {
                 /* (define-values (var...) expr) binds N names, not one --
@@ -892,10 +943,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                  * need to duplicate that validation in the prescan. */
                 val_t vars = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_NIL;
                 for (val_t p = vars; vis_pair(p) && vis_symbol(vcar(p)); p = vcdr(p)) {
-                    add_local(c, vcar(p));
-                    c->locals[c->local_count - 1].depth = -1; /* uninitialised */
-                    emit(c, OP_VOID, line); /* reserve stack slot */
-                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                    prescan_reserve(c, vcar(p), line, collect);
                 }
             } else {
                 val_t defname = vcar(vcdr(form));
@@ -903,19 +951,13 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
                     /* defined twice: the first reservation serves both */
                 } else if (vis_symbol(defname)) {
                     /* simple (define x ...) */
-                    add_local(c, defname);
-                    c->locals[c->local_count - 1].depth = -1; /* uninitialised */
-                    emit(c, OP_VOID, line); /* reserve stack slot */
-                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                    prescan_reserve(c, defname, line, collect);
                 } else if (vis_pair(defname) && vis_symbol(vcar(defname)) &&
                            prescan_reserved(c, vcar(defname))) {
                     /* defined twice, see above */
                 } else if (vis_pair(defname)) {
                     /* (define (f ...) ...) sugar */
-                    add_local(c, vcar(defname));
-                    c->locals[c->local_count - 1].depth = -1;
-                    emit(c, OP_VOID, line); /* reserve stack slot */
-                    box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
+                    prescan_reserve(c, vcar(defname), line, collect);
                 }
             }
         } else {
@@ -923,6 +965,33 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
         }
         bscan = vcdr(bscan);
     }
+}
+
+/* Scan a lambda body for internal defines and pre-declare them as locals
+ * (see prescan_body). When the body defines a macro, a dry pass first finds
+ * every name the body defines, so that the macro can be built treating
+ * them as local variables, the way compile_define_syntax builds it; the
+ * expansions made with it are the ones the real compile uses (#501). */
+void lambda_prescan(Compiler *c, val_t body, int line) {
+    if (body_has_define_syntax(body)) {
+        int   saved_syntax = c->syntax_local_count;
+        val_t saved_exp    = c->prescan_expansions;
+        val_t names        = V_NIL;
+        ExnHandler h;
+        val_t exn = V_VOID;
+        c->prescan_dry = true;
+        SCM_PROTECT(h, prescan_body(c, body, line, &names), exn = h.exn);
+        c->prescan_dry         = false;
+        c->syntax_local_count  = saved_syntax;
+        c->prescan_expansions  = saved_exp;
+        if (exn != V_VOID) scm_raise_val(exn);
+        c->prescan_vars = names;
+    }
+    ExnHandler h2;
+    val_t exn2 = V_VOID;
+    SCM_PROTECT(h2, prescan_body(c, body, line, NULL), exn2 = h2.exn);
+    c->prescan_vars = V_NIL;
+    if (exn2 != V_VOID) scm_raise_val(exn2);
 }
 
 /* Raises a catchable EC_WRONG_NUMBER_OF_ARGUMENTS condition if `args` (a
