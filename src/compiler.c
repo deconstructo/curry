@@ -532,6 +532,7 @@ void poison_known(Compiler *c, val_t name) {
 }
 
 int resolve_upvalue(Compiler *c, val_t name) {
+    check_c_stack_depth("compile");
     if (!c->enclosing) return -1;
     int local = resolve_local(c->enclosing, name);
     if (local >= 0) {
@@ -801,6 +802,7 @@ static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
  * a macro use that expands to a define or a begin is expanded. Used only to
  * find what to reserve; the real compile still sees the original forms. */
 static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
+    check_c_stack_depth("compile");
     for (; vis_pair(body); body = vcdr(body)) {
         val_t form = prescan_macroexpand_defines(c, vcar(body));
         if (vis_pair(form) && vis_symbol(vcar(form)) &&

@@ -140,6 +140,7 @@ static bool sr_is_pvar(val_t sym, val_t literals, val_t ellipsis) {
 
 /* Collect all pattern variable names from a pattern into a Scheme list. */
 static val_t sr_pvars(val_t pat, val_t literals, val_t ellipsis) {
+    check_c_stack_depth("syntax-rules");
     if (vis_vector(pat)) pat = sr_vector_to_list(pat);
     if (vis_symbol(pat))
         return sr_is_pvar(pat, literals, ellipsis) ? scm_cons(pat, V_NIL) : V_NIL;
@@ -172,6 +173,7 @@ static bool sr_match_list(val_t pat_rest, val_t form_rest, val_t literals,
  * Appends to *bindings (non-ellipsis vars) and *ell_bindings (ellipsis vars). */
 static bool sr_match_one(val_t pat, val_t form, val_t literals, val_t ellipsis,
                          val_t *bindings, val_t *ell_bindings) {
+    check_c_stack_depth("syntax-rules");
     if (vis_symbol(pat)) {
         /* A macro may explicitly declare "_" as one of its own literals
          * (Alex Shinn's match.scm does exactly this, matching "_" used
@@ -311,6 +313,7 @@ static bool sr_match_list(val_t pat_rest, val_t form_rest, val_t literals,
 
 /* Return the subset of ell_bindings whose names appear in tmpl. */
 static val_t sr_ell_refs(val_t tmpl, val_t ell_bindings) {
+    check_c_stack_depth("syntax-rules");
     if (vis_vector(tmpl)) tmpl = sr_vector_to_list(tmpl);
     if (vis_symbol(tmpl)) {
         for (val_t e = ell_bindings; vis_pair(e); e = vcdr(e))
@@ -542,6 +545,7 @@ static int sr_cmp_val(const void *a, const void *b);
 static void sr_collect_free_symbols(val_t tmpl, val_t bindings, val_t ell_bindings,
                                      val_t ellipsis, val_t *out_set,
                                      const val_t *skip, long nskip) {
+    check_c_stack_depth("syntax-rules");
     if (vis_vector(tmpl)) {
         Vector *v = as_vec(tmpl);
         for (uint32_t i = 0; i < v->len; i++)
@@ -699,6 +703,7 @@ static val_t sr_scope_add_formals(SrScopeCtx *cx, val_t formals, val_t scope) {
 /* Plain data (formals, binder names): rename the symbols that are in scope,
  * with no special-form handling. */
 static val_t sr_scope_map_datum(val_t d, val_t scope, int depth) {
+    check_c_stack_depth("syntax-rules");
     if (depth > 2000) return d;
     if (vis_symbol(d)) {
         val_t g = sr_scope_lookup(scope, d);
@@ -724,6 +729,7 @@ static val_t sr_scope_walk_list(SrScopeCtx *cx, val_t lst, val_t scope, int dept
  * with quote; only the unquoted expressions are code. `level` is the
  * quasiquote nesting depth (1 = directly inside the outermost one). */
 static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, int depth) {
+    check_c_stack_depth("syntax-rules");
     if (depth > 2000) return t;
     if (vis_vector(t))
         return sr_list_to_vector(sr_scope_walk_qq(cx, sr_vector_to_list(t), scope, level, depth + 1));
@@ -752,6 +758,7 @@ static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, i
 /* Every symbol in a pattern, as a list: the inner macro's pattern
  * variables and literals. */
 static val_t sr_scope_pattern_syms(val_t pat, val_t acc, int depth) {
+    check_c_stack_depth("syntax-rules");
     if (depth > 2000) return acc;
     if (vis_symbol(pat)) return scm_cons(pat, acc);
     if (vis_vector(pat)) return sr_scope_pattern_syms(sr_vector_to_list(pat), acc, depth + 1);
@@ -834,6 +841,7 @@ static val_t sr_scope_walk_body(SrScopeCtx *cx, val_t body, val_t scope, int dep
 static bool sr_is_binding_pair(val_t e) { return vis_pair(e); }
 
 static val_t sr_scope_walk(SrScopeCtx *cx, val_t t, val_t scope, int depth) {
+    check_c_stack_depth("syntax-rules");
     if (depth > 2000) return t;               /* unchanged: old behaviour */
     if (cx->budget <= 0) { cx->aborted = true; return t; }
     cx->budget--;
@@ -1162,6 +1170,7 @@ static val_t sr_expand_list(val_t tmpl, val_t bindings, val_t ell_bindings,
  * and doesn't fix. */
 static val_t sr_expand(val_t tmpl, val_t bindings, val_t ell_bindings,
                        val_t rename_map, val_t ellipsis, bool literal_mode) {
+    check_c_stack_depth("syntax-rules");
     if (vis_symbol(tmpl)) {
         /* Look up in simple bindings first */
         for (val_t b = bindings; vis_pair(b); b = vcdr(b))

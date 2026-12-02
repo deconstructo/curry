@@ -25,6 +25,7 @@
  * format degrades gracefully for — see const_kind()'s default case.
  */
 
+#include "eval.h"
 #include "scc.h"
 #include "version.h"
 #include "gc.h"
@@ -260,6 +261,7 @@ static int const_kind(val_t v) {
 /* ── Write one constant ─────────────────────────────────────────────────── */
 
 static bool write_const(FILE *f, val_t v) {
+    if (c_stack_exhausted()) return false;   /* nested too deep */
     int kind = const_kind(v);
     if (!wb(f, (uint8_t)kind)) return false;
     switch (kind) {
@@ -349,6 +351,7 @@ static bool write_const(FILE *f, val_t v) {
 /* ── Write a Chunk ──────────────────────────────────────────────────────── */
 
 static bool write_chunk(FILE *f, const Chunk *c) {
+    if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!wi32(f, c->arity))       return false;
     if (!wi32(f, c->local_count)) return false;
     if (!wi32(f, c->upval_count)) return false;
@@ -413,6 +416,7 @@ static bool write_chunk(FILE *f, const Chunk *c) {
 /* ── Read one constant ──────────────────────────────────────────────────── */
 
 static bool read_const(FILE *f, val_t *out) {
+    if (c_stack_exhausted()) return false;   /* nested too deep */
     uint8_t kind;
     if (!rb(f, &kind)) return false;
 
@@ -586,6 +590,7 @@ static bool read_const(FILE *f, val_t *out) {
 /* ── Read a Chunk ───────────────────────────────────────────────────────── */
 
 static bool read_chunk(FILE *f, Chunk *c) {
+    if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!ri32(f, &c->arity))       return false;
     if (!ri32(f, &c->local_count)) return false;
     if (!ri32(f, &c->upval_count)) return false;

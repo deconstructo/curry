@@ -165,6 +165,7 @@ void cc_check_live(struct Continuation *cont);
  * (issue #125) since both consume the same physical C stack on the
  * same thread. */
 void check_c_stack_depth(const char *context);
+bool c_stack_exhausted(void);   /* the same test, without raising */
 
 /* Arithmetic-fast-path deopt (issue #118) -- see runtime.c's own comment
  * above their definitions for the full design. jit_arith_snapshot_init()

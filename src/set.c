@@ -69,9 +69,11 @@ bool scm_eqv(val_t a, val_t b) {
         if (mpfr_nan_p(x) || mpfr_nan_p(y)) return mpfr_nan_p(x) && mpfr_nan_p(y);
         return mpfr_equal_p(x, y) && mpfr_signbit(x) == mpfr_signbit(y);
     }
-    if (vis_complex(a) && vis_complex(b))
+    if (vis_complex(a) && vis_complex(b)) {
+        check_c_stack_depth("eqv?");   /* parts may be complex, nested deeply */
         return scm_eqv(as_cpx(a)->real, as_cpx(b)->real) &&
                scm_eqv(as_cpx(a)->imag, as_cpx(b)->imag);
+    }
     if (vis_quat(a) && vis_quat(b)) {
         Quaternion *qa = as_quat(a), *qb = as_quat(b);
         return same_double(qa->a, qb->a) && same_double(qa->b, qb->b) &&

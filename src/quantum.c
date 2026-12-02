@@ -1,3 +1,4 @@
+#include "eval.h"
 #include "quantum.h"
 #include "object.h"
 #include "gc.h"
@@ -140,6 +141,7 @@ val_t quantum_div_scalar(val_t q, val_t s) { return quantum_map_fn(q, div_s, &s)
 /* ---- Combine two quantum values (superposition; renormalize) ---- */
 
 val_t quantum_superpose(val_t a, val_t b) {
+    check_c_stack_depth("quantum");
     Quantum *qa = as_quantum(a), *qb = as_quantum(b);
     int na = qa->n, nb = qb->n, n = na + nb;
     /* Scale each by 1/√2 to maintain normalization */

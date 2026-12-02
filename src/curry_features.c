@@ -56,6 +56,7 @@ static bool features_has(val_t id) {
 }
 
 bool features_test(val_t req) {
+    check_c_stack_depth("cond-expand");
     if (vis_symbol(req)) return features_has(req);
 
     if (vis_pair(req)) {

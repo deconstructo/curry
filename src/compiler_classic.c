@@ -908,6 +908,7 @@ static void compile_or(Compiler *c, val_t args, bool tail, int line) {
  * set! too, matching how compile()'s own dispatch translates every head
  * before comparing against S_SET. */
 static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
+    check_c_stack_depth("compile");
     if (!vis_pair(expr)) return false;
     val_t raw_head = vcar(expr);
     val_t head = lang_translate(raw_head);
@@ -1195,6 +1196,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
  * Prepends each (original . temp) pair onto *pairs (order doesn't matter --
  * it only ever becomes an unordered `let` binding list). */
 static val_t let_values_temp_formals(val_t formals, int bi, int *pi, val_t *pairs) {
+    check_c_stack_depth("compile");
     if (vis_nil(formals)) return V_NIL;
     char namebuf[40];
     if (vis_symbol(formals)) {
@@ -1233,6 +1235,7 @@ static val_t let_values_temp_formals(val_t formals, int bi, int *pi, val_t *pair
  * the main compile() switch) when the overall let-values form itself
  * sits in tail position. */
 static val_t let_values_expand(val_t bindings, val_t body, int bi, val_t pairs) {
+    check_c_stack_depth("compile");
     if (vis_nil(bindings)) {
         val_t let_bindings = V_NIL;
         val_t p = pairs;
@@ -2703,6 +2706,7 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     } while (0)
 
 void compile(Compiler *c, val_t expr, bool tail, int line) {
+    check_c_stack_depth("compile");
 
     /* Reader-annotated source line: the reader stamps each cons cell's
        hdr.flags with the 1-based line its car's datum started on (0 for

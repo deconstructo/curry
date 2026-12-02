@@ -1760,28 +1760,32 @@ static bool sx_is_nc(val_t v) {
 }
 
 val_t sx_neg(val_t a) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a)) return num_neg(a);
     if (vis_tuple(a))  return num_neg(a);   /* distribute negation over tuple components */
     return sx_simplify(sx_expr1(SX_NEG, a));
 }
 val_t sx_abs(val_t a) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a)) return num_abs(a);
     return sx_simplify(sx_expr1(SX_ABS, a));
 }
 /* floor/ceiling/round/truncate/max/min of a symbolic value stay symbolic and
  * evaluate once the value is known (#437). */
 #define SX_ROUNDER(name, op, fn) \
-    val_t sx_##name(val_t a) { if (vis_number(a)) return fn(a); return sx_simplify(sx_expr1(op, a)); }
+    val_t sx_##name(val_t a) { check_c_stack_depth("symbolic"); if (vis_number(a)) return fn(a); return sx_simplify(sx_expr1(op, a)); }
 SX_ROUNDER(floor,    SX_FLOOR,    num_floor)
 SX_ROUNDER(ceiling,  SX_CEILING,  num_ceiling)
 SX_ROUNDER(round,    SX_ROUND,    num_round)
 SX_ROUNDER(truncate, SX_TRUNCATE, num_truncate)
 #undef SX_ROUNDER
 val_t sx_max(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a) && vis_number(b)) return num_max(a, b);
     return sx_simplify(sx_expr2(SX_MAX, a, b));
 }
 val_t sx_min(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a) && vis_number(b)) return num_min(a, b);
     return sx_simplify(sx_expr2(SX_MIN, a, b));
 }
@@ -1803,15 +1807,18 @@ static val_t sx_map_numbers(val_t e, val_t (*f)(val_t)) {
 val_t sx_inexact(val_t e) { return sx_map_numbers(e, num_inexact); }
 val_t sx_exact(val_t e)   { return sx_map_numbers(e, num_exact); }
 val_t sx_add(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     /* tuple + tuple (with symbolic elements) distributes via num_add */
     if (vis_tuple(a) || vis_tuple(b)) return num_add(a, b);
     return sx_simplify(sx_expr2(SX_ADD, a, b));
 }
 val_t sx_sub(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     if (vis_tuple(a) || vis_tuple(b)) return num_sub(a, b);
     return sx_simplify(sx_expr2(SX_SUB, a, b));
 }
 val_t sx_mul(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     /* scalar (including symbolic) × tuple distributes component-wise */
     if (vis_tuple(a) || vis_tuple(b)) return num_mul(a, b);
     if (sx_is_nc(a) || sx_is_nc(b)) return sx_ncmul(a, b);
@@ -1827,7 +1834,7 @@ val_t sx_expt(val_t base, val_t exp) { return sx_simplify(sx_expr2(SX_EXPT, base
 #define SX_UNARY(name, op) \
     val_t sx_##name(val_t a) { return sx_simplify(sx_expr1(op, a)); }
 #define SX_UNARY_NUM(name, op, fn) \
-    val_t sx_##name(val_t a) { if (vis_number(a)) return fn(a); return sx_simplify(sx_expr1(op, a)); }
+    val_t sx_##name(val_t a) { check_c_stack_depth("symbolic"); if (vis_number(a)) return fn(a); return sx_simplify(sx_expr1(op, a)); }
 
 SX_UNARY(sqrt,  SX_SQRT)
 SX_UNARY(sin,   SX_SIN)
@@ -1871,14 +1878,17 @@ val_t sx_gt(val_t a, val_t b) { return sx_simplify(sx_expr2(SX_GT, a, b)); }
 val_t sx_ge(val_t a, val_t b) { return sx_simplify(sx_expr2(SX_GE, a, b)); }
 
 val_t sx_conj(val_t a) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a)) return num_conjugate(a);
     return sx_simplify(sx_expr1(SX_CONJ, a));
 }
 val_t sx_real(val_t a) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a)) return num_real_part(a);
     return sx_simplify(sx_expr1(SX_REAL, a));
 }
 val_t sx_imag(val_t a) {
+    check_c_stack_depth("symbolic");
     if (vis_number(a)) return num_imag_part(a);
     return sx_simplify(sx_expr1(SX_IMAG, a));
 }
@@ -2401,6 +2411,7 @@ bool sx_depends_on(val_t expr, val_t var) {
 
 /* Distribute a*b when either operand is a sum. */
 static val_t expand_mul2(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     if (vis_symexpr(a) && as_symexpr(a)->op == SX_ADD) {
         SymExpr *aa = as_symexpr(a);
         int m = (int)aa->nargs;
@@ -2420,6 +2431,7 @@ static val_t expand_mul2(val_t a, val_t b) {
 
 /* Non-commutative analogue of expand_mul2: distribute a⊗b maintaining order. */
 static val_t expand_ncmul2(val_t a, val_t b) {
+    check_c_stack_depth("symbolic");
     if (vis_symexpr(a) && as_symexpr(a)->op == SX_ADD) {
         SymExpr *aa = as_symexpr(a);
         int m = (int)aa->nargs;
@@ -2559,6 +2571,7 @@ val_t sx_degree(val_t expr, val_t var) {
  * Returns false if the term is not a recognizable monomial in var.
  */
 static bool decomp_monomial(val_t term, val_t var, val_t *coeff, long *deg) {
+    check_c_stack_depth("symbolic");
     if (vis_number(term)) { *coeff = term; *deg = 0; return true; }
     if (vis_symvar(term)) {
         if (as_symvar(term)->name == as_symvar(var)->name)

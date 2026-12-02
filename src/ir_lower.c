@@ -58,6 +58,7 @@
  * missing a symbol occurrence there is still safe, since a vector isn't
  * something that gets called. */
 bool expr_contains_symbol(val_t expr, val_t name) {
+    check_c_stack_depth("compile");
     if (expr == name) return true;
     if (!vis_pair(expr)) return false;
     return expr_contains_symbol(vcar(expr), name) ||
@@ -103,6 +104,7 @@ bool body_contains_symbol(val_t body, val_t name) {
  * means a safe candidate falls back to a real, correct, non-inlined
  * call, never a miscompile). */
 static bool expr_contains_any_symbol(val_t expr, val_t names) {
+    check_c_stack_depth("compile");
     if (vis_symbol(expr)) {
         for (val_t p = names; vis_pair(p); p = vcdr(p))
             if (vcar(p) == expr) return true;
@@ -133,6 +135,7 @@ static bool body_contains_any_symbol(val_t body, val_t names) {
  * earlier version's ordering comment claimed -- caught by independent
  * code review. */
 int ir_count_ast_nodes(val_t expr, int budget) {
+    check_c_stack_depth("compile");
     int count = 0;
     while (vis_pair(expr)) {
         count += 1 + ir_count_ast_nodes(vcar(expr), budget);
@@ -303,6 +306,7 @@ static bool let_bindings_closed(Compiler *c, val_t bindings, BoundScope *outer_s
 }
 
 static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budget) {
+    check_c_stack_depth("compile");
     if (*budget <= 0) return false;   /* exhausted -- fail safe: not closed */
     (*budget)--;
 
@@ -977,6 +981,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 }
 
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
+    check_c_stack_depth("compile");
     if (vis_pair(expr) && as_pair(expr)->hdr.flags)
         line = (int)as_pair(expr)->hdr.flags;
 
@@ -1216,6 +1221,7 @@ static void ir_optimize_andor(IRNode *n, bool short_circuits_on_falsy) {
 }
 
 IRNode *ir_optimize(IRNode *n) {
+    check_c_stack_depth("compile");
     switch (n->kind) {
     case IR_IF: {
         IRNode *test = ir_optimize(n->as.iff.test);
