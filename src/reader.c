@@ -334,13 +334,22 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             size_t ml = (size_t)(at - s);
             char *mstr = (char *)gc_alloc_atomic(ml + 1);
             memcpy(mstr, s, ml); mstr[ml] = '\0';
-            val_t mag = parse_number(mstr, radix, exact_force, inexact_force);
-            val_t ang = parse_number(at + 1, radix, exact_force, inexact_force);
+            /* The parts are read as written; #e/#i apply to the result, so
+             * #i1@0 is 1.0 whether it comes through the reader or through
+             * string->number. */
+            val_t mag = parse_number(mstr, radix, false, false);
+            val_t ang = parse_number(at + 1, radix, false, false);
             if (vis_false(mag) || vis_false(ang) || !num_is_complex_part(mag) ||
                 !num_is_complex_part(ang) || vis_surreal(mag) || vis_surreal(ang) ||
                 vis_symbolic(mag) || vis_symbolic(ang))
                 return V_FALSE;
-            if (vis_fixnum(ang) && vunfix(ang) == 0) return mag;
+            if (vis_fixnum(ang) && vunfix(ang) == 0) {
+                if (exact_force) {
+                    if (vis_flonum(mag) && !isfinite(vfloat(mag))) return V_FALSE;
+                    return num_exact(mag);
+                }
+                return inexact_force ? num_inexact(mag) : mag;
+            }
             double r = num_to_double(mag), th = num_to_double(ang);
             double re = r * cos(th), im = r * sin(th);
             if (exact_force) {

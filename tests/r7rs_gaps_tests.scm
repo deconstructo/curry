@@ -47,6 +47,13 @@
        (list (equal? (make-list 300000 1) (make-list 300000 1))
              (equal? (make-list 300000 1) (append (make-list 299999 1) (list 2))))
        '(#t #f))
+;; Deep acyclic nesting reaches as far as before (the walk's frame is the
+;; old one), and a long list stays on the plain walk.
+(define (nest-list n) (let loop ((i 0) (x 1)) (if (= i n) x (loop (+ i 1) (list x)))))
+(check "120000-deep nesting" (equal? (nest-list 120000) (nest-list 120000)) #t)
+(check "120000-deep nesting, different leaves"
+       (equal? (nest-list 120000) (let loop ((i 0) (x 2)) (if (= i 120000) x (loop (+ i 1) (list x)))))
+       #f)
 ;; A circular key in a lookup: no hang (an overflow from hashing would also do).
 (check "a circular key in an equal? hash table lookup ends"
        (let ((t (make-hash-table equal?)))
@@ -74,6 +81,9 @@
 (check "in source" (let ((z 2@3.0)) (< (abs (- (magnitude z) 2.0)) 1e-12)) #t)
 (check "angle round trip" (< (abs (- (angle (string->number "1@0.5")) 0.5)) 1e-12) #t)
 (check "#e makes it exact" (exact? (string->number "#e2@1")) #t)
+(check "#i and #e apply to the result, the same in the reader and string->number"
+       (list (string->number "#i1@0") #i1@0 (string->number "#e1.5@0") #e1.5@0)
+       '(1.0 1.0 3/2 3/2))
 (check "radix applies to both parts" (string->number "#x10@0") 16)
 (check "malformed polar text is not a number"
        (map string->number '("1@" "@1" "1@2@3" "1+2i@1" "a@1"))
