@@ -865,9 +865,26 @@ static val_t prim_denominator(int ac, val_t *av, void *ud) {
     if (vis_rational(av[0])) { mpz_t z; mpz_init_set(z, mpq_denref(as_rat(av[0])->q)); val_t r=make_big_from_mpz(z); mpz_clear(z); return r; }
     return vfix(1);
 }
-static val_t prim_make_rectangular(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_make_complex(av[0],av[1]);}
+/* R7RS: the parts of make-rectangular are real numbers (#513). A complex
+ * part used to be accepted and nested without limit, which made arithmetic
+ * recurse once per level; a non-number made a "complex" holding a string. */
+static val_t prim_make_rectangular(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    for (int i = 0; i < 2; i++)
+        if (!sx_real_p(av[i]))
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "make-rectangular: the parts must be real numbers");
+    return num_make_complex(av[0],av[1]);
+}
+/* make-polar computes in doubles, so it takes the plain real numbers; it
+ * used to drop the imaginary part of a complex argument silently (#513). */
 static val_t prim_make_polar(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
+    for (int i = 0; i < 2; i++)
+        if (!(vis_fixnum(av[i]) || vis_bignum(av[i]) || vis_rational(av[i]) ||
+              vis_flonum(av[i]) || vis_mpfr(av[i])))
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "make-polar: the magnitude and angle must be real numbers");
     double r=num_to_double(av[0]), theta=num_to_double(av[1]);
     return num_make_complex(num_make_float(r*cos(theta)), num_make_float(r*sin(theta)));
 }
