@@ -504,11 +504,17 @@ static val_t import_local_name(val_t orig_sym, val_t spec, val_t filter) {
 
 /* A small map from symbol to value (open addressing on the symbol pointer),
  * for the aliases a core-frame import binds to the importer's own value. */
-typedef struct { val_t *keys; val_t *vals; uint32_t cap; } SymMap;
+typedef struct { val_t *keys; val_t *vals; uint32_t cap; uint32_t shift; } SymMap;
+
+/* Fibonacci hashing: the high bits of the product, which depend on every
+ * bit of the pointer (the low bits would depend on its low bits only). */
+static inline uint32_t symmap_slot(const SymMap *map, val_t sym) {
+    return (uint32_t)(((uint64_t)sym * 0x9E3779B97F4A7C15ull) >> map->shift);
+}
 
 static val_t *symmap_find(const SymMap *map, val_t sym) {
     if (!map || !map->cap) return NULL;
-    uint32_t h = (uint32_t)((sym >> 3) * 2654435761u) & (map->cap - 1);
+    uint32_t h = symmap_slot(map, sym);
     while (map->keys[h]) {
         if (map->keys[h] == sym) return &map->vals[h];
         h = (h + 1) & (map->cap - 1);
@@ -517,7 +523,7 @@ static val_t *symmap_find(const SymMap *map, val_t sym) {
 }
 
 static void symmap_put(SymMap *map, val_t sym, val_t val) {
-    uint32_t h = (uint32_t)((sym >> 3) * 2654435761u) & (map->cap - 1);
+    uint32_t h = symmap_slot(map, sym);
     while (map->keys[h]) {
         if (map->keys[h] == sym) { map->vals[h] = val; return; }
         h = (h + 1) & (map->cap - 1);
@@ -534,11 +540,11 @@ static void symmap_put(SymMap *map, val_t sym, val_t val) {
  * core one under rēšum. Forms already bound are kept by keep_existing anyway
  * and are not added. */
 static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
-    SymMap set = { NULL, NULL, 0 };
+    SymMap set = { NULL, NULL, 0, 64 };
     int n = lang_pr_count();
     if (n <= 0) return set;
-    uint32_t cap = 16;
-    while (cap < (uint32_t)n * 2u * LANG_PR_MAX_FORMS) cap <<= 1;
+    uint32_t cap = 16, bits = 4;
+    while (cap < (uint32_t)n * 2u * LANG_PR_MAX_FORMS) { cap <<= 1; bits++; }
     EnvFrame *f = as_env(env);
     for (int i = 0; i < n; i++) {
         val_t english, forms[LANG_PR_MAX_FORMS];
@@ -556,6 +562,7 @@ static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
                 set.keys = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
                 set.vals = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
                 set.cap = cap;
+                set.shift = 64 - bits;
             }
             symmap_put(&set, form, own_val);
         }
@@ -571,12 +578,16 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         val_t *own = symmap_find(kept_forms, sym);
         if (own) { define_import(env, sym, *own, true); return; }
     }
-    /* An explicit (only ...) or (rename ...) asks for this binding, so it is
-     * defined even over an existing one; a whole-library import is not. */
-    if (filter == S_ONLY || filter == S_RENAME) keep_existing = false;
-    /* A name kept from the importer keeps its foreign-language aliases too,
-     * so an alias never names a different procedure from its English name. */
-    if (!define_import(env, sym, val, keep_existing)) return;
+    /* A name the spec lists itself -- in (only ...), or as the new name of a
+     * (rename ...) clause -- is asked for, so it is defined even over an
+     * existing one. Every other name of the library is kept as it is. */
+    bool from_core = keep_existing;
+    bool asked_for = filter == S_ONLY || (filter == S_RENAME && sym != orig_sym);
+    if (!define_import(env, sym, val, keep_existing && !asked_for)) return;
+    /* The core frame holds the foreign-language forms as names of their own
+     * (imported, filtered and kept like any other name above), so the alias
+     * step below is only for other modules. */
+    if (from_core) return;
 
     /* Foreign-language aliases (Akkadian and any other registered
      * language pack — see lang_registry.h): builtins.c's own startup
@@ -591,7 +602,7 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
      * returned past excluded names above. */
     val_t forms[LANG_PR_MAX_FORMS];
     int nforms = lang_pr_lookup(orig_sym, forms, LANG_PR_MAX_FORMS);
-    for (int f = 0; f < nforms; f++) define_import(env, forms[f], val, keep_existing);
+    for (int f = 0; f < nforms; f++) env_define(env, forms[f], val);
 }
 
 /* #533: the core bindings, copied out of GLOBAL_ENV at the end of startup.
@@ -693,7 +704,7 @@ val_t modules_import(val_t spec, val_t env) {
          * implementation lost the SRFI's own make-hash-table, map, ... */
         EnvFrame *f = module_source_frame(mod);
         bool keep_existing = core_frame && f == core_frame;
-        SymMap kept_forms = { NULL, NULL, 0 };
+        SymMap kept_forms = { NULL, NULL, 0, 64 };
         if (keep_existing && filter != S_ONLY && filter != S_RENAME)
             kept_forms = kept_alias_forms(spec, filter, env);
         {

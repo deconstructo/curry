@@ -102,6 +102,36 @@
 (import (only (scheme base) cadr))
 (check "only over an existing name" (cadr '(1 2)) 2)
 
+;; 7b'. A rename imports the whole library, but only the renamed name is
+;;      asked for: the program's other names are kept.
+(import (rename (scheme base) (car first-of)))
+(check "rename keeps the program's other names" (map 1) 'program-map)
+(check "and the program's member" (member 1 '(1)) 'program-member)
+(check "and binds the renamed name" (first-of '(5 6)) 5)
+(define-library (core-frame rename-lib)
+  (export rl-map rl-first)
+  (begin (define (map . a) 'lib-map))
+  (import (rename (scheme base) (car rl-car)))
+  (begin (define (rl-map) (map 1)) (define (rl-first) (rl-car '(7)))))
+(import (core-frame rename-lib))
+(check "a library's rename keeps its own map" (rl-map) 'lib-map)
+(check "a library's renamed name" (rl-first) 7)
+
+;; 7b''. only and prefix bind no unrequested alias names.
+(define-library (core-frame only-lib)
+  (export ol-alias)
+  (begin (define (rēšum x) 'mine))
+  (import (only (scheme base) car list quote define))
+  (begin (define (ol-alias) (rēšum '(1)))))
+(import (core-frame only-lib))
+(check "only keeps the library's own alias name" (ol-alias) 'mine)
+(define-library (core-frame prefix-lib)
+  (export pl-probe)
+  (import (prefix (scheme base) s:))
+  (begin (define (pl-probe) rēšum)))
+(import (core-frame prefix-lib))
+(check "prefix binds no unprefixed alias" (guard (e (#t 'unbound)) (pl-probe)) 'unbound)
+
 ;; 7c. A library's own car keeps its Akkadian aliases with it.
 (define-library (core-frame alias)
   (export alias-pair)
