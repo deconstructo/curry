@@ -141,6 +141,27 @@
   (inner))
 (check "a body-local macro used in an inner lambda" (g7) 1)
 
+;; 14. The prescan's expansion is used only when the real compile resolves
+;;     the same macro (found by review of the first #501 fix).
+(define-syntax shadowed (syntax-rules () ((_) 'global)))
+(define (h1) (define-syntax shadowed (lambda (stx) (syntax-case stx () ((_) #''local)))) (shadowed))
+(check "a body-local procedural macro shadows a global one" (h1) 'local)
+(define (h2) (define-syntax shadowed (let () (syntax-rules () ((_) 'local2)))) (shadowed))
+(check "a body-local computed syntax-rules shadows a global one" (h2) 'local2)
+(define-syntax def-alias
+  (syntax-rules () ((_ n v) (define-syntax n (syntax-rules () ((_) v))))))
+(define (h3) (def-alias getx x) (define x 5) (getx))
+(check "a define-syntax produced by a macro sees the body's variables" (h3) 5)
+(define-syntax dup
+  (syntax-rules ()
+    ((_ r e) (begin (define r (let-syntax ((shadowed (syntax-rules () ((_ a) 'local)))) e))
+                    (set! dup-out r) e))))
+(define dup-out #f)
+(define (h4) (dup r1 (shadowed)))
+(check "a cell reached again inside a let-syntax is expanded there"
+       (guard (x (#t 'raised)) (list (h4) dup-out))
+       'raised)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
