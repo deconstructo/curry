@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796219487249,
+  "lastUpdate": 1796224420196,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26403,6 +26403,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 44.266,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "82fda2a55499e418bf43d13483388957b3415582",
+          "message": "Merge pull request #537 from deconstructo/fix/533-import-frame\n\nSRFI libraries export their own definitions; libraries keep the core names (#533)",
+          "timestamp": "2026-12-03T02:12:46+11:00",
+          "tree_id": "efc889cb8faeaa07b526b4c1d0bb7dcd519fdf8f",
+          "url": "https://github.com/deconstructo/curry/commit/82fda2a55499e418bf43d13483388957b3415582"
+        },
+        "date": 1796224419038,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.738,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.123,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 88.966,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 178.16,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 49.914,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 58.271,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 45.407,
             "unit": "ms"
           }
         ]
