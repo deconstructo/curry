@@ -871,7 +871,7 @@ static val_t prim_denominator(int ac, val_t *av, void *ud) {
 static val_t prim_make_rectangular(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     for (int i = 0; i < 2; i++)
-        if (!sx_real_p(av[i]))
+        if (!num_is_complex_part(av[i]))
             scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
                            "make-rectangular: the parts must be real numbers");
     return num_make_complex(av[0],av[1]);

@@ -55,6 +55,13 @@
        (map string->number '("1+2i+3i" "2ii" "1+2ii")) '(#f #f #f))
 (check "string->number: ordinary complex text"
        (map string->number '("1+2i" "+i" "1-i" "1/2-3/4i" "1.5e3-2.5e-1i")) (list 1+2i +i 1-i 1/2-3/4i 1500.0-0.25i))
+(check "make-rectangular: a surreal with a complex coefficient"
+       (raises? (lambda () (make-rectangular (* 1+2i epsilon) 1))) #t)
+(check "make-rectangular: a real surreal part" (number? (make-rectangular epsilon 1)) #t)
+(check "string->number: radix 36, where i is a digit"
+       (list (string->number "ai+bi" 36) (string->number "1+ii" 36)) (list 378+11i 1+18i))
+(check "string->number: radix 36, a chain of terms is not a number"
+       (string->number (apply string-append "1" (make-list 200000 "+1i")) 36) #f)
 (check "string->number: a long chain of terms is not a number, without recursing"
        (string->number (apply string-append "1" (make-list 200000 "+1i"))) #f)
 

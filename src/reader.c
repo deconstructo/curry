@@ -350,8 +350,15 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             /* Each part is a real number (#513): text ending in 'i' is
              * itself complex ("1+2i+3i" read as a complex with a complex
              * real part, nested once per term, and parsing it recursed once
-             * per term too). Refused before parsing, so no recursion. */
-            if (rstr[split - 1] == 'i' || buf[slen - 2] == 'i') return V_FALSE;
+             * per term too). Refused before parsing, so no recursion. From
+             * radix 19 on 'i' is a digit, and the vis_complex checks below
+             * are what refuse a complex part. */
+            if (radix < 19 && (rstr[split - 1] == 'i' || buf[slen - 2] == 'i')) return V_FALSE;
+            /* From radix 19 on there is no exponent marker either ('e' is a
+             * digit), so a part has a sign only at its start; one further in
+             * would make the part complex text again ("1+1i+1i" in radix
+             * 36), parsed by recursion once per term. */
+            if (radix >= 19 && (strpbrk(rstr + 1, "+-") || strpbrk(istr + 1, "+-"))) return V_FALSE;
             val_t re = parse_number(rstr, radix, exact_force, inexact_force);
             if (vis_false(re) || vis_complex(re)) return V_FALSE;
             val_t im;
@@ -362,7 +369,7 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             return num_make_complex(re, im);
         } else {
             /* Pure imaginary, no real part */
-            if (buf[slen - 2] == 'i') return V_FALSE;   /* "2ii": not a real part */
+            if (radix < 19 && buf[slen - 2] == 'i') return V_FALSE;   /* "2ii": not a real part */
             val_t im = parse_number(buf, radix, exact_force, inexact_force);
             if (vis_false(im) || vis_complex(im)) return V_FALSE;
             return num_make_complex(vfix(0), im);
