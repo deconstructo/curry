@@ -256,6 +256,94 @@
            (lambda () (car 5)))))
        'wrong-type-argument)
 
+;;; ---- A handler that raises; stack overflow under handler-bind (#523) ----
+
+(import (curry sync))
+(define (code523 e) (if (error-object? e) (error-object-code e) e))
+
+;; A handler that raises: the new condition goes to the handlers outside it,
+;; and the handler is not called again with its own condition.
+(define inner-calls 0)
+(define outer-seen #f)
+(check "a raising handler is not called again; the outer handler sees the new condition"
+       (guard (e (#t (list 'caught (error-object-message e))))
+         (handler-bind (('error (lambda (c) (set! outer-seen (error-object-message c)) #f)))
+           (handler-bind (('error (lambda (c) (set! inner-calls (+ inner-calls 1)) (error "from handler"))))
+             (error "original"))))
+       '(caught "from handler"))
+(check "the raising handler ran once" inner-calls 1)
+(check "the outer handler saw the handler's condition" outer-seen "from handler")
+
+;; The chain is whole again after the raise lands: a guard inside the
+;; handler-bind keeps the handler-bind's handler for later conditions.
+(define later-hits 0)
+(check "after a raising handler is caught inside the handler-bind, its handler is still bound"
+       (handler-bind (('error (lambda (c) (set! later-hits (+ later-hits 1)) (error "again"))))
+         (guard (e (#t #f)) (error "first"))
+         (guard (e (#t #f)) (error "second"))
+         later-hits)
+       2)
+
+;; The outer handlers see a raising handler's condition once, not twice
+;; (2^n calls for n nested raising handlers before), also when they allocate
+;; heavily while the raise is in progress.
+(define outer-count 0)
+(guard (e (#t #f))
+  (handler-bind (('error (lambda (c) (set! outer-count (+ outer-count 1)) #f)))
+    (handler-bind (('error (lambda (c) (error "from handler"))))
+      (error "original"))))
+;; The inner handler raises before the walk reaches the outer one, so the
+;; outer handler sees only the handler's condition.
+(check "the outer handler runs once for a raising inner handler" outer-count 1)
+(define (nest-raising n thunk)
+  (if (= n 0) (thunk)
+      (handler-bind (('error (lambda (c) (error "level")))) (nest-raising (- n 1) thunk))))
+(define calls 0)
+(check "20 nested raising handlers finish (were 2^20 calls)"
+       (guard (e (#t 'caught))
+         (handler-bind (('error (lambda (c) (set! calls (+ calls 1)) #f)))
+           (nest-raising 20 (lambda () (error "x")))))
+       'caught)
+(check "and the outermost handler ran once" calls 1)
+(define (churn) (let loop ((i 0)) (when (< i 100000) (make-vector 8 i) (loop (+ i 1)))))
+(check "an outer handler that allocates heavily while a handler's raise is on its way"
+       (guard (e (#t 'caught))
+         (handler-bind (('error (lambda (c) (churn) (gc) (churn) #f)))
+           (nest-raising 10 (lambda () (error "x")))))
+       'caught)
+
+;; Each of these was a segmentation fault: a handler called at the raise point
+;; of a stack overflow overflowed again, one level deeper each time. Run on
+;; an actor thread, whose stack size is fixed (ctest raises the process limit).
+(define (in-actor thunk)
+  (let ((sem (make-semaphore 0)) (result #f))
+    (spawn (lambda () (set! result (guard (e (#t (code523 e))) (thunk))) (sem-post! sem)))
+    (sem-wait! sem)
+    result))
+(define (deep-apply n) (+ 1 (apply deep-apply (list n))))
+(check "handler-bind around a C-stack overflow"
+       (in-actor (lambda () (handler-bind (('error (lambda (c) #f))) (deep-apply 0))))
+       'stack-overflow)
+(define (nested-binds n)
+  (handler-bind (('error (lambda (c) #f)))
+    (if (= n 0) (error "x") (nested-binds (- n 1)))))
+(check "many nested handler-binds and one error"
+       (and (memq (in-actor (lambda () (nested-binds 3000))) '(stack-overflow #f)) #t)
+       #t)
+(define (binds-with-raising-afters n)
+  (handler-bind (('error (lambda (c) #f)))
+    (dynamic-wind (lambda () #f)
+                  (lambda () (if (= n 0) (error "x") (binds-with-raising-afters (- n 1))))
+                  (lambda () (error "after")))))
+(check "handler-bind with raising after thunks"
+       (in-actor (lambda () (binds-with-raising-afters 3000)))
+       'stack-overflow)
+(check "a restart still works after these"
+       (with-restarts ((use-zero "Return zero" 0))
+         (handler-bind (('error (lambda (c) (invoke-restart 'use-zero))))
+           (error "boom")))
+       0)
+
 ;;; ---- Summary ----
 
 (newline)

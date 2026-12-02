@@ -309,20 +309,38 @@ void wind_pop_cleanup(WindFrame *wf) {
     }
 }
 
+static void raise_unwind(val_t exn) __attribute__((noreturn));
+
 /* Walk the non-unwinding handler chain.  Each matching handler is called
  * with the chain below it active (prevents re-entrance on the same handler).
  * If a handler calls invoke-restart it longjmps away and never returns here.
- * If all handlers return normally, this function returns. */
+ * If all handlers return normally, this function returns.
+ *
+ * A handler that raises: its raise ran with only the handlers outside it
+ * bound (as in CL: a handler runs with the bindings in effect when its
+ * handler-bind was entered), so those have seen the new condition already.
+ * It is not offered again: it goes straight on to its catch frame. It used
+ * to be raised again over the whole chain, this handler included, so the
+ * handler was called again with its own condition; on a stack overflow it
+ * failed the check again one level deeper each time, until the process
+ * crashed (#523), and the outer handlers saw each condition twice (2^n
+ * calls for n nested raising handlers). The chain is whole again before the
+ * unwind, so after thunks see it and a guard inside the handler-bind keeps
+ * the handler-bind's handler.
+ *
+ * With the C stack used up, no handler is called: it could only fail the
+ * stack check again. The raise goes on to its catch frame (#523). */
 void walk_cond_handlers(val_t exn, CondHandler *h) {
-    if (!h) return;
-    bool matches = vis_false(h->type_sym);  /* V_FALSE = catch-all */
-    if (!matches) {
-        /* Match by condition type symbol or parent hierarchy.
-         * condition_is_a is declared in condition.h and defined in condition.c. */
-        extern bool condition_is_a(val_t exn, val_t type_sym);
-        matches = condition_is_a(exn, h->type_sym);
-    }
-    if (matches) {
+    for (; h; h = h->prev) {
+        if (c_stack_exhausted()) return;
+        bool matches = vis_false(h->type_sym);  /* V_FALSE = catch-all */
+        if (!matches) {
+            /* Match by condition type symbol or parent hierarchy.
+             * condition_is_a is declared in condition.h and defined in condition.c. */
+            extern bool condition_is_a(val_t exn, val_t type_sym);
+            matches = condition_is_a(exn, h->type_sym);
+        }
+        if (!matches) continue;
         CondHandler *saved    = current_cond_handler;
         current_cond_handler  = h->prev; /* prevent re-entrance on this handler */
         bool  raised = false;
@@ -332,12 +350,9 @@ void walk_cond_handlers(val_t exn, CondHandler *h) {
             raised = true; rexn = eh.exn;
         });
         current_cond_handler = saved;
-        if (raised) scm_raise_val(rexn); /* handler itself raised — propagate */
+        if (raised) raise_unwind(rexn);
         /* Handler returned normally: continue with handlers below h */
-        walk_cond_handlers(exn, h->prev);
-        return;
     }
-    walk_cond_handlers(exn, h->prev);
 }
 
 /* (raise-continuable obj). R7RS: the handler is called in the dynamic
@@ -388,8 +403,15 @@ void scm_raise_val(val_t exn) {
      * If any handler calls invoke-restart, we never reach step 2. */
     if (current_cond_handler)
         walk_cond_handlers(exn, current_cond_handler);
+    raise_unwind(exn);
+}
 
-    /* Step 2: unwind to the nearest ExnHandler (guard / handler-case). */
+/* Step 2 of a raise: unwind to the nearest ExnHandler (guard /
+ * handler-case), or report the exception and abort when there is none. The
+ * handler-bind handlers are not offered it here: walk_cond_handlers sends a
+ * handler's own raise on through this, its outer handlers having seen it
+ * already (#523). */
+static void raise_unwind(val_t exn) {
     ctl_check("raise");
     int ti = ctl_find_catch();
     if (ti >= 0) {
