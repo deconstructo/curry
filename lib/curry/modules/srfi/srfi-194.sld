@@ -1,4 +1,5 @@
 (define-library (srfi srfi-194)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s194 random-data-samples))
   (import (curry private lang-aliases))
   (export

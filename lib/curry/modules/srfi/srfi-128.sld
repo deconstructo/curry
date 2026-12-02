@@ -1,4 +1,5 @@
 (define-library (srfi srfi-128)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s128 comparators))
   (import (curry private lang-aliases))
   (export

@@ -1,4 +1,5 @@
 (define-library (srfi srfi-18)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s18 multithreading))
   (import (curry private lang-aliases))
   (export

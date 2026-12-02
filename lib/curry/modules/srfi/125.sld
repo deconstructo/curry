@@ -1,4 +1,5 @@
 (define-library (srfi 125)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s125 hash-tables))
   (import (curry private lang-aliases))
   (export

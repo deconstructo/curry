@@ -23,6 +23,7 @@ extern "C" {
 #include "eval.h"
 #include "condition.h"
 #include "runtime_init.h"
+#include "modules.h"
 #include "nesting_depth.h"
 #include "editor_assist.h"
 #include "symbolic.h"
@@ -375,7 +376,7 @@ void curry_interpreter::configure_impl() {
     p->min_args  = 1; p->max_args = 2;
     p->fn        = jupyter_display_file_prim;
     p->ud        = this;
-    env_define(GLOBAL_ENV, sym_intern_cstr("jupyter-display-file"), vptr(p));
+    modules_define_core(sym_intern_cstr("jupyter-display-file"), vptr(p));  /* #533 */
 }
 
 void curry_interpreter::execute_request_impl(xeus::xinterpreter::send_reply_callback cb,

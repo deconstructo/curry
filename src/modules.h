@@ -46,6 +46,19 @@ val_t modules_import(val_t spec, val_t env);
 /* Register a built-in module */
 void modules_register_builtin(val_t name_list, val_t env);
 
+/* #533: copies the core bindings (everything in GLOBAL_ENV once startup is
+ * done) into a root frame of their own, which the built-in libraries
+ * ((scheme base), (rnrs), ...) export from then on. A program's top-level
+ * import or define changes GLOBAL_ENV only, so a library that imports
+ * (scheme base) still gets the core procedures. Called once, at the end of
+ * curry_runtime_init. Before it runs (or if it never does), the built-in
+ * libraries export GLOBAL_ENV itself, as they always did. */
+void modules_seal_core(void);
+
+/* Defines sym in GLOBAL_ENV and, once sealed, in the core frame too: for a
+ * core binding made after startup (main.c's command-line). */
+void modules_define_core(val_t sym, val_t val);
+
 /* Define-library: install a library form (R7RS) */
 val_t modules_define_library(val_t form, val_t env);
 

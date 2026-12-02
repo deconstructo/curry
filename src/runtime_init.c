@@ -49,4 +49,5 @@ void curry_runtime_init(void) {
 #ifdef BUILD_LLVM
     curry_llvm_init();
 #endif
+    modules_seal_core();   /* last: everything above is core (#533) */
 }

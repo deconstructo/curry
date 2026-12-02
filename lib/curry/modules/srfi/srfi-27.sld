@@ -1,4 +1,5 @@
 (define-library (srfi srfi-27)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s27 random-bits))
   (import (curry private lang-aliases))
   (export

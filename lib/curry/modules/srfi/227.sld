@@ -1,4 +1,5 @@
 (define-library (srfi 227)
+  (import (scheme base))   ; first: the SRFI's own names below override it
   (import (srfi s227 optional-arguments))
   (import (curry private lang-aliases))
   (export

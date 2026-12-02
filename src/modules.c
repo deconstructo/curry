@@ -455,7 +455,21 @@ bool modules_available(val_t name_list) {
  * if it survives, define it in the importing env. orig_sym is the module's
  * own name for the binding (used for the Akkadian/cuneiform alias lookup
  * below, which keys off canonical names, not import-side renames/prefixes). */
-static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env) {
+/* keep_existing (#533): a built-in library ((scheme base), (rnrs), ...)
+ * never replaces a name the importing frame already binds. At top level that
+ * keeps the program's own definitions (an import of (scheme base) there, or
+ * at the top of a loaded file, did nothing before the core frame existed);
+ * in a library it keeps an SRFI's own definitions whatever the order of the
+ * imports, since every (scheme X) alias exports the whole core. */
+static bool define_import(val_t env, val_t sym, val_t val, bool keep_existing) {
+    if (keep_existing && frame_lookup(as_env(env), sym)) return false;
+    env_define(env, sym, val);
+    return true;
+}
+
+/* The name orig_sym is bound to in the importer after the spec's filter, or
+ * V_FALSE when the filter leaves it out. */
+static val_t import_local_name(val_t orig_sym, val_t spec, val_t filter) {
     val_t sym = orig_sym;
 
     if (filter == S_ONLY) {
@@ -463,13 +477,13 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         val_t syms = vcddr(spec);
         bool found = false;
         while (vis_pair(syms)) { if (vcar(syms) == sym) { found = true; break; } syms = vcdr(syms); }
-        if (!found) return;
+        if (!found) return V_FALSE;
     } else if (filter == S_EXCEPT) {
         /* (except name sym...) */
         val_t syms = vcddr(spec);
         bool found = false;
         while (vis_pair(syms)) { if (vcar(syms) == sym) { found = true; break; } syms = vcdr(syms); }
-        if (found) return;
+        if (found) return V_FALSE;
     } else if (filter == S_RENAME) {
         /* (rename name (old new)...) - translate sym */
         val_t renames = vcddr(spec);
@@ -485,7 +499,95 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         snprintf(buf, sizeof(buf), "%s%s", sym_cstr(pfx), sym_cstr(sym));
         sym = sym_intern_cstr(buf);
     }
-    env_define(env, sym, val);
+    return sym;
+}
+
+/* A small map from symbol to value (open addressing on the symbol pointer),
+ * for the aliases a core-frame import binds to the importer's own value. */
+typedef struct { val_t *keys; val_t *vals; uint32_t cap; uint32_t shift; } SymMap;
+
+/* Fibonacci hashing: the high bits of the product, which depend on every
+ * bit of the pointer (the low bits would depend on its low bits only). */
+static inline uint32_t symmap_slot(const SymMap *map, val_t sym) {
+    return (uint32_t)(((uint64_t)sym * 0x9E3779B97F4A7C15ull) >> map->shift);
+}
+
+static val_t *symmap_find(const SymMap *map, val_t sym) {
+    if (!map || !map->cap) return NULL;
+    uint32_t h = symmap_slot(map, sym);
+    while (map->keys[h]) {
+        if (map->keys[h] == sym) return &map->vals[h];
+        h = (h + 1) & (map->cap - 1);
+    }
+    return NULL;
+}
+
+static void symmap_put(SymMap *map, val_t sym, val_t val) {
+    uint32_t h = symmap_slot(map, sym);
+    while (map->keys[h]) {
+        if (map->keys[h] == sym) { map->vals[h] = val; return; }
+        h = (h + 1) & (map->cap - 1);
+    }
+    map->keys[h] = sym;
+    map->vals[h] = val;
+}
+
+/* #533: before a core-frame import, the foreign-language forms of every
+ * English name the importer already binds, each mapped to the importer's own
+ * value for that name. The core frame holds these forms as names of their
+ * own (builtins.c binds them at startup), so without this an importer that
+ * defined car and then imported (scheme base) would keep its car but get the
+ * core one under rēšum. Forms already bound are kept by keep_existing anyway
+ * and are not added. */
+static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
+    SymMap set = { NULL, NULL, 0, 64 };
+    int n = lang_pr_count();
+    if (n <= 0) return set;
+    uint32_t cap = 16, bits = 4;
+    while (cap < (uint32_t)n * 2u * LANG_PR_MAX_FORMS) { cap <<= 1; bits++; }
+    EnvFrame *f = as_env(env);
+    for (int i = 0; i < n; i++) {
+        val_t english, forms[LANG_PR_MAX_FORMS];
+        int nforms = 0;
+        if (!lang_pr_at(i, &english, forms, &nforms)) continue;
+        val_t local = import_local_name(english, spec, filter);
+        if (local == V_FALSE) continue;
+        val_t *own = frame_lookup(f, local);
+        if (!own) continue;
+        val_t own_val = env_slot_load(own);
+        for (int k = 0; k < nforms && k < LANG_PR_MAX_FORMS; k++) {
+            val_t form = import_local_name(forms[k], spec, filter);
+            if (form == V_FALSE || frame_lookup(f, form)) continue;
+            if (!set.keys) {
+                set.keys = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
+                set.vals = (val_t *)GC_MALLOC(sizeof(val_t) * cap);
+                set.cap = cap;
+                set.shift = 64 - bits;
+            }
+            symmap_put(&set, form, own_val);
+        }
+    }
+    return set;
+}
+
+static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env,
+                           bool keep_existing, const SymMap *kept_forms) {
+    val_t sym = import_local_name(orig_sym, spec, filter);
+    if (sym == V_FALSE) return;
+    if (keep_existing) {
+        val_t *own = symmap_find(kept_forms, sym);
+        if (own) { define_import(env, sym, *own, true); return; }
+    }
+    /* A name the spec lists itself -- in (only ...), or as the new name of a
+     * (rename ...) clause -- is asked for, so it is defined even over an
+     * existing one. Every other name of the library is kept as it is. */
+    bool from_core = keep_existing;
+    bool asked_for = filter == S_ONLY || (filter == S_RENAME && sym != orig_sym);
+    if (!define_import(env, sym, val, keep_existing && !asked_for)) return;
+    /* The core frame holds the foreign-language forms as names of their own
+     * (imported, filtered and kept like any other name above), so the alias
+     * step below is only for other modules. */
+    if (from_core) return;
 
     /* Foreign-language aliases (Akkadian and any other registered
      * language pack — see lang_registry.h): builtins.c's own startup
@@ -502,6 +604,11 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     int nforms = lang_pr_lookup(orig_sym, forms, LANG_PR_MAX_FORMS);
     for (int f = 0; f < nforms; f++) env_define(env, forms[f], val);
 }
+
+/* #533: the core bindings, copied out of GLOBAL_ENV at the end of startup.
+ * Set once, before any user code or second thread runs, and never again. */
+static EnvFrame *core_frame = NULL;
+static EnvFrame *module_source_frame(Module *mod);
 
 /* Import a single spec into env.
  * Specs: (name) | (only name sym...) | (except name sym...) |
@@ -529,7 +636,7 @@ val_t modules_import(val_t spec, val_t env) {
          * smaller than the module's full set of internal bindings, so look
          * each exported name up directly instead of scanning every binding
          * the module happens to define. */
-        val_t mod_env_val = vptr(mod->env);
+        val_t mod_env_val = vptr(module_source_frame(mod));
         /* Issues #150/#203: copy the export list under the registry read
          * lock, then work from the copy. The original reason (the removed
          * generational GC moving these list cells during another actor's
@@ -557,7 +664,7 @@ val_t modules_import(val_t spec, val_t env) {
             /* issue #153: mod->env is a root frame (env_new_root()),
              * concurrently writable by another actor still loading/
              * defining into this module. */
-            import_binding(sym, env_slot_load(slot), spec, filter, env);
+            import_binding(sym, env_slot_load(slot), spec, filter, env, false, NULL);
         }
     } else {
         /* No export list: every binding in the module's own environment is
@@ -589,13 +696,22 @@ val_t modules_import(val_t spec, val_t env) {
          * rehash. Uses frame_snapshot_bindings (env.c) instead, the same
          * seqlock-validated copy frame_lookup_versioned already does for
          * a single symbol, just for the whole frame at once. */
-        EnvFrame *f = mod->env;
-        while (f) {
+        /* #533: only the module's own frame. A C module or a plain .scm
+         * module runs in a child of GLOBAL_ENV; walking on into that parent
+         * re-imported every core name (and, at top level, the program's own
+         * definitions) over what the importer had already bound -- e.g. an
+         * SRFI library importing (curry private lang-aliases) after its
+         * implementation lost the SRFI's own make-hash-table, map, ... */
+        EnvFrame *f = module_source_frame(mod);
+        bool keep_existing = core_frame && f == core_frame;
+        SymMap kept_forms = { NULL, NULL, 0, 64 };
+        if (keep_existing && filter != S_ONLY && filter != S_RENAME)
+            kept_forms = kept_alias_forms(spec, filter, env);
+        {
             val_t *syms, *vals;
             uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
             for (uint32_t i = 0; i < n; i++)
-                import_binding(syms[i], vals[i], spec, filter, env);
-            f = f->parent;
+                import_binding(syms[i], vals[i], spec, filter, env, keep_existing, &kept_forms);
         }
     }
     return mod_val;
@@ -603,6 +719,32 @@ val_t modules_import(val_t spec, val_t env) {
 
 void modules_register_builtin(val_t name_list, val_t mod_env) {
     registry_insert(name_list, make_module(name_list, mod_env, V_NIL, false, NULL));
+}
+
+
+void modules_seal_core(void) {
+    if (core_frame) return;
+    val_t core = env_new_root();
+    val_t *syms, *vals;
+    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
+    for (uint32_t i = 0; i < n; i++) frame_define(as_env(core), syms[i], vals[i]);
+    /* Kept alive the way GLOBAL_ENV is (env.c): a registered root, not only
+     * the static pointer, which some macOS arm64 setups do not scan. */
+    static val_t core_root;
+    gc_register_root_val(&core_root, core);
+    core_frame = as_env(core);
+}
+
+void modules_define_core(val_t sym, val_t val) {
+    env_define(GLOBAL_ENV, sym, val);
+    if (core_frame) frame_define(core_frame, sym, val);
+}
+
+/* The frame a module's bindings are imported from: the core frame for a
+ * built-in library registered on GLOBAL_ENV, once sealed. */
+static EnvFrame *module_source_frame(Module *mod) {
+    if (core_frame && mod->env == as_env(GLOBAL_ENV)) return core_frame;
+    return mod->env;
 }
 
 /* Register a library whose export list has already been determined by an
