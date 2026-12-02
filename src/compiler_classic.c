@@ -569,7 +569,7 @@ static val_t deferred_plain_data(val_t v, int depth) {
  * of this function and of every enclosing one (reachable from here as
  * upvalues). A macro template may refer to them, and sr_is_protected must
  * not take them for template-introduced binders (issue #361). */
-static val_t visible_local_names(Compiler *c) {
+val_t visible_local_names(Compiler *c) {
     val_t names = V_NIL;
     for (Compiler *k = c; k; k = k->enclosing)
         for (int i = 0; i < k->local_count; i++)
@@ -659,9 +659,12 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
     val_t saved_vars   = sr_get_current_local_vars();
     sr_set_current_local_macros(scm_cons(name, saved_locals));
     sr_set_current_local_vars(visible_local_names(c));
-    val_t transformer = V_VOID;
+    /* A body-local macro the body prescan already built is used as it is,
+     * so the expansions the prescan made with it are the real compile's
+     * expansions too (#501). */
+    val_t transformer = take_prescan_syntax(c, args);
     ExnHandler ds_h;
-    SCM_PROTECT(ds_h,
+    if (transformer == V_VOID) SCM_PROTECT(ds_h,
         transformer = compile_time_eval(xfm_expr),
         { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
           scm_raise_val(ds_h.exn); });
@@ -3035,6 +3038,11 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
        Expansion errors are deferred to runtime via (raise ...) so that
        guard forms inside lambdas can catch zero-clause or no-match errors. */
     case SF_MACRO: {
+        /* The body prescan already expanded this use: compile that
+         * expansion, so the names it defines are the ones that got
+         * slots (#501). */
+        val_t pre = take_prescan_expansion(c, expr, transformer);
+        if (pre != V_VOID) { compile(c, pre, tail, line); return; }
         ExnHandler h;
         val_t expanded = V_FALSE;
         val_t exn_val  = V_FALSE;
