@@ -3128,9 +3128,9 @@ static val_t prim_set_find(int ac, val_t *av, void *ud) {
 /* (make-hash-table [equivalence [hash]]) (#530). The equivalence is a
  * procedure, as SRFI 69/125 and most code pass it: eq?, eqv?, equal?, or
  * string=? (equal? mode compares strings by content). The integer modes
- * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken, and a comparator record
- * gets equal? mode (see below). A hash function is ignored:
- * the table hashes to match its mode. It used to vunfix whatever came, so
+ * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken, and an SRFI 128
+ * comparator (see below). A hash function, and SRFI 69's further
+ * arguments, are ignored: the table hashes to match its mode. It used to vunfix whatever came, so
  * (make-hash-table equal?) made a table with an arbitrary mode. */
 static val_t prim_string_eq(int ac, val_t *av, void *ud);
 static val_t prim_make_hash(int ac, val_t *av, void *ud) {
@@ -3144,14 +3144,22 @@ static val_t prim_make_hash(int ac, val_t *av, void *ud) {
         else if (vis_prim(e) && as_prim(e)->fn == prim_eqv)       cmp = SET_CMP_EQV;
         else if (vis_prim(e) && (as_prim(e)->fn == prim_equal ||
                                  as_prim(e)->fn == prim_string_eq)) cmp = SET_CMP_EQUAL;
-        /* An SRFI 128 comparator (a record) that reaches the builtin: the
-         * (srfi 69)/(srfi 125) shims can lose their own make-hash-table to
-         * this one (#533), so map it as (srfi 125) does for any comparator
-         * other than eq-/eqv-comparator: equal? mode. */
-        else if (vis_record(e)) cmp = SET_CMP_EQUAL;
+        /* An SRFI 128 comparator that reaches the builtin (the (srfi 69)/
+         * (srfi 125) shims can lose their own make-hash-table to this one,
+         * #533): its equality field picks the mode, eq?/eqv? as such and
+         * anything else equal?, as (srfi 125) maps comparators. */
+        else if (vis_record(e) && as_rec(e)->rtd &&
+                 vis_symbol(as_rec(e)->rtd->name) &&
+                 strcmp(sym_cstr(as_rec(e)->rtd->name), "<comparator>") == 0 &&
+                 as_rec(e)->rtd->nfields >= 2) {
+            val_t eqp = as_rec(e)->fields[1];
+            if      (vis_prim(eqp) && as_prim(eqp)->fn == prim_eq)  cmp = SET_CMP_EQ;
+            else if (vis_prim(eqp) && as_prim(eqp)->fn == prim_eqv) cmp = SET_CMP_EQV;
+            else                                                    cmp = SET_CMP_EQUAL;
+        }
         else
             scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
-                           "make-hash-table: the equivalence must be eq?, eqv?, equal? or string=?");
+                           "make-hash-table: the equivalence must be eq?, eqv?, equal?, string=? or a comparator");
     }
     if (ac > 1 && !(vis_proc(av[1]) || vis_bcclosure(av[1])))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-hash-table: the hash function is not a procedure");
@@ -4316,7 +4324,7 @@ void builtins_register(val_t env) {
     DEF("set-count",       prim_set_count,   2,2); DEF("set-find",     prim_set_find,    2,3);
 
     /* Hash tables */
-    DEF("make-hash-table", prim_make_hash,   0,2); DEF("hash-table-set!", prim_hash_set, 3,3);
+    DEF("make-hash-table", prim_make_hash,   0,-1); DEF("hash-table-set!", prim_hash_set, 3,3);
     DEF("hash-table-ref",  prim_hash_ref,    2,3); DEF("hash-table-delete!", prim_hash_del, 2,2);
     DEF("hash-table-exists?", prim_hash_has, 2,2);
     DEF("hash-table-keys", prim_hash_keys,   1,1); DEF("hash-table-values", prim_hash_vals, 1,1);

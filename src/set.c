@@ -302,19 +302,54 @@ static uint32_t hash_mpz(mpz_srcptr z) {
  * large structure costs proportionally more to hash than to compare for
  * inequality at the first differing element — an accepted tradeoff, same
  * as every other Scheme's equal-hash implementation. */
-/* An equal? hash looks at part of a value (#529): the unfolded tree in a
- * fixed order, a list's spine in a loop, at most HASH_DEPTH levels deep and
- * HASH_BUDGET nodes in all. It used to recurse into car and cdr without a
- * bound, so a circular, very long or very deep key raised a stack-overflow
- * from hash-table-set!/ref. Two equal? values unfold to the same tree, so
- * the same walk under the same budget gives the same hash, also for
- * circular values of different periods; values that differ only past the
- * hashed part collide, and equal? tells them apart. */
-#define HASH_DEPTH  64
-#define HASH_BUDGET 4096
+/* An equal? hash looks at a bounded part of a value (#529), and the part is
+ * chosen so that keys that differ only deep inside or at the end still tend
+ * to hash apart:
+ *  - a list mixes in its length (or a tag for a circular one: circular lists
+ *    of different periods are equal? and must hash alike), its last element
+ *    and its tail, then its elements from the front;
+ *  - a vector or tuple mixes in its length and its last and middle elements,
+ *    then its elements from the front;
+ *  - each element gets half of what is left of the budget, so one large
+ *    element cannot use it all;
+ *  - past HASH_DEPTH levels the walk follows the first element down in a
+ *    loop, so the bottom of a deep chain is still seen.
+ * It used to recurse into car and cdr without a bound, so a circular, very
+ * long or very deep key raised a stack-overflow from hash-table-set!/ref.
+ * Every choice depends only on the unfolded tree and the budget, so two
+ * equal? values hash the same. */
+#define HASH_DEPTH   64
+#define HASH_BUDGET  4096
+#define HASH_LEN_CAP (1L << 22)
+
+static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth);
+
+/* Hash a child with half of what is left (at least one unit). */
+static uint32_t hash_child(val_t v, int cmp_type, long *budget, int depth) {
+    long child = *budget / 2 + 1, before = child;
+    uint32_t h = hash_walk(v, cmp_type, &child, depth);
+    *budget -= (before - child) + 1;
+    return h;
+}
+
+/* Past HASH_DEPTH: follow the first element down, in a loop. */
+static uint32_t hash_descend(val_t v, int cmp_type, long *budget) {
+    uint32_t h = 0x2545f491u;
+    for (; *budget > 0; (*budget)--) {
+        if (vis_pair(v)) { h = hash_combine(h, 1); v = vcar(v); continue; }
+        if (vis_vector(v) && as_vec(v)->len > 0) {
+            h = hash_combine(h, 2 + as_vec(v)->len); v = as_vec(v)->data[0]; continue;
+        }
+        if (vis_tuple(v) && as_tuple(v)->len > 0) {
+            h = hash_combine(h, 3 + as_tuple(v)->len); v = as_tuple(v)->data[0]; continue;
+        }
+        return hash_combine(h, hash_walk(v, cmp_type, budget, 0));   /* not a container */
+    }
+    return h;
+}
 
 static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
-    if (depth > HASH_DEPTH || *budget <= 0) return 0x9e3779b9u;   /* past the part hashed */
+    if (*budget <= 0) return 0x9e3779b9u;              /* past the part hashed */
     if (cmp_type == SET_CMP_EQ || vis_imm(v) || vis_fixnum(v) || vis_char(v))
         return hash_u64((uint64_t)v);
     if (vis_flonum(v)) {
@@ -362,34 +397,46 @@ static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
         return h;
     }
     if (cmp_type != SET_CMP_EQUAL) return hash_u64((uint64_t)v);
+    bool container = vis_pair(v) || vis_vector(v) || vis_tuple(v);
+    if (container && depth > HASH_DEPTH) return hash_descend(v, cmp_type, budget);
     if (vis_pair(v)) {
-        /* The spine in a loop, one budget unit per pair: a long or circular
-         * list ends here, and two equal lists, of any period, hash the same
-         * prefix the same way. */
-        uint32_t h = 0x811c9dc5u;
+        /* Length (to a cap), last element and tail, with a tortoise for a
+         * circular spine; then the elements from the front, the spine in a
+         * loop. */
+        long len = 0; val_t p = v, slow = v, last = V_VOID; bool circular = false;
+        while (vis_pair(p) && len < HASH_LEN_CAP) {
+            last = vcar(p); p = vcdr(p); len++;
+            if (!(len & 1)) slow = vcdr(slow);
+            if (p == slow && vis_pair(p)) { circular = true; break; }
+        }
+        uint32_t h = hash_u64(circular ? 0xC1C1C1C1u : (uint64_t)len);
+        if (!circular && len < HASH_LEN_CAP) {
+            h = hash_combine(h, hash_child(last, cmp_type, budget, depth + 1));
+            h = hash_combine(h, hash_child(p, cmp_type, budget, depth + 1));   /* the tail */
+        }
         for (; vis_pair(v) && *budget > 0; v = vcdr(v)) {
             (*budget)--;
-            h = hash_combine(h, hash_walk(vcar(v), cmp_type, budget, depth + 1));
+            h = hash_combine(h, hash_child(vcar(v), cmp_type, budget, depth + 1));
         }
-        return vis_pair(v) ? h : hash_combine(h, hash_walk(v, cmp_type, budget, depth + 1));
+        return h;
     }
-    if (vis_vector(v)) {
-        Vector *vec = as_vec(v);
-        uint32_t h = 2166136261u;
-        for (uint32_t i = 0; i < vec->len && *budget > 0; i++, (*budget)--)
-            h = hash_combine(h, hash_walk(vec->data[i], cmp_type, budget, depth + 1));
+    if (vis_vector(v) || vis_tuple(v)) {
+        uint32_t n = container_len(v);
+        uint32_t h = vis_vector(v) ? hash_u64(0x5ec7u + n)
+                                   : hash_combine(hash_u64(as_tuple(v)->hdr.type), n);
+        if (n > 0) {
+            h = hash_combine(h, hash_child(container_ref(v, n - 1), cmp_type, budget, depth + 1));
+            h = hash_combine(h, hash_child(container_ref(v, n / 2), cmp_type, budget, depth + 1));
+        }
+        for (uint32_t i = 0; i < n && *budget > 0; i++) {
+            (*budget)--;
+            h = hash_combine(h, hash_child(container_ref(v, i), cmp_type, budget, depth + 1));
+        }
         return h;
     }
     if (vis_bytes(v)) {
         Bytevector *bv = as_bytes(v);
         return hash_bytes(bv->data, bv->len);
-    }
-    if (vis_tuple(v)) {
-        Tuple *t = as_tuple(v);
-        uint32_t h = hash_u64(t->hdr.type);
-        for (uint32_t i = 0; i < t->len && *budget > 0; i++, (*budget)--)
-            h = hash_combine(h, hash_walk(t->data[i], cmp_type, budget, depth + 1));
-        return h;
     }
     if (vis_f64vec(v)) {
         F64Vec *fv = as_f64v(v);

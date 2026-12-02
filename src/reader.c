@@ -451,7 +451,9 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
                 char *term = (char *)gc_alloc_atomic((size_t)nl + 1);
                 memcpy(term, buf + ns, (size_t)nl); term[nl] = '\0';
                 val_t tv = parse_number(term, radix, false, false);
-                if (!(vis_fixnum(tv) || vis_bignum(tv) || vis_rational(tv) || vis_flonum(tv))) {
+                /* An integer, as in radix 10 (which takes decimal digits and
+                 * no ratio): #x1/2+3k is not a quaternion either. */
+                if (!(vis_fixnum(tv) || vis_bignum(tv))) {
                     ok = false; break;
                 }
                 val = num_to_double(tv);

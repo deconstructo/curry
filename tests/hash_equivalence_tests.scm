@@ -12,6 +12,7 @@
              (set! fail (+ fail 1)))))
 
 ;; #530: the equivalence procedure picks the comparison.
+(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
 (define (lookups e)
   (let ((h (make-hash-table e)))
     (hash-table-set! h (list 1 2) 'list)
@@ -24,11 +25,19 @@
 (check "no argument: equal?" (let ((h (make-hash-table))) (hash-table-set! h (list 1) 1) (hash-table-ref h (list 1) 0)) 1)
 (check "the integer modes still work" (list (lookups 2) (lookups 0)) '((list string) (none none)))
 (check "eqv? keeps numbers by value" (let ((h (make-hash-table eqv?))) (hash-table-set! h 100000000000000000000 'big) (hash-table-ref h 100000000000000000000 'none)) 'big)
-(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
 (define-record-type <cmp> (make-cmp) cmp?)
-(check "a comparator record gets equal? mode (the shims can lose their own make-hash-table, #533)"
-       (let ((h (make-hash-table (make-cmp)))) (hash-table-set! h (list 1) 'r) (hash-table-ref h (list 1) 'none))
-       'r)
+(check "a record that is not a comparator raises" (raises? (lambda () (make-hash-table (make-cmp)))) #t)
+;; An SRFI 128 comparator that reaches the builtin (#533): its equality picks the mode.
+(import (srfi 128))
+(define (str-lookups cmp)
+  (let ((h (make-hash-table cmp)))
+    (hash-table-set! h (string #\a) 1)
+    (hash-table-ref h (string #\a) 'absent)))
+(check "eq-comparator: identity" (str-lookups eq-comparator) 'absent)
+(check "eqv-comparator: identity for strings" (str-lookups eqv-comparator) 'absent)
+(check "equal-comparator: content" (str-lookups equal-comparator) 1)
+(check "SRFI 69's extra arguments are ignored"
+       (let ((h (make-hash-table eq? (lambda (x) 0) 10))) (hash-table-set! h 'k 1) (hash-table-ref h 'k 0)) 1)
 (check "another procedure raises" (raises? (lambda () (make-hash-table (lambda (a b) #t)))) #t)
 (check "an integer out of range raises" (raises? (lambda () (make-hash-table 7))) #t)
 (check "a hash function is taken and ignored"

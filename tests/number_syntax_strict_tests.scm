@@ -178,6 +178,7 @@
 (check "quaternion: decimal unchanged" (list (s->n "1+2i+3j+4k") (s->n "1e2+3k")) (list (s->n "1+2i+3j+4k") (s->n "100+0i+0j+3k")))
 (check "quaternion: from radix 19 not taken (i j k are digits)" (s->n "1+2j+3k" 36) #f)
 (check "quaternion: a coefficient ending in k" (s->n "#x1kk") #f)
+(check "quaternion: a ratio coefficient in a radix, as in radix 10" (list (s->n "#x1/2+3k") (s->n "1/2+3k")) '(#f #f))
 (check "quaternion: a long run of k does not recurse" (s->n (string-append "#x1" (make-string 100000 #\k))) #f)
 
 (newline)
