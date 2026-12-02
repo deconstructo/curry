@@ -146,9 +146,9 @@ struct Compiler {
     bool  self_tail_mutated;
 
     /* #501: macro expansions the body prescan made (lambda_prescan), as an
-     * alist (use-form . (transformer . expansion)) keyed by the identity of the form. The
-     * real compile takes an expansion from here instead of expanding the
-     * use again: a template-introduced name gets a fresh rename on every
+     * eq hash table use-form -> (transformer . expansion), V_NIL until the
+     * first entry. The real compile takes an expansion from here instead of
+     * expanding the use again: a template-introduced name gets a fresh rename on every
      * expansion, so a second expansion would define a different name from
      * the one the prescan reserved a slot for. */
     val_t prescan_expansions;

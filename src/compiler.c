@@ -730,8 +730,8 @@ static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
         if (raised) return form;
         /* Kept for the real compile, which uses this expansion when it
          * resolves the head to the same transformer (#501). */
-        c->prescan_expansions = scm_cons(scm_cons(form, scm_cons(transformer, expanded)),
-                                         c->prescan_expansions);
+        if (c->prescan_expansions == V_NIL) c->prescan_expansions = hash_make(SET_CMP_EQ);
+        hash_set(c->prescan_expansions, form, scm_cons(transformer, expanded));
         form = expanded;
     }
     return form; /* expansion budget exhausted -- back off, let the real pass report it */
@@ -761,8 +761,11 @@ static val_t take_entry(val_t *list, val_t key) {
  * second time (a template that copies a subform) is expanded afresh, as
  * before. (#501) */
 val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer) {
-    val_t e = take_entry(&c->prescan_expansions, form);
-    if (e == V_VOID || vcar(e) != transformer) return V_VOID;
+    if (c->prescan_expansions == V_NIL) return V_VOID;
+    val_t e = hash_ref(c->prescan_expansions, form, V_VOID);
+    if (e == V_VOID) return V_VOID;
+    hash_delete(c->prescan_expansions, form);
+    if (vcar(e) != transformer) return V_VOID;
     return vcdr(e);
 }
 
@@ -986,19 +989,24 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
  * expansions and macros are dropped, and the body is expanded again with
  * the names known. */
 void lambda_prescan(Compiler *c, val_t body, int line) {
+    /* This body's expansions go into a table of their own, merged into the
+     * Compiler's table at the end, so the first expansion's entries can be
+     * dropped when the body is expanded a second time. */
     int   saved_syntax = c->syntax_local_count;
     val_t saved_exp    = c->prescan_expansions;
     val_t saved_syn    = c->prescan_syntax;
     val_t rev = V_NIL;
     ExnHandler h;
     val_t exn = V_VOID;
+    bool raised = false;
+    c->prescan_expansions = V_NIL;
     SCM_PROTECT(h, {
         prescan_flatten(c, body, &rev);
         if (c->syntax_local_count > saved_syntax) {
             val_t names = V_NIL;
             prescan_body(c, rev, line, &names);
             c->syntax_local_count = saved_syntax;
-            c->prescan_expansions = saved_exp;
+            c->prescan_expansions = V_NIL;
             c->prescan_syntax     = saved_syn;
             c->prescan_vars       = names;
             rev = V_NIL;
@@ -1006,11 +1014,15 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
             c->prescan_vars       = V_NIL;
         }
         prescan_body(c, rev, line, NULL);
-    }, exn = h.exn);
-    if (exn != V_VOID) {
-        c->prescan_vars = V_NIL;
-        scm_raise_val(exn);
-    }
+    }, { exn = h.exn; raised = true; });
+    val_t mine = c->prescan_expansions;
+    c->prescan_expansions = saved_exp;
+    c->prescan_vars = V_NIL;
+    if (raised) scm_raise_val(exn);
+    if (mine == V_NIL) return;
+    if (saved_exp == V_NIL) { c->prescan_expansions = mine; return; }
+    for (val_t p = hash_to_alist(mine); vis_pair(p); p = vcdr(p))
+        hash_set(saved_exp, vcar(vcar(p)), vcdr(vcar(p)));
 }
 
 /* Raises a catchable EC_WRONG_NUMBER_OF_ARGUMENTS condition if `args` (a
