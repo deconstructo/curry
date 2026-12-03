@@ -72,6 +72,20 @@
 (set-cdr! (cdr cc) cc)
 (check "case with a circular clause list" (outcome (cons 'case (cons 1 cc))) 'raised)
 
+;; 4c. A head of quote or case is trusted only in the exact shape of the
+;;     form: a case clause body, a do binding or a cond clause that merely
+;;     starts with one is still checked as code (#546 re-review).
+(define-syntax sr-ell (syntax-rules () ((_ x ...) (list 'x ...))))
+(define bad (list (cons 'sr-ell c)))
+(check "a case clause body starting with quote" (outcome (list 'case 1 (list '(2) 'quote (car bad)))) 'raised)
+(check "a case clause body starting with case" (outcome (list 'case 1 (list '(2) 'case 3 bad))) 'raised)
+(check "a do binding named case" (outcome (list 'do (list (list 'case 0 bad)) '(#t 1))) 'raised)
+(check "a do binding named quote" (outcome (list 'do (list (list 'quote 0 bad)) '(#t 1))) 'raised)
+(check "a cond clause starting with case" (outcome (list 'cond (list 'case 1 bad))) 'raised)
+(check "curry-jit-eval of a circular form"
+       (guard (e (#t 'raised)) (curry-jit-eval (cons '+ c)))
+       'raised)
+
 ;; 5. Large but finite forms still compile.
 (check "a call with 200 arguments"
        (length (eval (cons 'list (let loop ((i 0) (acc '())) (if (= i 200) acc (loop (+ i 1) (cons i acc)))))

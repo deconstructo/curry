@@ -3776,7 +3776,8 @@ static val_t prim_exit(int ac, val_t *av, void *ud) {
     (void)ud;
     int status = 0;
     if (ac > 0) {
-        if (vis_fixnum(av[0]))      status = (int)vunfix(av[0]);
+        if (vis_fixnum(av[0]))      /* a status is 0-255; (exit 256) was 0, success */
+            status = (vunfix(av[0]) >= 0 && vunfix(av[0]) <= 255) ? (int)vunfix(av[0]) : 1;
         else if (av[0] == V_TRUE)   status = 0;
         else                        status = 1;
     }

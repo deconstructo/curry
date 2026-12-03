@@ -1,4 +1,5 @@
 #include "builtins.h"
+#include "compiler.h"
 #include "modules.h"
 #include "sx_rules.h"
 #include "sx_algebra.h"
@@ -1709,6 +1710,7 @@ static val_t prim_jit_call(int ac, val_t *av, void *ud) {
 static val_t prim_jit_eval(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (jit_disabled()) return vm_eval(av[0], GLOBAL_ENV);   /* CURRY_JIT=off */
+    compiler_check_acyclic(av[0]);   /* #546: the LLVM codegen walks the form too */
     return curry_jit_eval_expr(av[0]);
 }
 static val_t prim_jit_call_depth(int ac, val_t *av, void *ud) {

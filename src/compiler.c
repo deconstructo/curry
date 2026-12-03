@@ -1415,16 +1415,41 @@ static void acyc_raise(void) {
 
 static bool acyc_walk(AcycWalk *w, val_t v);
 
-/* The clauses of a case form: each clause's datums are data. */
-static bool acyc_case_clauses(AcycWalk *w, val_t clauses) {
-    val_t slow = clauses;
+/* A list's elements, each checked as a form (a case clause's body). */
+static bool acyc_each(AcycWalk *w, val_t body) {
+    val_t slow = body;
     bool step = false;
+    for (val_t b = body; vis_pair(b); b = vcdr(b)) {
+        if (w->seen == V_FALSE && --w->budget < 0) return false;
+        if (!acyc_walk(w, vcar(b))) return false;
+        if (step) { slow = vcdr(slow); if (slow == vcdr(b) && vis_pair(slow)) acyc_raise(); }
+        step = !step;
+    }
+    return true;
+}
+
+/* Is clauses the clause list of a case form: a proper list (no cycle) of
+ * clauses each headed by a proper datum list or else? Only then are the datums
+ * skipped; a list that merely starts with the symbol case (a cond clause, a
+ * do binding) is walked like any other (#546 re-review). */
+static bool acyc_case_shaped(val_t clauses) {
+    if (scm_list_length(clauses) < 0) return false;
+    for (val_t c = clauses; vis_pair(c); c = vcdr(c)) {
+        val_t clause = vcar(c);
+        if (!vis_pair(clause)) return false;
+        val_t d = vcar(clause);
+        /* A datum list is a proper list (its elements may be circular). */
+        if (!(acyc_is(d, S_ELSE) || scm_list_length(d) >= 0)) return false;
+    }
+    return true;
+}
+
+/* The clauses of a case form: each clause's datums are data, its body
+ * expressions are code, each one checked on its own. */
+static bool acyc_case_clauses(AcycWalk *w, val_t clauses) {
     for (val_t c = clauses; vis_pair(c); c = vcdr(c)) {
         if (w->seen == V_FALSE && --w->budget < 0) return false;
-        val_t clause = vcar(c);
-        if (vis_pair(clause) && !acyc_walk(w, vcdr(clause))) return false;
-        if (step) { slow = vcdr(slow); if (slow == vcdr(c) && vis_pair(slow)) acyc_raise(); }
-        step = !step;
+        if (!acyc_each(w, vcdr(vcar(c)))) return false;
     }
     return true;
 }
@@ -1433,9 +1458,12 @@ static bool acyc_walk(AcycWalk *w, val_t v) {
     check_c_stack_depth("compile");
     if (!vis_pair(v)) return true;
     val_t head = vcar(v);
-    if (acyc_is(head, S_QUOTE)) return true;
+    /* (quote d), exactly: its datum is data and may be circular. */
+    if (acyc_is(head, S_QUOTE) && vis_pair(vcdr(v)) && vis_nil(vcdr(vcdr(v)))) return true;
     val_t start = v, slow = v;
-    bool step = false, is_case = acyc_is(head, S_CASE);
+    bool step = false;
+    bool is_case = acyc_is(head, S_CASE) && vis_pair(vcdr(v)) &&
+                   acyc_case_shaped(vcdr(vcdr(v)));
     int pos = 0;
     while (vis_pair(v)) {
         if (w->seen != V_FALSE) {
@@ -1448,7 +1476,10 @@ static bool acyc_walk(AcycWalk *w, val_t v) {
         }
         if (is_case && pos == 2) {               /* (case key clause ...) */
             if (!acyc_case_clauses(w, v)) return false;
-            v = V_NIL;
+            /* v stays at the clause list: the done marking below stops
+             * before it, so its cells are not taken as checked code if
+             * the same cells turn up as code elsewhere (#546 re-review). */
+            if (w->seen != V_FALSE) hash_delete(w->seen, v);
             break;
         }
         if (!acyc_walk(w, vcar(v))) return false;
