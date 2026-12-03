@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796224420196,
+  "lastUpdate": 1796267812961,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26462,6 +26462,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 45.407,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2b8f0ad1f3c06da78a2dde9402baf0b0222af1da",
+          "message": "Merge pull request #545 from deconstructo/fix/526-desugar-globals\n\nDesugared forms work in a library with few imports (#526); -e reports read errors (#535)",
+          "timestamp": "2026-12-03T14:16:19+11:00",
+          "tree_id": "afe584cb996291af2a2bd5c70edfef64b006547b",
+          "url": "https://github.com/deconstructo/curry/commit/2b8f0ad1f3c06da78a2dde9402baf0b0222af1da"
+        },
+        "date": 1796267811861,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.208,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.289,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 92.028,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 186.583,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 50.048,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 58.141,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 45.46,
             "unit": "ms"
           }
         ]
