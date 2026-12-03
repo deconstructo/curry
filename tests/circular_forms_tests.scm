@@ -56,6 +56,22 @@
 ;; datum->syntax has to rebuild its datum, which a cycle makes endless.
 (check "datum->syntax of a circular list raises" (outcome '(sc-mk-quote)) 'raised)
 
+;; 4b. Data in case clauses is not checked, and shared structure is walked
+;;     once (it used to be walked once per occurrence: exponential).
+(define (dag n) (if (= n 0) (list 1) (let ((s (dag (- n 1)))) (list s s))))
+(define d30 (dag 30))
+(check "case with a shared datum of depth 30"
+       (eval (list 'case 1 (list (list d30) 2) '(else 3)) env) 3)
+(define-syntax sr-pair? (syntax-rules () ((_ x) (pair? (quote x)))))
+(check "a shared structure as a macro argument" (eval (list 'sr-pair? d30) env) #t)
+(check "code with shared subforms" (let ((s (list '+ 1 2))) (eval (list 'list s s s) env)) '(3 3 3))
+(check "case with a circular datum" (eval (list 'case 5 (list (list c) ''yes) '(else 'no)) env) 'no)
+(define deep (let loop ((i 0) (acc 1)) (if (= i 1000000) acc (loop (+ i 1) (list acc)))))
+(check "case with a datum a million levels deep" (eval (list 'case 1 (list (list deep) 2) '(else 3)) env) 3)
+(define cc (list '(1 one) '(2 two)))
+(set-cdr! (cdr cc) cc)
+(check "case with a circular clause list" (outcome (cons 'case (cons 1 cc))) 'raised)
+
 ;; 5. Large but finite forms still compile.
 (check "a call with 200 arguments"
        (length (eval (cons 'list (let loop ((i 0) (acc '())) (if (= i 200) acc (loop (+ i 1) (cons i acc)))))
