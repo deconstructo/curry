@@ -259,6 +259,10 @@ long num_to_long(val_t v) {
 
 val_t num_inexact(val_t v) {
     if (vis_flonum(v)) return v;
+    /* Quaternions, octonions and multivectors hold doubles: already inexact.
+     * They went to num_to_double below, which has no value for them, and
+     * (inexact q) and #i1+1k raised "not a number" (#534). */
+    if (vis_quat(v) || vis_oct(v) || vis_mv(v)) return v;
     if (vis_symbolic(v)) return sx_inexact(v);
     /* Each part: (inexact 1+2i) is 1.0+2.0i, not the real part alone (#386). */
     if (vis_complex(v)) {
