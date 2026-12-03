@@ -498,32 +498,87 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
+/* Whether a quasiquote template has an unquote or unquote-splicing anywhere
+ * in it (through pairs and vectors). A cycle is walked only as far as the
+ * stack check allows; the expansion itself would not end on one either. */
+static bool qq_has_unquote(val_t form) {
+    check_c_stack_depth("quasiquote");
+    /* The cdr chain with a tortoise: a circular one ends the walk (the
+     * vector then stays a constant, as before #539) instead of looping. */
+    val_t slow = form;
+    bool step = false;
+    while (vis_pair(form)) {
+        val_t h = vcar(form);
+        if (h == S_UNQUOTE || h == S_UNQUOTE_SPLICING) return true;
+        if (qq_has_unquote(h)) return true;
+        form = vcdr(form);
+        if (step) { slow = vcdr(slow); if (slow == form) return false; }
+        step = !step;
+    }
+    if (vis_vector(form)) {
+        Vector *v = as_vec(form);
+        for (uint32_t i = 0; i < v->len; i++)
+            if (qq_has_unquote(v->data[i])) return true;
+    }
+    return false;
+}
+
 val_t expand_qq(val_t form, val_t env, int depth) {
     check_c_stack_depth("quasiquote");
+    /* A vector template (#539): expanded as the list of its elements, then
+     * made a vector again, so `#(a ,x ,@l) works; one with no unquote in it
+     * stays a constant. %list->vector, like %cons, is the core procedure
+     * whatever the program or library binds (#526). */
+    if (vis_vector(form) && qq_has_unquote(form)) {
+        /* Element by element, as the list case does for each car: a plain
+         * `unquote` symbol among the elements is data, not a dotted
+         * unquote of the rest (#539 review: `#(1 ,x unquote y) raised). */
+        Vector *v = as_vec(form);
+        val_t acc = make_pair(S_QUOTE, make_pair(V_NIL, V_NIL));
+        for (uint32_t i = v->len; i > 0; i--) {
+            val_t e = v->data[i - 1];
+            if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
+                acc = make_pair(sym_intern_cstr("%append"),
+                        make_pair(vcadr(e), make_pair(acc, V_NIL)));
+            } else {
+                acc = make_pair(sym_intern_cstr("%cons"),
+                        make_pair(expand_qq(e, env, depth), make_pair(acc, V_NIL)));
+            }
+        }
+        return make_pair(sym_intern_cstr("%list->vector"), make_pair(acc, V_NIL));
+    }
     if (!vis_pair(form)) return make_pair(S_QUOTE, make_pair(form, V_NIL));
 
     val_t head = vcar(form);
     val_t rest = vcdr(form);
 
-    if (head == S_UNQUOTE) {
+    /* (unquote x) and (quasiquote x) take one operand; without one (`(a
+     * unquote) is the list (a unquote)) they are data, as they are in
+     * quote. vcar of the missing operand crashed (#538 re-review). */
+    if (head == S_UNQUOTE && vis_pair(rest)) {
         if (depth == 0) return vcar(rest);
         return make_pair(sym_intern_cstr("%list"), make_pair(
             make_pair(S_QUOTE, make_pair(S_UNQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
-    if (head == S_QUASIQUOTE) {
+    if (head == S_QUASIQUOTE && vis_pair(rest)) {
         return make_pair(sym_intern_cstr("%list"), make_pair(
             make_pair(S_QUOTE, make_pair(S_QUASIQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth+1), V_NIL)));
     }
 
-    /* Check for ,@ (unquote-splicing) in car */
-    if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING) {
-        val_t splice = vcadr(head);
+    /* ,@ in the car splices at depth 0. At a deeper level it is kept as
+     * (unquote-splicing <x one level down>), consed on like any other
+     * element: R7RS `(a `(b ,@(c d))) is (a `(b ,@(c d))); it was spliced. */
+    if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING && vis_pair(vcdr(head)) && depth == 0) {
         val_t tail_qq = expand_qq(rest, env, depth);
         return make_pair(sym_intern_cstr("%append"),
-               make_pair(depth == 0 ? splice : expand_qq(splice, env, depth-1),
-               make_pair(tail_qq, V_NIL)));
+               make_pair(vcadr(head), make_pair(tail_qq, V_NIL)));
+    }
+    if (head == S_UNQUOTE_SPLICING && vis_pair(rest) && depth > 0) {
+        return make_pair(sym_intern_cstr("%list"), make_pair(
+            make_pair(S_QUOTE, make_pair(S_UNQUOTE_SPLICING, V_NIL)),
+            make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
 
     val_t car_qq = expand_qq(head, env, depth);

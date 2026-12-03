@@ -591,7 +591,7 @@ printf 'CURRYBC\x03garbage-not-a-real-v3-body' > "$CACHEVER_SCC"
 out=$("$CURRY" "$CACHEVER_SCM")
 check "cache: stale/wrong-version .scc rejected cleanly, recompiles" "$out" "42"
 ver_byte=$(od -An -tx1 -j 7 -N 1 "$CACHEVER_SCC" | tr -d ' \n')
-check "cache: stale .scc rewritten in the current format version" "$ver_byte" "0d"
+check "cache: stale .scc rewritten in the current format version" "$ver_byte" "0e"
 
 # Regression: Chunk.src_lambda (procedure-lambda/procedure-arglist's data
 # source) used to never be written to .scc at all, so a script's SECOND run
@@ -633,6 +633,27 @@ out1=$("$CURRY" "$RTD_MAIN" 2>&1)
 out2=$("$CURRY" "$RTD_MAIN" 2>&1)
 check "record type: first run (cache MISS)" "$out1" "(#t 1 #t)"
 check "record type: second run (cache HIT) keeps its own type" "$out2" "(#t 1 #t)"
+
+# #540: -l prints the error message (it printed #<error>) and fails the run;
+# piped REPL input reports a read error once, drops the rest of that line and
+# goes on with the next.
+LBAD_SCM="$TMPDIR_CLI/lbad.scm"
+printf '(quote #b2)\n' > "$LBAD_SCM"
+rc=0; err=$("$CURRY" -l "$LBAD_SCM" 2>&1 >/dev/null) || rc=$?
+check "-l with a read error exits 1" "$rc" "1"
+check_contains "-l prints the read error message" "$err" "invalid number after #b"
+LRAISE_SCM="$TMPDIR_CLI/lraise.scm"
+printf '(error "lraise-boom")\n' > "$LRAISE_SCM"
+rc=0; err=$("$CURRY" -l "$LRAISE_SCM" 2>&1 >/dev/null) || rc=$?
+check "-l with a raise exits 1" "$rc" "1"
+check_contains "-l prints the raised message" "$err" "lraise-boom"
+REPL_ERR="$TMPDIR_CLI/repl_err.txt"
+out=$(printf '(display 1) (quote #b2) (display 9)\n(display 3)\n' | "$CURRY" 2>"$REPL_ERR" | tail -1)
+err=$(cat "$REPL_ERR")
+check_contains "piped REPL prints the read error message" "$err" "invalid number after #b"
+check "piped REPL drops the rest of the bad line, runs the next" "$out" "13"
+n=$(printf '%s\n' "$err" | grep -c "read-error" || true)
+check "piped REPL reports the bad line once" "$n" "1"
 
 # -e also reports.
 out=$("$CURRY" --timings -e '(display (+ 1 2))' 2>&1 >/dev/null)

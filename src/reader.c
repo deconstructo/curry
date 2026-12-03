@@ -108,7 +108,9 @@ static void sb_push_utf8(StrBuf *sb, uint32_t cp) {
 /* ---- Number parsing ---- */
 
 static bool is_delimiter(int c) {
-    return c == -1 || isspace(c) || c == '(' || c == ')' || c == '"' || c == ';' || c == '[' || c == ']';
+    /* isspace only below 128: c is a decoded codepoint, and isspace of a
+     * value past 255 is undefined (glibc reads past its table). */
+    return c == -1 || (c >= 0 && c < 128 && isspace(c)) || c == '(' || c == ')' || c == '"' || c == ';' || c == '[' || c == ']';
 }
 
 /* True if every character of s is a digit in the given radix (and s is not
@@ -418,20 +420,27 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
      * Bare unit suffixes (+k, -j) get coefficient 1. */
     /* From radix 19 on i, j and k are digits: quaternion text would be
      * ambiguous there, so it is not taken (#531). */
-    if (slen >= 2 && s[slen-1] == 'k' && radix < 19) {
+    /* A quaternion holds doubles, so #e on its text gives no number (#534;
+     * it gave an inexact quaternion). */
+    if (slen >= 2 && s[slen-1] == 'k' && radix < 19 && !exact_force) {
         char *buf = (char *)gc_alloc_atomic(slen + 1);
         memcpy(buf, s, slen);
         buf[slen] = '\0';
-        /* collect positions where a new signed term starts */
-        int splits[8]; int nsplits = 0;
+        /* collect positions where a new signed term starts: at most four
+         * terms (real, i, j, k); text with more is not a quaternion (#534:
+         * splits past the eighth were dropped) */
+        int splits[5]; int nsplits = 0;
         splits[nsplits++] = 0;
-        for (int ki = 1; ki < (int)slen && nsplits < 8; ki++) {
+        for (int ki = 1; ki < (int)slen; ki++) {
             if ((buf[ki] == '+' || buf[ki] == '-') &&
-                !(radix < 15 && (buf[ki-1] == 'e' || buf[ki-1] == 'E')))   /* #521 */
+                !(radix < 15 && (buf[ki-1] == 'e' || buf[ki-1] == 'E'))) {   /* #521 */
+                if (nsplits == 4) return V_FALSE;
                 splits[nsplits++] = ki;
+            }
         }
         double qa = 0, qb = 0, qc = 0, qd = 0;
         bool ok = true;
+        int last_part = -1;   /* 0 real, 1 i, 2 j, 3 k: each once, in this order (#534) */
         for (int t = 0; t < nsplits && ok; t++) {
             int ts = splits[t];
             int te = (t + 1 < nsplits) ? splits[t+1] : (int)slen;
@@ -440,6 +449,12 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             int ns = ts;
             if (buf[ts] == '+' || buf[ts] == '-') { sign = buf[ts]; ns++; }
             int nl = (te - ns) - (suffix=='i' || suffix=='j' || suffix=='k' ? 1 : 0);
+            int part = suffix == 'i' ? 1 : suffix == 'j' ? 2 : suffix == 'k' ? 3 : 0;
+            /* Each part once, in the order real, i, j, k ("1j+2i+3k" and
+             * "1k+2k" are not quaternions), and a real part has digits: an
+             * empty term ("5++2k") is not a real part of 1 (#534). */
+            if (part <= last_part || (part == 0 && nl <= 0) || ns >= te) { ok = false; break; }
+            last_part = part;
             double val = 1.0;
             if (nl > 0 && radix != 10) {
                 /* The coefficient in the literal's radix (#531): it was read
@@ -479,6 +494,32 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
 
 /* ---- String reading ---- */
 
+/* #538: text of n hex digits naming a Unicode scalar value (at most U+10FFFF,
+ * not a surrogate). */
+static bool hex_scalar_value(const char *d, int n, uint32_t *out) {
+    if (n <= 0) return false;
+    /* Leading zeros do not count toward the length (R7RS sets no limit). */
+    int z = 0;
+    while (z < n - 1 && d[z] == '0') z++;
+    d += z; n -= z;
+    if (n > 6) {   /* more than U+10FFFF, if they are hex digits at all */
+        for (int i = 0; i < n; i++) if (!isxdigit((unsigned char)d[i])) return false;
+        return false;
+    }
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) {
+        int c = (unsigned char)d[i], h;
+        if (c >= '0' && c <= '9') h = c - '0';
+        else if (c >= 'a' && c <= 'f') h = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') h = c - 'A' + 10;
+        else return false;
+        v = v * 16 + (uint32_t)h;
+    }
+    if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) return false;
+    *out = v;
+    return true;
+}
+
 static val_t read_string(val_t port) {
     StrBuf sb; sb_init(&sb);
     int c;
@@ -495,14 +536,25 @@ static val_t read_string(val_t port) {
             case 'a':  sb_push(&sb, '\a'); break;
             case 'b':  sb_push(&sb, '\b'); break;
             case 'x': {
-                /* \xHHHH; hex escape */
-                StrBuf hex; sb_init(&hex);
-                while ((c = peek_char_port(port)) != -1 && c != ';') {
-                    sb_push(&hex, (char)c); next_char(port);
+                /* \xHHHH; hex escape: hex digits, then ';' (#538: it read up
+                 * to the next ';' wherever that was, even past the closing
+                 * quote, and took any text as hex) */
+                char hex[16]; int nh = 0; bool any = false;
+                while ((c = peek_char_port(port)) != -1 && c < 128 && isxdigit(c)) {
+                    any = true;
+                    if (!(nh == 0 && c == '0')) {   /* leading zeros are not kept */
+                        if (nh < (int)sizeof hex - 1) hex[nh] = (char)c;
+                        nh++;
+                    }
+                    next_char(port);
                 }
-                if (peek_char_port(port) == ';') next_char(port);
-                hex.buf[hex.len] = '\0';
-                uint32_t cp = (uint32_t)strtoul(hex.buf, NULL, 16);
+                if (any && nh == 0) hex[nh++] = '0';   /* \x0; \x000; */
+                if (peek_char_port(port) != ';')
+                    read_error("string \\x escape: hex digits must end with ';'");
+                next_char(port);
+                uint32_t cp;
+                if (nh >= (int)sizeof hex || !hex_scalar_value(hex, nh, &cp))
+                    read_error("string \\x escape: not a Unicode scalar value");
                 sb_push_utf8(&sb, cp);
                 break;
             }
@@ -542,13 +594,19 @@ static val_t read_char_literal(val_t port) {
                           * buffer — named literals ("space", "newline", ...)
                           * and \xHHHH escapes are ASCII-only and unaffected. */
     sb_push(&sb, (char)c);
+    bool non_ascii = c >= 0x80;
     /* Peek: if more non-delimiter chars follow, it's a named char */
     while (!is_delimiter(peek_char_port(port))) {
         c = next_char(port); sb_push(&sb, (char)c);
+        if (c >= 0x80) non_ascii = true;
     }
     sb.buf[sb.len] = '\0';
 
     if (sb.len == 1)              return vchr((uint32_t)first_cp);
+    /* Names and #\x digits are ASCII; sb keeps only the low byte of each
+     * character, so #\x1\u0141 read as #\x1A and a name could match by
+     * its low bytes (#538 review). */
+    if (non_ascii)                read_error("unknown character name");
     if (!strcmp(sb.buf,"space"))  return vchr(' ');
     if (!strcmp(sb.buf,"newline"))return vchr('\n');
     if (!strcmp(sb.buf,"tab"))    return vchr('\t');
@@ -559,7 +617,11 @@ static val_t read_char_literal(val_t port) {
     if (!strcmp(sb.buf,"alarm"))  return vchr(7);
     if (!strcmp(sb.buf,"backspace")) return vchr(8);
     if (sb.buf[0] == 'x' && sb.len > 1) {
-        uint32_t cp = (uint32_t)strtoul(sb.buf + 1, NULL, 16);
+        /* #538: only hex digits naming a Unicode scalar value (#\xZZZZ was
+         * U+0000, #\x110000 and the surrogate #\xD800 were characters). */
+        uint32_t cp;
+        if (!hex_scalar_value(sb.buf + 1, (int)sb.len - 1, &cp))
+            read_error("#\\x: not a Unicode scalar value");
         return vchr(cp);
     }
     read_error("unknown character name");
@@ -785,7 +847,12 @@ static val_t read_datum(val_t port) {
         return wrap1(S_UNQUOTE, read_datum(port));
     }
     case '#': {
-        int h = next_char(port);
+        /* '#' followed by white space or the end of input is no syntax. Not
+         * consumed, so a REPL that drops the rest of the line after a read
+         * error does not drop the next line too (#540 review). */
+        int h = peek_char_port(port);
+        if (h == -1 || (h < 128 && isspace(h))) read_error("unknown # syntax");
+        next_char(port);
         switch (h) {
         /* R6RS syntax abbreviations: #'x #`x #,x #,@x */
         case '\'': return wrap1(S_SYNTAX,     read_datum(port));
@@ -810,8 +877,12 @@ static val_t read_datum(val_t port) {
         case '(':  return read_vector(port);
         case 'u':  {
             /* #u8( */
-            if (next_char(port) != '8' || next_char(port) != '(')
-                read_error("expected #u8(");
+            /* Peek before taking each: a newline after #u is left unread, so
+             * a REPL that drops the rest of the line keeps the next one. */
+            if (peek_char_port(port) != '8') read_error("expected #u8(");
+            next_char(port);
+            if (peek_char_port(port) != '(') read_error("expected #u8(");
+            next_char(port);
             return read_bytevector(port);
         }
         case '|': {
