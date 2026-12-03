@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796280029326,
+  "lastUpdate": 1796282018165,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26757,6 +26757,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 75.704,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ea890907e22e08a14a10e28b942660b727475b6",
+          "message": "Merge pull request #556 from deconstructo/fix/554-reader-writer-gaps\n\nReader and writer gaps: octonions, control characters, case, comments before a closer, prefixes (#554)",
+          "timestamp": "2026-12-03T18:12:41+11:00",
+          "tree_id": "e11f3bc63636599b9e169b2b1471cead12fdd1ce",
+          "url": "https://github.com/deconstructo/curry/commit/4ea890907e22e08a14a10e28b942660b727475b6"
+        },
+        "date": 1796282016214,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 19.172,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.941,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 145.151,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 314.367,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 74.372,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 88.81,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 73.892,
             "unit": "ms"
           }
         ]
