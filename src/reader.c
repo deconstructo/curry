@@ -495,7 +495,15 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
 /* #538: text of n hex digits naming a Unicode scalar value (at most U+10FFFF,
  * not a surrogate). */
 static bool hex_scalar_value(const char *d, int n, uint32_t *out) {
-    if (n <= 0 || n > 8) return false;
+    if (n <= 0) return false;
+    /* Leading zeros do not count toward the length (R7RS sets no limit). */
+    int z = 0;
+    while (z < n - 1 && d[z] == '0') z++;
+    d += z; n -= z;
+    if (n > 6) {   /* more than U+10FFFF, if they are hex digits at all */
+        for (int i = 0; i < n; i++) if (!isxdigit((unsigned char)d[i])) return false;
+        return false;
+    }
     uint32_t v = 0;
     for (int i = 0; i < n; i++) {
         int c = (unsigned char)d[i], h;
@@ -529,11 +537,16 @@ static val_t read_string(val_t port) {
                 /* \xHHHH; hex escape: hex digits, then ';' (#538: it read up
                  * to the next ';' wherever that was, even past the closing
                  * quote, and took any text as hex) */
-                char hex[16]; int nh = 0;
-                while ((c = peek_char_port(port)) != -1 && isxdigit(c)) {
-                    if (nh < (int)sizeof hex - 1) hex[nh] = (char)c;
-                    nh++; next_char(port);
+                char hex[16]; int nh = 0; bool any = false;
+                while ((c = peek_char_port(port)) != -1 && c < 128 && isxdigit(c)) {
+                    any = true;
+                    if (!(nh == 0 && c == '0')) {   /* leading zeros are not kept */
+                        if (nh < (int)sizeof hex - 1) hex[nh] = (char)c;
+                        nh++;
+                    }
+                    next_char(port);
                 }
+                if (any && nh == 0) hex[nh++] = '0';   /* \x0; \x000; */
                 if (peek_char_port(port) != ';')
                     read_error("string \\x escape: hex digits must end with ';'");
                 next_char(port);
@@ -579,13 +592,19 @@ static val_t read_char_literal(val_t port) {
                           * buffer — named literals ("space", "newline", ...)
                           * and \xHHHH escapes are ASCII-only and unaffected. */
     sb_push(&sb, (char)c);
+    bool non_ascii = c >= 0x80;
     /* Peek: if more non-delimiter chars follow, it's a named char */
     while (!is_delimiter(peek_char_port(port))) {
         c = next_char(port); sb_push(&sb, (char)c);
+        if (c >= 0x80) non_ascii = true;
     }
     sb.buf[sb.len] = '\0';
 
     if (sb.len == 1)              return vchr((uint32_t)first_cp);
+    /* Names and #\x digits are ASCII; sb keeps only the low byte of each
+     * character, so #\x1\u0141 read as #\x1A and a name could match by
+     * its low bytes (#538 review). */
+    if (non_ascii)                read_error("unknown character name");
     if (!strcmp(sb.buf,"space"))  return vchr(' ');
     if (!strcmp(sb.buf,"newline"))return vchr('\n');
     if (!strcmp(sb.buf,"tab"))    return vchr('\t');
@@ -826,7 +845,12 @@ static val_t read_datum(val_t port) {
         return wrap1(S_UNQUOTE, read_datum(port));
     }
     case '#': {
-        int h = next_char(port);
+        /* '#' followed by white space or the end of input is no syntax. Not
+         * consumed, so a REPL that drops the rest of the line after a read
+         * error does not drop the next line too (#540 review). */
+        int h = peek_char_port(port);
+        if (h == -1 || (h < 128 && isspace(h))) read_error("unknown # syntax");
+        next_char(port);
         switch (h) {
         /* R6RS syntax abbreviations: #'x #`x #,x #,@x */
         case '\'': return wrap1(S_SYNTAX,     read_datum(port));

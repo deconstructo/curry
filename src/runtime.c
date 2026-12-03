@@ -503,11 +503,17 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
  * stack check allows; the expansion itself would not end on one either. */
 static bool qq_has_unquote(val_t form) {
     check_c_stack_depth("quasiquote");
+    /* The cdr chain with a tortoise: a circular one ends the walk (the
+     * vector then stays a constant, as before #539) instead of looping. */
+    val_t slow = form;
+    bool step = false;
     while (vis_pair(form)) {
         val_t h = vcar(form);
         if (h == S_UNQUOTE || h == S_UNQUOTE_SPLICING) return true;
         if (qq_has_unquote(h)) return true;
         form = vcdr(form);
+        if (step) { slow = vcdr(slow); if (slow == form) return false; }
+        step = !step;
     }
     if (vis_vector(form)) {
         Vector *v = as_vec(form);
@@ -524,11 +530,24 @@ val_t expand_qq(val_t form, val_t env, int depth) {
      * stays a constant. %list->vector, like %cons, is the core procedure
      * whatever the program or library binds (#526). */
     if (vis_vector(form) && qq_has_unquote(form)) {
+        /* Element by element, as the list case does for each car: a plain
+         * `unquote` symbol among the elements is data, not a dotted
+         * unquote of the rest (#539 review: `#(1 ,x unquote y) raised). */
         Vector *v = as_vec(form);
-        val_t lst = V_NIL;
-        for (uint32_t i = v->len; i > 0; i--) lst = make_pair(v->data[i - 1], lst);
-        return make_pair(sym_intern_cstr("%list->vector"),
-                         make_pair(expand_qq(lst, env, depth), V_NIL));
+        val_t acc = make_pair(S_QUOTE, make_pair(V_NIL, V_NIL));
+        for (uint32_t i = v->len; i > 0; i--) {
+            val_t e = v->data[i - 1];
+            if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e))) {
+                val_t splice = vcadr(e);
+                acc = make_pair(sym_intern_cstr("%append"),
+                        make_pair(depth == 0 ? splice : expand_qq(splice, env, depth - 1),
+                        make_pair(acc, V_NIL)));
+            } else {
+                acc = make_pair(sym_intern_cstr("%cons"),
+                        make_pair(expand_qq(e, env, depth), make_pair(acc, V_NIL)));
+            }
+        }
+        return make_pair(sym_intern_cstr("%list->vector"), make_pair(acc, V_NIL));
     }
     if (!vis_pair(form)) return make_pair(S_QUOTE, make_pair(form, V_NIL));
 

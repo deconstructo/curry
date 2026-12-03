@@ -38,6 +38,20 @@
 (check "the escape stops at the closing quote"
        (read-text "\"\\x41\" ; \"") 'read-error)
 
+(check "#\\x with leading zeros" (read-text "#\\x000000041") #\A)
+(check "\\x with leading zeros" (read-text "\"\\x000000041;\"") "A")
+(check "\\x0;" (string-length (read-text "\"\\x0;\"")) 1)
+(check "#\\x past U+10FFFF after zeros" (read-text "#\\x0000001100000") 'read-error)
+(check "a non-ASCII character in #\\x digits" (read-text (string #\# #\\ #\x #\1 (integer->char #x141))) 'read-error)
+(check "a non-ASCII character in a name" (read-text (string #\# #\\ #\s #\p #\a #\c (integer->char #x165))) 'read-error)
+(check "a single non-ASCII character" (char->integer (read-text (string #\# #\\ (integer->char #x12000)))) #x12000)
+(check "# then a newline is a read error" (read-text "#\n") 'read-error)
+(check "and leaves the newline unread"
+       (let ((p (open-input-string "#\n(next)")))
+         (guard (e (#t #f)) (read p))
+         (read p))
+       '(next))
+
 ;; 2. #534: quaternion text.
 (define (n s) (string->number s))
 (check "5++2k" (n "5++2k") #f)
@@ -74,6 +88,13 @@
        `#(a `#(b ,(c ,x))) '#(a (quasiquote #(b (unquote (c 1))))))
 (check "beside a local list->vector"
        (let ((list->vector (lambda (l) 'shadowed))) `#(,x)) '#(1))
+(check "a plain unquote symbol among the elements"
+       `#(1 ,x unquote y) '#(1 1 unquote y))
+(check "splicing at the end" `#(a ,@l) '#(a 2 3))
+(define circ (list 1 2))
+(set-cdr! (cdr circ) circ)
+(check "a circular list in a vector template does not hang"
+       (vector? (eval (list 'quasiquote (vector circ)) (interaction-environment))) #t)
 (define-library (batch538 qq)
   (export lib-qq)
   (begin (define (lib-qq y) `#(lib ,y))))
