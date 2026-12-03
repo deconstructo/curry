@@ -61,8 +61,11 @@
  * one cached by this binary fails on an older one.
  * v13: no change to the layout. Record accessors and mutators pass their
  * record type to %record-ref/%record-set! (#544), so cached code from an
- * older binary would keep accessors that do not check the type. */
-#define SCC_FMT_VER     '\x0d'   /* v8: persist Chunk.uses_local_macro (issue
+ * older binary would keep accessors that do not check the type.
+ * v14: no change to the layout. A quasiquote vector template with an
+ * unquote compiles to a %list->vector call (#539); cached code from an
+ * older binary would keep the unexpanded vector constant. */
+#define SCC_FMT_VER     '\x0e'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
