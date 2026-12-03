@@ -929,8 +929,10 @@ static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
         val_t sym = chunk->constants[ci];
         uint32_t ver; bool inherited;
         val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
-        if (!slot) fprintf(stderr, "vm: set! unbound variable\n");
-        else {
+        /* #541: R7RS says assigning an unbound variable is an error; it
+         * used to print a message and carry on. */
+        if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "set!: unbound variable: %s", sym_cstr(sym));
+        {
             /* the slot belongs to GLOBAL_ENV when it was inherited from it */
             if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);

@@ -591,7 +591,7 @@ printf 'CURRYBC\x03garbage-not-a-real-v3-body' > "$CACHEVER_SCC"
 out=$("$CURRY" "$CACHEVER_SCM")
 check "cache: stale/wrong-version .scc rejected cleanly, recompiles" "$out" "42"
 ver_byte=$(od -An -tx1 -j 7 -N 1 "$CACHEVER_SCC" | tr -d ' \n')
-check "cache: stale .scc rewritten in the current format version" "$ver_byte" "0c"
+check "cache: stale .scc rewritten in the current format version" "$ver_byte" "0d"
 
 # Regression: Chunk.src_lambda (procedure-lambda/procedure-arglist's data
 # source) used to never be written to .scc at all, so a script's SECOND run
@@ -613,6 +613,26 @@ out2=$("$CURRY" "$SRCLAMBDA_SCM")
 expected=$'(lambda (x y) (+ x y))\n(x y)'
 check "cache: procedure-lambda survives the first (cache MISS) run" "$out1" "$expected"
 check "cache: procedure-lambda survives a second (cache HIT) run" "$out2" "$expected"
+
+# #544 review: the hidden variable that holds a record type has a name that a
+# .scc cache carries into later runs; a record type compiled in that later
+# run (here through load) must not get the same name and take it over.
+RTD_MAIN="$TMPDIR_CLI/rtd_main.scm"
+RTD_OTHER="$TMPDIR_CLI/rtd_other.scm"
+cat > "$RTD_OTHER" <<'RTDEOF'
+(define-record-type other (make-other y) other? (y other-y))
+RTDEOF
+cat > "$RTD_MAIN" <<'RTDEOF'
+(define-record-type point (make-point x) point? (x point-x))
+(define p (make-point 1))
+(load "rtd_other.scm")
+(display (list (point? p) (point-x p) (point? (make-point 2))))
+RTDEOF
+rm -f "$TMPDIR_CLI/rtd_main.scc"
+out1=$("$CURRY" "$RTD_MAIN" 2>&1)
+out2=$("$CURRY" "$RTD_MAIN" 2>&1)
+check "record type: first run (cache MISS)" "$out1" "(#t 1 #t)"
+check "record type: second run (cache HIT) keeps its own type" "$out2" "(#t 1 #t)"
 
 # -e also reports.
 out=$("$CURRY" --timings -e '(display (+ 1 2))' 2>&1 >/dev/null)

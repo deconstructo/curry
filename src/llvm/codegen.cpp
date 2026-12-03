@@ -338,6 +338,17 @@ static Value *emit_global_define(CompileCtx &cc, val_t sym, Value *val_v) {
     return cc.V_VOID_c;
 }
 
+/* set! of a free (global) variable: curry_jit_global_set raises when the
+ * name is unbound, like the VM's OP_STORE_GLOBAL (#541). */
+static Value *emit_global_set(CompileCtx &cc, val_t sym, Value *val_v) {
+    auto *ft = FunctionType::get(Type::getVoidTy(cc.llvm_ctx),
+                                  { cc.i64_t, cc.i64_t }, false);
+    auto *fn = declare_helper(cc.M, "curry_jit_global_set", ft);
+    emit_statepoint_call(cc, fn, ft,
+        { ConstantInt::get(cc.i64_t, (uint64_t)sym), val_v });
+    return cc.V_VOID_c;
+}
+
 /* ---- Procedure call ---- */
 
 static Value *emit_apply(CompileCtx &cc, Value *callee_v,
@@ -1818,7 +1829,7 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
             }
             return cc.V_VOID_c;
         }
-        return emit_global_define(cc, S(vn), val_v);
+        return emit_global_set(cc, S(vn), val_v);
     }
 
     /* ---- (do var-specs (test result...) body...) ---- */
