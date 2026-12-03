@@ -3296,6 +3296,10 @@ static val_t prim_record_ref(int ac, val_t *av, void *ud) {
     if (!vis_record(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ref: not a record");
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ref: not an exact integer");
     Record *r = as_rec(av[0]);
+    /* #544: an accessor passes its record type; the record must be of it. */
+    if (ac >= 3 && (!vis_rtd(av[2]) || r->rtd != vunptr(RecordType, av[2])))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record accessor: not a record of type %s",
+                       vis_rtd(av[2]) ? sym_cstr(vunptr(RecordType, av[2])->name) : "?");
     intptr_t i = vunfix(av[1]);
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-ref: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
@@ -3306,6 +3310,10 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
     if (!vis_record(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-set!: not a record");
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-set!: not an exact integer");
     Record *r = as_rec(av[0]);
+    /* #544: a mutator passes its record type; the record must be of it. */
+    if (ac >= 4 && (!vis_rtd(av[3]) || r->rtd != vunptr(RecordType, av[3])))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record mutator: not a record of type %s",
+                       vis_rtd(av[3]) ? sym_cstr(vunptr(RecordType, av[3])->name) : "?");
     intptr_t i = vunfix(av[1]);
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
@@ -4345,8 +4353,8 @@ void builtins_register(val_t env) {
     /* Internal record helpers */
     DEF("%record-ctor",   prim_record_ctor, 1,-1);
     DEF("%record-pred?",  prim_record_pred, 2,2);
-    DEF("%record-ref",    prim_record_ref,  2,2);
-    DEF("%record-set!",   prim_record_set,  3,3);
+    DEF("%record-ref",    prim_record_ref,  2,3);
+    DEF("%record-set!",   prim_record_set,  3,4);
     DEF("%make-record-type", prim_make_record_type, 2,2);
     DEF("record?",              prim_record_p,               1,1);
     DEF("record-type?",         prim_record_type_p,          1,1);

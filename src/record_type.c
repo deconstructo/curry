@@ -38,22 +38,24 @@ static val_t rp_pred_body(val_t rtd_ref_expr, val_t x_sym) {
         V_NIL);
 }
 
-/* (%record-ref x 'field-index) */
-static val_t rp_getter_body(val_t x_sym, val_t fi_val) {
+/* (%record-ref x 'field-index <rtd-ref-expr>): the rtd argument makes the
+ * primitive check that x is a record of this type (#544). */
+static val_t rp_getter_body(val_t x_sym, val_t fi_val, val_t rtd_ref_expr) {
     return rp_cons(
         rp_cons(sym_intern_cstr("%record-ref"),
             rp_cons(x_sym,
-                rp_cons(rp_cons(S_QUOTE, rp_cons(fi_val, V_NIL)), V_NIL))),
+                rp_cons(rp_cons(S_QUOTE, rp_cons(fi_val, V_NIL)),
+                        rp_cons(rtd_ref_expr, V_NIL)))),
         V_NIL);
 }
 
-/* (%record-set! x 'field-index v) */
-static val_t rp_setter_body(val_t x_sym, val_t fi_val, val_t v_sym) {
+/* (%record-set! x 'field-index v <rtd-ref-expr>) */
+static val_t rp_setter_body(val_t x_sym, val_t fi_val, val_t v_sym, val_t rtd_ref_expr) {
     return rp_cons(
         rp_cons(sym_intern_cstr("%record-set!"),
             rp_cons(x_sym,
                 rp_cons(rp_cons(S_QUOTE, rp_cons(fi_val, V_NIL)),
-                        rp_cons(v_sym, V_NIL)))),
+                        rp_cons(v_sym, rp_cons(rtd_ref_expr, V_NIL))))),
         V_NIL);
 }
 
@@ -198,7 +200,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
             snprintf(buf, sizeof(buf), "%s-%s", ns, sym_cstr(fname));
             spec->bindings[n].name        = sym_intern_cstr(buf);
             spec->bindings[n].params      = rp_cons(x_sym, V_NIL);
-            spec->bindings[n].body        = rp_getter_body(x_sym, fi_val);
+            spec->bindings[n].body        = rp_getter_body(x_sym, fi_val, rtd_ref_expr);
             spec->bindings[n].role        = RTD_ROLE_ACCESSOR;
             spec->bindings[n].field_index = (int)fi;
             n++;
@@ -207,7 +209,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
                 snprintf(buf, sizeof(buf), "%s-%s-set!", ns, sym_cstr(fname));
                 spec->bindings[n].name        = sym_intern_cstr(buf);
                 spec->bindings[n].params      = rp_cons(x_sym, rp_cons(v_sym, V_NIL));
-                spec->bindings[n].body        = rp_setter_body(x_sym, fi_val, v_sym);
+                spec->bindings[n].body        = rp_setter_body(x_sym, fi_val, v_sym, rtd_ref_expr);
                 spec->bindings[n].role        = RTD_ROLE_MUTATOR;
                 spec->bindings[n].field_index = (int)fi;
                 n++;
@@ -299,7 +301,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
 
         spec->bindings[n].name        = getter_name;
         spec->bindings[n].params      = rp_cons(x_sym, V_NIL);
-        spec->bindings[n].body        = rp_getter_body(x_sym, fi_val);
+        spec->bindings[n].body        = rp_getter_body(x_sym, fi_val, rtd_ref_expr);
         spec->bindings[n].role        = RTD_ROLE_ACCESSOR;
         spec->bindings[n].field_index = (int)fi;
         n++;
@@ -308,7 +310,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
             val_t setter_name = vcaddr(fspec);
             spec->bindings[n].name        = setter_name;
             spec->bindings[n].params      = rp_cons(x_sym, rp_cons(v_sym, V_NIL));
-            spec->bindings[n].body        = rp_setter_body(x_sym, fi_val, v_sym);
+            spec->bindings[n].body        = rp_setter_body(x_sym, fi_val, v_sym, rtd_ref_expr);
             spec->bindings[n].role        = RTD_ROLE_MUTATOR;
             spec->bindings[n].field_index = (int)fi;
             n++;
