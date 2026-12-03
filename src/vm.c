@@ -830,6 +830,20 @@ static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver
     return slot;
 }
 
+/* #526: a load (never a store) of a name the target frames do not bind falls
+ * back to the core frame when the name is one the compiler's desugarings call
+ * (%memv for case, %cons/%list/%append for quasiquote, %parameterize,
+ * %define-syntax!, %make-record-type, ...; a closed list, modules.c), so these
+ * forms work in a library that imports little or nothing. The slot is not
+ * cached (it is not in the target frame). */
+static val_t *lookup_global_slot_for_load(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
+    val_t *slot = lookup_global_slot(root, sym, ver, inherited);
+    if (__builtin_expect(slot != NULL, 1)) return slot;
+    slot = modules_core_slot(sym, ver);   /* NULL unless a desugaring name */
+    *inherited = slot != NULL;
+    return slot;
+}
+
 static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
     GlobCacheEntry *cache = chunk->glob_cache;
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
@@ -842,7 +856,7 @@ static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
     }
     val_t sym = chunk->constants[ci];
     uint32_t ver; bool inherited;
-    val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
+    val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
     if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
     if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
     return gslot_load(slot);
@@ -1152,7 +1166,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             } else {
                 val_t sym = CONSTS[ci];
                 uint32_t ver; bool inherited;
-                val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
+                val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
                 if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
                 if (cache && !inherited) gcache_store(frame->closure->chunk, ci, slot, ver);
                 loaded_gval = gslot_load(slot);
@@ -1181,7 +1195,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             val_t sym = CONSTS[ci];
             EnvFrame *root = as_env(TARGET_ENV);
             uint32_t ver; bool inherited;
-            val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
+            val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
             PUSH(slot ? V_TRUE : V_FALSE);
             NEXT;
         }

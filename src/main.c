@@ -66,6 +66,7 @@
    (name file line) frames captured at raise time. Shared by every
    top-level catch site (script, REPL, -e, -c, .scc loading). */
 static void print_scheme_error(val_t exn) {
+    fflush(stdout);   /* output written before the error comes first */
     if (vis_condition(exn)) {
         /* (curry conditions)'s CL-style condition, e.g. from condition-error
            (tts-error, srfi-215's log conditions, etc.) -- distinct from the
@@ -732,7 +733,14 @@ int main(int argc, char **argv) {
                     if (curry_timings_enabled)
                         curry_timing_read_ns += profiling_now_ns() - _read_t0;
                 }
-                else { CTL_UNLINK_HANDLER(h); break; }
+                else {
+                    /* #535: a read error is reported and fails the run, like
+                     * the same text in a script file (it used to end the loop
+                     * silently and exit 0). */
+                    CTL_UNLINK_HANDLER(h);
+                    print_scheme_error(h.exn);
+                    return 1;
+                }
                 if (vis_eof(expr)) { break; }
                 h.saved_jit_depth = jit_depth_save();
                 h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);

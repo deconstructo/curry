@@ -453,7 +453,7 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
  * which would incorrectly share one SymVar across repeated calls to an
  * enclosing function — a different, worse bug avoided by construction). */
 static void compile_symbolic(Compiler *c, val_t rest, int line) {
-    val_t sym_var_sym = sym_intern_cstr("sym-var");
+    val_t sym_var_sym = sym_intern_cstr("%sym-var");   /* #526: core, not the importer's */
     bool first = true;
     for (val_t p = rest; vis_pair(p); p = vcdr(p)) {
         val_t name = vcar(p);
@@ -730,7 +730,11 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
          * same name), so it goes into the same environment: the chunk's
          * target_env (a define-library body), or GLOBAL_ENV when it is
          * unset (V_VOID, which also keeps the chunk serializable). */
-        val_t call = scm_cons(sym_intern_cstr("%define-syntax!"),
+        /* #526: in a library (or another non-global frame) %define-syntax-in!,
+         * which a library with no imports reaches through the core fallback
+         * and which refuses GLOBAL_ENV; %define-syntax! is not on that list. */
+        bool in_global = c->chunk->target_env == V_VOID || c->chunk->target_env == GLOBAL_ENV;
+        val_t call = scm_cons(sym_intern_cstr(in_global ? "%define-syntax!" : "%define-syntax-in!"),
                       scm_cons(scm_cons(S_QUOTE, scm_cons(name, V_NIL)),
                        scm_cons(runtime_xfm_expr,
                         scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
@@ -1514,7 +1518,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
     val_t clauses = vcdr(args);
     require_proper_clauses(clauses, "case");
     val_t ksym    = sym_intern_cstr("%%case-key%%");
-    val_t memv    = sym_intern_cstr("memv");
+    val_t memv    = sym_intern_cstr("%memv");   /* #526: core, not the importer's */
 
     /* Build cond clauses */
     val_t cond_head = V_NIL, *cond_tail = &cond_head;
@@ -2220,7 +2224,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
         val_t reg    = scm_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
         val_t lam_d  = scm_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
                         scm_cons(scm_cons(sym_intern_cstr("apply"),
-                         scm_cons(sym_intern_cstr("sym-expr"),
+                         scm_cons(sym_intern_cstr("%sym-expr"),
                           scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
         val_t defg   = scm_cons(sym_intern_cstr("%define-global!"),
                         scm_cons(op_v, scm_cons(lam_d, V_NIL)));
@@ -2233,7 +2237,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     val_t reg_sym  = sym_intern_cstr("%define-algebra!");
     val_t reg_call = scm_cons(reg_sym, scm_cons(op_expr, kws));
 
-    val_t sym_expr_sym = sym_intern_cstr("sym-expr");
+    val_t sym_expr_sym = sym_intern_cstr("%sym-expr");
     val_t apply_sym    = sym_intern_cstr("apply");
     val_t args_sym     = sym_intern_cstr("args");
     val_t op_quoted    = scm_cons(S_QUOTE, scm_cons(sym, V_NIL));
@@ -2959,7 +2963,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
                 raise_form = scm_cons(sym_intern_cstr("%raise-deferred-error"),
                                scm_cons(scm_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
             } else {
-                raise_form = scm_cons(sym_intern_cstr("raise"),
+                raise_form = scm_cons(sym_intern_cstr("%raise"),   /* #526 */
                                scm_cons(scm_cons(S_QUOTE,
                                             scm_cons(exn_val, V_NIL)),
                                         V_NIL));

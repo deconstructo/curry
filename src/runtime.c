@@ -507,12 +507,12 @@ val_t expand_qq(val_t form, val_t env, int depth) {
 
     if (head == S_UNQUOTE) {
         if (depth == 0) return vcar(rest);
-        return make_pair(sym_intern_cstr("list"), make_pair(
+        return make_pair(sym_intern_cstr("%list"), make_pair(
             make_pair(S_QUOTE, make_pair(S_UNQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
     if (head == S_QUASIQUOTE) {
-        return make_pair(sym_intern_cstr("list"), make_pair(
+        return make_pair(sym_intern_cstr("%list"), make_pair(
             make_pair(S_QUOTE, make_pair(S_QUASIQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth+1), V_NIL)));
     }
@@ -521,14 +521,14 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING) {
         val_t splice = vcadr(head);
         val_t tail_qq = expand_qq(rest, env, depth);
-        return make_pair(sym_intern_cstr("append"),
+        return make_pair(sym_intern_cstr("%append"),
                make_pair(depth == 0 ? splice : expand_qq(splice, env, depth-1),
                make_pair(tail_qq, V_NIL)));
     }
 
     val_t car_qq = expand_qq(head, env, depth);
     val_t cdr_qq = expand_qq(rest, env, depth);
-    return make_pair(sym_intern_cstr("cons"), make_pair(car_qq, make_pair(cdr_qq, V_NIL)));
+    return make_pair(sym_intern_cstr("%cons"), make_pair(car_qq, make_pair(cdr_qq, V_NIL)));
 }
 
 /* ---- Apply ---- */

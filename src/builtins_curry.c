@@ -1,4 +1,5 @@
 #include "builtins.h"
+#include "modules.h"
 #include "sx_rules.h"
 #include "sx_algebra.h"
 #include "sx_poly.h"
@@ -283,6 +284,15 @@ static val_t prim_with_assumptions(int ac, val_t *av, void *ud) {
     (void)ud;
     if (ac % 2 == 0) scm_raise(V_FALSE, "with-assumptions: a variable without flags");
     int n = (ac - 1) / 2;
+    /* Checked before anything changes: the flags are compiler-made fixnums,
+     * but %with-assumptions is callable directly (#526 review). */
+    const intptr_t all_flags = SYM_ASSUME_REAL | SYM_ASSUME_POSITIVE | SYM_ASSUME_NEGATIVE |
+                               SYM_ASSUME_INTEGER | SYM_ASSUME_NONZERO | SYM_ASSUME_QUATERNION;
+    for (int i = 0; i < n; i++) {
+        val_t f = av[2 + 2*i];
+        if (!vis_fixnum(f) || (vunfix(f) & ~all_flags) != 0)
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "with-assumptions: invalid assumption flags");
+    }
     SavedBindings *sb = gc_alloc(sizeof(SavedBindings));
     sb->n   = n;
     sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
@@ -1240,6 +1250,23 @@ static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 
+/* (%define-syntax-in! name transformer env): what a compiled define-syntax in a
+ * library or another non-global frame runs (#526). Unlike %define-syntax!,
+ * which a code that imported nothing cannot reach, it is on the core fallback
+ * list, so it trusts nothing about env: it must be an environment, and not
+ * GLOBAL_ENV or the core frame. */
+static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define-syntax: name must be a symbol");
+    if (!vis_env(av[2]) || modules_env_is_shared_root(av[2]))
+        scm_raise(V_FALSE, "define-syntax: not a library environment");
+    Syntax *syn = CURRY_NEW(Syntax);
+    syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+    syn->transformer = av[1];
+    env_define(av[2], av[0], vptr(syn));
+    return V_VOID;
+}
+
 /* (%define-global! name value): define in the global environment. */
 static val_t prim_define_global_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -1875,6 +1902,7 @@ void builtins_curry_register(val_t env) {
     DEF("quad-frac-diff",       prim_quad_frac_diff,        3, 4);
     DEF("quad-frac-int",        prim_quad_frac_int,         3, 4);
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
+    DEF("%define-syntax-in!", prim_define_syntax_in, 3, 3);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */

@@ -598,6 +598,7 @@ void ir_emit(Compiler *c, IRNode *n) {
                 { "pair?", OP_PAIRP, 1 },
                 { "null?", OP_NULLP, 1 },
                 { "cons",  OP_CONS,  2 },
+                { "%cons", OP_CONS,  2 },   /* quasiquote's (#526) */
                 { "+",     OP_ADD,   2 },
                 { "-",     OP_SUB,   2 },
                 { "*",     OP_MUL,   2 },

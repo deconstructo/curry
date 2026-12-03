@@ -59,6 +59,17 @@ void modules_seal_core(void);
  * core binding made after startup (main.c's command-line). */
 void modules_define_core(val_t sym, val_t val);
 
+/* #526: the core slot of sym when sym is one of the procedures the
+ * compiler's desugarings call (%memv, %cons, %parameterize, ...; a closed
+ * list in modules.c), else NULL. The VM's global load falls back to it for
+ * such a name a library does not bind itself. */
+#include <stdint.h>
+val_t *modules_core_slot(val_t sym, uint32_t *ver);
+
+/* True for GLOBAL_ENV and the core frame: environments code that imported
+ * nothing must not define into. */
+bool modules_env_is_shared_root(val_t env);
+
 /* Define-library: install a library form (R7RS) */
 val_t modules_define_library(val_t form, val_t env);
 
