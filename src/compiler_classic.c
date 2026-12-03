@@ -1514,7 +1514,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
     val_t clauses = vcdr(args);
     require_proper_clauses(clauses, "case");
     val_t ksym    = sym_intern_cstr("%%case-key%%");
-    val_t memv    = sym_intern_cstr("memv");
+    val_t memv    = sym_intern_cstr("%memv");   /* #526: core, not the importer's */
 
     /* Build cond clauses */
     val_t cond_head = V_NIL, *cond_tail = &cond_head;
@@ -2220,7 +2220,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
         val_t reg    = scm_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
         val_t lam_d  = scm_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
                         scm_cons(scm_cons(sym_intern_cstr("apply"),
-                         scm_cons(sym_intern_cstr("sym-expr"),
+                         scm_cons(sym_intern_cstr("%sym-expr"),
                           scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
         val_t defg   = scm_cons(sym_intern_cstr("%define-global!"),
                         scm_cons(op_v, scm_cons(lam_d, V_NIL)));
@@ -2233,7 +2233,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     val_t reg_sym  = sym_intern_cstr("%define-algebra!");
     val_t reg_call = scm_cons(reg_sym, scm_cons(op_expr, kws));
 
-    val_t sym_expr_sym = sym_intern_cstr("sym-expr");
+    val_t sym_expr_sym = sym_intern_cstr("%sym-expr");
     val_t apply_sym    = sym_intern_cstr("apply");
     val_t args_sym     = sym_intern_cstr("args");
     val_t op_quoted    = scm_cons(S_QUOTE, scm_cons(sym, V_NIL));

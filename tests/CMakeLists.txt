@@ -70,6 +70,7 @@ add_test(NAME r7rs_gaps COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME hash_equivalence COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/hash_equivalence_tests.scm)
 add_test(NAME core_frame COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/core_frame_tests.scm)
 add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_own_names_tests.scm)
+add_test(NAME desugar_imports COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/desugar_imports_tests.scm)
 add_test(NAME actor_closure COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/actor_closure_tests.scm)
 add_test(NAME eval_contract COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_contract_tests.scm)
 add_test(NAME module_file COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/module_file_tests.scm)

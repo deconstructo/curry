@@ -250,6 +250,23 @@ static val_t strip_for(val_t spec) {
 
 /* ---- Public API ---- */
 
+/* #526: the procedures the compiler's desugarings call (case calls memv,
+ * quasiquote cons/list/append, define-algebra sym-expr), under %-names of
+ * their own, so a user binding of the plain name -- a local variable named
+ * cons, a program's own memv -- cannot change what they call. Together with
+ * the core fallback for %-names in the VM's global load (vm.c), a library
+ * can use these forms without importing anything. */
+static void define_internal_aliases(void) {
+    static const char *names[] = { "memv", "cons", "list", "append", "sym-expr", NULL };
+    char buf[64];
+    for (int i = 0; names[i]; i++) {
+        val_t v = env_lookup_or_false(GLOBAL_ENV, sym_intern_cstr(names[i]));
+        if (v == V_FALSE) continue;
+        snprintf(buf, sizeof(buf), "%%%s", names[i]);
+        env_define(GLOBAL_ENV, sym_intern_cstr(buf), v);
+    }
+}
+
 void modules_init(void) {
     /* Add search dir relative to executable (handles build-tree and install) */
 #if defined(__linux__) || defined(__APPLE__)
@@ -291,6 +308,7 @@ void modules_init(void) {
     /* Register built-in (scheme base) */
     extern void builtins_register(val_t env);
     builtins_register(GLOBAL_ENV);
+    define_internal_aliases();
 
     /* Register all R7RS standard library names as aliases for the global env.
      * Everything lives in one flat namespace, so (scheme base), (scheme inexact),
@@ -721,6 +739,11 @@ void modules_register_builtin(val_t name_list, val_t mod_env) {
     registry_insert(name_list, make_module(name_list, mod_env, V_NIL, false, NULL));
 }
 
+
+/* The slot of sym in the core frame (GLOBAL_ENV before sealing), or NULL. */
+val_t *modules_core_slot(val_t sym, uint32_t *ver) {
+    return frame_lookup_versioned(core_frame ? core_frame : as_env(GLOBAL_ENV), sym, ver);
+}
 
 void modules_seal_core(void) {
     if (core_frame) return;
