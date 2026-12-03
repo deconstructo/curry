@@ -58,6 +58,21 @@
        (guard (e ((error-object? e) (error-object-code e))) (use-car '(1)))
        'unbound-variable)
 
+;; 3b. Only the names the desugarings call fall back; other %-internals
+;;     (raw memory and FFI, writing the global environment, object ids)
+;;     stay out of reach of code that imported nothing.
+(define bare (environment '(only (scheme base) +)))
+(define (bare-code form)
+  (guard (e ((error-object? e) (error-object-code e))) (eval form bare)))
+(check "%cons falls back" (bare-code '(%cons 1 2)) '(1 . 2))
+(check "%define-global! does not" (bare-code '(%define-global! 'car 1)) 'unbound-variable)
+(check "car is unchanged" (car '(1)) 1)
+(check "%control-depth does not" (bare-code '%control-depth) 'unbound-variable)
+(check "%object-id does not" (bare-code '%object-id) 'unbound-variable)
+(check "%ffi-load does not" (bare-code '%ffi-load) 'unbound-variable)
+(check "defined? agrees with the fallback"
+       (eval '`(,(defined? %cons) ,(defined? %define-global!)) bare) '(#t #f))
+
 ;; 4. A local variable named like the procedure a form calls.
 (check "quasiquote beside a local cons, list and append"
        (let ((cons 'c) (list 'l) (append 'a)) `(,cons ,@(quote (x)) ,list ,append))

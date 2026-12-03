@@ -267,6 +267,47 @@ static void define_internal_aliases(void) {
     }
 }
 
+/* #533: the core bindings, copied out of GLOBAL_ENV at the end of startup.
+ * Set once, before any user code or second thread runs, and never again. */
+static EnvFrame *core_frame = NULL;
+
+/* #526: the procedures the compiler's desugarings call by name. A global load
+ * of one of these that the target frames do not bind falls back to the core
+ * (vm.c). A closed list, not every %-name: the core also holds %ffi-*,
+ * %define-global!, %object-id and other internals that code which imported
+ * nothing must not reach. %define-global! is left out on purpose (it writes
+ * GLOBAL_ENV); define-algebra with a computed name needs it imported. */
+static const char *desugar_names[] = {
+    "%memv", "%cons", "%list", "%append", "%sym-expr",
+    "%parameterize", "%with-assumptions",
+    "%define-syntax!", "%rebuild-syntax-rules",
+    "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",
+    "%rtd-set-accessor!", "%rtd-set-mutator!",
+    "%record-ctor", "%record-pred?", "%record-ref", "%record-set!",   /* record_type.c */
+    "%define-algebra!", "%define-rule!", "%raise-deferred-error",
+    "%sc-match", "%sc-extend", "%sc-instantiate", "%sc-no-match", "%sc-cons", "%sc-list",
+    NULL
+};
+#define DESUGAR_NAMES_MAX 32
+static val_t desugar_syms[DESUGAR_NAMES_MAX];
+static int   desugar_count = 0;
+
+static void init_desugar_names(void) {
+    if (desugar_count) return;
+    for (int i = 0; desugar_names[i] && i < DESUGAR_NAMES_MAX; i++)
+        desugar_syms[desugar_count++] = sym_intern_cstr(desugar_names[i]);
+}
+
+/* The core slot of sym when sym is one of the desugaring names above,
+ * else NULL. The core frame, or GLOBAL_ENV before sealing. */
+val_t *modules_core_slot(val_t sym, uint32_t *ver) {
+    bool listed = false;
+    for (int i = 0; i < desugar_count; i++)
+        if (desugar_syms[i] == sym) { listed = true; break; }
+    if (!listed) return NULL;
+    return frame_lookup_versioned(core_frame ? core_frame : as_env(GLOBAL_ENV), sym, ver);
+}
+
 void modules_init(void) {
     /* Add search dir relative to executable (handles build-tree and install) */
 #if defined(__linux__) || defined(__APPLE__)
@@ -309,6 +350,7 @@ void modules_init(void) {
     extern void builtins_register(val_t env);
     builtins_register(GLOBAL_ENV);
     define_internal_aliases();
+    init_desugar_names();
 
     /* Register all R7RS standard library names as aliases for the global env.
      * Everything lives in one flat namespace, so (scheme base), (scheme inexact),
@@ -623,9 +665,6 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     for (int f = 0; f < nforms; f++) env_define(env, forms[f], val);
 }
 
-/* #533: the core bindings, copied out of GLOBAL_ENV at the end of startup.
- * Set once, before any user code or second thread runs, and never again. */
-static EnvFrame *core_frame = NULL;
 static EnvFrame *module_source_frame(Module *mod);
 
 /* Import a single spec into env.
@@ -740,10 +779,6 @@ void modules_register_builtin(val_t name_list, val_t mod_env) {
 }
 
 
-/* The slot of sym in the core frame (GLOBAL_ENV before sealing), or NULL. */
-val_t *modules_core_slot(val_t sym, uint32_t *ver) {
-    return frame_lookup_versioned(core_frame ? core_frame : as_env(GLOBAL_ENV), sym, ver);
-}
 
 void modules_seal_core(void) {
     if (core_frame) return;
