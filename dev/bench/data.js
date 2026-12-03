@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796275911782,
+  "lastUpdate": 1796279353598,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26639,6 +26639,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 46.731,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "272f0fad5135b561519281bdf22dfc30ddccb325",
+          "message": "Merge pull request #553 from deconstructo/fix/546-547-hang-crash\n\nCircular forms raise instead of hanging the compiler; no JIT compile during exit (#546, #547)",
+          "timestamp": "2026-12-03T17:28:12+11:00",
+          "tree_id": "4d515ba9fe999e93d443c74857396c72c8420381",
+          "url": "https://github.com/deconstructo/curry/commit/272f0fad5135b561519281bdf22dfc30ddccb325"
+        },
+        "date": 1796279351643,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.591,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.841,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 129.498,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 280.101,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 69.46,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 85.48,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 65.825,
             "unit": "ms"
           }
         ]
