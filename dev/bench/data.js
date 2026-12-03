@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796272685906,
+  "lastUpdate": 1796275911782,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26580,6 +26580,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 66.774,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b08f3fa559751a1c899b4b02bfea27461b3f8363",
+          "message": "Merge pull request #551 from deconstructo/fix/reader-cli-batch-538\n\nReader: strict #\\x, \\x; and quaternion text; quasiquote in vectors; -l and REPL error messages (#538, #534, #539, #540)",
+          "timestamp": "2026-12-03T16:31:16+11:00",
+          "tree_id": "1877694a74e1f3b6facee85a4dccfcd310c079fd",
+          "url": "https://github.com/deconstructo/curry/commit/b08f3fa559751a1c899b4b02bfea27461b3f8363"
+        },
+        "date": 1796275909949,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.648,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.157,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 92.52,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 178.503,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 49.405,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 59.116,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 46.731,
             "unit": "ms"
           }
         ]
