@@ -1817,7 +1817,9 @@ val_t num_to_string(val_t v, int radix) {
      * in the radix when they are all whole numbers, which is what the
      * quaternion parser takes in a radix (#531); otherwise the decimal
      * text, as for an inexact real. */
-    if (radix != 10 && vis_quat(v)) {
+    /* Below radix 19 only: from there on i, j and k are digits and no text
+     * is quaternion text (#531), so the decimal text below is as good. */
+    if (radix != 10 && radix < 19 && vis_quat(v)) {
         Quaternion *q = as_quat(v);
         double parts[4] = { q->a, q->b, q->c, q->d };
         bool whole = true;
@@ -1829,8 +1831,8 @@ val_t num_to_string(val_t v, int radix) {
             val_t out = port_open_output_string();
             for (int k = 0; k < 4; k++) {
                 double d = parts[k];
-                if (k > 0 || d < 0) port_write_char(out, d < 0 ? '-' : '+');
-                if (k == 0 && d >= 0) { /* no sign on a non-negative real part */ }
+                bool neg = signbit(d) != 0;   /* -0.0 keeps its sign */
+                if (k > 0 || neg) port_write_char(out, neg ? '-' : '+');
                 mpz_t z; mpz_init_set_d(z, fabs(d));
                 char *t = mpz_get_str(NULL, radix, z);
                 port_write_string(out, t, (uint32_t)strlen(t));

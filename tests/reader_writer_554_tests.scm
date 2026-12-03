@@ -74,6 +74,22 @@
 (check "#i1/2" (rd "#i1/2") 0.5)
 (check "#i#x10 and #x#i10" (list (rd "#i#x10") (rd "#x#i10")) '(16.0 16.0))
 
+;; 7. Review findings.
+(check "#i#s1;30" (rd "#i#s1;30") 1.5)
+(check "#e#s1;30" (rd "#e#s1;30") 3/2)
+(check "#i#oct(" (rd "#i#oct(1 2 3 4 5 6 7 8)") (make-octonion 1 2 3 4 5 6 7 8))
+(check "#i#o17" (rd "#i#o17") 15.0)
+(check "(a #;b . c)" (rd "(a #;b . c)") '(a . c))
+(check "(a #|x|# . c)" (rd "(a #|x|# . c)") '(a . c))
+(check "(#;a . b) is an error" (rd "(#;a . b)") 'read-error)
+(check "(a #;b .5)" (rd "(a #;b .5)") '(a 0.5))
+(check "(a #;b ...)" (rd "(a #;b ...)") '(a ...))
+(check "cuneiform numerals in #oct( stay separate"
+       (rd "#oct(𒌋𒁹 𒌋𒁹 𒌋𒁹 𒌋𒁹 𒌋𒁹 𒌋𒁹 𒌋𒁹 𒌋𒁹)") (make-octonion 11 11 11 11 11 11 11 11))
+(check "a quote at the end of input" (rd "'") 'read-error)
+(check "radix 20 keeps decimal text" (number->string (string->number "18+19i+0j+0k") 20) "18+19i+0j+0k")
+(check "-0.0 in radix 2" (number->string (make-quaternion -0. 1 2 3) 2) "-0+1i+10j+11k")
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

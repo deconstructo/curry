@@ -668,7 +668,10 @@ static struct { Hdr hdr; } g_comment_mark_obj __attribute__((aligned(16)));
 static val_t read_after_comment(val_t port) {
     skip_whitespace(port);
     int c = peek_char_port(port);
-    if (c == ')' || c == ']' || c == -1) return COMMENT_MARK;
+    /* '.' too: in a list, a dot after a comment ((a #;b . c)) is the list's
+     * dot, which only the list reader handles; read_datum took it as the
+     * symbol |.| (#554 review). */
+    if (c == ')' || c == ']' || c == -1 || c == '.') return COMMENT_MARK;
     return read_datum(port);
 }
 
@@ -678,6 +681,7 @@ static val_t datum_or_error(val_t v, const char *what) {
 }
 
 static val_t read_list(val_t port, int close_ch);
+static val_t read_list_at(val_t port, int close_ch, bool first);
 
 /* A list element whose token starts with '.': a decimal with no digits
  * before the point (".3", ".5e2" -- R7RS 7.1.1) is a number, anything
@@ -780,10 +784,16 @@ static val_t read_list_tail(val_t port, int close_ch) {
         p->car = sym; p->cdr = rest;
         return vptr(p);
     }
-    return read_list(port, close_ch);
+    return read_list_at(port, close_ch, false);
 }
 
 static val_t read_list(val_t port, int close_ch) {
+    return read_list_at(port, close_ch, true);
+}
+
+/* first: this is the list's first element (a dot here is an error); else
+ * an element after it, where read_list_tail handles a dot. */
+static val_t read_list_at(val_t port, int close_ch, bool first) {
     /* See read_list_tail's identical comment just above (issue #129) --
      * this function is the other half of the same mutually-recursive
      * pair, called once per list element in both directions. */
@@ -832,7 +842,8 @@ static val_t read_list(val_t port, int close_ch) {
     } else {
         head = read_datum(port);
         /* a comment just before the closing parenthesis: no element */
-        if (head == COMMENT_MARK) return read_list(port, close_ch);
+        if (head == COMMENT_MARK)
+            return first ? read_list_at(port, close_ch, true) : read_list_tail(port, close_ch);
     }
     val_t rest = read_list_tail(port, close_ch);
     Pair *p = CURRY_NEW(Pair);
@@ -879,6 +890,7 @@ static val_t read_bytevector(val_t port) {
 
 static val_t wrap1(val_t sym, val_t v) {
     datum_or_error(v, "expected a datum after a quote prefix");
+    if (vis_eof(v)) read_error("expected a datum after a quote prefix");   /* ' at the end */
     Pair *inner = CURRY_NEW(Pair);
     inner->hdr.type = T_PAIR; inner->hdr.flags = 0;
     inner->car = v; inner->cdr = V_NIL;
@@ -890,34 +902,83 @@ static val_t wrap1(val_t sym, val_t v) {
 
 /* ---- Main reader ---- */
 
-static val_t read_datum(val_t port) {
-    /* Issue #129: a long chain of prefix reader macros (a few thousand
-     * nested `'`/`` ` ``/`,`/`,@`) recurses through this function's own
-     * quote/quasiquote/unquote cases below with no bound, the same
-     * unguarded-recursion class as read_list/read_list_tail's own
-     * per-element recursion (see their identical comment). */
-    check_c_stack_depth("read");
-    skip_whitespace(port);
-    int c = next_char(port);
-    if (c == -1) return V_EOF;
-
-    switch (c) {
-    case '(':  { g_read_container_depth++;
-                 val_t l = read_list(port, ')');
-                 g_read_container_depth--; return l; }
-    case '[':  { g_read_container_depth++;
-                 val_t l = read_list(port, ']');
-                 g_read_container_depth--; return l; }
-    case ')': case ']': read_error("unexpected closing delimiter");
-    case '"':  return read_string(port);
-    case '\'': return wrap1(S_QUOTE,            read_datum(port));
-    case '`':  return wrap1(S_QUASIQUOTE,       read_datum(port));
-    case ',': {
-        int next = peek_char_port(port);
-        if (next == '@') { next_char(port); return wrap1(S_UNQUOTE_SPLICING, read_datum(port)); }
-        return wrap1(S_UNQUOTE, read_datum(port));
+static val_t read_after_hash(val_t port);
+/* #oct(e0 ... e7), with "#o" read and 'c' next: an octonion, as the writer
+ * prints one (#554). */
+static val_t read_octonion(val_t port) {
+    next_char(port);   /* c */
+    if (next_char(port) != 't' || next_char(port) != '(')
+        read_error("expected #oct(");
+    g_read_container_depth++;   /* as #( does: cuneiform numerals separate */
+    val_t parts = read_list(port, ')');
+    g_read_container_depth--;
+    double e[8]; int n = 0;
+    for (val_t p = parts; vis_pair(p); p = vcdr(p)) {
+        val_t x = vcar(p);
+        if (n == 8 || !(vis_fixnum(x) || vis_bignum(x) || vis_rational(x) || vis_flonum(x)))
+            read_error("#oct( needs eight real numbers");
+        e[n++] = num_to_double(x);
     }
-    case '#': {
+    if (n != 8) read_error("#oct( needs eight real numbers");
+    return num_make_oct(e);
+}
+
+/* After #e or #i (pfx is 'e' or 'i'). Number text is parsed as text, so
+ * that #e1.1 is 11/10 and not the double nearest 1.1 turned exact, and a
+ * second radix or exactness prefix goes to parse_number_prefixed (#i#e1 is
+ * an error, as #e#i1.5 is: #554). A '#' that starts no such prefix (#s1;30,
+ * #oct(...)) and anything that does not start like a number (a cuneiform
+ * numeral) is read as a datum, which must be a number, and converted. */
+static val_t read_exactness_prefixed(val_t port, char pfx) {
+    const char *err = pfx == 'e' ? "invalid number after #e" : "invalid number after #i";
+    int nx = peek_char_port(port);
+    /* #e then white space, a comment, a closing parenthesis or the end is no
+     * number (#550: it read the datum on the next line). */
+    if (nx == -1 || nx == ')' || nx == ']' || nx == ';' || (nx < 128 && isspace(nx)))
+        read_error(err);
+    bool text = (nx >= '0' && nx <= '9') || nx == '+' || nx == '-' || nx == '.';
+    val_t v;
+    if (nx == '#') {
+        next_char(port);
+        int c2 = peek_char_port(port);
+        if (c2 != -1 && c2 < 128 && strchr("xXbBoOdDeEiI", c2)) {
+            StrBuf sb; sb_init(&sb);
+            sb_push(&sb, '#'); sb_push(&sb, pfx); sb_push(&sb, '#');
+            if (c2 == 'o' || c2 == 'O') {       /* #o..., or #oct( */
+                sb_push(&sb, (char)next_char(port));
+                if (peek_char_port(port) == 'c') {
+                    val_t o = read_octonion(port);
+                    return pfx == 'e' ? num_exact(o) : num_inexact(o);
+                }
+            }
+            while (!is_delimiter(peek_char_port(port)) && peek_char_port(port) < 128)
+                sb_push(&sb, (char)next_char(port));
+            sb.buf[sb.len] = '\0';
+            v = parse_number_prefixed(sb.buf, 10);
+            if (vis_false(v)) read_error(err);
+            return v;
+        }
+        v = datum_or_error(read_after_hash(port), err);   /* #s1;30, #oct(...) */
+    } else if (text) {
+        StrBuf sb; sb_init(&sb);
+        sb_push(&sb, '#'); sb_push(&sb, pfx);
+        while (!is_delimiter(peek_char_port(port)) && peek_char_port(port) < 128)
+            sb_push(&sb, (char)next_char(port));
+        sb.buf[sb.len] = '\0';
+        v = parse_number_prefixed(sb.buf, 10);
+        if (vis_false(v)) read_error(err);
+        return v;
+    } else {
+        v = datum_or_error(read_datum(port), err);
+    }
+    /* #e(1 2), #e"1", #ex returned the datum unchanged (#554) */
+    if (!vis_number(v)) read_error(err);
+    return pfx == 'e' ? num_exact(v) : num_inexact(v);
+}
+
+/* What follows a '#' (the '#' itself already read): the read_datum case,
+ * also used by #e and #i for a '#' that starts no number prefix (#554). */
+static val_t read_after_hash(val_t port) {
         /* '#' followed by white space or the end of input is no syntax. Not
          * consumed, so a REPL that drops the rest of the line after a read
          * error does not drop the next line too (#540 review). */
@@ -1026,20 +1087,7 @@ static val_t read_datum(val_t port) {
         case 'o': case 'O': {
             /* #oct(e0 ... e7): an octonion, as the writer prints one (#554).
              * 'c' is no octal digit, so this does not take any octal text. */
-            if (peek_char_port(port) == 'c') {
-                next_char(port);
-                if (next_char(port) != 't' || next_char(port) != '(')
-                    read_error("expected #oct(");
-                val_t parts = read_list(port, ')');
-                double e[8]; int n = 0;
-                for (val_t p = parts; vis_pair(p); p = vcdr(p)) {
-                    val_t x = vcar(p);
-                    if (n == 8 || !(vis_fixnum(x) || vis_bignum(x) || vis_rational(x) || vis_flonum(x))) read_error("#oct( needs eight real numbers");
-                    e[n++] = num_to_double(x);
-                }
-                if (n != 8) read_error("#oct( needs eight real numbers");
-                return num_make_oct(e);
-            }
+            if (peek_char_port(port) == 'c') return read_octonion(port);
             StrBuf sb; sb_init(&sb);
             while (!is_delimiter(peek_char_port(port))) sb_push(&sb, (char)next_char(port));
             sb.buf[sb.len]='\0';
@@ -1066,52 +1114,8 @@ static val_t read_datum(val_t port) {
               if (vis_false(v)) read_error("invalid number after #x");
               return v; }
         }
-        case 'e': case 'E': {
-            /* Number text is parsed as text, so that #e1.1 is 11/10 and not
-             * the double nearest 1.1 turned exact. Anything that does not
-             * start like a number (a parenthesis, a cuneiform numeral) is
-             * still read as a datum and converted. */
-            int nx = peek_char_port(port);
-            if ((nx >= '0' && nx <= '9') || nx == '+' || nx == '-' || nx == '.' || nx == '#') {
-                StrBuf sb; sb_init(&sb);
-                sb_push(&sb, '#'); sb_push(&sb, 'e');
-                while (!is_delimiter(peek_char_port(port)) && peek_char_port(port) < 128)
-                    sb_push(&sb, (char)next_char(port));
-                sb.buf[sb.len] = '\0';
-                val_t v = parse_number_prefixed(sb.buf, 10);
-                if (vis_false(v)) read_error("invalid number after #e");
-                return v;
-            }
-            /* A prefix is part of the number's text: #e then white space,
-             * a closing parenthesis or the end is no number (#550: it read
-             * the datum on the next line). */
-            if (nx == -1 || nx == ')' || nx == ']' || nx == ';' || (nx < 128 && isspace(nx)))
-                read_error("invalid number after #e");
-            val_t v = datum_or_error(read_datum(port), "invalid number after #e");
-            /* #e(1 2), #e"1", #ex returned the datum unchanged (#554) */
-            if (!vis_number(v)) read_error("invalid number after #e");
-            return num_exact(v);
-        }
-        case 'i': case 'I': {
-            int nx = peek_char_port(port);
-            if (nx == -1 || nx == ')' || nx == ']' || nx == ';' || (nx < 128 && isspace(nx)))
-                read_error("invalid number after #i");
-            /* Number text as text, as #e does, so a second prefix goes to
-             * parse_number_prefixed: #i#e1 was 1.0, #e#i1.5 an error (#554). */
-            if ((nx >= '0' && nx <= '9') || nx == '+' || nx == '-' || nx == '.' || nx == '#') {
-                StrBuf sb; sb_init(&sb);
-                sb_push(&sb, '#'); sb_push(&sb, 'i');
-                while (!is_delimiter(peek_char_port(port)) && peek_char_port(port) < 128)
-                    sb_push(&sb, (char)next_char(port));
-                sb.buf[sb.len] = '\0';
-                val_t v = parse_number_prefixed(sb.buf, 10);
-                if (vis_false(v)) read_error("invalid number after #i");
-                return v;
-            }
-            val_t v = datum_or_error(read_datum(port), "invalid number after #i");
-            if (!vis_number(v)) read_error("invalid number after #i");
-            return num_inexact(v);
-        }
+        case 'e': case 'E': return read_exactness_prefixed(port, 'e');
+        case 'i': case 'I': return read_exactness_prefixed(port, 'i');
         case 's': case 'S': {
             /* #s — Neugebauer/sexagesimal literal: digits,commas[;frac,digits]
              * ';' is the Neugebauer radix point, but only ONE is allowed per
@@ -1144,8 +1148,37 @@ static val_t read_datum(val_t port) {
         default:
             read_error("unknown # syntax");
         }
-        break;
+        return V_FALSE;   /* not reached: read_error does not return */
+}
+
+static val_t read_datum(val_t port) {
+    /* Issue #129: a long chain of prefix reader macros (a few thousand
+     * nested `'`/`` ` ``/`,`/`,@`) recurses through this function's own
+     * quote/quasiquote/unquote cases below with no bound, the same
+     * unguarded-recursion class as read_list/read_list_tail's own
+     * per-element recursion (see their identical comment). */
+    check_c_stack_depth("read");
+    skip_whitespace(port);
+    int c = next_char(port);
+    if (c == -1) return V_EOF;
+
+    switch (c) {
+    case '(':  { g_read_container_depth++;
+                 val_t l = read_list(port, ')');
+                 g_read_container_depth--; return l; }
+    case '[':  { g_read_container_depth++;
+                 val_t l = read_list(port, ']');
+                 g_read_container_depth--; return l; }
+    case ')': case ']': read_error("unexpected closing delimiter");
+    case '"':  return read_string(port);
+    case '\'': return wrap1(S_QUOTE,            read_datum(port));
+    case '`':  return wrap1(S_QUASIQUOTE,       read_datum(port));
+    case ',': {
+        int next = peek_char_port(port);
+        if (next == '@') { next_char(port); return wrap1(S_UNQUOTE_SPLICING, read_datum(port)); }
+        return wrap1(S_UNQUOTE, read_datum(port));
     }
+    case '#': return read_after_hash(port);
     default: {
         /* Cuneiform token: if first codepoint is in the Cuneiform Unicode block,
          * read additional glyphs (and inter-group spaces if the next group is also
@@ -1274,6 +1307,7 @@ val_t scm_read_cstr(const char *src) {
     val_t p = port_open_input_string(src, (uint32_t)strlen(src));
     g_read_container_depth = 0;
     val_t result = read_datum(p);
+    while (result == COMMENT_MARK) result = read_datum(p);   /* #554 review */
     return result;
 }
 
