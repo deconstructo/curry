@@ -650,14 +650,33 @@ static val_t read_list(val_t port, int close_ch);
  * before the point (".3", ".5e2" -- R7RS 7.1.1) is a number, anything
  * else (e.g. "...", ".foo") a symbol. Only a bare "." is a dot marker,
  * and callers handle that before building the token. */
-static val_t dot_token_datum(const char *buf, uint32_t len) {
+/* A token that is not a number, as a symbol: folded first when the port has
+ * read #!fold-case (#550). Case does not matter in number text either
+ * (R7RS 7.1.1), so the folded text is tried as a number again: +INF.0 and
+ * 1+2I were interned as symbols spelled like numbers (#550 review). */
+static val_t token_symbol(val_t port, const char *buf, uint32_t len) {
+    if (!(as_port(port)->flags & PORT_FOLD_CASE)) return sym_intern(buf, len);
+    val_t f = scm_string_foldcase_bytes(buf, len);
+    const char *fb = str_data(as_str(f));
+    uint32_t fl = as_str(f)->len;
+    if (strlen(fb) == fl) {
+        if (!strcmp(fb, "+inf.0")) return num_make_float(1.0/0.0);
+        if (!strcmp(fb, "-inf.0")) return num_make_float(-1.0/0.0);
+        if (!strcmp(fb, "+nan.0") || !strcmp(fb, "-nan.0")) return num_make_float(0.0/0.0);
+        val_t num = parse_number(fb, 10, false, false);
+        if (!vis_false(num)) return num;
+    }
+    return sym_intern(fb, fl);
+}
+
+static val_t dot_token_datum(val_t port, const char *buf, uint32_t len) {
     /* parse_number reads a C string, so a NUL inside the token would
      * silently truncate it; such a token is never a number. */
     if (strlen(buf) == len) {
         val_t num = parse_number(buf, 10, false, false);
         if (!vis_false(num)) return num;
     }
-    return sym_intern(buf, len);
+    return token_symbol(port, buf, len);   /* folded too (#550 review) */
 }
 
 /* Given the reader is positioned right after one list element (post-
@@ -716,7 +735,7 @@ static val_t read_list_tail(val_t port, int close_ch) {
             sb_push_utf8(&sb, (uint32_t)next_char(port));
         }
         sb.buf[sb.len] = '\0';
-        val_t sym = dot_token_datum(sb.buf, (uint32_t)sb.len);
+        val_t sym = dot_token_datum(port, sb.buf, (uint32_t)sb.len);
         val_t rest = read_list_tail(port, close_ch);
         Pair *p = CURRY_NEW(Pair);
         p->hdr.type = T_PAIR; p->hdr.flags = (uint32_t)elem_line;
@@ -771,7 +790,7 @@ static val_t read_list(val_t port, int close_ch) {
         while (!is_delimiter(peek_char_port(port)))
             sb_push_utf8(&sb, (uint32_t)next_char(port));
         sb.buf[sb.len] = '\0';
-        head = dot_token_datum(sb.buf, (uint32_t)sb.len);
+        head = dot_token_datum(port, sb.buf, (uint32_t)sb.len);
     } else {
         head = read_datum(port);
     }
@@ -916,11 +935,13 @@ static val_t read_datum(val_t port) {
              * shebang line, skipped to its end. */
             StrBuf dw; sb_init(&dw);
             int ch;
-            while ((ch = peek_char_port(port)) != -1 && !is_delimiter(ch) && dw.len < 16) {
+            /* ASCII only: sb_push keeps one byte of a character, and a
+             * non-ASCII one could match by its low byte (#550 review). */
+            while ((ch = peek_char_port(port)) != -1 && !is_delimiter(ch) && ch < 0x80 && dw.len < 16) {
                 sb_push(&dw, (char)ch); next_char(port);
             }
             dw.buf[dw.len] = '\0';
-            if (is_delimiter(peek_char_port(port))) {
+            if (is_delimiter(peek_char_port(port)) && peek_char_port(port) < 0x80) {
                 if (!strcmp(dw.buf, "fold-case")) {
                     as_port(port)->flags |= PORT_FOLD_CASE;
                     return read_datum(port);
@@ -1002,14 +1023,14 @@ static val_t read_datum(val_t port) {
             /* A prefix is part of the number's text: #e then white space,
              * a closing parenthesis or the end is no number (#550: it read
              * the datum on the next line). */
-            if (nx == -1 || nx == ')' || nx == ']' || (nx < 128 && isspace(nx)))
+            if (nx == -1 || nx == ')' || nx == ']' || nx == ';' || (nx < 128 && isspace(nx)))
                 read_error("invalid number after #e");
             val_t v = read_datum(port);
             return num_exact(v);
         }
         case 'i': case 'I': {
             int nx = peek_char_port(port);
-            if (nx == -1 || nx == ')' || nx == ']' || (nx < 128 && isspace(nx)))
+            if (nx == -1 || nx == ')' || nx == ']' || nx == ';' || (nx < 128 && isspace(nx)))
                 read_error("invalid number after #i");
             val_t v = read_datum(port);
             return num_inexact(v);
@@ -1150,12 +1171,8 @@ static val_t read_datum(val_t port) {
         val_t num = parse_number(sb.buf, 10, false, false);
         if (!vis_false(num)) return num;
 
-        /* Symbol */
-        if (as_port(port)->flags & PORT_FOLD_CASE) {   /* #!fold-case (#550) */
-            val_t f = scm_string_foldcase_bytes(sb.buf, sb.len);
-            return sym_intern(str_data(as_str(f)), as_str(f)->len);
-        }
-        return sym_intern(sb.buf, (uint32_t)sb.len);
+        /* Symbol (folded after #!fold-case, #550) */
+        return token_symbol(port, sb.buf, (uint32_t)sb.len);
     }
     }
     return V_UNDEF;

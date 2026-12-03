@@ -58,11 +58,24 @@
        (begin (read-all "#!fold-case X") (read-all "Y"))
        (list (string->symbol "Y")))
 
+;; 2b. Number text and dot tokens under #!fold-case (#550 review).
+(check "number text in upper case is a number"
+       (map (lambda (x) (if (symbol? x) 'symbol 'number))
+            (car (read-all "#!fold-case (1+2I +INF.0 +NaN.0 1+2i+3J+4K 1E3 #X1F)")))
+       '(number number number number number number))
+(check "+INF.0 under fold-case" (cadr (car (read-all "#!fold-case (1+2I +INF.0)"))) +inf.0)
+(check "dot tokens in a list fold" (car (read-all "#!fold-case (A .FOO ...X)")) '(a .foo ...x))
+(check "a non-ASCII word after #! is a shebang line"
+       (read-all (string-append (string #\# #\! (integer->char #x166)) "old-case ABC\nDEF"))
+       (list (string->symbol "DEF")))
+
 ;; 3. #550: #e and #i before white space.
 (check "#e then a newline" (read-all "(#e\n1.5)") 'read-error)
 (check "#e then a space" (read-all "#e 1.5") 'read-error)
 (check "#i then a newline" (read-all "#i\n2") 'read-error)
 (check "#e at the end" (read-all "#e") 'read-error)
+(check "#e then a comment" (read-all "#e;c\n1") 'read-error)
+(check "#i then a comment" (read-all "#i;c\n1") 'read-error)
 (check "#e before a closing parenthesis" (read-all "(#e)") 'read-error)
 (check "prefixes still work" (read-all "#e1.5 #i3/4 #e#x10") (list 3/2 0.75 16))
 
