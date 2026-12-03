@@ -51,3 +51,9 @@ void curry_runtime_init(void) {
 #endif
     modules_seal_core();   /* last: everything above is core (#533) */
 }
+
+void curry_prepare_exit(void) {
+#ifdef BUILD_LLVM
+    curry_llvm_stop();
+#endif
+}

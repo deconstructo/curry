@@ -1,4 +1,5 @@
 #include "builtins.h"
+#include "runtime_init.h"
 #include "object.h"
 #include "eval.h"
 #include "vm.h"
@@ -3768,7 +3769,7 @@ static val_t prim_void(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud;
 static val_t prim_eof_object(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_EOF;}
 static val_t prim_boolean_eq(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(av[i-1]!=av[i]) return V_FALSE; return V_TRUE;}
 static val_t prim_load(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "load: not a string"); return scm_load(str_data(as_str(av[0])), GLOBAL_ENV);}
-static val_t prim_exit(int ac, val_t *av, void *ud) {(void)ud; exit(ac>0 ? (int)vunfix(av[0]) : 0);}
+static val_t prim_exit(int ac, val_t *av, void *ud) {(void)ud; curry_prepare_exit(); /* #547 */ exit(ac>0 ? (int)vunfix(av[0]) : 0);}
 
 /* (breakpoint) — drop into the interactive debugger at the next VM
  * instruction after this call returns. */

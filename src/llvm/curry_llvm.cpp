@@ -41,10 +41,30 @@ static std::string g_last_ir;
 
 extern "C" {
 
+/* #547: exit() runs the destructors of LLVM's own global objects (the pass
+ * registry, command-line options) while a detached actor thread may still be
+ * compiling with it: a crash (a pure virtual call or a null call in the pass
+ * manager) in about half the runs of a short script that leaves an actor
+ * compiling under CURRY_JIT=force. curry's own exit paths call
+ * curry_llvm_stop (via curry_prepare_exit) before exit() starts: some of
+ * LLVM's objects are made lazily during the first compiles, so their
+ * destructors run before any atexit handler registered at init. The handler
+ * below is only the fallback for an exit() curry does not make itself (Qt's
+ * event loop). The JIT session itself is never destroyed (jit.cpp). */
+static std::atomic<bool> g_jit_stopped{false};
+
+void curry_llvm_stop(void) {
+    if (g_jit_stopped.exchange(true)) return;
+    g_jit_mutex.lock();   /* never released: the process is ending */
+}
+
+static void jit_stop_at_exit(void) { curry_llvm_stop(); }
+
 void curry_llvm_init(void) {
     if (g_initialised.exchange(true)) return;
     try {
         curry::JITSession::instance(); /* triggers init */
+        atexit(jit_stop_at_exit);
     } catch (const std::exception &e) {
         fprintf(stderr, "[curry-llvm] init failed: %s\n", e.what());
         g_initialised.store(false);
@@ -72,14 +92,18 @@ val_t curry_jit_call(val_t thunk) {
 
         auto M = curry::codegen_thunk(*ctx_ptr, thunk, fn_name);
 
+        /* The shared JIT session and g_last_ir need the lock (#547: these
+         * two entry points took none). */
+        uint64_t addr;
         {
+            std::lock_guard<std::mutex> lock(g_jit_mutex);
+            g_last_ir.clear();
             llvm::raw_string_ostream s(g_last_ir);
             M->print(s, nullptr);
+            s.flush();
+            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
+            addr = curry::JITSession::instance().lookup(fn_name);
         }
-
-        curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-
-        auto addr = curry::JITSession::instance().lookup(fn_name);
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
 
@@ -112,14 +136,16 @@ val_t curry_jit_eval_expr(val_t expr) {
 
         auto M = curry::codegen_expr(*ctx_ptr, expr, fn_name);
 
+        uint64_t addr;
         {
+            std::lock_guard<std::mutex> lock(g_jit_mutex);   /* #547 */
+            g_last_ir.clear();
             llvm::raw_string_ostream s(g_last_ir);
             M->print(s, nullptr);
+            s.flush();
+            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
+            addr = curry::JITSession::instance().lookup(fn_name);
         }
-
-        curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-
-        auto addr = curry::JITSession::instance().lookup(fn_name);
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
 
@@ -131,6 +157,7 @@ val_t curry_jit_eval_expr(val_t expr) {
 }
 
 void curry_llvm_dump_last(void) {
+    std::lock_guard<std::mutex> lock(g_jit_mutex);
     fprintf(stderr, "%s\n", g_last_ir.c_str());
 }
 
