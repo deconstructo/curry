@@ -1394,9 +1394,32 @@ static val_t compile_one_pass(void *arg) {
     return result;
 }
 
+void compiler_check_acyclic(val_t v) {
+    check_c_stack_depth("compile");
+    /* A tortoise on each cdr chain; the cars by recursion, so a car cycle
+     * ends in the stack check. A quoted datum is data and may be circular;
+     * vectors are self-evaluating constants. Shared (acyclic) structure is
+     * walked once per occurrence, as compiling it is. */
+    val_t slow = v;
+    bool step = false;
+    while (vis_pair(v)) {
+        val_t h = vcar(v);
+        if (h == S_QUOTE || (vis_synobj(h) && as_synobj(h)->name == S_QUOTE)) return;
+        compiler_check_acyclic(h);
+        v = vcdr(v);
+        if (step) {
+            slow = vcdr(slow);
+            if (slow == v && vis_pair(v))
+                scm_raise(V_FALSE, "compile: the form contains a circular list");
+        }
+        step = !step;
+    }
+}
+
 val_t compiler_compile(val_t expr) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
+    compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
     CompileOne a = { expr };
     return compile_boxed(compile_one_pass, &a);
 }
@@ -1432,6 +1455,7 @@ static val_t compile_script_pass(void *arg) {
 }
 
 val_t compiler_compile_script(val_t expr_list) {
+    compiler_check_acyclic(expr_list);   /* #546 */
     CompileScript a = { expr_list };
     return compile_boxed(compile_script_pass, &a);
 }

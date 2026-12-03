@@ -6,6 +6,7 @@
 #include "eval.h"
 #include "env.h"
 #include "builtins.h"
+#include "compiler.h"
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -86,6 +87,11 @@ static val_t sc_quote(val_t x) { return sc_list(2, S_QUOTE, x); }
 
 static bool sc_contains_synobj(val_t v) {
     check_c_stack_depth("syntax");
+    /* A tortoise on the cdr chain (#546): a transformer can return a form
+     * with a circular list in it, and this loop never ended. Every car of
+     * the cycle has been checked by the time the tortoise meets it. */
+    val_t slow = v;
+    bool step = false;
     for (;;) {
         if (vis_synobj(v)) return true;
         if (vis_vector(v)) {
@@ -97,6 +103,8 @@ static bool sc_contains_synobj(val_t v) {
         if (!vis_pair(v)) return false;
         if (sc_contains_synobj(vcar(v))) return true;
         v = vcdr(v);
+        if (step) { slow = vcdr(slow); if (slow == v) return false; }
+        step = !step;
     }
 }
 
@@ -120,6 +128,8 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
     }
     if (!vis_pair(v)) return v;
     val_t head = V_NIL, tail = V_NIL;
+    val_t slow = v;
+    bool step = false;
     for (;;) {
         Pair *cell = as_pair(v);
         val_t nc = scm_cons(sc_rebuild(cell->car, on_syn, on_sym, ud), V_NIL);
@@ -127,6 +137,13 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
         if (vis_nil(tail)) head = nc; else as_pair(tail)->cdr = nc;
         tail = nc;
         v = cell->cdr;
+        /* A circular list with a syntax object in it cannot be rebuilt
+         * (#546: this built an endless copy). */
+        if (step) {
+            slow = vcdr(slow);
+            if (slow == v) scm_raise(V_FALSE, "syntax: a macro expansion contains a circular list");
+        }
+        step = !step;
         if (!vis_pair(v)) {
             if (!vis_nil(v)) as_pair(tail)->cdr = sc_rebuild(v, on_syn, on_sym, ud);
             return head;
@@ -168,6 +185,8 @@ static val_t sc_strip_qq(val_t v, int level) {
     /* Symbols, numbers, strings, (): data with nothing to resolve. */
     if (!vis_pair(v)) return v;
     val_t head = V_NIL, tail = V_NIL;
+    val_t slow = v;
+    bool step = false;
     for (;;) {
         Pair *cell = as_pair(v);
         val_t nc = scm_cons(sc_strip_qq(cell->car, level), V_NIL);
@@ -175,6 +194,13 @@ static val_t sc_strip_qq(val_t v, int level) {
         if (vis_nil(tail)) head = nc; else as_pair(tail)->cdr = nc;
         tail = nc;
         v = cell->cdr;
+        /* A circular list with a syntax object in it cannot be rebuilt
+         * (#546: this built an endless copy). */
+        if (step) {
+            slow = vcdr(slow);
+            if (slow == v) scm_raise(V_FALSE, "syntax: a macro expansion contains a circular list");
+        }
+        step = !step;
         if (!vis_pair(v)) {
             if (!vis_nil(v)) as_pair(tail)->cdr = sc_strip_qq(v, level);
             return head;
@@ -253,6 +279,11 @@ val_t sc_apply_transformer(val_t transformer, val_t form) {
         out = apply(transformer, scm_cons(form, V_NIL)),
         { wind_pop_cleanup(wf); scm_raise_val(h.exn); });
     wind_pop_cleanup(wf);
+    /* #546: a procedural transformer can return any data, a circular list
+     * included; the compiler's walks would not end on one. (A syntax-rules
+     * transformer, above, builds its result from its templates and the
+     * already checked input.) */
+    compiler_check_acyclic(out);
     /* One scan up front; the rebuild itself never rescans a subtree. */
     return sc_contains_synobj(out) ? sc_strip_code(out) : out;
 }
