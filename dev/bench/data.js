@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796279353598,
+  "lastUpdate": 1796280029326,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26698,6 +26698,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 65.825,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b02c6b495eb5ee78a0b2d1693eb168544568308",
+          "message": "Merge pull request #555 from deconstructo/fix/549-550-reader\n\nQuaternions read back after write; #!fold-case directives; #e/#i before white space (#549, #550)",
+          "timestamp": "2026-12-03T17:39:34+11:00",
+          "tree_id": "9210021799f5b028dbb12f74e9afe204a360b837",
+          "url": "https://github.com/deconstructo/curry/commit/7b02c6b495eb5ee78a0b2d1693eb168544568308"
+        },
+        "date": 1796280027670,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.316,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.546,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 164.233,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 307.93,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 77.29,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 102.878,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 75.704,
             "unit": "ms"
           }
         ]
