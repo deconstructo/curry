@@ -1,0 +1,71 @@
+;;; A form with a circular list in it, built at run time and handed to eval
+;;; or returned by a macro, raises an error instead of hanging the compiler
+;;; (#546): the syntax-case walks over a transformer's result and the
+;;; compiler's argument and binding counts stop on a cycle. A circular
+;;; constant under quote still works.
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+
+(define c (list 1 2))
+(set-cdr! (cdr c) c)
+(define env (interaction-environment))
+(define (outcome form)
+  (guard (e ((error-object? e) 'raised) (#t 'raised))
+    (let ((r (eval form env))) (if (pair? r) (car r) r))))
+
+;; 1. The issue's case: a procedural macro whose expansion has a circular body.
+(define-syntax mk (lambda (form) (list 'lambda '() (cons 'begin c))))
+(check "a macro expanding to a lambda with a circular body"
+       (outcome '(mk)) 'raised)
+
+;; 2. Through syntax-rules and syntax-case.
+(define-syntax sr-begin (syntax-rules () ((_ x) (begin . x))))
+(define-syntax sc-begin (lambda (s) (syntax-case s () ((_ x) #'(begin . x)))))
+(check "syntax-rules template splicing a circular list" (outcome (list 'sr-begin c)) 'raised)
+(check "syntax-case template splicing a circular list" (outcome (list 'sc-begin c)) 'raised)
+
+;; 3. Straight to eval.
+(check "a lambda with a circular body" (outcome (list 'lambda '() (cons 'begin c))) 'raised)
+(check "a let with a circular body" (outcome (list 'let '() (cons 'begin c))) 'raised)
+(check "a call with a circular argument list" (outcome (cons 'list c)) 'raised)
+(check "a let with circular bindings"
+       (let ((b (list '(x 1)))) (set-cdr! b b) (outcome (list 'let b 'x)))
+       'raised)
+
+;; 4. A circular constant is still a constant.
+(define-syntax sr-quote (syntax-rules () ((_ x) (quote x))))
+(define-syntax sc-quote (lambda (s) (syntax-case s () ((_ x) #'(quote x)))))
+(check "quote of a circular list" (outcome (list 'quote c)) 1)
+;; A circular list as a macro's argument is refused before the macro runs:
+;; most macros walk their arguments, and the check cannot tell one that
+;; only quotes it.
+(check "a circular list as a syntax-rules argument" (outcome (list 'sr-quote c)) 'raised)
+(check "a circular list as a syntax-case argument" (outcome (list 'sc-quote c)) 'raised)
+(define-syntax mk-quote (lambda (form) (list 'quote c)))
+(check "a procedural macro returning a quoted circular list" (outcome '(mk-quote)) 1)
+(define-syntax sc-mk-quote
+  (lambda (s) (syntax-case s () ((_) (datum->syntax #'here (list 'quote c))))))
+;; datum->syntax has to rebuild its datum, which a cycle makes endless.
+(check "datum->syntax of a circular list raises" (outcome '(sc-mk-quote)) 'raised)
+
+;; 5. Large but finite forms still compile.
+(check "a call with 200 arguments"
+       (length (eval (cons 'list (let loop ((i 0) (acc '())) (if (= i 200) acc (loop (+ i 1) (cons i acc)))))
+                     env))
+       200)
+(check "a call with 256 arguments raises cleanly"
+       (outcome (cons 'list (let loop ((i 0) (acc '())) (if (= i 256) acc (loop (+ i 1) (cons i acc))))))
+       'raised)
+
+(newline)
+(display pass) (display " passed, ") (display fail) (display " failed")
+(newline)
+(if (> fail 0) (exit 1) (exit 0))
