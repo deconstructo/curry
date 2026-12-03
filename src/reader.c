@@ -108,7 +108,9 @@ static void sb_push_utf8(StrBuf *sb, uint32_t cp) {
 /* ---- Number parsing ---- */
 
 static bool is_delimiter(int c) {
-    return c == -1 || isspace(c) || c == '(' || c == ')' || c == '"' || c == ';' || c == '[' || c == ']';
+    /* isspace only below 128: c is a decoded codepoint, and isspace of a
+     * value past 255 is undefined (glibc reads past its table). */
+    return c == -1 || (c >= 0 && c < 128 && isspace(c)) || c == '(' || c == ')' || c == '"' || c == ';' || c == '[' || c == ']';
 }
 
 /* True if every character of s is a digit in the given radix (and s is not
@@ -875,8 +877,12 @@ static val_t read_datum(val_t port) {
         case '(':  return read_vector(port);
         case 'u':  {
             /* #u8( */
-            if (next_char(port) != '8' || next_char(port) != '(')
-                read_error("expected #u8(");
+            /* Peek before taking each: a newline after #u is left unread, so
+             * a REPL that drops the rest of the line keeps the next one. */
+            if (peek_char_port(port) != '8') read_error("expected #u8(");
+            next_char(port);
+            if (peek_char_port(port) != '(') read_error("expected #u8(");
+            next_char(port);
             return read_bytevector(port);
         }
         case '|': {

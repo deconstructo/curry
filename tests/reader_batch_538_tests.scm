@@ -95,6 +95,17 @@
 (set-cdr! (cdr circ) circ)
 (check "a circular list in a vector template does not hang"
        (vector? (eval (list 'quasiquote (vector circ)) (interaction-environment))) #t)
+(check "unquote with no operand is data" (guard (e (#t 'caught)) `(a unquote)) '(a unquote))
+(check "quasiquote with no operand is data" `(a quasiquote) '(a quasiquote))
+(check "unquote with no operand in a vector" `#((a unquote)) '#((a unquote)))
+(check "nested ,@ is kept, not spliced" `(a `(b ,@(c d))) '(a (quasiquote (b (unquote-splicing (c d))))))
+(check "nested ,@ in a vector is kept" `(a `#(b ,@(c d))) '(a (quasiquote #(b (unquote-splicing (c d))))))
+(check "nested ,@ with an inner unquote" `(a `(b ,@(c ,x))) '(a (quasiquote (b (unquote-splicing (c 1))))))
+(check "#u then a newline leaves the newline unread"
+       (let ((p (open-input-string "#u\n(next)")))
+         (guard (e (#t #f)) (read p))
+         (read p))
+       '(next))
 (define-library (batch538 qq)
   (export lib-qq)
   (begin (define (lib-qq y) `#(lib ,y))))
