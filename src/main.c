@@ -221,9 +221,7 @@ static bool safe_read(val_t port, val_t *out) {
         return true;
     }
     CTL_UNLINK_HANDLER(h);
-    fprintf(stderr, "Read error: ");
-    scm_write_shared(h.exn, PORT_STDERR);
-    fprintf(stderr, "\n");
+    print_scheme_error(h.exn);   /* #540: the message, not #<error> */
     return false;
 }
 
@@ -242,9 +240,11 @@ static void eval_port_exprs(val_t port, bool print) {
         }
         else {
             CTL_UNLINK_HANDLER(h);
-            fprintf(stderr, "Read error: ");
-            scm_write_shared(h.exn, PORT_STDERR);
-            fprintf(stderr, "\n");
+            /* #540: the message (it printed #<error>), and the rest of the
+             * line is dropped: the reader stopped inside it, and reading on
+             * from there reported a second error for what was left. */
+            print_scheme_error(h.exn);
+            for (int ch = port_read_char(port); ch != -1 && ch != '\n'; ch = port_read_char(port)) {}
             continue;
         }
         if (vis_eof(expr)) break;
@@ -776,8 +776,10 @@ int main(int argc, char **argv) {
             else {
                 CTL_UNLINK_HANDLER(h);
                 jit_depth_restore(h.saved_jit_depth);
-                fprintf(stderr, "Error loading %s: ", optarg);
-                scm_write_shared(h.exn, PORT_STDERR); fputs("\n", stderr); return 1;
+                /* #540: the message, not #<error> */
+                fflush(stdout);
+                fprintf(stderr, "Error loading %s:\n", optarg);
+                print_scheme_error(h.exn); return 1;
             }
             ran_something = true;
             break;
