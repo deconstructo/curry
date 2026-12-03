@@ -1764,6 +1764,14 @@ static int flonum_shortest_body(double d, char *buf, size_t bufsize) {
     return snprintf(buf, bufsize, "%.*g", p_min, d);
 }
 
+/* The same spelling without the ".0" for a whole value (1, not 1.0): for the
+ * parts of a quaternion, which hold only doubles and are written like
+ * 1+2i+3j+4k (#549: they went through %g, which kept 6 digits and wrote
+ * NaN and infinities as nan and inf, so they did not read back). */
+int num_double_to_shortest_part(double d, char *buf, size_t bufsize) {
+    return flonum_shortest_body(d, buf, bufsize);
+}
+
 /* Shortest round-tripping spelling of `d`, always readable back as an
  * inexact real (R7RS 6.2.6 / 6.13.3): a finite value with no decimal point
  * or exponent gets ".0" appended so 1000.0 does not print as the exact
