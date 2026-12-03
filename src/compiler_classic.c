@@ -1918,13 +1918,15 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
         cl = vcdr(cl);
     }
 
-    /* Build cond clauses in forward order (collect into array, then cons).
-     * case_arr gets the matching deferred bodies, one per clause that picks. */
-    val_t clause_arr[64];
-    val_t case_arr[64];
+    /* Build the cond clauses and, one per clause that picks, the matching
+     * deferred bodies, as lists in source order (#543: these were arrays of
+     * 64, and clauses past the 64th were silently dropped). */
+    val_t cond_list = V_NIL, *cond_tail = &cond_list;
+    val_t case_list = V_NIL, *case_tail = &case_list;
+#define GUARD_APPEND(tail_, v_) do { *(tail_) = scm_cons((v_), V_NIL); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
     int ci = 0, ni = 0;
     cl = clauses;
-    while (vis_pair(cl) && ci < 64) {
+    while (vis_pair(cl)) {
         val_t clause = vcar(cl);
         val_t test   = vcar(clause);
         val_t cbody  = vcdr(clause);
@@ -1959,30 +1961,28 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
                                           pick)));
             rest = scm_cons(S_ARROW, scm_cons(lam, V_NIL));
             val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
-            case_arr[ni] = scm_cons(scm_cons(vfix(ni), V_NIL), scm_cons(call, V_NIL));
+            GUARD_APPEND(case_tail, scm_cons(scm_cons(vfix(ni), V_NIL), scm_cons(call, V_NIL)));
             ni++;
         } else {
             /* A clause body is (expr ...), an implicit begin; the case branch
              * has it as it is. */
             rest = PICK(ni);
             /* (else) with no body: the guard's value is void */
-            case_arr[ni] = scm_cons(scm_cons(vfix(ni), V_NIL), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL));
+            GUARD_APPEND(case_tail, scm_cons(scm_cons(vfix(ni), V_NIL), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL)));
             ni++;
         }
         #undef PICK
-        clause_arr[ci++] = scm_cons(test == S_ELSE2 ? S_ELSE2 : test, rest);
+        GUARD_APPEND(cond_tail, scm_cons(test == S_ELSE2 ? S_ELSE2 : test, rest));
+        ci++;
         cl = vcdr(cl);
     }
     /* Append default (else (raise var)) if no else clause present */
-    if (!has_else && ci < 64) {
+    if (!has_else) {
         val_t raise_form = scm_cons(S_GUARD_RERAISE,
                                scm_cons(var, scm_cons(unwound, V_NIL)));
-        clause_arr[ci++] = scm_cons(S_ELSE2, scm_cons(raise_form, V_NIL));
+        GUARD_APPEND(cond_tail, scm_cons(S_ELSE2, scm_cons(raise_form, V_NIL)));
     }
-    /* Build cond form from clause_arr in reverse (cons builds reversed list) */
-    val_t cond_list = V_NIL;
-    for (int i = ci - 1; i >= 0; i--)
-        cond_list = scm_cons(clause_arr[i], cond_list);
+#undef GUARD_APPEND
     val_t handler_cond = scm_cons(S_COND2, cond_list);
 
     /* (lambda (var . %guard-unwound) cond-form) */
@@ -2001,8 +2001,6 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     /* (%guard-call/cc outer-lam) */
     val_t callcc = scm_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
     /* (case %sel ((0) expr0 ...) ...) */
-    val_t case_list = V_NIL;
-    for (int i = ni - 1; i >= 0; i--) case_list = scm_cons(case_arr[i], case_list);
     val_t case_form = scm_cons(S_CASE, scm_cons(g_sel, case_list));
     /* (let ((var %exn)) case-form) */
     val_t bind_var = scm_cons(S_LET,
