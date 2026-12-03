@@ -50,7 +50,9 @@
 (check "#e- is a read error" (read-fails? "#e-") #t)
 (check "#e1.5.5 is a read error" (read-fails? "#e1.5.5") #t)
 (check "#e#e1 is a read error" (read-fails? "#e#e1") #t)
-(check "#e on a list is unchanged" (rd "#e(1 2)") '(1 2))
+;; #e applies to number text; on a list it is a read error (#554: it returned
+;; the list unchanged).
+(check "#e on a list is a read error" (read-fails? "#e(1 2)") #t)
 (check "#xe is the hex digit, not an exactness prefix" (rd "#xe") 14)
 (check "#x1e3 is hex" (rd "#x1e3") 483)
 

@@ -1769,6 +1769,9 @@ static int flonum_shortest_body(double d, char *buf, size_t bufsize) {
  * 1+2i+3j+4k (#549: they went through %g, which kept 6 digits and wrote
  * NaN and infinities as nan and inf, so they did not read back). */
 int num_double_to_shortest_part(double d, char *buf, size_t bufsize) {
+    /* -0.0 keeps its sign through any reader: "-0" is the exact integer 0
+     * when an octonion's parts are read as data (#554). */
+    if (d == 0.0 && signbit(d)) return snprintf(buf, bufsize, "-0.0");
     return flonum_shortest_body(d, buf, bufsize);
 }
 
@@ -1809,6 +1812,36 @@ static val_t string_from_owned_cstr(char *s) {
 
 val_t num_to_string(val_t v, int radix) {
     char buf[128];
+    /* A quaternion in another radix (#554: the radix was ignored, and the
+     * decimal text read back in that radix as another number): its parts
+     * in the radix when they are all whole numbers, which is what the
+     * quaternion parser takes in a radix (#531); otherwise the decimal
+     * text, as for an inexact real. */
+    /* Below radix 19 only: from there on i, j and k are digits and no text
+     * is quaternion text (#531), so the decimal text below is as good. */
+    if (radix != 10 && radix < 19 && vis_quat(v)) {
+        Quaternion *q = as_quat(v);
+        double parts[4] = { q->a, q->b, q->c, q->d };
+        bool whole = true;
+        for (int k = 0; k < 4; k++)
+            if (!(isfinite(parts[k]) && parts[k] == floor(parts[k]) && fabs(parts[k]) < 9007199254740992.0))
+                whole = false;
+        if (whole) {
+            static const char unit[4] = { 0, 'i', 'j', 'k' };
+            val_t out = port_open_output_string();
+            for (int k = 0; k < 4; k++) {
+                double d = parts[k];
+                bool neg = signbit(d) != 0;   /* -0.0 keeps its sign */
+                if (k > 0 || neg) port_write_char(out, neg ? '-' : '+');
+                mpz_t z; mpz_init_set_d(z, fabs(d));
+                char *t = mpz_get_str(NULL, radix, z);
+                port_write_string(out, t, (uint32_t)strlen(t));
+                free(t); mpz_clear(z);
+                if (unit[k]) port_write_char(out, unit[k]);
+            }
+            return port_get_output_string(out);
+        }
+    }
     if (vis_fixnum(v)) {
         /* GMP handles every radix uniformly, including binary.  Earlier code
          * used printf's %ld for radix==2 which silently produced decimal. */

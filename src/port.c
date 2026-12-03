@@ -581,6 +581,16 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         if      (cp == ' ')  { port_write_string(port, "space", 5);   }
         else if (cp == '\n') { port_write_string(port, "newline", 7); }
         else if (cp == '\t') { port_write_string(port, "tab", 3);     }
+        /* The other R7RS names, and #\xHH for any other control character:
+         * the raw byte did not read back (#554). */
+        else if (cp == '\r') { port_write_string(port, "return", 6);  }
+        else if (cp == 0)    { port_write_string(port, "null", 4);      }
+        else if (cp == 7)    { port_write_string(port, "alarm", 5);     }
+        else if (cp == 8)    { port_write_string(port, "backspace", 9); }
+        else if (cp == 0x7f) { port_write_string(port, "delete", 6);    }
+        else if (cp == 0x1b) { port_write_string(port, "escape", 6);    }
+        else if (cp < 0x20)  { char hb[8]; int n = snprintf(hb, sizeof hb, "x%x", (unsigned)cp);
+                               port_write_string(port, hb, (uint32_t)n); }
         else                 { port_write_char(port, (int)cp);          }
         return;
     }
@@ -637,9 +647,12 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
     }
     if (vis_oct(v)) {
         Octonion *o = as_oct(v);
+        /* Space-separated parts in their shortest round-tripping spelling,
+         * which the reader takes back (#554: "%g" and commas, unreadable). */
         port_write_string(port, "#oct(", 5);
         for (int i = 0; i < 8; i++) {
-            int n = snprintf(buf, sizeof(buf), "%s%g", i?",":"", o->e[i]);
+            if (i) port_write_char(port, ' ');
+            int n = num_double_to_shortest_part(o->e[i], buf, sizeof(buf));
             port_write_string(port, buf, (uint32_t)n);
         }
         port_write_char(port, ')'); return;
