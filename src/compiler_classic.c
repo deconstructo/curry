@@ -730,7 +730,11 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
          * same name), so it goes into the same environment: the chunk's
          * target_env (a define-library body), or GLOBAL_ENV when it is
          * unset (V_VOID, which also keeps the chunk serializable). */
-        val_t call = scm_cons(sym_intern_cstr("%define-syntax!"),
+        /* #526: in a library (or another non-global frame) %define-syntax-in!,
+         * which a library with no imports reaches through the core fallback
+         * and which refuses GLOBAL_ENV; %define-syntax! is not on that list. */
+        bool in_global = c->chunk->target_env == V_VOID || c->chunk->target_env == GLOBAL_ENV;
+        val_t call = scm_cons(sym_intern_cstr(in_global ? "%define-syntax!" : "%define-syntax-in!"),
                       scm_cons(scm_cons(S_QUOTE, scm_cons(name, V_NIL)),
                        scm_cons(runtime_xfm_expr,
                         scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
@@ -2959,7 +2963,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
                 raise_form = scm_cons(sym_intern_cstr("%raise-deferred-error"),
                                scm_cons(scm_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
             } else {
-                raise_form = scm_cons(sym_intern_cstr("raise"),
+                raise_form = scm_cons(sym_intern_cstr("%raise"),   /* #526 */
                                scm_cons(scm_cons(S_QUOTE,
                                             scm_cons(exn_val, V_NIL)),
                                         V_NIL));

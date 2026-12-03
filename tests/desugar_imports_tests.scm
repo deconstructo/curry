@@ -79,6 +79,39 @@
 (check "defined? agrees with the fallback"
        (eval '`(,(defined? %cons) ,(defined? %define-global!)) bare) '(#t #f))
 
+;; 3c. %define-syntax-in! defines into a library frame only: code that
+;;     imported nothing cannot define a macro into the global environment
+;;     (which the host's own code would then expand), and %define-syntax!
+;;     is not reachable.
+(check "%define-syntax! does not fall back" (bare-code '%define-syntax!) 'unbound-variable)
+(define (bare-raises? form)
+  (guard (e (#t #t)) (eval form bare) #f))
+(check "%define-syntax-in! refuses #f"
+       (bare-raises? '(%define-syntax-in! 'car (lambda (f) 0) #f)) #t)
+(check "%define-syntax-in! refuses a void value"
+       (bare-raises? '(%define-syntax-in! 'car (lambda (f) 0) (if #f #f))) #t)
+(check "the host's car is still a procedure" (car '(1 2)) 1)
+(check "%with-assumptions refuses flags that are not assumption bits"
+       (bare-raises? '(%with-assumptions (lambda () 1) (%sym-var 'q) "x")) #t)
+
+;; 3d. delay, syntax-case and a deferred expansion error in libraries with
+;;     few or no imports.
+(define-library (desugar more)
+  (import (only (scheme base) raise))   ; for the transformer of bad
+  (export more-delay more-sc more-deferred)
+  (begin
+    (define (more-delay) (delay 5))
+    (define-syntax swap-sc
+      (lambda (stx) (syntax-case stx () ((_ a b) #'(%list b a)))))
+    (define (more-sc) (swap-sc 1 2))
+    (define-syntax bad (lambda (stx) (raise 'nope)))
+    (define (more-deferred) (let ((raise (lambda (x) 'shadowed))) (bad)))))
+(import (desugar more))
+(check "delay with no imports" (force (more-delay)) 5)
+(check "syntax-case with no imports" (more-sc) '(2 1))
+(check "a deferred expansion error raises despite a local raise"
+       (guard (e ((symbol? e) e)) (more-deferred)) 'nope)
+
 ;; 4. A local variable named like the procedure a form calls.
 (check "quasiquote beside a local cons, list and append"
        (let ((cons 'c) (list 'l) (append 'a)) `(,cons ,@(quote (x)) ,list ,append))

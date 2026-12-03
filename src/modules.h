@@ -66,6 +66,10 @@ void modules_define_core(val_t sym, val_t val);
 #include <stdint.h>
 val_t *modules_core_slot(val_t sym, uint32_t *ver);
 
+/* True for GLOBAL_ENV and the core frame: environments code that imported
+ * nothing must not define into. */
+bool modules_env_is_shared_root(val_t env);
+
 /* Define-library: install a library form (R7RS) */
 val_t modules_define_library(val_t form, val_t env);
 

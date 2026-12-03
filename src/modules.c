@@ -257,7 +257,7 @@ static val_t strip_for(val_t spec) {
  * the core fallback for %-names in the VM's global load (vm.c), a library
  * can use these forms without importing anything. */
 static void define_internal_aliases(void) {
-    static const char *names[] = { "memv", "cons", "list", "append", "sym-expr", "sym-var", NULL };
+    static const char *names[] = { "memv", "cons", "list", "append", "sym-expr", "sym-var", "raise", NULL };
     char buf[64];
     for (int i = 0; names[i]; i++) {
         val_t v = env_lookup_or_false(GLOBAL_ENV, sym_intern_cstr(names[i]));
@@ -280,7 +280,9 @@ static EnvFrame *core_frame = NULL;
 static const char *desugar_names[] = {
     "%memv", "%cons", "%list", "%append", "%sym-expr", "%sym-var",
     "%parameterize", "%with-assumptions",
-    "%define-syntax!", "%rebuild-syntax-rules",
+    "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
+    "%delay-promise", "%delay-force-promise", "%raise",
+    "%sc\x01" "env",   /* syntax_case.c's SC_ENV, read by every syntax-case expansion */
     "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",
     "%rtd-set-accessor!", "%rtd-set-mutator!",
     "%record-ctor", "%record-pred?", "%record-ref", "%record-set!",   /* record_type.c */
@@ -288,14 +290,18 @@ static const char *desugar_names[] = {
     "%sc-match", "%sc-extend", "%sc-instantiate", "%sc-no-match", "%sc-cons", "%sc-list",
     NULL
 };
-#define DESUGAR_NAMES_MAX 32
+#define DESUGAR_NAMES_MAX (sizeof(desugar_names) / sizeof(desugar_names[0]))
 static val_t desugar_syms[DESUGAR_NAMES_MAX];
 static int   desugar_count = 0;
 
 static void init_desugar_names(void) {
     if (desugar_count) return;
-    for (int i = 0; desugar_names[i] && i < DESUGAR_NAMES_MAX; i++)
+    for (size_t i = 0; desugar_names[i]; i++)
         desugar_syms[desugar_count++] = sym_intern_cstr(desugar_names[i]);
+}
+
+bool modules_env_is_shared_root(val_t env) {
+    return env == GLOBAL_ENV || (core_frame && as_env(env) == core_frame);
 }
 
 /* The core slot of sym when sym is one of the desugaring names above,
