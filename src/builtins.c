@@ -1443,6 +1443,11 @@ static val_t string_case_map_bytes(const char *data, size_t len, int mode) {
     }
     return port_get_output_string(out);
 }
+/* Full Unicode case folding of len bytes of UTF-8, as a string (the reader's
+ * #!fold-case, #550). */
+val_t scm_string_foldcase_bytes(const char *data, size_t len) {
+    return string_case_map_bytes(data, len, 2);
+}
 static val_t string_case_map(val_t str, int mode) {
     String *s = as_str(str);
     return string_case_map_bytes(str_data(s), (size_t)s->len, mode);

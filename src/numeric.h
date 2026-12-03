@@ -173,6 +173,7 @@ val_t num_from_string(val_t s, int radix);
  * precision on anything with more than 6 significant digits, e.g.
  * (display 3.14159265358979) printed "3.14159". */
 int num_flonum_to_shortest_cstr(double d, char *buf, size_t bufsize);
+int   num_double_to_shortest_part(double d, char *buf, size_t bufsize);  /* no .0 added (#549) */
 
 /* ---- Promotion helpers (internal use) ---- */
 val_t num_normalize(val_t v);  /* reduce e.g. bignum that fits in fixnum */

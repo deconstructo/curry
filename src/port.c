@@ -621,13 +621,19 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         return;
     }
     if (vis_quat(v)) {
+        /* Each part in its shortest round-tripping spelling, +nan.0 and
+         * +inf.0/-inf.0 included (#549: %g kept 6 digits and wrote nan and
+         * inf). A part that does not start with a sign gets a '+'. */
         Quaternion *q = as_quat(v);
-        int n = snprintf(buf, sizeof(buf), "%g%s%gi%s%gj%s%gk",
-            q->a,
-            q->b >= 0 ? "+" : "", q->b,
-            q->c >= 0 ? "+" : "", q->c,
-            q->d >= 0 ? "+" : "", q->d);
-        port_write_string(port, buf, (uint32_t)n); return;
+        double parts[4] = { q->a, q->b, q->c, q->d };
+        static const char unit[4] = { 0, 'i', 'j', 'k' };
+        for (int k = 0; k < 4; k++) {
+            int n = num_double_to_shortest_part(parts[k], buf, sizeof(buf));
+            if (k > 0 && buf[0] != '+' && buf[0] != '-') port_write_char(port, '+');
+            port_write_string(port, buf, (uint32_t)n);
+            if (unit[k]) port_write_char(port, unit[k]);
+        }
+        return;
     }
     if (vis_oct(v)) {
         Octonion *o = as_oct(v);
