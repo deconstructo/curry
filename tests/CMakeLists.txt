@@ -72,6 +72,8 @@ add_test(NAME core_frame COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}
 add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_own_names_tests.scm)
 add_test(NAME desugar_imports COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/desugar_imports_tests.scm)
 add_test(NAME vm_batch_541 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_batch_541_tests.scm)
+add_test(NAME circular_forms COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/circular_forms_tests.scm)
+set_tests_properties(circular_forms PROPERTIES TIMEOUT 60)
 add_test(NAME reader_batch_538 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_batch_538_tests.scm)
 add_test(NAME reader_batch_549 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_batch_549_tests.scm)
 add_test(NAME actor_closure COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/actor_closure_tests.scm)

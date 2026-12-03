@@ -25,6 +25,8 @@ extern "C" {
 #include <stdexcept>
 #include <atomic>
 #include <mutex>
+#include <chrono>
+#include <thread>
 #include <string>
 #include <cstdio>
 #include <cstring>
@@ -34,10 +36,55 @@ static std::atomic<bool> g_initialised{false};
 /* Serializes add_module + lookup on the LLVM JIT session singleton.
  * The JIT session is not thread-safe for concurrent modifications; all
  * actor threads can race here when a hot closure hits the JIT threshold. */
-static std::mutex g_jit_mutex;
+/* Recursive: if LLVM reports a fatal error and calls exit() while this
+ * thread holds the lock, curry_llvm_stop (through the atexit fallback) takes
+ * it again instead of deadlocking (#547 review). */
+static std::recursive_mutex g_jit_mutex;
+
+/* Threads building IR, outside the lock (#547 review): curry_llvm_stop waits
+ * for them, since that work also uses LLVM objects exit() destroys. */
+static std::atomic<int> g_codegen{0};
 
 /* Last compiled module IR for debugging. */
 static std::string g_last_ir;
+
+extern "C" {
+
+/* #547: exit() runs the destructors of LLVM's own global objects (the pass
+ * registry, command-line options) while a detached actor thread may still be
+ * compiling with it: a crash (a pure virtual call or a null call in the pass
+ * manager) in about half the runs of a short script that leaves an actor
+ * compiling under CURRY_JIT=force. curry's own exit paths call
+ * curry_llvm_stop (via curry_prepare_exit) before exit() starts: some of
+ * LLVM's objects are made lazily during the first compiles, so their
+ * destructors run before any atexit handler registered at init. The handler
+ * below is only the fallback for an exit() curry does not make itself (Qt's
+ * event loop). The JIT session itself is never destroyed (jit.cpp). */
+static std::atomic<bool> g_jit_stopped{false};
+
+void curry_llvm_stop(void) {
+    if (g_jit_stopped.exchange(true)) return;
+    g_jit_mutex.lock();   /* never released: the process is ending */
+    /* A thread still building IR finishes that and then blocks on the lock.
+     * Bounded, so a stuck thread cannot keep the process from exiting. */
+    for (int i = 0; i < 2000 && g_codegen.load() > 0; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+static void jit_stop_at_exit(void) { curry_llvm_stop(); }
+
+} /* extern "C" */
+
+/* Counts a thread as building IR from construction until leave() (before it
+ * takes the lock) or destruction; stopped() is checked after counting, so
+ * curry_llvm_stop either sees the count or this thread sees the flag. */
+struct CodegenPhase {
+    bool in = true;
+    CodegenPhase() { g_codegen.fetch_add(1); }
+    bool stopped() const { return g_jit_stopped.load(); }
+    void leave() { if (in) { g_codegen.fetch_sub(1); in = false; } }
+    ~CodegenPhase() { leave(); }
+};
 
 extern "C" {
 
@@ -45,6 +92,7 @@ void curry_llvm_init(void) {
     if (g_initialised.exchange(true)) return;
     try {
         curry::JITSession::instance(); /* triggers init */
+        atexit(jit_stop_at_exit);
     } catch (const std::exception &e) {
         fprintf(stderr, "[curry-llvm] init failed: %s\n", e.what());
         g_initialised.store(false);
@@ -66,20 +114,27 @@ val_t curry_jit_call(val_t thunk) {
     static std::atomic<uint64_t> seq{0};
     std::string fn_name = "curry_thunk_" + std::to_string(seq.fetch_add(1));
 
+    CodegenPhase phase;
+    if (phase.stopped()) return apply_arr(thunk, 0, nullptr);
     try {
         auto ctx = curry::JITSession::make_context();
         auto *ctx_ptr = ctx.get();
 
         auto M = curry::codegen_thunk(*ctx_ptr, thunk, fn_name);
 
+        /* The shared JIT session and g_last_ir need the lock (#547: these
+         * two entry points took none). */
+        uint64_t addr;
+        phase.leave();
         {
+            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
+            g_last_ir.clear();
             llvm::raw_string_ostream s(g_last_ir);
             M->print(s, nullptr);
+            s.flush();
+            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
+            addr = curry::JITSession::instance().lookup(fn_name);
         }
-
-        curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-
-        auto addr = curry::JITSession::instance().lookup(fn_name);
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
 
@@ -106,20 +161,25 @@ val_t curry_jit_eval_expr(val_t expr) {
     static std::atomic<uint64_t> seq{0};
     std::string fn_name = "curry_expr_" + std::to_string(seq.fetch_add(1));
 
+    CodegenPhase phase;
+    if (phase.stopped()) return vm_eval(expr, GLOBAL_ENV);
     try {
         auto ctx = curry::JITSession::make_context();
         auto *ctx_ptr = ctx.get();
 
         auto M = curry::codegen_expr(*ctx_ptr, expr, fn_name);
 
+        uint64_t addr;
+        phase.leave();
         {
+            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);   /* #547 */
+            g_last_ir.clear();
             llvm::raw_string_ostream s(g_last_ir);
             M->print(s, nullptr);
+            s.flush();
+            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
+            addr = curry::JITSession::instance().lookup(fn_name);
         }
-
-        curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-
-        auto addr = curry::JITSession::instance().lookup(fn_name);
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
 
@@ -131,6 +191,7 @@ val_t curry_jit_eval_expr(val_t expr) {
 }
 
 void curry_llvm_dump_last(void) {
+    std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
     fprintf(stderr, "%s\n", g_last_ir.c_str());
 }
 
@@ -164,6 +225,8 @@ val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
     static std::atomic<uint64_t> seq{0};
     std::string fn_name = "curry_jit_" + std::to_string(seq.fetch_add(1));
 
+    CodegenPhase phase;
+    if (phase.stopped()) { jit_copy_error(errbuf, errlen, "the process is exiting"); return V_VOID; }
     try {
         auto ctx = curry::JITSession::make_context();
         auto *ctx_ptr = ctx.get();
@@ -172,8 +235,9 @@ val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
 
         /* add_module + lookup on the shared JIT session must be serialized. */
         uint64_t addr;
+        phase.leave();
         {
-            std::lock_guard<std::mutex> lock(g_jit_mutex);
+            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
         }
@@ -202,13 +266,16 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
     static std::atomic<uint64_t> seq{0};
     std::string fn_name = "curry_bc_" + std::to_string(seq.fetch_add(1));
 
+    CodegenPhase phase;
+    if (phase.stopped()) { jit_copy_error(errbuf, errlen, "the process is exiting"); return V_VOID; }
     try {
         auto ctx = curry::JITSession::make_context();
         auto M = curry::bcjit_translate(*ctx, static_cast<const Chunk *>(chunk), fn_name);
 
         uint64_t addr;
+        phase.leave();
         {
-            std::lock_guard<std::mutex> lock(g_jit_mutex);
+            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
         }

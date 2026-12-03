@@ -9,4 +9,8 @@
  */
 void curry_runtime_init(void);
 
+/* Call just before the process exits (main's return, the exit primitive,
+ * the REPL's ,quit): stops JIT compiles on other threads (#547). */
+void curry_prepare_exit(void);
+
 #endif

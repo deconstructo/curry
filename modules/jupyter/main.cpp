@@ -8,6 +8,8 @@
 
 #include <memory>
 
+extern "C" void curry_prepare_exit(void);   /* runtime_init.h */
+
 int main(int argc, char *argv[]) {
     std::string connection_file = xeus::extract_filename(argc, argv);
 
@@ -33,5 +35,6 @@ int main(int argc, char *argv[]) {
                           std::move(interpreter),
                           xeus::make_xserver_shell_main);
     kernel.start();
+    curry_prepare_exit();   /* #547: stop JIT compiles before exit() */
     return 0;
 }
