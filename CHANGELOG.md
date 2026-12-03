@@ -1,5 +1,44 @@
 # Changelog
 
+### 1.35.0 - 2026-12-03
+
+**Breaking changes.**
+- The parts of a complex number must be real (#513). `make-rectangular` and `make-polar` raise on a complex or non-numeric part, and text such as `"1+2i+3i"` is not a number, so a complex number can no longer nest.
+- SRFI libraries export their own definitions, and libraries keep the core ones (#533). `(import (srfi 1))` now gives SRFI 1's `member`, `assoc` and `reduce`, and `(srfi 69)`, `(srfi 125)` and `(srfi 113)` give their own `make-hash-table`, `hash-table-ref` and `set-*`. Built-in libraries such as `(scheme base)` export a copy of the core taken at startup, so a program's top-level `define`, `set!` or `import` no longer changes what a library sees, and a program's own names no longer reach a library through `(scheme base)`. A whole built-in library import keeps names the importer already has; a name listed in `only` or `rename` is bound over them.
+- `set!` of an unbound global raises `unbound-variable` (#541). It used to print a message and carry on.
+- Record accessors and mutators raise on a record of another type (#544).
+- `#e` on something that is not a number is a read error (#554): `#e(1 2)` used to give `(1 2)`.
+- A circular list as a macro argument is refused before the macro runs (#546).
+- `(exit #t)` exits with 0 and `(exit #f)` with 1, as R7RS says; they were the other way round.
+
+**Fixed: crashes and hangs.**
+- Input that recursed deeply in C (deeply nested code, quasiquote, macros, quantum values) gave a segmentation fault; it raises a catchable `stack-overflow` after an audit of every recursive C function (#510, #511). `handler-bind` around a stack overflow and raising after thunks no longer crash (#517, #523).
+- A macro or `eval` with a circular list in a form hung the compiler (#546).
+- A script that ended while an actor was still compiling under `CURRY_JIT=force` crashed in about half the runs (#547).
+- `equal?` on circular lists, and `equal?`-keyed hash tables with circular or very long keys, never returned (#519, #529).
+- `` `(a unquote) `` crashed the process.
+
+**Fixed: macros and libraries.**
+- A macro used in a body whose template defines a name now works (#501).
+- `case`, `guard`, quasiquote, `parameterize`, `define-syntax`, `define-record-type`, `delay`, `syntax-case` and `symbolic` work in a library that imports little or nothing (#526). They call internal `%`-names, so a local variable named `cons` or `memv` no longer changes them.
+- `make-hash-table` takes an equivalence procedure or an SRFI 128 comparator (#530).
+- `guard` keeps all its clauses, not only the first 64 (#543).
+
+**Fixed: the reader and writer.**
+- `#\x` characters and `\x...;` string escapes take only valid Unicode scalar values (#538).
+- Quaternion text is checked strictly (#534, #531), and quaternions and octonions read back after `write`, NaN and infinite parts included (#549, #554).
+- Quasiquote expands inside vectors (#539), and a nested `,@` is kept as R7RS says.
+- `#!fold-case` and `#!no-fold-case` are directives (#550), and case no longer matters in number text, `#t`/`#f` or `#u8(` (#554).
+- A comment just before a closing parenthesis works: `(a #;b)` is `(a)` (#554).
+- Control characters write as `#\null`, `#\alarm` and so on, and read back (#554).
+- `make-parameter` passes its initial value through the converter (#525). Hex complex literals with an `e` digit (#521) and polar notation (#522) read.
+
+**Fixed: the command line.** `curry -e` reports a read error and exits with 1 (#535); `-l` and piped REPL input print the error message instead of `#<error>` (#540).
+
+**Changed: compiled `.scc` files are version 14.** Old caches are recompiled; nothing to do.
+
+**Known limits.** `parameterize` is visible in every thread (#504). Open: macro scoping (#507, #508, #509), quadratic compile time (#514, #515), untrusted `.scc` files (#518), R6RS record inheritance (#542), the main thread is not an actor (#552).
+
 ### 1.34.0 - 2026-11-30
 
 **Removed: the tree-walking evaluator.** `eval`, `load`, module loading, `import` and `define-library` now compile their code and run it on the VM, as compiled code always did. `src/eval.c` (1,700 lines) is gone, and so are the `tree-eval` procedure and its Akkadian alias `epēš-iṣim`. **Breaking:** code that called `tree-eval` must call `eval`. The practical gain is one evaluator: an `eval`'d form and a compiled form can no longer behave differently.
