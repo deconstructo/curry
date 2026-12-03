@@ -498,8 +498,38 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
+/* Whether a quasiquote template has an unquote or unquote-splicing anywhere
+ * in it (through pairs and vectors). A cycle is walked only as far as the
+ * stack check allows; the expansion itself would not end on one either. */
+static bool qq_has_unquote(val_t form) {
+    check_c_stack_depth("quasiquote");
+    while (vis_pair(form)) {
+        val_t h = vcar(form);
+        if (h == S_UNQUOTE || h == S_UNQUOTE_SPLICING) return true;
+        if (qq_has_unquote(h)) return true;
+        form = vcdr(form);
+    }
+    if (vis_vector(form)) {
+        Vector *v = as_vec(form);
+        for (uint32_t i = 0; i < v->len; i++)
+            if (qq_has_unquote(v->data[i])) return true;
+    }
+    return false;
+}
+
 val_t expand_qq(val_t form, val_t env, int depth) {
     check_c_stack_depth("quasiquote");
+    /* A vector template (#539): expanded as the list of its elements, then
+     * made a vector again, so `#(a ,x ,@l) works; one with no unquote in it
+     * stays a constant. %list->vector, like %cons, is the core procedure
+     * whatever the program or library binds (#526). */
+    if (vis_vector(form) && qq_has_unquote(form)) {
+        Vector *v = as_vec(form);
+        val_t lst = V_NIL;
+        for (uint32_t i = v->len; i > 0; i--) lst = make_pair(v->data[i - 1], lst);
+        return make_pair(sym_intern_cstr("%list->vector"),
+                         make_pair(expand_qq(lst, env, depth), V_NIL));
+    }
     if (!vis_pair(form)) return make_pair(S_QUOTE, make_pair(form, V_NIL));
 
     val_t head = vcar(form);

@@ -257,7 +257,7 @@ static val_t strip_for(val_t spec) {
  * the core fallback for %-names in the VM's global load (vm.c), a library
  * can use these forms without importing anything. */
 static void define_internal_aliases(void) {
-    static const char *names[] = { "memv", "cons", "list", "append", "sym-expr", "sym-var", "raise", NULL };
+    static const char *names[] = { "memv", "cons", "list", "append", "list->vector", "sym-expr", "sym-var", "raise", NULL };
     char buf[64];
     for (int i = 0; names[i]; i++) {
         val_t v = env_lookup_or_false(GLOBAL_ENV, sym_intern_cstr(names[i]));
@@ -278,7 +278,7 @@ static EnvFrame *core_frame = NULL;
  * nothing must not reach. %define-global! is left out on purpose (it writes
  * GLOBAL_ENV); define-algebra with a computed name needs it imported. */
 static const char *desugar_names[] = {
-    "%memv", "%cons", "%list", "%append", "%sym-expr", "%sym-var",
+    "%memv", "%cons", "%list", "%append", "%list->vector", "%sym-expr", "%sym-var",
     "%parameterize", "%with-assumptions",
     "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
     "%delay-promise", "%delay-force-promise", "%raise",
