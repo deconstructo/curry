@@ -689,8 +689,11 @@ static curry_val fn_window_set_title(int ac, curry_val *av, void *ud) {
     return curry_void();
 }
 
+extern "C" void curry_prepare_exit(void);   /* curry core, runtime_init.h */
 static curry_val fn_run_event_loop(int ac, curry_val *av, void *ud) {
-    (void)ud;(void)ac;(void)av; ensure_app(); s_app->exec(); ::exit(0); }
+    (void)ud;(void)ac;(void)av; ensure_app(); s_app->exec();
+    curry_prepare_exit();   /* #547: stop JIT compiles before exit() */
+    ::exit(0); }
 static curry_val fn_quit_event_loop(int ac, curry_val *av, void *ud) {
     (void)ud;(void)ac;(void)av; if (s_app) s_app->quit(); return curry_void(); }
 

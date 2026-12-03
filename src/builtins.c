@@ -3769,7 +3769,20 @@ static val_t prim_void(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud;
 static val_t prim_eof_object(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_EOF;}
 static val_t prim_boolean_eq(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(av[i-1]!=av[i]) return V_FALSE; return V_TRUE;}
 static val_t prim_load(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "load: not a string"); return scm_load(str_data(as_str(av[0])), GLOBAL_ENV);}
-static val_t prim_exit(int ac, val_t *av, void *ud) {(void)ud; curry_prepare_exit(); /* #547 */ exit(ac>0 ? (int)vunfix(av[0]) : 0);}
+/* (exit [obj]): R7RS -- #t or no argument is success, #f failure, an exact
+ * integer the status itself; anything else is taken as failure. vunfix of
+ * any object made (exit #t) 1, (exit #f) 0 and (exit 'x) 88. */
+static val_t prim_exit(int ac, val_t *av, void *ud) {
+    (void)ud;
+    int status = 0;
+    if (ac > 0) {
+        if (vis_fixnum(av[0]))      status = (int)vunfix(av[0]);
+        else if (av[0] == V_TRUE)   status = 0;
+        else                        status = 1;
+    }
+    curry_prepare_exit();   /* #547 */
+    exit(status);
+}
 
 /* (breakpoint) — drop into the interactive debugger at the next VM
  * instruction after this call returns. */
