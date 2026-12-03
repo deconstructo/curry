@@ -77,6 +77,7 @@ val_t scm_reverse(val_t lst);
 
 /* String helpers */
 val_t scm_make_string(uint32_t len, int fill_char);
+val_t scm_string_foldcase_bytes(const char *data, size_t len);   /* #!fold-case (#550) */
 val_t macroexpand_1(val_t expr);
 val_t type_of_val(val_t v);
 val_t scm_string_copy(val_t s);

@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "builtins.h"
 #include "object.h"
 #include "port.h"
 #include "symbol.h"
@@ -456,7 +457,15 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
             if (part <= last_part || (part == 0 && nl <= 0) || ns >= te) { ok = false; break; }
             last_part = part;
             double val = 1.0;
-            if (nl > 0 && radix != 10) {
+            /* +inf.0, -inf.0, +nan.0 (R7RS: the sign is part of the
+             * spelling), as the writer prints a non-finite part (#549). */
+            bool signed_term = buf[ts] == '+' || buf[ts] == '-';
+            if (signed_term && nl == 5 && !memcmp(buf + ns, "inf.0", 5)) {
+                val = 1.0 / 0.0;
+            } else if (signed_term && nl == 5 && !memcmp(buf + ns, "nan.0", 5)) {
+                val = 0.0 / 0.0;
+                sign = '+';   /* a NaN has no sign in curry's output */
+            } else if (nl > 0 && radix != 10) {
                 /* The coefficient in the literal's radix (#531): it was read
                  * as decimal whatever the radix (#x10+2j+3k was 10+0i+2j+3k).
                  * A coefficient ending in i/j/k is not one, refused before
@@ -603,6 +612,8 @@ static val_t read_char_literal(val_t port) {
     sb.buf[sb.len] = '\0';
 
     if (sb.len == 1)              return vchr((uint32_t)first_cp);
+    if (as_port(port)->flags & PORT_FOLD_CASE)   /* names are ASCII (#550) */
+        for (uint32_t k = 0; k < sb.len; k++) sb.buf[k] = (char)tolower((unsigned char)sb.buf[k]);
     /* Names and #\x digits are ASCII; sb keeps only the low byte of each
      * character, so #\x1\u0141 read as #\x1A and a name could match by
      * its low bytes (#538 review). */
@@ -898,8 +909,27 @@ static val_t read_datum(val_t port) {
             return read_datum(port); /* continue reading */
         }
         case '!': {
-            /* Shebang line (#! ...) — treat as line comment */
+            /* #!fold-case and #!no-fold-case are directives (R7RS 2.1): they
+             * set how the rest of the port's identifiers and character names
+             * are read, and the datum after them on the same line is read
+             * as usual (#550: the whole line was dropped). Any other #! is a
+             * shebang line, skipped to its end. */
+            StrBuf dw; sb_init(&dw);
             int ch;
+            while ((ch = peek_char_port(port)) != -1 && !is_delimiter(ch) && dw.len < 16) {
+                sb_push(&dw, (char)ch); next_char(port);
+            }
+            dw.buf[dw.len] = '\0';
+            if (is_delimiter(peek_char_port(port))) {
+                if (!strcmp(dw.buf, "fold-case")) {
+                    as_port(port)->flags |= PORT_FOLD_CASE;
+                    return read_datum(port);
+                }
+                if (!strcmp(dw.buf, "no-fold-case")) {
+                    as_port(port)->flags &= (uint8_t)~PORT_FOLD_CASE;
+                    return read_datum(port);
+                }
+            }
             while ((ch = next_char(port)) != -1 && ch != '\n') {}
             return read_datum(port);
         }
@@ -969,10 +999,18 @@ static val_t read_datum(val_t port) {
                 if (vis_false(v)) read_error("invalid number after #e");
                 return v;
             }
+            /* A prefix is part of the number's text: #e then white space,
+             * a closing parenthesis or the end is no number (#550: it read
+             * the datum on the next line). */
+            if (nx == -1 || nx == ')' || nx == ']' || (nx < 128 && isspace(nx)))
+                read_error("invalid number after #e");
             val_t v = read_datum(port);
             return num_exact(v);
         }
         case 'i': case 'I': {
+            int nx = peek_char_port(port);
+            if (nx == -1 || nx == ')' || nx == ']' || (nx < 128 && isspace(nx)))
+                read_error("invalid number after #i");
             val_t v = read_datum(port);
             return num_inexact(v);
         }
@@ -1113,6 +1151,10 @@ static val_t read_datum(val_t port) {
         if (!vis_false(num)) return num;
 
         /* Symbol */
+        if (as_port(port)->flags & PORT_FOLD_CASE) {   /* #!fold-case (#550) */
+            val_t f = scm_string_foldcase_bytes(sb.buf, sb.len);
+            return sym_intern(str_data(as_str(f)), as_str(f)->len);
+        }
         return sym_intern(sb.buf, (uint32_t)sb.len);
     }
     }
