@@ -655,6 +655,31 @@ check "piped REPL drops the rest of the bad line, runs the next" "$out" "13"
 n=$(printf '%s\n' "$err" | grep -c "read-error" || true)
 check "piped REPL reports the bad line once" "$n" "1"
 
+# #547: a script that ends while an actor is still compiling under
+# CURRY_JIT=force crashed in about half the runs (exit() destroyed LLVM's
+# global objects under the actor's compile). Ten runs, each must exit 0.
+JITEXIT_SCM="$TMPDIR_CLI/jit_exit.scm"
+cat > "$JITEXIT_SCM" <<'JEOF'
+(define-record-type a (make-a x) a? (x a-x set-a-x!))
+(define-record-type b (make-b x) b? (x b-x))
+(define (loop n acc) (if (= n 0) acc (loop (- n 1) (+ acc (a-x (make-a 1))))))
+(display (loop 5000 0))
+(define ac (spawn (lambda () (send! (receive) (list 9 (guard (e (#t 'raised)) (a-x (make-b 1))))))))
+(send! ac (self))
+JEOF
+jit_fail=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  CURRY_JIT=force "$CURRY" --clear-cache "$JITEXIT_SCM" >/dev/null 2>&1 || jit_fail=$((jit_fail+1))
+done
+check "an actor compiling at exit under CURRY_JIT=force: no crash in 10 runs" "$jit_fail" "0"
+
+# exit's status (#547 review): #t 0, #f 1, an integer 0-255 itself, else 1
+for pair in '(exit):0' '(exit #t):0' '(exit #f):1' '(exit 3):3' "(exit 'x):1" '(exit 256):1' '(exit -1):1'; do
+  expr=${pair%:*}; want=${pair##*:}
+  rc=0; "$CURRY" -e "$expr" >/dev/null 2>&1 || rc=$?
+  check "exit status of $expr" "$rc" "$want"
+done
+
 # -e also reports.
 out=$("$CURRY" --timings -e '(display (+ 1 2))' 2>&1 >/dev/null)
 check_contains "--timings: works with -e" "$out" "--timings (ms):"

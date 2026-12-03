@@ -53,6 +53,11 @@ void compiler_clear_target_env(void);
    left-to-right and returns the value of the last one. */
 val_t compiler_compile_script(val_t expr_list);
 
+/* #546: raises when form has a circular list in it (outside quote), which
+ * the compiler's walks over a form would never finish. Checked on what eval
+ * and load hand to the compiler and on what a procedural macro returns. */
+void compiler_check_acyclic(val_t form);
+
 /* Tier 2.1 IR differential self-check (docs/thoughts/
  * performance-chez-kaappi.md §5, src/ir.h): compiles `expr` twice, once
  * via compile_classic() (compile()'s own original, pre-IR dispatch,

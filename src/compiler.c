@@ -1394,9 +1394,121 @@ static val_t compile_one_pass(void *arg) {
     return result;
 }
 
+/* #546: is a form free of circular lists? The walk skips data: the datum of
+ * (quote d) and the datums of case clauses. First a plain walk with a step
+ * budget (cars by recursion, a tortoise on each cdr chain), enough for any
+ * ordinary form. A form that uses it up (a big form, or shared structure
+ * built at run time, which a plain walk visits once per occurrence:
+ * exponential for a DAG) is walked again with a table that marks each pair
+ * as on the current path or done, so every pair is visited once and a cycle
+ * is an edge back to a pair on the path. */
+#define ACYC_FAST_BUDGET 10000
+typedef struct { val_t seen; long budget; } AcycWalk;
+
+static bool acyc_is(val_t h, val_t sym) {
+    return h == sym || (vis_synobj(h) && as_synobj(h)->name == sym);
+}
+
+static void acyc_raise(void) {
+    scm_raise(V_FALSE, "compile: the form contains a circular list");
+}
+
+static bool acyc_walk(AcycWalk *w, val_t v);
+
+/* A list's elements, each checked as a form (a case clause's body). */
+static bool acyc_each(AcycWalk *w, val_t body) {
+    val_t slow = body;
+    bool step = false;
+    for (val_t b = body; vis_pair(b); b = vcdr(b)) {
+        if (w->seen == V_FALSE && --w->budget < 0) return false;
+        if (!acyc_walk(w, vcar(b))) return false;
+        if (step) { slow = vcdr(slow); if (slow == vcdr(b) && vis_pair(slow)) acyc_raise(); }
+        step = !step;
+    }
+    return true;
+}
+
+/* Is clauses the clause list of a case form: a proper list (no cycle) of
+ * clauses each headed by a proper datum list or else? Only then are the datums
+ * skipped; a list that merely starts with the symbol case (a cond clause, a
+ * do binding) is walked like any other (#546 re-review). */
+static bool acyc_case_shaped(val_t clauses) {
+    if (scm_list_length(clauses) < 0) return false;
+    for (val_t c = clauses; vis_pair(c); c = vcdr(c)) {
+        val_t clause = vcar(c);
+        if (!vis_pair(clause)) return false;
+        val_t d = vcar(clause);
+        /* A datum list is a proper list (its elements may be circular). */
+        if (!(acyc_is(d, S_ELSE) || scm_list_length(d) >= 0)) return false;
+    }
+    return true;
+}
+
+/* The clauses of a case form: each clause's datums are data, its body
+ * expressions are code, each one checked on its own. */
+static bool acyc_case_clauses(AcycWalk *w, val_t clauses) {
+    for (val_t c = clauses; vis_pair(c); c = vcdr(c)) {
+        if (w->seen == V_FALSE && --w->budget < 0) return false;
+        if (!acyc_each(w, vcdr(vcar(c)))) return false;
+    }
+    return true;
+}
+
+static bool acyc_walk(AcycWalk *w, val_t v) {
+    check_c_stack_depth("compile");
+    if (!vis_pair(v)) return true;
+    val_t head = vcar(v);
+    /* (quote d), exactly: its datum is data and may be circular. */
+    if (acyc_is(head, S_QUOTE) && vis_pair(vcdr(v)) && vis_nil(vcdr(vcdr(v)))) return true;
+    val_t start = v, slow = v;
+    bool step = false;
+    bool is_case = acyc_is(head, S_CASE) && vis_pair(vcdr(v)) &&
+                   acyc_case_shaped(vcdr(vcdr(v)));
+    int pos = 0;
+    while (vis_pair(v)) {
+        if (w->seen != V_FALSE) {
+            val_t st = hash_ref(w->seen, v, V_FALSE);
+            if (st == vfix(2)) break;            /* done: the rest was checked */
+            if (st == vfix(1)) acyc_raise();     /* on the current path */
+            hash_set(w->seen, v, vfix(1));
+        } else if (--w->budget < 0) {
+            return false;
+        }
+        if (is_case && pos == 2) {               /* (case key clause ...) */
+            if (!acyc_case_clauses(w, v)) return false;
+            /* v stays at the clause list: the done marking below stops
+             * before it, so its cells are not taken as checked code if
+             * the same cells turn up as code elsewhere (#546 re-review). */
+            if (w->seen != V_FALSE) hash_delete(w->seen, v);
+            break;
+        }
+        if (!acyc_walk(w, vcar(v))) return false;
+        v = vcdr(v);
+        pos++;
+        if (w->seen == V_FALSE) {
+            if (step) { slow = vcdr(slow); if (slow == v && vis_pair(v)) acyc_raise(); }
+            step = !step;
+        }
+    }
+    if (w->seen != V_FALSE)                      /* this chain is done */
+        for (val_t c = start; vis_pair(c) && c != v; c = vcdr(c)) {
+            if (hash_ref(w->seen, c, V_FALSE) == vfix(2)) break;
+            hash_set(w->seen, c, vfix(2));
+        }
+    return true;
+}
+
+void compiler_check_acyclic(val_t v) {
+    AcycWalk w = { V_FALSE, ACYC_FAST_BUDGET };
+    if (acyc_walk(&w, v)) return;
+    w.seen = hash_make(SET_CMP_EQ);
+    acyc_walk(&w, v);
+}
+
 val_t compiler_compile(val_t expr) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
+    compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
     CompileOne a = { expr };
     return compile_boxed(compile_one_pass, &a);
 }
@@ -1432,6 +1544,7 @@ static val_t compile_script_pass(void *arg) {
 }
 
 val_t compiler_compile_script(val_t expr_list) {
+    compiler_check_acyclic(expr_list);   /* #546 */
     CompileScript a = { expr_list };
     return compile_boxed(compile_script_pass, &a);
 }

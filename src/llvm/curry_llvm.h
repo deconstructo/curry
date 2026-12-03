@@ -46,6 +46,12 @@ void curry_llvm_init(void);
 /* Tear down — called at process exit. */
 void curry_llvm_fini(void);
 
+/* #547: waits for a JIT compile in progress on any thread and keeps any
+ * other from starting, for the rest of the process. Called just before the
+ * process exits: exit() then destroys LLVM's own global objects, which a
+ * detached actor thread could otherwise still be compiling with. */
+void curry_llvm_stop(void);
+
 /* ---- Top-level entry points ---- */
 
 /* JIT-compile and immediately call thunk (a Scheme lambda of 0 args).

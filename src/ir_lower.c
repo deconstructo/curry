@@ -712,8 +712,10 @@ static IRNode *ir_lower_define_lambda_sugar(Compiler *c, val_t args, int line) {
  * `callee` is lowered eagerly (cheap, side-effect-free, like any other
  * subtree); only used by ir_emit's generic-call fallback branch. */
 static IRNode *ir_lower_call(Compiler *c, val_t head, val_t args, bool tail, int line) {
+    /* The count stops past the limit, so a circular argument list (a form
+     * built at run time and passed to eval) raises instead of looping (#546). */
     int argc = 0;
-    for (val_t a = args; vis_pair(a); a = vcdr(a)) argc++;
+    for (val_t a = args; vis_pair(a) && argc <= MAX_CALL_ARGS; a = vcdr(a)) argc++;
     check_call_argc(argc);
 
     IRNode *n = ir_node_new(c->ir_arena, IR_CALL, tail, line);
@@ -782,10 +784,14 @@ static IRNode *ir_lower_let(Compiler *c, val_t args, bool tail, int line) {
      * uses (bindings is walked once to reverse, then reversed back). */
     val_t params = V_NIL;
     int argc = 0;
-    for (val_t b = bindings; vis_pair(b); b = vcdr(b)) {
+    for (val_t b = bindings; vis_pair(b) && argc <= MAX_CALL_ARGS; b = vcdr(b)) {   /* #546 */
         params = scm_cons(vcar(vcar(b)), params);
         argc++;
     }
+    /* Before anything is sized from argc: the loops below walk every
+     * binding, and the count above stops past the limit. compile_let has
+     * the same check. */
+    check_call_argc(argc);
     val_t fwd = V_NIL;
     while (vis_pair(params)) { fwd = scm_cons(vcar(params), fwd); params = vcdr(params); }
 

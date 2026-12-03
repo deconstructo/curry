@@ -264,6 +264,7 @@ static void eval_port_exprs(val_t port, bool print) {
 #ifdef HAVE_READLINE
                     rl_save_history();
 #endif
+                    curry_prepare_exit();   /* #547 */
                     exit(0);   /* runs the atexit(curry_timings_report) hook */
                 }
                 if (!strcmp(name, "help")) {
@@ -614,7 +615,7 @@ static size_t parse_size(const char *s) {
 
 /* ---- Entry point ---- */
 
-int main(int argc, char **argv) {
+static int curry_main(int argc, char **argv) {
     /* Register once, unconditionally: curry_timings_report() itself checks
      * curry_timings_enabled at the time it actually runs, so it's harmless
      * to register before that flag is even parsed below. atexit — rather
@@ -999,4 +1000,10 @@ int main(int argc, char **argv) {
         repl();
     }
     return 0;   /* runs the atexit(curry_timings_report) hook */
+}
+
+int main(int argc, char **argv) {
+    int rc = curry_main(argc, argv);
+    curry_prepare_exit();   /* #547: before exit() destroys LLVM's globals */
+    return rc;
 }
