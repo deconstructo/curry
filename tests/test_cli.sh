@@ -133,6 +133,18 @@ check "-e-less script" "$out" "hello"
 out=$("$CURRY" -e '(display "eval-ok") (newline)')
 check "-e expression" "$out" "eval-ok"
 
+# #535: a read error in -e text is reported and the run fails, like the same
+# text in a script file (it used to stop silently and exit 0).
+rc=0; err=$("$CURRY" -e '(display 1) (quote #b2) (display 2)' 2>&1 >/dev/null) || rc=$?
+check "-e read error exits 1" "$rc" "1"
+check_contains "-e read error is reported" "$err" "read-error"
+out=$("$CURRY" -e '(display 1) (quote #b2) (display 2)' 2>/dev/null) || true
+check "-e stops at the read error" "$out" "1"
+rc=0; "$CURRY" -e '(display 1) (display 2' >/dev/null 2>&1 || rc=$?
+check "-e unterminated list exits 1" "$rc" "1"
+rc=0; "$CURRY" -e '' >/dev/null 2>&1 || rc=$?
+check "-e empty text exits 0" "$rc" "0"
+
 out=$("$CURRY" -v 2>&1 || true)
 check_contains "-v shows version" "$out" "Curry"
 
