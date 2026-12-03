@@ -3299,7 +3299,7 @@ static val_t prim_record_ref(int ac, val_t *av, void *ud) {
     /* #544: an accessor passes its record type; the record must be of it. */
     if (ac >= 3 && (!vis_rtd(av[2]) || r->rtd != vunptr(RecordType, av[2])))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record accessor: not a record of type %s",
-                       vis_rtd(av[2]) ? sym_cstr(vunptr(RecordType, av[2])->name) : "?");
+                       (vis_rtd(av[2]) && vis_symbol(vunptr(RecordType, av[2])->name)) ? sym_cstr(vunptr(RecordType, av[2])->name) : "?");
     intptr_t i = vunfix(av[1]);
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-ref: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
@@ -3313,7 +3313,7 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
     /* #544: a mutator passes its record type; the record must be of it. */
     if (ac >= 4 && (!vis_rtd(av[3]) || r->rtd != vunptr(RecordType, av[3])))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record mutator: not a record of type %s",
-                       vis_rtd(av[3]) ? sym_cstr(vunptr(RecordType, av[3])->name) : "?");
+                       (vis_rtd(av[3]) && vis_symbol(vunptr(RecordType, av[3])->name)) ? sym_cstr(vunptr(RecordType, av[3])->name) : "?");
     intptr_t i = vunfix(av[1]);
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
@@ -3512,6 +3512,7 @@ static val_t prim_indexed_pairs(int ac, val_t *av, void *ud) {
 static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t name = av[0];
+    if (!vis_symbol(name)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%make-record-type: name must be a symbol");
     int len = scm_list_length(av[1]);
     /* An ordinary, addressable global primitive — nothing stops user code
      * from calling it directly (matching a real bug already found and

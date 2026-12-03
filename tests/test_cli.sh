@@ -614,6 +614,26 @@ expected=$'(lambda (x y) (+ x y))\n(x y)'
 check "cache: procedure-lambda survives the first (cache MISS) run" "$out1" "$expected"
 check "cache: procedure-lambda survives a second (cache HIT) run" "$out2" "$expected"
 
+# #544 review: the hidden variable that holds a record type has a name that a
+# .scc cache carries into later runs; a record type compiled in that later
+# run (here through load) must not get the same name and take it over.
+RTD_MAIN="$TMPDIR_CLI/rtd_main.scm"
+RTD_OTHER="$TMPDIR_CLI/rtd_other.scm"
+cat > "$RTD_OTHER" <<'RTDEOF'
+(define-record-type other (make-other y) other? (y other-y))
+RTDEOF
+cat > "$RTD_MAIN" <<'RTDEOF'
+(define-record-type point (make-point x) point? (x point-x))
+(define p (make-point 1))
+(load "rtd_other.scm")
+(display (list (point? p) (point-x p) (point? (make-point 2))))
+RTDEOF
+rm -f "$TMPDIR_CLI/rtd_main.scc"
+out1=$("$CURRY" "$RTD_MAIN" 2>&1)
+out2=$("$CURRY" "$RTD_MAIN" 2>&1)
+check "record type: first run (cache MISS)" "$out1" "(#t 1 #t)"
+check "record type: second run (cache HIT) keeps its own type" "$out2" "(#t 1 #t)"
+
 # -e also reports.
 out=$("$CURRY" --timings -e '(display (+ 1 2))' 2>&1 >/dev/null)
 check_contains "--timings: works with -e" "$out" "--timings (ms):"

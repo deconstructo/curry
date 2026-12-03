@@ -33,6 +33,15 @@
 (bump!) (bump!)
 (check "set! from a procedure, cached slot" batch541-bound 4)
 
+;; 1b. set! of an unbound global from a procedure called more than once
+;;     (under CURRY_JIT=force the procedure is native code after the first
+;;     call; the source backend used to define the name instead).
+(define (set-unbound! x) (set! batch541-jit-unbound x) x)
+(check "first call raises" (code-of (lambda () (set-unbound! 1))) 'unbound-variable)
+(check "second call raises" (code-of (lambda () (set-unbound! 2))) 'unbound-variable)
+(check "and the name stays unbound"
+       (code-of (lambda () batch541-jit-unbound)) 'unbound-variable)
+
 ;; 2. #543: guard with more than 64 clauses.
 (define (many-clauses n)
   (let loop ((i (- n 1)) (acc '()))
@@ -45,6 +54,7 @@
 (check "the last of 100 clauses" (guard-with 100 99) '(clause 99))
 (check "the first of 100 clauses" (guard-with 100 0) '(clause 0))
 (check "no match in 100 clauses re-raises" (guard-with 100 500) '(outer 500))
+(check "clause 219 of 220" (guard-with 220 219) '(clause 219))
 (check "no match in exactly 64 clauses re-raises" (guard-with 64 500) '(outer 500))
 (check "clause 63 of 64" (guard-with 64 63) '(clause 63))
 (check "with an else clause after 80 others"
@@ -53,6 +63,8 @@
        'else-clause)
 
 ;; 3. #544: record accessors and mutators check the type.
+(check "%make-record-type refuses a name that is not a symbol"
+       (code-of (lambda () (%make-record-type 42 '(a)))) 'wrong-type-argument)
 (define-record-type s (make-s a) s? (a s-a set-s-a!))
 (define-record-type t (make-t b) t? (b t-b set-t-b!))
 (define rs (make-s 1))

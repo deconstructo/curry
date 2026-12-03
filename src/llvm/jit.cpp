@@ -131,6 +131,12 @@ static void curry_jit_global_define(uint64_t sym_val, uint64_t val) {
     env_define(GLOBAL_ENV, (val_t)sym_val, (val_t)val);
 }
 
+/* set! of a global variable: an error when it is unbound (#541). */
+static void curry_jit_global_set(uint64_t sym_val, uint64_t val) {
+    if (!env_set(GLOBAL_ENV, (val_t)sym_val, (val_t)val))
+        scm_raise_code(EC_UNBOUND_VARIABLE, "set!: unbound variable: %s", sym_cstr((val_t)sym_val));
+}
+
 /* Allocate a mutable cell holding one i64 for cell-based variable capture.
  * Returns the cell address as a raw integer captured in JitClosure.caps[].
  * The cell is reachable from the JIT frame (scanned conservatively) and from
@@ -297,6 +303,7 @@ void JITSession::register_runtime_symbols() {
     add("curry_jit_apply_arr",          (void *)curry_jit_apply_arr);
     add("curry_jit_global_lookup",      (void *)curry_jit_global_lookup);
     add("curry_jit_global_define",      (void *)curry_jit_global_define);
+    add("curry_jit_global_set",         (void *)curry_jit_global_set);
     add("curry_jit_alloc_cell",         (void *)curry_jit_alloc_cell);
     add("curry_jit_make_closure",       (void *)curry_jit_make_closure);
     add("curry_jit_list_tail",          (void *)curry_jit_list_tail);

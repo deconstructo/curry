@@ -17,6 +17,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <time.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdbool.h>
 
@@ -355,9 +358,29 @@ static void compile_defined_p(Compiler *c, val_t args, int line) {
  * needs to be unique within this one function call, not coordinated across
  * two separate passes over the body. */
 static void compile_define_record_type(Compiler *c, val_t rest, int line) {
-    static int gensym_counter = 0;
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%%%%rtd%d", gensym_counter++);
+    /* The hidden variable that holds the record type. Its name is baked into
+     * compiled code, which a .scc cache carries into later processes, so a
+     * counter that starts at 0 in every process repeated a cached name and a
+     * later define-record-type took over the earlier type's variable (#544
+     * review). A random per-process tag makes names from different processes
+     * differ; the counter is atomic for compiles on several threads. */
+    static _Atomic uint64_t rtd_counter = 0;
+    static _Atomic uint64_t rtd_tag = 0;
+    uint64_t tag = atomic_load(&rtd_tag);
+    if (!tag) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t t = ((uint64_t)ts.tv_sec * 1000000007u) ^ (uint64_t)ts.tv_nsec
+                   ^ ((uint64_t)getpid() << 32) ^ (uint64_t)(uintptr_t)&ts;
+        t ^= t >> 33; t *= 0xff51afd7ed558ccdull; t ^= t >> 33;   /* mix the bits */
+        if (!t) t = 1;
+        uint64_t expected = 0;
+        atomic_compare_exchange_strong(&rtd_tag, &expected, t);
+        tag = atomic_load(&rtd_tag);
+    }
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%%%%rtd.%016llx.%llu", (unsigned long long)tag,
+             (unsigned long long)atomic_fetch_add(&rtd_counter, 1));
     val_t rtd_ref = sym_intern_cstr(buf);
 
     RecordTypeSpec spec;
@@ -1924,6 +1947,11 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     val_t cond_list = V_NIL, *cond_tail = &cond_list;
     val_t case_list = V_NIL, *case_tail = &case_list;
 #define GUARD_APPEND(tail_, v_) do { *(tail_) = scm_cons((v_), V_NIL); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
+    /* (%guard-eq %sel i): the dispatch on the picked clause is a cond on the
+     * index, not a case, so each clause costs one fixnum constant (shared
+     * with its (set! %sel i)) instead of a quoted datum list of its own; the
+     * constant table of a chunk holds 256. */
+#define GUARD_SEL_IS(i_) scm_cons(S_GUARD_EQ, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL)))
     int ci = 0, ni = 0;
     cl = clauses;
     while (vis_pair(cl)) {
@@ -1961,14 +1989,14 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
                                           pick)));
             rest = scm_cons(S_ARROW, scm_cons(lam, V_NIL));
             val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
-            GUARD_APPEND(case_tail, scm_cons(scm_cons(vfix(ni), V_NIL), scm_cons(call, V_NIL)));
+            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
             ni++;
         } else {
             /* A clause body is (expr ...), an implicit begin; the case branch
              * has it as it is. */
             rest = PICK(ni);
             /* (else) with no body: the guard's value is void */
-            GUARD_APPEND(case_tail, scm_cons(scm_cons(vfix(ni), V_NIL), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL)));
+            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL)));
             ni++;
         }
         #undef PICK
@@ -1983,6 +2011,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
         GUARD_APPEND(cond_tail, scm_cons(S_ELSE2, scm_cons(raise_form, V_NIL)));
     }
 #undef GUARD_APPEND
+#undef GUARD_SEL_IS
     val_t handler_cond = scm_cons(S_COND2, cond_list);
 
     /* (lambda (var . %guard-unwound) cond-form) */
@@ -2000,8 +2029,8 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
                              scm_cons(weh_form, V_NIL)));
     /* (%guard-call/cc outer-lam) */
     val_t callcc = scm_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
-    /* (case %sel ((0) expr0 ...) ...) */
-    val_t case_form = scm_cons(S_CASE, scm_cons(g_sel, case_list));
+    /* (cond ((%guard-eq %sel 0) expr0 ...) ...) */
+    val_t case_form = scm_cons(S_COND2, case_list);
     /* (let ((var %exn)) case-form) */
     val_t bind_var = scm_cons(S_LET,
                          scm_cons(scm_cons(scm_cons(var, scm_cons(g_exn, V_NIL)), V_NIL),
