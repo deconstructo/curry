@@ -453,7 +453,7 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
  * which would incorrectly share one SymVar across repeated calls to an
  * enclosing function — a different, worse bug avoided by construction). */
 static void compile_symbolic(Compiler *c, val_t rest, int line) {
-    val_t sym_var_sym = sym_intern_cstr("sym-var");
+    val_t sym_var_sym = sym_intern_cstr("%sym-var");   /* #526: core, not the importer's */
     bool first = true;
     for (val_t p = rest; vis_pair(p); p = vcdr(p)) {
         val_t name = vcar(p);

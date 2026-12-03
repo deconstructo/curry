@@ -48,6 +48,12 @@
 (import (desugar none))
 (check "case with no imports" (list (none-case 'a) (none-case 'b)) '(1 2))
 (check "quasiquote with no imports" (none-qq 'x) '(x y))
+(define-library (desugar sym)
+  (import (only (scheme base) define))
+  (export sym-probe)
+  (begin (define (sym-probe) (symbolic zz) zz)))
+(import (desugar sym))
+(check "symbolic with only define imported" (sym-var? (sym-probe)) #t)
 
 ;; 3. The fallback is for %-names only: a core name still needs an import.
 (define-library (desugar strict)

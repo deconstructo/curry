@@ -54,8 +54,12 @@
  * v9: no change to the layout. guard compiles to different code (#406: its
  * handler takes a second argument, OP_RAISE pops two values, OP_CALL_CC is
  * new), and the cache is keyed on the source text only, so without a new
- * number a script cached by an older binary would keep its old guard code. */
-#define SCC_FMT_VER     '\x0b'   /* v8: persist Chunk.uses_local_macro (issue
+ * number a script cached by an older binary would keep its old guard code.
+ * v12: no change to the layout. case, quasiquote, symbolic and define-algebra
+ * call %-names (#526: %memv, %cons, %list, %append, %sym-var, %sym-expr), so
+ * a script cached by an older binary would keep calling the plain names, and
+ * one cached by this binary fails on an older one. */
+#define SCC_FMT_VER     '\x0c'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so

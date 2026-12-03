@@ -66,6 +66,7 @@
    (name file line) frames captured at raise time. Shared by every
    top-level catch site (script, REPL, -e, -c, .scc loading). */
 static void print_scheme_error(val_t exn) {
+    fflush(stdout);   /* output written before the error comes first */
     if (vis_condition(exn)) {
         /* (curry conditions)'s CL-style condition, e.g. from condition-error
            (tts-error, srfi-215's log conditions, etc.) -- distinct from the
