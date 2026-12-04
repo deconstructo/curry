@@ -517,6 +517,18 @@ static bool lambda_is_closed(Compiler *c, val_t params, val_t body, int *budget)
     return body_is_closed(c, body, &top, budget);
 }
 
+/* #558: is a known lambda's body still closed at this call site? The
+ * known[] registration proved it closed where it was defined: every free
+ * name was a global there. At a call site in a deeper scope, a local of
+ * the same name may sit in between, and the inlined body, compiled in the
+ * call site's scope, would read that local instead of the global. Checking
+ * the same way again at the call site catches exactly that; the body is
+ * small (INLINE_MAX_BODY_NODES), so the walk is cheap. */
+bool ir_known_body_closed_here(Compiler *c, val_t params, val_t body) {
+    int budget = INLINE_MAX_BODY_NODES;
+    return lambda_is_closed(c, params, body, &budget);
+}
+
 
 /* ── Tier 2.1 IR: lowering + codegen (src/ir.h) ──────────────────────────
  *

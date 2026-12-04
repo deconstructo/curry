@@ -520,6 +520,10 @@ void ir_emit(Compiler *c, IRNode *n) {
                  * budget on a splice that was never going to happen; see
                  * currently_inlining's own comment. */
                 !currently_inlining(c->known[slot].body) &&
+                /* #558: a local between the definition and this call
+                 * would capture one of the body's global references. */
+                ir_known_body_closed_here(c, c->known[slot].params,
+                                          c->known[slot].body) &&
                 ir_arena_take_inline_budget(c->ir_arena)) {
                 ir_emit_inline_call(c, c->known[slot].params,
                                      c->known[slot].body,

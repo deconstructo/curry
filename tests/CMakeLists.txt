@@ -65,6 +65,7 @@ add_test(NAME exception_model COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE
 add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_overflow_unwind_tests.scm)
 add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
+add_test(NAME inline_capture COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/inline_capture_tests.scm)
 add_test(NAME macro_scoping COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_scoping_tests.scm)
 add_test(NAME c_stack_audit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/c_stack_audit_tests.scm)
 add_test(NAME r7rs_gaps COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_gaps_tests.scm)
