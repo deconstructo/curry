@@ -299,6 +299,15 @@
   (fields z 10)
   (list z (point-x (make-point 1 2))))
 (check "R6RS record type: fields is not taken as a name" (r21) '(10 1))
+;; 21. Last review: R6RS record names hide a global macro in the prescan.
+(define-syntax make-q (syntax-rules () ((_ v) (define qq v))))
+(define (r22) (define-record-type q (fields v)) (display "") (q-v (make-q 5)))
+(check "R6RS record constructor hides a global macro" (r22) 5)
+(check "R6RS record: a define after an expression is still refused"
+       (guard (e (#t 'raised))
+         (eval '(let () (define-record-type q (fields v)) (make-q 5) (define later 3) later)
+               (interaction-environment)))
+       'raised)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

@@ -1069,8 +1069,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
  * the names known. */
 /* Add the names the definition `form` binds to *names: (define name ...),
  * (define (name ...) ...) (also curried), (define-values formals ...),
- * R7RS (define-record-type type ctor pred (field accessor [modifier])...).
- * R6RS define-record-type adds nothing (its clauses are not names).
+ * define-record-type (R7RS or R6RS: what record_type_build_spec binds).
  * Anything else adds nothing. A name already in the list is not added
  * again, and at most MAX_LOCALS + 1 names are added: more fails to compile
  * anyway, and the cap keeps resolve_macro's search of the list short. */
@@ -1093,20 +1092,15 @@ static void form_defined_names(val_t form, val_t *names, int *count) {
         for (; vis_pair(target); target = vcdr(target)) add_name(vcar(target), names, count);
         add_name(target, names, count);
     } else if (head == S_DEFINE_RECORD_TYPE) {
-        /* R7RS shape only: a constructor (a name, a (name field ...) list
-         * or #f) followed by a predicate name. */
-        val_t rest = vcdr(vcdr(form));
-        if (!vis_pair(rest) || !vis_pair(vcdr(rest))) return;
-        val_t ctor = vcar(rest), pred = vcar(vcdr(rest));
-        if (!vis_symbol(pred)) return;
-        if (vis_pair(ctor)) ctor = vcar(ctor);
-        if (!vis_symbol(ctor) && ctor != V_FALSE) return;
-        add_name(ctor, names, count);
-        add_name(pred, names, count);
-        for (rest = vcdr(vcdr(rest)); vis_pair(rest); rest = vcdr(rest))
-            for (val_t f = vis_pair(vcar(rest)) ? vcdr(vcar(rest)) : V_NIL;
-                 vis_pair(f); f = vcdr(f))
-                add_name(vcar(f), names, count);
+        /* The names prescan_body reserves, from the same parser, so the two
+         * agree for R7RS and R6RS record types. A malformed one adds
+         * nothing; the real compile reports it. */
+        RecordTypeSpec spec;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, record_type_build_spec(vcdr(form), V_FALSE, &spec), raised = true);
+        if (!raised)
+            for (int i = 0; i < spec.count; i++) add_name(spec.bindings[i].name, names, count);
     }
 }
 
