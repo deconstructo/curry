@@ -64,6 +64,9 @@ typedef struct {
     int    box_id;     /* #448: identity of a boxable local within one top-level
                           compile (BoxSession), or -1 for one that never is  */
     bool   boxed;      /* #448: lives in a box (OP_BOX_LOCAL after binding)  */
+    unsigned long seq; /* #507: when the name was bound (next_bind_seq); the
+                          later of a local and a local macro of one name in
+                          the same Compiler is the inner binding           */
 } Local;
 
 typedef struct {
@@ -103,6 +106,7 @@ typedef struct {
     val_t name;
     val_t transformer;
     int   depth;
+    unsigned long seq; /* #507: see Local::seq */
 } SyntaxLocal;
 
 struct Compiler {
@@ -161,6 +165,17 @@ struct Compiler {
      * treats them as local variables, as compile_define_syntax would
      * (visible_local_names). */
     val_t prescan_vars;
+    int   prescan_var_count;   /* length of prescan_vars (add_name's cap) */
+    /* #509: the first prescan pass's prescan_syntax entries, during the
+     * second pass only. A procedural (not syntax-rules) body-local
+     * transformer does not depend on the local-name lists the second pass
+     * changes, so it is reused instead of evaluating its expression a
+     * second time. */
+    val_t prescan_reuse;
+    /* #509: set when the current prescan's first pass built a body-local
+     * syntax-rules transformer (the only kind that depends on the local
+     * variable names, so the only reason for a second pass). */
+    bool  prescan_sr_built;
 
     /* #448: this Compiler's parameters are read raw by generated code (a
      * named-let's outer wrapper forwards them with OP_LOAD_LOCAL), so none
@@ -231,7 +246,8 @@ void begin_scope(Compiler *c);
 void end_scope(Compiler *c, int line);
 
 int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
-bool resolve_syntax_local(Compiler *c, val_t name, val_t *out_transformer);
+bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
+unsigned long next_bind_seq(void);
 
 int  add_local(Compiler *c, val_t name);
 int  reserve_pending_slot(Compiler *c);
@@ -250,8 +266,9 @@ void emit_store(Compiler *c, val_t name, int line);
 int  compile_params(Compiler *c, val_t params);
 void lambda_prescan(Compiler *c, val_t body, int line);
 val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer);
-val_t take_prescan_syntax(Compiler *c, val_t args);
+val_t take_prescan_syntax(Compiler *c, val_t args, bool *failed);
 val_t visible_local_names(Compiler *c);
+val_t with_visible_local_macros(Compiler *c, val_t names);
 
 void require_min_args(val_t args, int min, const char *form_name);
 bool currently_inlining(val_t body);

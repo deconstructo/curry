@@ -601,6 +601,22 @@ val_t visible_local_names(Compiler *c) {
     return names;
 }
 
+/* `names` with the names of the local macros visible here added: those of
+ * this function and of every enclosing one (let-syntax, letrec-syntax, a
+ * body's define-syntax). A macro's template may refer to them, so they go
+ * with the local variable names (sr_current_local_vars), which
+ * sr_is_protected does not rename as references (#508). Not with
+ * sr_current_local_macros: a name there is also never renamed as a binder
+ * the template introduces, and a template's (let ((helper 5)) ...) must
+ * still not capture the user's helper. */
+val_t with_visible_local_macros(Compiler *c, val_t names) {
+    for (Compiler *k = c; k; k = k->enclosing)
+        for (int i = 0; i < k->syntax_local_count; i++)
+            if (vis_symbol(k->syntax_locals[i].name))
+                names = scm_cons(k->syntax_locals[i].name, names);
+    return names;
+}
+
 /* (define-syntax name transformer-expr). At top level (scope_depth == 0)
  * this registers into GLOBAL_ENV immediately — eagerly, at compile time,
  * rather than ONLY deferring to a runtime tree-eval call — so a macro
@@ -681,11 +697,20 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
     val_t saved_locals = sr_get_current_local_macros();
     val_t saved_vars   = sr_get_current_local_vars();
     sr_set_current_local_macros(scm_cons(name, saved_locals));
-    sr_set_current_local_vars(visible_local_names(c));
+    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
     /* A body-local macro the body prescan already built is used as it is,
      * so the expansions the prescan made with it are the real compile's
      * expansions too (#501). */
-    val_t transformer = take_prescan_syntax(c, args);
+    bool failed;
+    val_t transformer = take_prescan_syntax(c, args, &failed);
+    bool from_prescan = transformer != V_VOID;
+    if (failed) {
+        /* The prescan's evaluation raised: raise that, without evaluating
+         * the expression a second time (#509). */
+        sr_set_current_local_macros(saved_locals);
+        sr_set_current_local_vars(saved_vars);
+        scm_raise_val(transformer);
+    }
     ExnHandler ds_h;
     if (transformer == V_VOID) SCM_PROTECT(ds_h,
         transformer = compile_time_eval(xfm_expr),
@@ -763,7 +788,14 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
                         scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
         compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
-        add_syntax_local(c, name, transformer);
+        /* The prescan registered a macro it built already; registering it
+         * again would use two of the scope's MAX_SYNTAX_LOCALS entries. */
+        bool registered = false;
+        if (from_prescan)
+            for (int i = c->syntax_local_count - 1; i >= 0; i--)
+                if (c->syntax_locals[i].name == name &&
+                    c->syntax_locals[i].transformer == transformer) { registered = true; break; }
+        if (!registered) add_syntax_local(c, name, transformer);
         emit(c, OP_VOID, line); /* define-syntax returns void */
     }
 }
@@ -816,7 +848,7 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
         names = scm_cons(vcar(vcar(b)), names);
     sr_set_current_local_macros(names);
     val_t saved_vars = sr_get_current_local_vars();
-    sr_set_current_local_vars(visible_local_names(c));
+    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
 
     val_t b = bindings;
     ExnHandler ls_h;
@@ -944,12 +976,7 @@ static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
         return true;
     if (vis_symbol(raw_head)) {
         val_t transformer;
-        bool is_macro = resolve_syntax_local(c, raw_head, &transformer);
-        if (!is_macro && c->chunk->target_env != V_VOID)
-            is_macro = vis_syntax(env_lookup_or_false(c->chunk->target_env, raw_head));
-        if (!is_macro)
-            is_macro = vis_syntax(env_lookup_or_false(GLOBAL_ENV, raw_head));
-        if (is_macro) return true;  /* unconditional bail-out, see comment above */
+        if (resolve_macro(c, raw_head, &transformer)) return true;  /* unconditional bail-out, see comment above */
     }
     for (val_t p = expr; vis_pair(p); p = vcdr(p))
         if (expr_mentions_set_target(c, vcar(p), name)) return true;
@@ -2484,7 +2511,7 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
  * declared in compiler_internal.h, shared with ir_lower.c's dispatch. */
 
 /* Classification only -- never executes a handler, never mutates `c`
- * except via the macro-lookup path's own resolve_syntax_local/env_lookup
+ * except via the macro-lookup path's own resolve_macro/env_lookup
  * calls, which are read-only queries (unlike resolve_local/
  * resolve_upvalue, they register nothing). Sets *transformer_out only
  * when returning SF_MACRO. Conditions and their order are copied
@@ -2545,23 +2572,15 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
         val_t transformer;
         /* A match here means Chunk::uses_local_macro (chunk.h) is now set
          * on every chunk from c up to the one whose syntax_locals table
-         * owns the macro -- resolve_syntax_local (compiler.c) does the
+         * owns the macro -- resolve_macro (compiler.c) does the
          * marking itself, since the LLVM JIT tier inlines nested lambdas
          * into their enclosing closure's native code and every one of
          * those enclosing chunks needs the flag, not just c->chunk. See
          * maybe_jit_bcc (runtime.c) for why -- closes issue #114. */
-        bool is_macro = resolve_syntax_local(c, head, &transformer);
-        if (!is_macro && c->chunk->target_env != V_VOID) {
-            val_t macro = env_lookup_or_false(c->chunk->target_env, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
+        if (resolve_macro(c, head, &transformer)) {
+            *transformer_out = transformer;
+            return SF_MACRO;
         }
-        if (!is_macro) {
-            val_t macro = env_lookup_or_false(GLOBAL_ENV, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
-        }
-        if (is_macro) { *transformer_out = transformer; return SF_MACRO; }
     }
     return SF_NONE;
 }

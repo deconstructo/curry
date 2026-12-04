@@ -1878,7 +1878,7 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
          * itself is never part of that captured AST, so it never trips
          * the "let-syntax" entry in UNSUPPORTED_FORMS above either. That
          * gap (issue #114) is closed at the bytecode-compiler level
-         * instead, upstream of codegen ever running: resolve_syntax_local
+         * instead, upstream of codegen ever running: resolve_macro
          * (compiler.c) marks Chunk::uses_local_macro (chunk.h) on every
          * chunk from a local-macro reference up to the one owning it, and
          * maybe_jit_bcc (runtime.c) refuses JIT promotion for such a

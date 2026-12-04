@@ -75,7 +75,7 @@ void  sr_set_current_env(val_t env) { sr_current_env = env; }
 /* Companion to sr_current_env, for compiler.c's let-syntax/letrec-syntax
  * and locally-scoped (scope_depth != 0) define-syntax. Those macros'
  * names live ONLY in the compiler's own compile-time SyntaxLocal table
- * (add_syntax_local/resolve_syntax_local, compiler.c) -- never in any
+ * (add_syntax_local/resolve_macro, compiler.c) -- never in any
  * runtime EnvFrame env_lookup_slot can see, unlike a top-level
  * define-syntax (env_define(GLOBAL_ENV, ...)) or a tree-walked library
  * body's define-syntax (a real, if isolated, runtime env). Without this,
@@ -672,7 +672,6 @@ static bool sr_binder_eligible(SrScopeCtx *cx, val_t sym) {
     if (sr_is_pattern_var(sym, cx->bindings, cx->ell_bindings)) return false;
     if (sr_is_literal(sym, cx->literals)) return false;
     if (sr_is_special_keyword(sym)) return false;
-    if (sr_sym_in_list(sym, cx->local_macros)) return false;
     if (sr_sym_in_list(sym, cx->inner_pvars)) return false;
     return true;
 }

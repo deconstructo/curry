@@ -137,7 +137,7 @@ typedef struct {
      * define-library bodies. */
     val_t  target_env;
 
-    /* Set by resolve_syntax_local (compiler.c) whenever compiling this
+    /* Set by resolve_macro (compiler.c) whenever compiling this
      * chunk's body -- or a lambda nested textually inside it, arbitrarily
      * many levels deep -- resolves a macro use via a let-syntax/letrec-
      * syntax-local binding, as opposed to one bound by top-level

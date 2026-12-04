@@ -1110,7 +1110,7 @@ static JitRefusal jit_gate(const BcClosure *cl) {
      * -- so codegen.cpp can silently compile a call to such a macro's name
      * as an ordinary procedure call. classify_head (compiler_classic.c)
      * sets this flag whenever compiling this chunk resolved a name via
-     * resolve_syntax_local. See issue #114. */
+     * resolve_macro. See issue #114. */
     if (ch->uses_local_macro) return JR_LOCAL_MACRO;
     /* Issue #291: closures with upvalues stay on the bytecode VM. The JIT
      * used to compile them with each upvalue's value at compile time baked

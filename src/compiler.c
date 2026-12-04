@@ -151,6 +151,9 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
+    c->prescan_reuse      = V_NIL;
+    c->prescan_sr_built   = false;
+    c->prescan_var_count  = 0;
     g_compile_self_tail_name    = V_FALSE;
     g_compile_self_tail_mutated = false;
     /* Eagerly allocated for every root Compiler (enc == NULL): compile()
@@ -312,7 +315,7 @@ static void ensure_syntax_local_capacity(Compiler *c) {
 }
 
 /* Register a macro visible from here to the end of the enclosing scope
- * (and to any nested lambda compiled within it, via resolve_syntax_local's
+ * (and to any nested lambda compiled within it, via resolve_macro's
  * walk up ->enclosing) — used by internal define-syntax and by
  * let-syntax/letrec-syntax. */
 int add_syntax_local(Compiler *c, val_t name, val_t transformer) {
@@ -327,48 +330,85 @@ int add_syntax_local(Compiler *c, val_t name, val_t transformer) {
     s->name        = name;
     s->transformer = transformer;
     s->depth       = c->scope_depth;
+    s->seq         = next_bind_seq();
     return c->syntax_local_count++;
 }
 
-/* Walk this compiler's local macro table, then each enclosing compiler in
- * turn (a nested lambda sees its parent's local macros, same as upvalues).
- * Inner bindings shadow outer ones. Returns false (not found) if no local
- * macro matches — the caller should then fall back to a GLOBAL_ENV lookup.
- *
- * On a match, also marks Chunk::uses_local_macro (chunk.h) on every
- * compiler from `c` up to and including the one whose own syntax_locals
- * table actually owns the match — not just `c->chunk` itself. This
- * matters because the LLVM JIT tier (src/llvm/codegen.cpp's emit_lambda)
- * compiles a nested lambda literal INLINE into its enclosing function's
- * native code, rather than through that nested lambda's own chunk's
- * independent maybe_jit_bcc gate — so if only c->chunk were marked, an
- * outer closure embedding this exact nested lambda body would still get
- * JIT-promoted and inline-compile straight through the unmarked outer
- * chunk, miscompiling the very same local-macro call the inner chunk's
- * own (correctly set, but never independently consulted in that case)
- * flag was meant to guard against. Marking every level from `c` to the
- * owning `cc` covers every chunk whose own JIT promotion could pull this
- * macro use in, however many lambdas deep the reference is (issue #114's
- * fix was originally only chunk-local and missed this). Every caller of
- * resolve_syntax_local gets this for free rather than needing its own
- * copy of this logic, including callers (expr_mentions_set_target,
- * ir_lower.c's head_is_macro) that only use the boolean result for
- * unrelated analysis -- harmless, since a true result there means the
- * same head position will also be classify_head'd for real compilation
- * of the very same body. */
-bool resolve_syntax_local(Compiler *c, val_t name, val_t *out_transformer) {
-    for (Compiler *cc = c; cc; cc = cc->enclosing) {
-        for (int i = cc->syntax_local_count - 1; i >= 0; i--)
-            if (cc->syntax_locals[i].name == name) {
-                *out_transformer = cc->syntax_locals[i].transformer;
-                for (Compiler *m = c; m; m = m->enclosing) {
-                    m->chunk->uses_local_macro = true;
-                    if (m == cc) break;
-                }
-                return true;
-            }
-    }
+/* #507: a counter stamped on every local variable and local macro when
+ * it is bound, so the inner of two bindings of one name in the same
+ * Compiler is the one with the larger number. Scopes nest, and end_scope
+ * drops both kinds of binding together, so the most recently bound live
+ * binding is the innermost one. */
+static _Thread_local unsigned long bind_seq;
+unsigned long next_bind_seq(void) { return ++bind_seq; }
+
+static bool list_memq(val_t list, val_t x) {
+    for (; vis_pair(list); list = vcdr(list))
+        if (vcar(list) == x) return true;
     return false;
+}
+
+/* Is the head `name` a macro use here, and with which transformer? The
+ * innermost binding of `name` decides (#507): walking this Compiler and
+ * then each enclosing one, a local variable or parameter hides a macro
+ * bound outside it (a local macro of an enclosing scope, a library's or
+ * the global environment's macro), and a local macro (let-syntax,
+ * letrec-syntax, a body's define-syntax) hides what is bound outside it.
+ * Within one Compiler the later binding (Local::seq, SyntaxLocal::seq) is
+ * the inner one. While the body prescan runs, the names the body defines
+ * (prescan_vars) count as local variables of this Compiler, since their
+ * slots are reserved only after the prescan has expanded the body. With
+ * no local binding, a binding in the library's environment (target_env)
+ * decides, whatever its value; then GLOBAL_ENV.
+ *
+ * Every place that asks "is this head a macro" calls this, so they cannot
+ * disagree: classify_head, the prescan's expansion, ir_lower's
+ * head_is_macro, expr_mentions_set_target.
+ *
+ * On a local-macro match, also marks Chunk::uses_local_macro (chunk.h) on
+ * every compiler from `c` up to and including the one whose own
+ * syntax_locals table owns the match -- not just `c->chunk` itself. The
+ * LLVM JIT tier (src/llvm/codegen.cpp's emit_lambda) compiles a nested
+ * lambda literal INLINE into its enclosing function's native code, so
+ * every chunk whose own JIT promotion could pull this macro use in needs
+ * the flag; maybe_jit_bcc (runtime.c) refuses such a chunk (issue #114).
+ * Callers that only use the boolean result for analysis get the marking
+ * too -- harmless, since a true result there means the same head will be
+ * classified for real compilation of the same body. */
+bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
+    if (!vis_symbol(name)) return false;
+    if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name))
+        return false;
+    for (Compiler *cc = c; cc; cc = cc->enclosing) {
+        int li = resolve_local(cc, name);
+        int si = -1;
+        for (int i = cc->syntax_local_count - 1; i >= 0; i--)
+            if (cc->syntax_locals[i].name == name) { si = i; break; }
+        if (si >= 0 && (li < 0 || cc->syntax_locals[si].seq > cc->locals[li].seq)) {
+            *out_transformer = cc->syntax_locals[si].transformer;
+            for (Compiler *m = c; m; m = m->enclosing) {
+                m->chunk->uses_local_macro = true;
+                if (m == cc) break;
+            }
+            return true;
+        }
+        if (li >= 0) return false;
+    }
+    if (c->chunk->target_env != V_VOID) {
+        val_t *slot = env_lookup_slot(c->chunk->target_env, name);
+        if (slot) {
+            val_t v = env_slot_load(slot);
+            if (!vis_syntax(v)) return false;
+            *out_transformer = as_syntax(v)->transformer;
+            return true;
+        }
+    }
+    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
+    if (!slot) return false;
+    val_t v = env_slot_load(slot);
+    if (!vis_syntax(v)) return false;
+    *out_transformer = as_syntax(v)->transformer;
+    return true;
 }
 
 void check_call_argc(int argc) {
@@ -388,6 +428,7 @@ int add_local(Compiler *c, val_t name) {
     l->captured = false;
     l->box_id   = -1;
     l->boxed    = false;
+    l->seq      = next_bind_seq();
     l->dbg_idx  = chunk_local_debug_add(c->chunk, name, c->local_count,
                                         chunk_pos(c->chunk));
     /* Tier 2.3: this physical slot may have most recently held some other,
@@ -706,18 +747,7 @@ static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
             return form; /* already recognized as-is -- nothing to expand */
 
         val_t transformer;
-        bool is_macro = resolve_syntax_local(c, head, &transformer);
-        if (!is_macro && c->chunk->target_env != V_VOID) {
-            val_t macro = env_lookup_or_false(c->chunk->target_env, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
-        }
-        if (!is_macro) {
-            val_t macro = env_lookup_or_false(GLOBAL_ENV, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
-        }
-        if (!is_macro) return form;
+        if (!resolve_macro(c, head, &transformer)) return form;
 
         ExnHandler h;
         val_t expanded = V_FALSE;
@@ -775,8 +805,23 @@ val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer) {
  * (the cdr of the form, compared by identity), removed from the table;
  * V_VOID if there is none. compile_define_syntax uses it, so a macro use
  * the prescan expanded with it resolves to the same transformer. (#501) */
-val_t take_prescan_syntax(Compiler *c, val_t args) {
-    return take_entry(&c->prescan_syntax, args);
+/* Each prescan_syntax entry is (args . (value . failed)): failed is #t
+ * when evaluating the transformer expression raised in the prescan, and
+ * value is then the condition, which the real compile raises instead of
+ * evaluating the expression again (#509: evaluating it twice made a
+ * transformer whose own body has a failing define-syntax cost 2^depth
+ * evaluations). The flag is part of the entry, not of the value, so no
+ * transformer value can pass for a failure. */
+static val_t prescan_entry(val_t value, bool failed) {
+    return scm_cons(value, failed ? V_TRUE : V_FALSE);
+}
+
+val_t take_prescan_syntax(Compiler *c, val_t args, bool *failed) {
+    val_t e = take_entry(&c->prescan_syntax, args);
+    *failed = false;
+    if (e == V_VOID) return V_VOID;
+    *failed = vcdr(e) == V_TRUE;
+    return vcar(e);
 }
 
 /* True if a body define of `name` already has its slot reserved in this
@@ -801,6 +846,8 @@ static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
  * is spliced in (R7RS: its definitions are the body's definitions, #497), and
  * a macro use that expands to a define or a begin is expanded. Used only to
  * find what to reserve; the real compile still sees the original forms. */
+static void form_defined_names(val_t form, val_t *names, int *count);
+
 static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
     check_c_stack_depth("compile");
     for (; vis_pair(body); body = vcdr(body)) {
@@ -809,16 +856,23 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
             lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
             prescan_flatten(c, vcdr(form), rev);
         else {
-            /* A body-local (define-syntax n (syntax-rules ...)) is registered
-             * now, so a later macro use in the same body that expands to a
-             * define is expanded here too (#498); compile_define_syntax
-             * registers it again when the body is compiled. A failure is
-             * left for that real pass to report. */
+            /* The names of every definition reached, also one a macro use
+             * produced or one inside a (begin ...) a macro produced, hide
+             * a global macro in the rest of the body from now on (#507). */
+            form_defined_names(form, &c->prescan_vars, &c->prescan_var_count);
+            /* A body-local (define-syntax n transformer) is registered now,
+             * so a later macro use in the same body that expands to a
+             * define is expanded here too (#498) -- whatever the
+             * transformer is: syntax-rules, or a procedure such as a
+             * syntax-case lambda (#509). compile_define_syntax takes the
+             * transformer built here (take_prescan_syntax) instead of
+             * evaluating the expression again. A failure is left for that
+             * real pass to report. */
             if (vis_pair(form) && vis_symbol(vcar(form)) &&
                 lang_translate(vcar(form)) == S_DEFINE_SYNTAX &&
                 scm_list_length(form) == 3 && vis_symbol(vcar(vcdr(form)))) {
                 val_t xfm = vcar(vcdr(vcdr(form)));
-                if (vis_pair(xfm) && vcar(xfm) == S_SYNTAX_RULES) {
+                {
                     /* Built as compile_define_syntax builds it: its own name
                      * and the body's variables are not renamed in its
                      * templates. The real compile uses the expansions made
@@ -826,7 +880,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     val_t name = vcar(vcdr(form));
                     val_t saved_locals = sr_get_current_local_macros();
                     val_t saved_vars   = sr_get_current_local_vars();
-                    val_t vars = visible_local_names(c);
+                    val_t vars = with_visible_local_macros(c, visible_local_names(c));
                     for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
                         vars = scm_cons(vcar(p), vars);
                     sr_set_current_local_macros(scm_cons(name, saved_locals));
@@ -834,13 +888,36 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     ExnHandler h;
                     bool raised = false;
                     val_t t = V_VOID;
-                    SCM_PROTECT(h, t = compile_time_eval(xfm), raised = true);
+                    /* In the second pass, a transformer the first pass
+                     * built that does not depend on the local names (not
+                     * syntax-rules), or a failure, is reused. */
+                    val_t reuse = V_VOID;
+                    for (val_t p = c->prescan_reuse; vis_pair(p); p = vcdr(p))
+                        if (vcar(vcar(p)) == vcdr(form)) {
+                            val_t e = vcdr(vcar(p)), l, r, el;
+                            if (vcdr(e) == V_TRUE ||
+                                !sr_transformer_data(vcar(e), &l, &r, &el))
+                                reuse = e;
+                            break;
+                        }
+                    if (reuse != V_VOID) {
+                        t = vcar(reuse);
+                        raised = vcdr(reuse) == V_TRUE;
+                    } else {
+                        SCM_PROTECT(h, t = compile_time_eval(xfm), {
+                            raised = true;
+                            t = h.exn;
+                        });
+                    }
                     sr_set_current_local_macros(saved_locals);
                     sr_set_current_local_vars(saved_vars);
                     if (!raised) {
+                        val_t l, r, el;
                         add_syntax_local(c, name, t);
-                        c->prescan_syntax = scm_cons(scm_cons(vcdr(form), t), c->prescan_syntax);
+                        if (sr_transformer_data(t, &l, &r, &el)) c->prescan_sr_built = true;
                     }
+                    c->prescan_syntax = scm_cons(scm_cons(vcdr(form), prescan_entry(t, raised)),
+                                                c->prescan_syntax);
                 }
             }
             *rev = scm_cons(form, *rev);
@@ -908,7 +985,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                 }
             } else if (lang_translate(vcar(form)) == S_DEFINE_SYNTAX) {
                 /* Macro registration is pure compile-time bookkeeping (see
-                 * add_syntax_local/resolve_syntax_local) — no VM stack slot
+                 * add_syntax_local/resolve_macro) — no VM stack slot
                  * to reserve.  compile_define_syntax registers it into
                  * c.syntax_locals sequentially as compile_seq reaches this
                  * form for real, so later forms in this same body see it. */
@@ -990,6 +1067,61 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
  * expansion registered a body-local macro, its names are collected, the
  * expansions and macros are dropped, and the body is expanded again with
  * the names known. */
+/* Add the names the definition `form` binds to *names: (define name ...),
+ * (define (name ...) ...) (also curried), (define-values formals ...),
+ * define-record-type (R7RS or R6RS: what record_type_build_spec binds).
+ * Anything else adds nothing. A name already in the list is not added
+ * again, and at most MAX_LOCALS + 1 names are added: more fails to compile
+ * anyway, and the cap keeps resolve_macro's search of the list short. */
+static void add_name(val_t name, val_t *names, int *count) {
+    if (vis_symbol(name) && *count <= MAX_LOCALS && !list_memq(*names, name)) {
+        *names = scm_cons(name, *names);
+        (*count)++;
+    }
+}
+
+static void form_defined_names(val_t form, val_t *names, int *count) {
+    if (!vis_pair(form) || !vis_symbol(vcar(form)) || !vis_pair(vcdr(form)))
+        return;
+    val_t head = lang_translate(vcar(form));
+    val_t target = vcar(vcdr(form));
+    if (head == S_DEFINE) {
+        for (int i = 0; i < 64 && vis_pair(target); i++) target = vcar(target);
+        add_name(target, names, count);
+    } else if (head == S_DEFINE_VALUES) {
+        for (; vis_pair(target); target = vcdr(target)) add_name(vcar(target), names, count);
+        add_name(target, names, count);
+    } else if (head == S_DEFINE_RECORD_TYPE) {
+        /* The names prescan_body reserves, from the same parser, so the two
+         * agree for R7RS and R6RS record types. A malformed one adds
+         * nothing; the real compile reports it. */
+        RecordTypeSpec spec;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, record_type_build_spec(vcdr(form), V_FALSE, &spec), raised = true);
+        if (!raised)
+            for (int i = 0; i < spec.count; i++) add_name(spec.bindings[i].name, names, count);
+    }
+}
+
+/* The names a body's literal definitions bind (form_defined_names), also
+ * inside a body-level (begin ...), without expanding any macro. The
+ * prescan treats them as local variables while it expands the body
+ * (resolve_macro, #507), so a use of a body variable that is also the
+ * name of a global macro is not expanded as that macro. prescan_flatten
+ * adds the names of a definition a macro use produces as it expands it. */
+static void literal_body_names(val_t body, val_t *names, int *count, int depth) {
+    if (depth > 64) return;
+    for (; vis_pair(body) && *count <= MAX_LOCALS; body = vcdr(body)) {
+        val_t form = vcar(body);
+        if (vis_pair(form) && vis_symbol(vcar(form)) &&
+            lang_translate(vcar(form)) == S_BEGIN)
+            literal_body_names(vcdr(form), names, count, depth + 1);
+        else
+            form_defined_names(form, names, count);
+    }
+}
+
 void lambda_prescan(Compiler *c, val_t body, int line) {
     /* This body's expansions go into a table of their own, merged into the
      * Compiler's table at the end, so the first expansion's entries can be
@@ -1001,25 +1133,54 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     ExnHandler h;
     val_t exn = V_VOID;
     bool raised = false;
+    val_t saved_vars   = c->prescan_vars;
+    bool  saved_sr     = c->prescan_sr_built;
+    val_t literal      = V_NIL;
+    int   nliteral     = 0;
+    literal_body_names(body, &literal, &nliteral, 0);
     c->prescan_expansions = V_NIL;
+    int   saved_count  = c->prescan_var_count;
+    c->prescan_vars       = literal;
+    c->prescan_var_count  = nliteral;
+    c->prescan_sr_built   = false;
     SCM_PROTECT(h, {
         prescan_flatten(c, body, &rev);
-        if (c->syntax_local_count > saved_syntax) {
-            val_t names = V_NIL;
+        /* The first pass built its syntax-rules macros knowing the body's
+         * literal definitions. Only when one was built and a macro use
+         * defines a name the literal scan did not see is the body expanded
+         * again with every name known; otherwise the first pass's macros
+         * are already the ones the real compile would build. */
+        val_t names = V_NIL;
+        bool  again = false;
+        if (c->prescan_sr_built) {
             prescan_body(c, rev, line, &names);
+            for (val_t p = names; vis_pair(p); p = vcdr(p))
+                if (!list_memq(literal, vcar(p))) { again = true; break; }
+        }
+        if (again) {
             c->syntax_local_count = saved_syntax;
             c->prescan_expansions = V_NIL;
+            c->prescan_reuse      = c->prescan_syntax;
             c->prescan_syntax     = saved_syn;
-            c->prescan_vars       = names;
+            /* Every name known, deduplicated and capped like the first
+             * pass's list (add_name). */
+            val_t all = literal;
+            int   nall = nliteral;
+            for (val_t p = names; vis_pair(p); p = vcdr(p))
+                add_name(vcar(p), &all, &nall);
+            c->prescan_vars       = all;
+            c->prescan_var_count  = nall;
             rev = V_NIL;
             prescan_flatten(c, body, &rev);
-            c->prescan_vars       = V_NIL;
         }
         prescan_body(c, rev, line, NULL);
     }, { exn = h.exn; raised = true; });
     val_t mine = c->prescan_expansions;
     c->prescan_expansions = saved_exp;
-    c->prescan_vars = V_NIL;
+    c->prescan_vars = saved_vars;
+    c->prescan_var_count = saved_count;
+    c->prescan_reuse = V_NIL;
+    c->prescan_sr_built = saved_sr;
     if (raised) scm_raise_val(exn);
     if (mine == V_NIL) return;
     if (saved_exp == V_NIL) { c->prescan_expansions = mine; return; }
@@ -1142,7 +1303,7 @@ Compiler *compiler_ir_session_new_root(const char *name, IRArena **out_arena) {
  * the one thing that actually matters for correctness here even though
  * this session never populates real locals[]/upvals[] (nothing during
  * LOWERING reads those -- see this function's own header note below) --
- * resolve_syntax_local walks ->enclosing to find a macro registered in
+ * resolve_macro walks ->enclosing to find a macro registered in
  * an outer scope, so a nested lambda's own body must chain to its
  * parent's session Compiler to see macros defined above it. */
 Compiler *compiler_ir_session_new_child(Compiler *parent, const char *name) {
@@ -1165,9 +1326,9 @@ Compiler *compiler_ir_session_new_child(Compiler *parent, const char *name) {
  *
  * Verified during this landing that lowering itself never actually reads
  * this Compiler's locals[]/known[]/upvals[]/local_count/chunk fields --
- * only ->enclosing (macro visibility, resolve_syntax_local) and
+ * only ->enclosing (macro visibility, resolve_macro) and
  * ->syntax_locals[] (macro registration/lookup) are ever touched by
- * ir_lower's own dispatch (classify_head checks resolve_syntax_local,
+ * ir_lower's own dispatch (classify_head checks resolve_macro,
  * never resolve_local/resolve_upvalue -- variable/call-site resolution
  * is entirely an ir_emit-time concern, deferred by design, see ir.h's own
  * comments on IR_VAR_REF/IR_CALL). This session API deliberately does
