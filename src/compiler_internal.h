@@ -292,6 +292,7 @@ bool body_mentions_set_target(Compiler *c, val_t body, val_t name);
 
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line);
 IRNode *ir_optimize(IRNode *n);
+bool ir_known_body_closed_here(Compiler *c, val_t params, val_t body);
 IRNode *ir_lower_lambda(Compiler *c, val_t params, val_t body,
                          const char *name, int line);
 
