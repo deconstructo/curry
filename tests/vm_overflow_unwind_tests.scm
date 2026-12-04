@@ -155,8 +155,20 @@
 ;; limit to 64 MB): the last raise if everything fits, else the overflow.
 (check "raising after thunks, the issue's depth"
        (and (memv (guard (e (#t (code e))) (raising-afters 300)) '(2 stack-overflow)) #t) #t)
+
+;; Checks that need the C stack to run out go in an actor: its stack size is
+;; fixed, while on the main thread whether a depth fits depends on the
+;; process's limit and the build's frame sizes (#562).
+(define (in-actor thunk)
+  (define sem (make-semaphore 0))
+  (define result #f)
+  (spawn (lambda ()
+           (set! result (guard (e (#t (code e))) (thunk)))
+           (sem-post! sem)))
+  (sem-wait! sem)
+  result)
 (check "raising after thunks, far too deep"
-       (guard (e (#t (code e))) (raising-afters 100000)) 'stack-overflow)
+       (in-actor (lambda () (raising-afters 100000))) 'stack-overflow)
 (define afters-run 0)
 (define (counting-raising-afters n)
   (dynamic-wind (lambda () #f)
@@ -174,22 +186,19 @@
        (guard (e (#t (code e))) (mutex-raising-afters 1)) 2)
 (check "the mutex is free afterwards"
        (with-mutex mx517 (lambda () 'locked-again)) 'locked-again)
-(define sem517 (make-semaphore 0))
-(define actor517 #f)
-(spawn (lambda ()
-         (set! actor517 (guard (e (#t (code e))) (raising-afters 3000)))
-         (sem-post! sem517)))
-(sem-wait! sem517)
-(check "raising after thunks in an actor" actor517 'stack-overflow)
+(check "raising after thunks in an actor"
+       (in-actor (lambda () (raising-afters 3000))) 'stack-overflow)
 ;; parameterize and with-assumptions restore through a C cleanup, which runs
 ;; even where the Scheme after thunks are skipped.
 (define p517 (make-parameter 'outer))
 (check "parameterize around raising after thunks: the overflow arrives"
-       (guard (e (#t (code e))) (parameterize ((p517 'inner)) (raising-afters 3000)))
+       (in-actor (lambda () (parameterize ((p517 'inner)) (raising-afters 3000))))
        'stack-overflow)
 (check "and the parameter is restored" (p517) 'outer)
 (define x517 (sym-var 'x517))
-(guard (e (#t #f)) (with-assumptions ((x517 positive)) (raising-afters 3000)))
+(check "with-assumptions around raising after thunks: the overflow arrives"
+       (in-actor (lambda () (with-assumptions ((x517 positive)) (raising-afters 3000))))
+       'stack-overflow)
 (check "with-assumptions around raising after thunks: the assumption is removed"
        (equal? (simplify (sqrt (* x517 x517))) (abs x517)) #t)
 
