@@ -153,6 +153,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->prescan_vars       = V_NIL;
     c->prescan_reuse      = V_NIL;
     c->prescan_sr_built   = false;
+    c->prescan_var_count  = 0;
     g_compile_self_tail_name    = V_FALSE;
     g_compile_self_tail_mutated = false;
     /* Eagerly allocated for every root Compiler (enc == NULL): compile()
@@ -804,25 +805,23 @@ val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer) {
  * (the cdr of the form, compared by identity), removed from the table;
  * V_VOID if there is none. compile_define_syntax uses it, so a macro use
  * the prescan expanded with it resolves to the same transformer. (#501) */
-/* A body-local transformer whose evaluation raised in the prescan is kept
- * as (failure-mark . condition), so the real compile raises the same
- * condition instead of evaluating the expression again. Evaluating it
- * twice made a transformer expression whose own body has a failing
- * define-syntax cost 2^depth evaluations. */
-static val_t prescan_failure_mark(void) {
-    static val_t mark = V_VOID;
-    if (mark == V_VOID) mark = sym_intern_cstr("%prescan-transformer-failed");
-    return mark;
+/* Each prescan_syntax entry is (args . (value . failed)): failed is #t
+ * when evaluating the transformer expression raised in the prescan, and
+ * value is then the condition, which the real compile raises instead of
+ * evaluating the expression again (#509: evaluating it twice made a
+ * transformer whose own body has a failing define-syntax cost 2^depth
+ * evaluations). The flag is part of the entry, not of the value, so no
+ * transformer value can pass for a failure. */
+static val_t prescan_entry(val_t value, bool failed) {
+    return scm_cons(value, failed ? V_TRUE : V_FALSE);
 }
 
-bool prescan_syntax_failed(val_t entry, val_t *exn) {
-    if (!vis_pair(entry) || vcar(entry) != prescan_failure_mark()) return false;
-    if (exn) *exn = vcdr(entry);
-    return true;
-}
-
-val_t take_prescan_syntax(Compiler *c, val_t args) {
-    return take_entry(&c->prescan_syntax, args);
+val_t take_prescan_syntax(Compiler *c, val_t args, bool *failed) {
+    val_t e = take_entry(&c->prescan_syntax, args);
+    *failed = false;
+    if (e == V_VOID) return V_VOID;
+    *failed = vcdr(e) == V_TRUE;
+    return vcar(e);
 }
 
 /* True if a body define of `name` already has its slot reserved in this
@@ -853,17 +852,14 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
     check_c_stack_depth("compile");
     for (; vis_pair(body); body = vcdr(body)) {
         val_t form = prescan_macroexpand_defines(c, vcar(body));
-        if (form != vcar(body)) {
-            /* A definition a macro use produced: its names hide a global
-             * macro in the rest of the body from now on (#507). */
-            int n = 0;
-            for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p)) n++;
-            form_defined_names(form, &c->prescan_vars, &n);
-        }
         if (vis_pair(form) && vis_symbol(vcar(form)) &&
             lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
             prescan_flatten(c, vcdr(form), rev);
         else {
+            /* The names of every definition reached, also one a macro use
+             * produced or one inside a (begin ...) a macro produced, hide
+             * a global macro in the rest of the body from now on (#507). */
+            form_defined_names(form, &c->prescan_vars, &c->prescan_var_count);
             /* A body-local (define-syntax n transformer) is registered now,
              * so a later macro use in the same body that expands to a
              * define is expanded here too (#498) -- whatever the
@@ -899,18 +895,18 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     for (val_t p = c->prescan_reuse; vis_pair(p); p = vcdr(p))
                         if (vcar(vcar(p)) == vcdr(form)) {
                             val_t e = vcdr(vcar(p)), l, r, el;
-                            if (prescan_syntax_failed(e, NULL) ||
-                                !sr_transformer_data(e, &l, &r, &el))
+                            if (vcdr(e) == V_TRUE ||
+                                !sr_transformer_data(vcar(e), &l, &r, &el))
                                 reuse = e;
                             break;
                         }
                     if (reuse != V_VOID) {
-                        t = reuse;
-                        raised = prescan_syntax_failed(t, NULL);
+                        t = vcar(reuse);
+                        raised = vcdr(reuse) == V_TRUE;
                     } else {
                         SCM_PROTECT(h, t = compile_time_eval(xfm), {
                             raised = true;
-                            t = scm_cons(prescan_failure_mark(), h.exn);
+                            t = h.exn;
                         });
                     }
                     sr_set_current_local_macros(saved_locals);
@@ -920,7 +916,8 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                         add_syntax_local(c, name, t);
                         if (sr_transformer_data(t, &l, &r, &el)) c->prescan_sr_built = true;
                     }
-                    c->prescan_syntax = scm_cons(scm_cons(vcdr(form), t), c->prescan_syntax);
+                    c->prescan_syntax = scm_cons(scm_cons(vcdr(form), prescan_entry(t, raised)),
+                                                c->prescan_syntax);
                 }
             }
             *rev = scm_cons(form, *rev);
@@ -1073,11 +1070,12 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
 /* Add the names the definition `form` binds to *names: (define name ...),
  * (define (name ...) ...) (also curried), (define-values formals ...),
  * R7RS (define-record-type type ctor pred (field accessor [modifier])...).
- * Anything else adds nothing. At most MAX_LOCALS + 1 names in all: more
- * fails to compile anyway, and the cap keeps resolve_macro's search of the
- * list short. */
+ * R6RS define-record-type adds nothing (its clauses are not names).
+ * Anything else adds nothing. A name already in the list is not added
+ * again, and at most MAX_LOCALS + 1 names are added: more fails to compile
+ * anyway, and the cap keeps resolve_macro's search of the list short. */
 static void add_name(val_t name, val_t *names, int *count) {
-    if (vis_symbol(name) && *count <= MAX_LOCALS) {
+    if (vis_symbol(name) && *count <= MAX_LOCALS && !list_memq(*names, name)) {
         *names = scm_cons(name, *names);
         (*count)++;
     }
@@ -1095,14 +1093,17 @@ static void form_defined_names(val_t form, val_t *names, int *count) {
         for (; vis_pair(target); target = vcdr(target)) add_name(vcar(target), names, count);
         add_name(target, names, count);
     } else if (head == S_DEFINE_RECORD_TYPE) {
+        /* R7RS shape only: a constructor (a name, a (name field ...) list
+         * or #f) followed by a predicate name. */
         val_t rest = vcdr(vcdr(form));
-        if (!vis_pair(rest)) return;
-        val_t ctor = vcar(rest);
-        add_name(vis_pair(ctor) ? vcar(ctor) : ctor, names, count);
-        rest = vcdr(rest);
-        if (!vis_pair(rest)) return;
-        add_name(vcar(rest), names, count);
-        for (rest = vcdr(rest); vis_pair(rest); rest = vcdr(rest))
+        if (!vis_pair(rest) || !vis_pair(vcdr(rest))) return;
+        val_t ctor = vcar(rest), pred = vcar(vcdr(rest));
+        if (!vis_symbol(pred)) return;
+        if (vis_pair(ctor)) ctor = vcar(ctor);
+        if (!vis_symbol(ctor) && ctor != V_FALSE) return;
+        add_name(ctor, names, count);
+        add_name(pred, names, count);
+        for (rest = vcdr(vcdr(rest)); vis_pair(rest); rest = vcdr(rest))
             for (val_t f = vis_pair(vcar(rest)) ? vcdr(vcar(rest)) : V_NIL;
                  vis_pair(f); f = vcdr(f))
                 add_name(vcar(f), names, count);
@@ -1144,7 +1145,9 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     int   nliteral     = 0;
     literal_body_names(body, &literal, &nliteral, 0);
     c->prescan_expansions = V_NIL;
+    int   saved_count  = c->prescan_var_count;
     c->prescan_vars       = literal;
+    c->prescan_var_count  = nliteral;
     c->prescan_sr_built   = false;
     SCM_PROTECT(h, {
         prescan_flatten(c, body, &rev);
@@ -1165,9 +1168,14 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
             c->prescan_expansions = V_NIL;
             c->prescan_reuse      = c->prescan_syntax;
             c->prescan_syntax     = saved_syn;
-            for (val_t p = literal; vis_pair(p); p = vcdr(p))
-                names = scm_cons(vcar(p), names);
-            c->prescan_vars       = names;
+            /* Every name known, deduplicated and capped like the first
+             * pass's list (add_name). */
+            val_t all = literal;
+            int   nall = nliteral;
+            for (val_t p = names; vis_pair(p); p = vcdr(p))
+                add_name(vcar(p), &all, &nall);
+            c->prescan_vars       = all;
+            c->prescan_var_count  = nall;
             rev = V_NIL;
             prescan_flatten(c, body, &rev);
         }
@@ -1176,6 +1184,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     val_t mine = c->prescan_expansions;
     c->prescan_expansions = saved_exp;
     c->prescan_vars = saved_vars;
+    c->prescan_var_count = saved_count;
     c->prescan_reuse = V_NIL;
     c->prescan_sr_built = saved_sr;
     if (raised) scm_raise_val(exn);

@@ -701,15 +701,15 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
     /* A body-local macro the body prescan already built is used as it is,
      * so the expansions the prescan made with it are the real compile's
      * expansions too (#501). */
-    val_t transformer = take_prescan_syntax(c, args);
+    bool failed;
+    val_t transformer = take_prescan_syntax(c, args, &failed);
     bool from_prescan = transformer != V_VOID;
-    val_t failed;
-    if (prescan_syntax_failed(transformer, &failed)) {
+    if (failed) {
         /* The prescan's evaluation raised: raise that, without evaluating
          * the expression a second time (#509). */
         sr_set_current_local_macros(saved_locals);
         sr_set_current_local_vars(saved_vars);
-        scm_raise_val(failed);
+        scm_raise_val(transformer);
     }
     ExnHandler ds_h;
     if (transformer == V_VOID) SCM_PROTECT(ds_h,

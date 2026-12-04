@@ -672,7 +672,6 @@ static bool sr_binder_eligible(SrScopeCtx *cx, val_t sym) {
     if (sr_is_pattern_var(sym, cx->bindings, cx->ell_bindings)) return false;
     if (sr_is_literal(sym, cx->literals)) return false;
     if (sr_is_special_keyword(sym)) return false;
-    if (sr_sym_in_list(sym, cx->local_macros)) return false;
     if (sr_sym_in_list(sym, cx->inner_pvars)) return false;
     return true;
 }

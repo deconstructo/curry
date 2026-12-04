@@ -267,6 +267,38 @@
 (define-syntax mk (syntax-rules () ((_ . a) (define zz 1))))
 (define (r19) (define-record-type p (mk a) p? (a pa)) (display "") (pa (mk 8)))
 (check "record constructor hides a global macro" (r19) 8)
+;; 19. Re-review: a template binder named like the macro itself or like a
+;;     letrec-syntax sibling is renamed too.
+(check "template binder named like the macro itself"
+       (let () (define-syntax m19 (syntax-rules () ((_ e) (let ((m19 5)) e))))
+         (list (m19 (m19 'x))))
+       '(x))
+(check "template binder named like a letrec-syntax sibling"
+       (letrec-syntax ((helper (syntax-rules () ((_ x) (* x 10))))
+                       (m (syntax-rules () ((_ e) (let ((helper 5)) e)))))
+         (m (helper 1)))
+       10)
+(check "self-recursive local macro still expands"
+       (letrec-syntax ((my-or (syntax-rules ()
+                                ((_) #f)
+                                ((_ e) e)
+                                ((_ e r ...) (let ((t e)) (if t t (my-or r ...)))))))
+         (let ((t 5)) (my-or #f t)))
+       5)
+
+;; 20. Re-review: a define inside a (begin ...) a macro produced hides a
+;;     global macro; an R6RS record type's clause keyword is not a name.
+(define x20 'global-x)
+(define-syntax foo20 (syntax-rules () ((_ n) (define n 'from-macro))))
+(define-syntax mkfoo20 (syntax-rules () ((_) (begin (define foo20 (lambda (a) a))))))
+(define (r20) (mkfoo20) (foo20 x20))
+(check "define inside a macro-made begin hides a global macro" (r20) 'global-x)
+(define-syntax fields (syntax-rules () ((_ n v) (define n v))))
+(define (r21)
+  (define-record-type point (fields x y))
+  (fields z 10)
+  (list z (point-x (make-point 1 2))))
+(check "R6RS record type: fields is not taken as a name" (r21) '(10 1))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
