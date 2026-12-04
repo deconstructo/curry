@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796282276779,
+  "lastUpdate": 1796358110339,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26875,6 +26875,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 65.996,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f8082f5b819c97654e63635863502fe633feabc0",
+          "message": "Merge pull request #559 from deconstructo/fix/507-508-509-macro-scoping\n\nMacro scoping: locals hide macros (#507), local macros see enclosing ones (#508), syntax-case body macros in the prescan (#509)",
+          "timestamp": "2026-12-04T15:21:06+11:00",
+          "tree_id": "cbd11b1f9e70e0777935287f2174a32de35ecd71",
+          "url": "https://github.com/deconstructo/curry/commit/f8082f5b819c97654e63635863502fe633feabc0"
+        },
+        "date": 1796358108870,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.842,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.396,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 138.536,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 248.703,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 64.735,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 83.67,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 63.949,
             "unit": "ms"
           }
         ]
