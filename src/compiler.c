@@ -867,7 +867,7 @@ static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
  * is spliced in (R7RS: its definitions are the body's definitions, #497), and
  * a macro use that expands to a define or a begin is expanded. Used only to
  * find what to reserve; the real compile still sees the original forms. */
-static void form_defined_names(val_t form, val_t *names, int *count);
+static void form_defined_names(Compiler *c, val_t form, val_t *names, int *count);
 
 static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
     check_c_stack_depth("compile");
@@ -880,7 +880,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
             /* The names of every definition reached, also one a macro use
              * produced or one inside a (begin ...) a macro produced, hide
              * a global macro in the rest of the body from now on (#507). */
-            form_defined_names(form, &c->prescan_vars, &c->prescan_var_count);
+            form_defined_names(c, form, &c->prescan_vars, &c->prescan_var_count);
             /* A body-local (define-syntax n transformer) is registered now,
              * so a later macro use in the same body that expands to a
              * define is expanded here too (#498) -- whatever the
@@ -1101,10 +1101,10 @@ static void add_name(val_t name, val_t *names, int *count) {
     }
 }
 
-static void form_defined_names(val_t form, val_t *names, int *count) {
+static void form_defined_names(Compiler *c, val_t form, val_t *names, int *count) {
     if (!vis_pair(form) || !vis_symbol(vcar(form)) || !vis_pair(vcdr(form)))
         return;
-    val_t head = lang_translate(vcar(form));
+    val_t head = form_keyword(c, form);
     val_t target = vcar(vcdr(form));
     if (head == S_DEFINE) {
         for (int i = 0; i < 64 && vis_pair(target); i++) target = vcar(target);
@@ -1131,15 +1131,27 @@ static void form_defined_names(val_t form, val_t *names, int *count) {
  * (resolve_macro, #507), so a use of a body variable that is also the
  * name of a global macro is not expanded as that macro. prescan_flatten
  * adds the names of a definition a macro use produces as it expands it. */
-static void literal_body_names(val_t body, val_t *names, int *count, int depth) {
+static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count, int depth) {
     if (depth > 64) return;
+    /* The body's own macros are not registered yet: a form headed by one
+     * is a use of it, whatever its name (#557). */
+    val_t macros = V_NIL;
+    for (val_t p = body; vis_pair(p); p = vcdr(p)) {
+        val_t f = vcar(p);
+        if (vis_pair(f) && vis_symbol(vcar(f)) && vis_pair(vcdr(f)) &&
+            form_keyword(c, f) == S_DEFINE_SYNTAX && vis_symbol(vcar(vcdr(f))))
+            macros = scm_cons(vcar(vcdr(f)), macros);
+    }
     for (; vis_pair(body) && *count <= MAX_LOCALS; body = vcdr(body)) {
         val_t form = vcar(body);
+        if (macros != V_NIL && vis_pair(form) && vis_symbol(vcar(form)) &&
+            list_memq(macros, vcar(form)))
+            continue;
         if (vis_pair(form) && vis_symbol(vcar(form)) &&
-            lang_translate(vcar(form)) == S_BEGIN)
-            literal_body_names(vcdr(form), names, count, depth + 1);
+            form_keyword(c, form) == S_BEGIN)
+            literal_body_names(c, vcdr(form), names, count, depth + 1);
         else
-            form_defined_names(form, names, count);
+            form_defined_names(c, form, names, count);
     }
 }
 
@@ -1158,7 +1170,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     bool  saved_sr     = c->prescan_sr_built;
     val_t literal      = V_NIL;
     int   nliteral     = 0;
-    literal_body_names(body, &literal, &nliteral, 0);
+    literal_body_names(c, body, &literal, &nliteral, 0);
     c->prescan_expansions = V_NIL;
     int   saved_count  = c->prescan_var_count;
     c->prescan_vars       = literal;

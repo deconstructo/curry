@@ -498,9 +498,6 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
-/* Whether a quasiquote template has an unquote or unquote-splicing anywhere
- * in it (through pairs and vectors). A cycle is walked only as far as the
- * stack check allows; the expansion itself would not end on one either. */
 /* (quote x) built by the expander: marked generated, so a local binding
  * named quote does not take it over (#557). `rest` is (x). */
 static val_t make_quote_form(val_t rest) {
@@ -509,6 +506,9 @@ static val_t make_quote_form(val_t rest) {
     return p;
 }
 
+/* Whether a quasiquote template has an unquote or unquote-splicing anywhere
+ * in it (through pairs and vectors). A cycle is walked only as far as the
+ * stack check allows; the expansion itself would not end on one either. */
 static bool qq_has_unquote(val_t form) {
     check_c_stack_depth("quasiquote");
     /* The cdr chain with a tortoise: a circular one ends the walk (the

@@ -605,6 +605,7 @@ static val_t mac_with_syntax(int ac, val_t *av, void *ud) {
     }
     pats = scm_reverse(pats); exprs = scm_reverse(exprs);
     val_t body = scm_cons(S_LET, scm_cons(V_NIL, vcddr(form)));
+    as_pair(body)->hdr.flags |= PAIR_GENERATED;   /* #557 */
     val_t subject = scm_cons(SC_LIST, exprs);
     val_t clause = sc_list(2, pats, body);
     return sc_list(4, sym_intern_cstr("syntax-case"), subject, V_NIL, clause);

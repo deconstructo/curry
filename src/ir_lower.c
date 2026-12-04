@@ -316,6 +316,16 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
     val_t raw_head = vcar(expr);
     val_t head = vis_symbol(raw_head) ? lang_translate(raw_head) : raw_head;
 
+    /* A head the candidate itself binds (parameter, named let, internal
+     * define) is that variable, whatever its name (#557): walk the form as
+     * a call. */
+    if (vis_symbol(raw_head) && bound_scope_has(scope, raw_head))
+        goto ordinary_form;
+    /* A head naming a local of the enclosing code: a capture (#558). */
+    if (vis_symbol(raw_head) &&
+        (resolve_local(c, raw_head) >= 0 || is_upvalue_reachable(c, raw_head)))
+        return false;
+
     if (head == S_QUOTE) return true;   /* quoted data, not a reference */
 
     /* Macro bail-out -- see this function's own header comment. Checked
@@ -325,14 +335,6 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
      * avoid, mirrored here). */
     if (vis_symbol(raw_head) && head_is_macro(c, raw_head)) return false;
     if (head == S_DEFINE_SYNTAX || head == S_LET_SYNTAX || head == S_LETREC_SYNTAX)
-        return false;
-    /* A head the walk would read as a special form, but which names a local
-     * variable here: not closed (#558). Locals do not hide special forms in
-     * the compiler yet (#557); once they do, an inlined body's (let ...)
-     * at a call site with a local named let would compile as a call while
-     * this walk read it as a binding form. */
-    if (vis_symbol(raw_head) && !bound_scope_has(scope, raw_head) &&
-        (resolve_local(c, raw_head) >= 0 || is_upvalue_reachable(c, raw_head)))
         return false;
 
     if (head == S_LAMBDA) {
@@ -496,6 +498,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
      * element, head included -- a head symbol shadowed by an outer local
      * (a rare edge case) is correctly caught by the same vis_symbol
      * branch above when THIS same function is re-entered for it. */
+ordinary_form:;
     val_t p = expr;
     for (; vis_pair(p); p = vcdr(p))
         if (!expr_is_closed(c, vcar(p), scope, budget)) return false;
@@ -893,7 +896,7 @@ static IRNode *ir_lower_let_star(Compiler *c, val_t args, bool tail, int line) {
         inner_body = body;
     } else {
         val_t let_star_sym = sym_intern_cstr("let*");
-        val_t inner_form   = scm_cons(let_star_sym, scm_cons(rest, body));
+        val_t inner_form   = kw_cons(let_star_sym, scm_cons(rest, body));
         inner_body = scm_cons(inner_form, V_NIL);
     }
     val_t params = scm_cons(name, V_NIL);

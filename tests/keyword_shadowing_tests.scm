@@ -77,6 +77,28 @@
 
 ;; 5. eval.
 (check "eval" ((eval '(lambda (when) (when 3)) (interaction-environment)) -) -3)
+;; 6. Review: generated cond and let*, with-syntax, the inliner, the prescan.
+(check "guard variable named cond" (guard (cond (#t (list 'caught cond))) (raise 1)) '(caught 1))
+(check "local cond around guard" ((lambda (cond) (guard (e (#t e)) (raise 1))) 2) 1)
+(define (r1) (let* ((let* 1) (x 2)) (+ let* x)))
+(check "let* binding named let*" (r1) 3)
+(define (r3 let) (with-syntax ((a 1)) #'a))
+(check "with-syntax under a local let" (syntax->datum (r3 0)) 1)
+(define x6 'global)
+(define (r4) (let ((h (lambda (quote) (quote x6)))) (let ((x6 'local)) (h (lambda (v) v)))))
+(check "inliner: parameter named quote" (r4) 'global)
+(define (r5)
+  (let ((h (lambda () (let loop ((quote (lambda (v) v))) (quote x6)))))
+    (let ((x6 'local)) (h))))
+(check "inliner: named-let binding named quote" (r5) 'global)
+(define (r6) (let ((h (lambda () (define (quote v) v) (quote x6)))) (let ((x6 'local)) (h))))
+(check "inliner: internal define named quote" (r6) 'global)
+(define (r7)
+  (define-syntax define-values (syntax-rules () ((_ . r) (define dummy 0))))
+  (define-values (begin) 1)
+  (begin (define z 2))
+  z)
+(check "prescan: a local macro named define-values" (r7) 2)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

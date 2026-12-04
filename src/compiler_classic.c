@@ -1174,7 +1174,7 @@ static void compile_let_star(Compiler *c, val_t args, bool tail, int line) {
     } else {
         /* Construct (let* rest body) as a list to pass to compile_seq */
         val_t let_star_sym = sym_intern_cstr("let*");
-        val_t inner_form   = scm_cons(let_star_sym,
+        val_t inner_form   = kw_cons(let_star_sym,
                                       scm_cons(rest, body));
         inner_body = scm_cons(inner_form, V_NIL);
     }
@@ -2039,7 +2039,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     }
 #undef GUARD_APPEND
 #undef GUARD_SEL_IS
-    val_t handler_cond = scm_cons(S_COND2, cond_list);
+    val_t handler_cond = kw_cons(S_COND2, cond_list);
 
     /* (lambda (var . %guard-unwound) cond-form) */
     val_t handler_lam = kw_cons(S_LAMBDA,
@@ -2057,7 +2057,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     /* (%guard-call/cc outer-lam) */
     val_t callcc = kw_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
     /* (cond ((%guard-eq %sel 0) expr0 ...) ...) */
-    val_t case_form = scm_cons(S_COND2, case_list);
+    val_t case_form = kw_cons(S_COND2, case_list);
     /* (let ((var %exn)) case-form) */
     val_t bind_var = kw_cons(S_LET,
                          scm_cons(scm_cons(scm_cons(var, scm_cons(g_exn, V_NIL)), V_NIL),
