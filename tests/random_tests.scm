@@ -1,6 +1,10 @@
 ;;; random_tests.scm — tests for (curry random)
 
 (import (curry random))
+;; A fixed seed: the statistical checks below compare sample means with a
+;; tolerance a few standard errors wide, so unseeded runs failed now and
+;; then by chance (#564).
+(random-source-pseudo-randomize! (make-random-source) 2026 12)
 
 (define pass 0)
 (define fail 0)
