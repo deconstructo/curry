@@ -699,6 +699,15 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
      * so the expansions the prescan made with it are the real compile's
      * expansions too (#501). */
     val_t transformer = take_prescan_syntax(c, args);
+    bool from_prescan = transformer != V_VOID;
+    val_t failed;
+    if (prescan_syntax_failed(transformer, &failed)) {
+        /* The prescan's evaluation raised: raise that, without evaluating
+         * the expression a second time (#509). */
+        sr_set_current_local_macros(saved_locals);
+        sr_set_current_local_vars(saved_vars);
+        scm_raise_val(failed);
+    }
     ExnHandler ds_h;
     if (transformer == V_VOID) SCM_PROTECT(ds_h,
         transformer = compile_time_eval(xfm_expr),
@@ -776,7 +785,14 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
                         scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
         compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
-        add_syntax_local(c, name, transformer);
+        /* The prescan registered a macro it built already; registering it
+         * again would use two of the scope's MAX_SYNTAX_LOCALS entries. */
+        bool registered = false;
+        if (from_prescan)
+            for (int i = c->syntax_local_count - 1; i >= 0; i--)
+                if (c->syntax_locals[i].name == name &&
+                    c->syntax_locals[i].transformer == transformer) { registered = true; break; }
+        if (!registered) add_syntax_local(c, name, transformer);
         emit(c, OP_VOID, line); /* define-syntax returns void */
     }
 }

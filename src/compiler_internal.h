@@ -171,6 +171,10 @@ struct Compiler {
      * changes, so it is reused instead of evaluating its expression a
      * second time. */
     val_t prescan_reuse;
+    /* #509: set when the current prescan's first pass built a body-local
+     * syntax-rules transformer (the only kind that depends on the local
+     * variable names, so the only reason for a second pass). */
+    bool  prescan_sr_built;
 
     /* #448: this Compiler's parameters are read raw by generated code (a
      * named-let's outer wrapper forwards them with OP_LOAD_LOCAL), so none
@@ -261,6 +265,7 @@ void emit_store(Compiler *c, val_t name, int line);
 int  compile_params(Compiler *c, val_t params);
 void lambda_prescan(Compiler *c, val_t body, int line);
 val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer);
+bool prescan_syntax_failed(val_t entry, val_t *exn);
 val_t take_prescan_syntax(Compiler *c, val_t args);
 val_t visible_local_names(Compiler *c);
 val_t with_visible_local_macros(Compiler *c, val_t names);

@@ -195,6 +195,56 @@
                   q)
                (interaction-environment)))
        'raised)
+;; 13. A failing transformer expression nested 20 deep is evaluated once,
+;;     not 2^20 times (security review of #509: the prescan's failed
+;;     evaluation is kept and raised by the real compile).
+(define nest-count 0)
+(define (nest-xfm d)
+  (if (= d 0)
+      '(begin (set! nest-count (+ nest-count 1)) (car '()))
+      `(let () (define-syntax ,(string->symbol (string-append "n" (number->string d)))
+                 ,(nest-xfm (- d 1)))
+            (lambda (x) 1))))
+(check "nested failing transformer raises"
+       (guard (e (#t 'raised))
+         (eval `(lambda () (let () (define-syntax top ,(nest-xfm 20)) 1))
+               (interaction-environment)))
+       'raised)
+(check "nested failing transformer evaluated once" nest-count 1)
+
+;; 14. A body may hold 60 procedural and 60 syntax-rules local macros: the
+;;     prescan's registration is not made a second time.
+(define (many-macros kind n)
+  (let loop ((i 0) (acc '()))
+    (if (= i n)
+        `(lambda () ,@(reverse acc) (list (m0) (,(string->symbol (string-append "m" (number->string (- n 1)))))))
+        (loop (+ i 1)
+              (cons `(define-syntax ,(string->symbol (string-append "m" (number->string i)))
+                       ,(if (eq? kind 'proc)
+                            `(lambda (x) ,i)
+                            `(syntax-rules () ((_) ,i))))
+                    acc)))))
+(check "60 procedural body macros"
+       ((eval (many-macros 'proc 60) (interaction-environment))) '(0 59))
+(check "60 syntax-rules body macros"
+       ((eval (many-macros 'sr 60) (interaction-environment))) '(0 59))
+
+;; 15. A procedural body macro used at body level is applied once.
+(define apply-count 0)
+(define (s5)
+  (define-syntax a
+    (lambda (x) (set! apply-count (+ apply-count 1)) 1))
+  (a))
+(check "procedural body macro applied once" (begin (s5) apply-count) 1)
+
+;; 16. A body macro whose use defines a name no literal define shows, with a
+;;     syntax-rules macro referring to it (the prescan's second pass).
+(define (s6)
+  (define-syntax getv (syntax-rules () ((_) v)))
+  (define-syntax mkv (lambda (s) (syntax-case s () ((_ n) #'(define n 'made)))))
+  (mkv v)
+  (getv))
+(check "second prescan pass: macro-made define seen by a syntax-rules macro" (s6) 'made)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
