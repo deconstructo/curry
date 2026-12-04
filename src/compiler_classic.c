@@ -944,12 +944,7 @@ static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
         return true;
     if (vis_symbol(raw_head)) {
         val_t transformer;
-        bool is_macro = resolve_syntax_local(c, raw_head, &transformer);
-        if (!is_macro && c->chunk->target_env != V_VOID)
-            is_macro = vis_syntax(env_lookup_or_false(c->chunk->target_env, raw_head));
-        if (!is_macro)
-            is_macro = vis_syntax(env_lookup_or_false(GLOBAL_ENV, raw_head));
-        if (is_macro) return true;  /* unconditional bail-out, see comment above */
+        if (resolve_macro(c, raw_head, &transformer)) return true;  /* unconditional bail-out, see comment above */
     }
     for (val_t p = expr; vis_pair(p); p = vcdr(p))
         if (expr_mentions_set_target(c, vcar(p), name)) return true;
@@ -2484,7 +2479,7 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
  * declared in compiler_internal.h, shared with ir_lower.c's dispatch. */
 
 /* Classification only -- never executes a handler, never mutates `c`
- * except via the macro-lookup path's own resolve_syntax_local/env_lookup
+ * except via the macro-lookup path's own resolve_macro/env_lookup
  * calls, which are read-only queries (unlike resolve_local/
  * resolve_upvalue, they register nothing). Sets *transformer_out only
  * when returning SF_MACRO. Conditions and their order are copied
@@ -2545,23 +2540,15 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
         val_t transformer;
         /* A match here means Chunk::uses_local_macro (chunk.h) is now set
          * on every chunk from c up to the one whose syntax_locals table
-         * owns the macro -- resolve_syntax_local (compiler.c) does the
+         * owns the macro -- resolve_macro (compiler.c) does the
          * marking itself, since the LLVM JIT tier inlines nested lambdas
          * into their enclosing closure's native code and every one of
          * those enclosing chunks needs the flag, not just c->chunk. See
          * maybe_jit_bcc (runtime.c) for why -- closes issue #114. */
-        bool is_macro = resolve_syntax_local(c, head, &transformer);
-        if (!is_macro && c->chunk->target_env != V_VOID) {
-            val_t macro = env_lookup_or_false(c->chunk->target_env, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
+        if (resolve_macro(c, head, &transformer)) {
+            *transformer_out = transformer;
+            return SF_MACRO;
         }
-        if (!is_macro) {
-            val_t macro = env_lookup_or_false(GLOBAL_ENV, head);
-            is_macro = vis_syntax(macro);
-            if (is_macro) transformer = as_syntax(macro)->transformer;
-        }
-        if (is_macro) { *transformer_out = transformer; return SF_MACRO; }
     }
     return SF_NONE;
 }

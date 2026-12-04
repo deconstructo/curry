@@ -64,6 +64,9 @@ typedef struct {
     int    box_id;     /* #448: identity of a boxable local within one top-level
                           compile (BoxSession), or -1 for one that never is  */
     bool   boxed;      /* #448: lives in a box (OP_BOX_LOCAL after binding)  */
+    unsigned long seq; /* #507: when the name was bound (next_bind_seq); the
+                          later of a local and a local macro of one name in
+                          the same Compiler is the inner binding           */
 } Local;
 
 typedef struct {
@@ -103,6 +106,7 @@ typedef struct {
     val_t name;
     val_t transformer;
     int   depth;
+    unsigned long seq; /* #507: see Local::seq */
 } SyntaxLocal;
 
 struct Compiler {
@@ -231,7 +235,8 @@ void begin_scope(Compiler *c);
 void end_scope(Compiler *c, int line);
 
 int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
-bool resolve_syntax_local(Compiler *c, val_t name, val_t *out_transformer);
+bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
+unsigned long next_bind_seq(void);
 
 int  add_local(Compiler *c, val_t name);
 int  reserve_pending_slot(Compiler *c);

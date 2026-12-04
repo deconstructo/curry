@@ -202,12 +202,7 @@ static val_t collect_param_names(val_t params) {
 static bool head_is_macro(Compiler *c, val_t raw_head) {
     if (!vis_symbol(raw_head)) return false;
     val_t transformer;
-    if (resolve_syntax_local(c, raw_head, &transformer)) return true;
-    if (c->chunk->target_env != V_VOID &&
-        vis_syntax(env_lookup_or_false(c->chunk->target_env, raw_head)))
-        return true;
-    if (vis_syntax(env_lookup_or_false(GLOBAL_ENV, raw_head))) return true;
-    return false;
+    return resolve_macro(c, raw_head, &transformer);
 }
 
 /* Collects every name a body's own front-of-body internal-definition-like
