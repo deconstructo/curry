@@ -498,6 +498,14 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
+/* A call the expander builds to an internal procedure (%cons, ...): no
+ * local binding takes the name over (#560). */
+static val_t make_gen_pair(val_t head, val_t rest) {
+    val_t p = make_pair(head, rest);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+
 /* (quote x) built by the expander: marked generated, so a local binding
  * named quote does not take it over (#557). `rest` is (x). */
 static val_t make_quote_form(val_t rest) {
@@ -546,14 +554,14 @@ val_t expand_qq(val_t form, val_t env, int depth) {
         for (uint32_t i = v->len; i > 0; i--) {
             val_t e = v->data[i - 1];
             if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
-                acc = make_pair(sym_intern_cstr("%append"),
+                acc = make_gen_pair(sym_intern_cstr("%append"),
                         make_pair(vcadr(e), make_pair(acc, V_NIL)));
             } else {
-                acc = make_pair(sym_intern_cstr("%cons"),
+                acc = make_gen_pair(sym_intern_cstr("%cons"),
                         make_pair(expand_qq(e, env, depth), make_pair(acc, V_NIL)));
             }
         }
-        return make_pair(sym_intern_cstr("%list->vector"), make_pair(acc, V_NIL));
+        return make_gen_pair(sym_intern_cstr("%list->vector"), make_pair(acc, V_NIL));
     }
     if (!vis_pair(form)) return make_quote_form(make_pair(form, V_NIL));
 
@@ -565,12 +573,12 @@ val_t expand_qq(val_t form, val_t env, int depth) {
      * quote. vcar of the missing operand crashed (#538 re-review). */
     if (head == S_UNQUOTE && vis_pair(rest)) {
         if (depth == 0) return vcar(rest);
-        return make_pair(sym_intern_cstr("%list"), make_pair(
+        return make_gen_pair(sym_intern_cstr("%list"), make_pair(
             make_quote_form(make_pair(S_UNQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
     if (head == S_QUASIQUOTE && vis_pair(rest)) {
-        return make_pair(sym_intern_cstr("%list"), make_pair(
+        return make_gen_pair(sym_intern_cstr("%list"), make_pair(
             make_quote_form(make_pair(S_QUASIQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth+1), V_NIL)));
     }
@@ -580,18 +588,18 @@ val_t expand_qq(val_t form, val_t env, int depth) {
      * element: R7RS `(a `(b ,@(c d))) is (a `(b ,@(c d))); it was spliced. */
     if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING && vis_pair(vcdr(head)) && depth == 0) {
         val_t tail_qq = expand_qq(rest, env, depth);
-        return make_pair(sym_intern_cstr("%append"),
+        return make_gen_pair(sym_intern_cstr("%append"),
                make_pair(vcadr(head), make_pair(tail_qq, V_NIL)));
     }
     if (head == S_UNQUOTE_SPLICING && vis_pair(rest) && depth > 0) {
-        return make_pair(sym_intern_cstr("%list"), make_pair(
+        return make_gen_pair(sym_intern_cstr("%list"), make_pair(
             make_quote_form(make_pair(S_UNQUOTE_SPLICING, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
 
     val_t car_qq = expand_qq(head, env, depth);
     val_t cdr_qq = expand_qq(rest, env, depth);
-    return make_pair(sym_intern_cstr("%cons"), make_pair(car_qq, make_pair(cdr_qq, V_NIL)));
+    return make_gen_pair(sym_intern_cstr("%cons"), make_pair(car_qq, make_pair(cdr_qq, V_NIL)));
 }
 
 /* ---- Apply ---- */

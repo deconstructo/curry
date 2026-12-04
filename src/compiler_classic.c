@@ -390,7 +390,7 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
     val_t field_names = V_NIL;
     for (int i = (int)rtd->nfields - 1; i >= 0; i--)
         field_names = scm_cons(rtd->field_names[i], field_names);
-    val_t make_rtd_call = scm_cons(sym_intern_cstr("%make-record-type"),
+    val_t make_rtd_call = kw_cons(sym_intern_cstr("%make-record-type"),
         scm_cons(kw_cons(S_QUOTE, scm_cons(rtd->name, V_NIL)),
          scm_cons(kw_cons(S_QUOTE, scm_cons(field_names, V_NIL)), V_NIL)));
 
@@ -418,20 +418,20 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
         val_t stash_call;
         switch (spec.bindings[i].role) {
             case RTD_ROLE_CONSTRUCTOR:
-                stash_call = scm_cons(sym_intern_cstr("%rtd-set-constructor!"),
+                stash_call = kw_cons(sym_intern_cstr("%rtd-set-constructor!"),
                     scm_cons(rtd_ref, scm_cons(spec.bindings[i].name, V_NIL)));
                 break;
             case RTD_ROLE_PREDICATE:
-                stash_call = scm_cons(sym_intern_cstr("%rtd-set-predicate!"),
+                stash_call = kw_cons(sym_intern_cstr("%rtd-set-predicate!"),
                     scm_cons(rtd_ref, scm_cons(spec.bindings[i].name, V_NIL)));
                 break;
             case RTD_ROLE_ACCESSOR:
-                stash_call = scm_cons(sym_intern_cstr("%rtd-set-accessor!"),
+                stash_call = kw_cons(sym_intern_cstr("%rtd-set-accessor!"),
                     scm_cons(rtd_ref, scm_cons(vfix((intptr_t)spec.bindings[i].field_index),
                         scm_cons(spec.bindings[i].name, V_NIL))));
                 break;
             case RTD_ROLE_MUTATOR:
-                stash_call = scm_cons(sym_intern_cstr("%rtd-set-mutator!"),
+                stash_call = kw_cons(sym_intern_cstr("%rtd-set-mutator!"),
                     scm_cons(rtd_ref, scm_cons(vfix((intptr_t)spec.bindings[i].field_index),
                         scm_cons(spec.bindings[i].name, V_NIL))));
                 break;
@@ -767,7 +767,7 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
             if (c->chunk->target_env != V_VOID)
                 rebuild_args = scm_append(rebuild_args,
                     scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL));
-            runtime_xfm_expr = scm_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
+            runtime_xfm_expr = kw_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
         } else {
             runtime_xfm_expr = xfm_expr;
         }
@@ -1586,7 +1586,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
             test = S_ELSE;
         } else {
             val_t quoted = kw_cons(S_QUOTE, scm_cons(datums, V_NIL));
-            test = scm_cons(memv, scm_cons(ksym, scm_cons(quoted, V_NIL)));
+            test = kw_cons(memv, scm_cons(ksym, scm_cons(quoted, V_NIL)));
         }
 
         val_t cond_body;
@@ -2108,7 +2108,7 @@ static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
     val_t call_args = V_NIL;
     for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
     val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
-    val_t call = scm_cons(sym_intern_cstr("%parameterize"), scm_cons(thunk_lam, call_args));
+    val_t call = kw_cons(sym_intern_cstr("%parameterize"), scm_cons(thunk_lam, call_args));
     compile(c, call, tail, line);
 }
 
@@ -2168,7 +2168,7 @@ static val_t build_define_rule_call(val_t pattern, val_t tmpl, val_t guard_expr,
         : V_FALSE;
 
     val_t reg_sym = sym_intern_cstr("%define-rule!");
-    return scm_cons(reg_sym,
+    return kw_cons(reg_sym,
             scm_cons(pattern_quoted,
              scm_cons(pvars_quoted,
               scm_cons(guard_lam,
@@ -2275,12 +2275,12 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
         /* Dynamic operator name: registered at run time, and the name is bound
          * in the global environment (see the comment above). */
         val_t op_v   = sym_intern_cstr("%%da-op");
-        val_t reg    = scm_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
+        val_t reg    = kw_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
         val_t lam_d  = kw_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
                         scm_cons(kw_cons(sym_intern_cstr("apply"),
-                         scm_cons(sym_intern_cstr("%sym-expr"),
+                         kw_cons(sym_intern_cstr("%sym-expr"),
                           scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
-        val_t defg   = scm_cons(sym_intern_cstr("%define-global!"),
+        val_t defg   = kw_cons(sym_intern_cstr("%define-global!"),
                         scm_cons(op_v, scm_cons(lam_d, V_NIL)));
         val_t let_f  = kw_cons(S_LET, scm_cons(scm_cons(scm_cons(op_v, scm_cons(op_expr, V_NIL)), V_NIL),
                         scm_cons(reg, scm_cons(defg, V_NIL))));
@@ -2289,14 +2289,14 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     }
 
     val_t reg_sym  = sym_intern_cstr("%define-algebra!");
-    val_t reg_call = scm_cons(reg_sym, scm_cons(op_expr, kws));
+    val_t reg_call = kw_cons(reg_sym, scm_cons(op_expr, kws));
 
     val_t sym_expr_sym = sym_intern_cstr("%sym-expr");
     val_t apply_sym    = sym_intern_cstr("apply");
     val_t args_sym     = sym_intern_cstr("args");
     val_t op_quoted    = kw_cons(S_QUOTE, scm_cons(sym, V_NIL));
     val_t body = kw_cons(apply_sym,
-                  scm_cons(sym_expr_sym,
+                  kw_cons(sym_expr_sym,
                    scm_cons(op_quoted,
                     scm_cons(args_sym, V_NIL))));
     val_t lam      = kw_cons(S_LAMBDA, scm_cons(args_sym, scm_cons(body, V_NIL)));
@@ -2306,7 +2306,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
      * the dynamic-name case above does. */
     int rslot = resolve_local(c, sym);
     if (c->scope_depth > 0 && !(rslot >= 0 && c->locals[rslot].depth < 0))
-        def_form = scm_cons(sym_intern_cstr("%define-global!"),
+        def_form = kw_cons(sym_intern_cstr("%define-global!"),
                             scm_cons(op_quoted, scm_cons(lam, V_NIL)));
 
     compile_seq(c, scm_cons(reg_call, scm_cons(def_form, V_NIL)), tail, line);
@@ -2352,7 +2352,7 @@ static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int lin
     for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
     if (body == V_NIL) body = scm_cons(V_VOID, V_NIL);
     val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
-    val_t call = scm_cons(sym_intern_cstr("%with-assumptions"), scm_cons(thunk_lam, call_args));
+    val_t call = kw_cons(sym_intern_cstr("%with-assumptions"), scm_cons(thunk_lam, call_args));
     compile(c, call, tail, line);
 }
 
@@ -3009,10 +3009,10 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
                 val_t desc = scm_cons(eo->message,
                                scm_cons(deferred_plain_data(eo->irritants, 0),
                                  scm_cons(eo->kind, scm_cons(eo->code, V_NIL))));
-                raise_form = scm_cons(sym_intern_cstr("%raise-deferred-error"),
+                raise_form = kw_cons(sym_intern_cstr("%raise-deferred-error"),
                                scm_cons(kw_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
             } else {
-                raise_form = scm_cons(sym_intern_cstr("%raise"),   /* #526 */
+                raise_form = kw_cons(sym_intern_cstr("%raise"),   /* #526 */
                                scm_cons(kw_cons(S_QUOTE,
                                             scm_cons(exn_val, V_NIL)),
                                         V_NIL));

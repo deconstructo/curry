@@ -70,6 +70,13 @@ static val_t sc_resolve(val_t v) {
 
 /* ---- Small list builder for generated code ---- */
 
+/* A generated call of an internal procedure with a list of arguments. */
+static val_t sc_gen_call(val_t head, val_t args) {
+    val_t p = scm_cons(head, args);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+
 static val_t sc_list(int n, ...) {
     val_t items[16];
     va_list ap;
@@ -80,7 +87,9 @@ static val_t sc_list(int n, ...) {
     for (int i = n - 1; i >= 0; i--) r = scm_cons(items[i], r);
     /* Code built here is the expander's own: no user binding hides its
      * keywords (#557). */
-    if (n > 0 && (items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE))
+    if (n > 0 && (items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE ||
+                  items[0] == SC_MATCH || items[0] == SC_EXTEND ||
+                  items[0] == SC_INSTANTIATE || items[0] == SC_CONS))
         as_pair(r)->hdr.flags |= PAIR_GENERATED;
     return r;
 }
@@ -584,8 +593,8 @@ static val_t mac_quasisyntax(int ac, val_t *av, void *ud) {
     if (scm_list_length(av[0]) != 2) sc_syntax_error("quasisyntax", "expected (quasisyntax template)");
     QsState st = { V_NIL, V_NIL, 0 };
     val_t tmpl = qs_walk(vcadr(av[0]), 1, &st);
-    val_t holes   = scm_cons(SC_LIST, scm_reverse(st.holes));
-    val_t splices = scm_cons(SC_LIST, scm_reverse(st.splices));
+    val_t holes   = sc_gen_call(SC_LIST, scm_reverse(st.holes));
+    val_t splices = sc_gen_call(SC_LIST, scm_reverse(st.splices));
     val_t frame = sc_list(3, SC_CONS, holes, splices);
     return sc_list(4, SC_INSTANTIATE, sc_quote(tmpl), SC_ENV, frame);
 }
@@ -606,7 +615,7 @@ static val_t mac_with_syntax(int ac, val_t *av, void *ud) {
     pats = scm_reverse(pats); exprs = scm_reverse(exprs);
     val_t body = scm_cons(S_LET, scm_cons(V_NIL, vcddr(form)));
     as_pair(body)->hdr.flags |= PAIR_GENERATED;   /* #557 */
-    val_t subject = scm_cons(SC_LIST, exprs);
+    val_t subject = sc_gen_call(SC_LIST, exprs);
     val_t clause = sc_list(2, pats, body);
     return sc_list(4, sym_intern_cstr("syntax-case"), subject, V_NIL, clause);
 }

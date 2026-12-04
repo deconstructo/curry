@@ -481,7 +481,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         }
 
         if (ctail && vis_symbol(head) && c->self_tail_name != V_FALSE &&
-            head == c->self_tail_name && !c->self_tail_mutated &&
+            !n->as.call.global_only && head == c->self_tail_name && !c->self_tail_mutated &&
             resolve_local(c, head) < 0) {
             resolve_upvalue(c, head);
             /* Tier 2.3: reserve/release brackets this loop so a nested
@@ -509,7 +509,7 @@ void ir_emit(Compiler *c, IRNode *n) {
          * category, just a modest quantitative increase in worst-case
          * slot pressure, and bounded in practice by the effort/size
          * budgets already limiting how much inlining can compound. */
-        if (vis_symbol(head)) {
+        if (vis_symbol(head) && !n->as.call.global_only) {
             int slot = resolve_local(c, head);
             if (slot >= 0 && c->known[slot].valid &&
                 c->known[slot].argc == argc &&
@@ -534,7 +534,8 @@ void ir_emit(Compiler *c, IRNode *n) {
         }
 
         if (vis_symbol(head) && !is_keyword_symbol(head) &&
-            resolve_local(c, head) < 0 && resolve_upvalue(c, head) < 0) {
+            (n->as.call.global_only ||
+             (resolve_local(c, head) < 0 && resolve_upvalue(c, head) < 0))) {
             /* Tier 2.5 step 1 (docs/thoughts/performance-chez-kaappi.md §5,
              * item 2.5): open-code car/cdr instead of the ordinary fused-
              * global-call path below, when the call shape matches their
