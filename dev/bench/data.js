@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796358110339,
+  "lastUpdate": 1796361233331,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -26934,6 +26934,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 63.949,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f0cf03a30a2592340f0114582edb23aeba1b3ef3",
+          "message": "Merge pull request #561 from deconstructo/fix/558-inline-capture\n\nInliner: call-site locals no longer capture an inlined lambda's globals (#558)",
+          "timestamp": "2026-12-04T16:12:53+11:00",
+          "tree_id": "b0405290f9928e38282aeb29fa67ce2d7f78c748",
+          "url": "https://github.com/deconstructo/curry/commit/f0cf03a30a2592340f0114582edb23aeba1b3ef3"
+        },
+        "date": 1796361231844,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.592,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.977,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 177.235,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 357.16,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 76.935,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 109.65,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 88.356,
             "unit": "ms"
           }
         ]
