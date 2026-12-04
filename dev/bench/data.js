@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796365882818,
+  "lastUpdate": 1796368091591,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27111,6 +27111,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 75.755,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a045475eae3fbde8af402f281c7152b7be433dd6",
+          "message": "Merge pull request #568 from deconstructo/fix/557-locals-shadow-keywords\n\nBREAKING: a local binding hides the special form of its name (#557, locals)",
+          "timestamp": "2026-12-04T18:07:16+11:00",
+          "tree_id": "d59b631ae3ac14138070e917002b3e02e1d6f87c",
+          "url": "https://github.com/deconstructo/curry/commit/a045475eae3fbde8af402f281c7152b7be433dd6"
+        },
+        "date": 1796368089920,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.046,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.858,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 167.496,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 337.747,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 85.52,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 120.979,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 84.4,
             "unit": "ms"
           }
         ]
