@@ -5,6 +5,11 @@
 ;;;       name (the compiler used to look for a macro first and never at
 ;;;       the local variables), and a library's own definition hides a
 ;;;       global macro.
+;;; #508: a local macro whose template uses a local macro of an enclosing
+;;;       let-syntax or body (the name was renamed as if the template had
+;;;       introduced it, and compiled as an unbound variable).
+;;; #509: a body-local syntax-case macro that expands to a define (the body
+;;;       prescan knew only syntax-rules ones, so no slot was reserved).
 
 (define pass 0)
 (define fail 0)
@@ -105,6 +110,91 @@
 ;; 8. Quoted and data uses are unaffected.
 (check "quote" (let ((m 1)) '(m)) '(m))
 (check "global macro at top level" (m) 'global)
+;;; ── #508 ───────────────────────────────────────────────────────────────
+
+;; 9. The issue's example.
+(define (o3)
+  (let-syntax ((q (syntax-rules () ((_ v) (begin (define tmp v) tmp)))))
+    (define-syntax r (syntax-rules () ((_) (q 3))))
+    (r)))
+(check "body macro uses the enclosing let-syntax's macro" (o3) 3)
+
+;; 10. Across a lambda, between body macros, nested let-syntax.
+(define (o4)
+  (let-syntax ((q (syntax-rules () ((_ v) (* v 2)))))
+    ((lambda ()
+       (define-syntax r (syntax-rules () ((_ v) (q v))))
+       (r 21)))))
+(check "enclosing let-syntax across a lambda" (o4) 42)
+(define (o5)
+  (define-syntax q (syntax-rules () ((_ v) (+ v 1))))
+  (define-syntax r (syntax-rules () ((_ v) (q (q v)))))
+  (r 1))
+(check "one body macro uses an earlier one" (o5) 3)
+(define (o6)
+  (define-syntax q (syntax-rules () ((_ v) (list 'q v))))
+  (let-syntax ((r (syntax-rules () ((_ v) (q v)))))
+    (r 7)))
+(check "let-syntax macro uses a body macro" (o6) '(q 7))
+(check "let-syntax inside let-syntax"
+       (let-syntax ((q (syntax-rules () ((_ v) (- v)))))
+         (let-syntax ((r (syntax-rules () ((_ v) (q v)))))
+           (r 5)))
+       -5)
+(define (o7)
+  (let-syntax ((q (syntax-rules () ((_ n v) (define n v)))))
+    (define-syntax r (syntax-rules () ((_ n) (q n 'from-q))))
+    (r got)
+    got))
+(check "body macro expands to an enclosing macro that defines" (o7) 'from-q)
+
+;; 11. A template-introduced binder is still renamed.
+(define (o8)
+  (let-syntax ((q (syntax-rules () ((_ e) (let ((tmp 'inner)) e)))))
+    (define-syntax r (syntax-rules () ((_ e) (q e))))
+    (let ((tmp 'outer)) (r tmp))))
+(check "introduced binder still renamed" (o8) 'outer)
+
+;;; ── #509 ───────────────────────────────────────────────────────────────
+
+;; 12. The issue's example and an introduced temporary.
+(define (s1)
+  (define-syntax d (lambda (s) (syntax-case s () ((_ n) #'(define n 1)))))
+  (d ww)
+  ww)
+(check "body-local syntax-case macro expanding to a define" (s1) 1)
+(define (s2)
+  (define-syntax d
+    (lambda (s)
+      (syntax-case s ()
+        ((_ n v) #'(begin (define tmp v) (define n (+ tmp 1)))))))
+  (d a 5) (d b 10)
+  (list a b))
+(check "two uses with an introduced temporary" (s2) '(6 11))
+(define (s3)
+  (define-syntax d (lambda (s) (syntax-case s () ((_ n) #'(define n 'sc)))))
+  (define-syntax e (syntax-rules () ((_ n) (d n))))
+  (e vv)
+  vv)
+(check "syntax-rules macro expanding to a body syntax-case macro" (s3) 'sc)
+(define s4-count 0)
+(define (s4)
+  (define-syntax d
+    (begin (set! s4-count (+ s4-count 1))
+           (lambda (s) (syntax-case s () ((_ n) #'(define n 4))))))
+  (d x)
+  x)
+(check "transformer expression evaluated once per compile"
+       (begin (s4) s4-count) 1)
+(check "a definition after an expression is still refused"
+       (guard (e (#t 'raised))
+         (eval '(let ()
+                  (define-syntax d (lambda (s) (syntax-case s () ((_ n) #'(define n 1)))))
+                  (display "")
+                  (d q)
+                  q)
+               (interaction-environment)))
+       'raised)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

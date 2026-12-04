@@ -601,6 +601,19 @@ val_t visible_local_names(Compiler *c) {
     return names;
 }
 
+/* `names` with the names of the local macros visible here added: those of
+ * this function and of every enclosing one (let-syntax, letrec-syntax, a
+ * body's define-syntax). A macro's template may use them, and
+ * sr_is_protected must not rename them as if the template introduced them
+ * (#508). */
+val_t with_visible_local_macros(Compiler *c, val_t names) {
+    for (Compiler *k = c; k; k = k->enclosing)
+        for (int i = 0; i < k->syntax_local_count; i++)
+            if (vis_symbol(k->syntax_locals[i].name))
+                names = scm_cons(k->syntax_locals[i].name, names);
+    return names;
+}
+
 /* (define-syntax name transformer-expr). At top level (scope_depth == 0)
  * this registers into GLOBAL_ENV immediately — eagerly, at compile time,
  * rather than ONLY deferring to a runtime tree-eval call — so a macro
@@ -680,7 +693,7 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
      * it via add_syntax_local below being unreachable for that branch. */
     val_t saved_locals = sr_get_current_local_macros();
     val_t saved_vars   = sr_get_current_local_vars();
-    sr_set_current_local_macros(scm_cons(name, saved_locals));
+    sr_set_current_local_macros(with_visible_local_macros(c, scm_cons(name, saved_locals)));
     sr_set_current_local_vars(visible_local_names(c));
     /* A body-local macro the body prescan already built is used as it is,
      * so the expansions the prescan made with it are the real compile's
@@ -811,7 +824,7 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     begin_scope(c);
 
     val_t saved_locals = sr_get_current_local_macros();
-    val_t names = saved_locals;
+    val_t names = with_visible_local_macros(c, saved_locals);
     for (val_t b = bindings; vis_pair(b); b = vcdr(b))
         names = scm_cons(vcar(vcar(b)), names);
     sr_set_current_local_macros(names);

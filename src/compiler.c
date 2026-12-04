@@ -151,6 +151,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
+    c->prescan_reuse      = V_NIL;
     g_compile_self_tail_name    = V_FALSE;
     g_compile_self_tail_mutated = false;
     /* Eagerly allocated for every root Compiler (enc == NULL): compile()
@@ -836,16 +837,19 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
             lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
             prescan_flatten(c, vcdr(form), rev);
         else {
-            /* A body-local (define-syntax n (syntax-rules ...)) is registered
-             * now, so a later macro use in the same body that expands to a
-             * define is expanded here too (#498); compile_define_syntax
-             * registers it again when the body is compiled. A failure is
-             * left for that real pass to report. */
+            /* A body-local (define-syntax n transformer) is registered now,
+             * so a later macro use in the same body that expands to a
+             * define is expanded here too (#498) -- whatever the
+             * transformer is: syntax-rules, or a procedure such as a
+             * syntax-case lambda (#509). compile_define_syntax takes the
+             * transformer built here (take_prescan_syntax) instead of
+             * evaluating the expression again. A failure is left for that
+             * real pass to report. */
             if (vis_pair(form) && vis_symbol(vcar(form)) &&
                 lang_translate(vcar(form)) == S_DEFINE_SYNTAX &&
                 scm_list_length(form) == 3 && vis_symbol(vcar(vcdr(form)))) {
                 val_t xfm = vcar(vcdr(vcdr(form)));
-                if (vis_pair(xfm) && vcar(xfm) == S_SYNTAX_RULES) {
+                {
                     /* Built as compile_define_syntax builds it: its own name
                      * and the body's variables are not renamed in its
                      * templates. The real compile uses the expansions made
@@ -856,12 +860,17 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     val_t vars = visible_local_names(c);
                     for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
                         vars = scm_cons(vcar(p), vars);
-                    sr_set_current_local_macros(scm_cons(name, saved_locals));
+                    sr_set_current_local_macros(with_visible_local_macros(c, scm_cons(name, saved_locals)));
                     sr_set_current_local_vars(vars);
                     ExnHandler h;
                     bool raised = false;
                     val_t t = V_VOID;
-                    SCM_PROTECT(h, t = compile_time_eval(xfm), raised = true);
+                    val_t reuse = V_FALSE;
+                    if (!(vis_pair(xfm) && vcar(xfm) == S_SYNTAX_RULES))
+                        for (val_t p = c->prescan_reuse; vis_pair(p); p = vcdr(p))
+                            if (vcar(vcar(p)) == vcdr(form)) { reuse = vcar(p); break; }
+                    if (reuse != V_FALSE) t = vcdr(reuse);
+                    else SCM_PROTECT(h, t = compile_time_eval(xfm), raised = true);
                     sr_set_current_local_macros(saved_locals);
                     sr_set_current_local_vars(saved_vars);
                     if (!raised) {
@@ -1068,6 +1077,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
             prescan_body(c, rev, line, &names);
             c->syntax_local_count = saved_syntax;
             c->prescan_expansions = V_NIL;
+            c->prescan_reuse      = c->prescan_syntax;
             c->prescan_syntax     = saved_syn;
             for (val_t p = literal; vis_pair(p); p = vcdr(p))
                 names = scm_cons(vcar(p), names);
@@ -1080,6 +1090,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     val_t mine = c->prescan_expansions;
     c->prescan_expansions = saved_exp;
     c->prescan_vars = saved_vars;
+    c->prescan_reuse = V_NIL;
     if (raised) scm_raise_val(exn);
     if (mine == V_NIL) return;
     if (saved_exp == V_NIL) { c->prescan_expansions = mine; return; }

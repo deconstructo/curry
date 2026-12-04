@@ -165,6 +165,12 @@ struct Compiler {
      * treats them as local variables, as compile_define_syntax would
      * (visible_local_names). */
     val_t prescan_vars;
+    /* #509: the first prescan pass's prescan_syntax entries, during the
+     * second pass only. A procedural (not syntax-rules) body-local
+     * transformer does not depend on the local-name lists the second pass
+     * changes, so it is reused instead of evaluating its expression a
+     * second time. */
+    val_t prescan_reuse;
 
     /* #448: this Compiler's parameters are read raw by generated code (a
      * named-let's outer wrapper forwards them with OP_LOAD_LOCAL), so none
@@ -257,6 +263,7 @@ void lambda_prescan(Compiler *c, val_t body, int line);
 val_t take_prescan_expansion(Compiler *c, val_t form, val_t transformer);
 val_t take_prescan_syntax(Compiler *c, val_t args);
 val_t visible_local_names(Compiler *c);
+val_t with_visible_local_macros(Compiler *c, val_t names);
 
 void require_min_args(val_t args, int min, const char *form_name);
 bool currently_inlining(val_t body);
