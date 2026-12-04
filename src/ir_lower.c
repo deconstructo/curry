@@ -326,6 +326,14 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
     if (vis_symbol(raw_head) && head_is_macro(c, raw_head)) return false;
     if (head == S_DEFINE_SYNTAX || head == S_LET_SYNTAX || head == S_LETREC_SYNTAX)
         return false;
+    /* A head the walk would read as a special form, but which names a local
+     * variable here: not closed (#558). Locals do not hide special forms in
+     * the compiler yet (#557); once they do, an inlined body's (let ...)
+     * at a call site with a local named let would compile as a call while
+     * this walk read it as a binding form. */
+    if (vis_symbol(raw_head) && !bound_scope_has(scope, raw_head) &&
+        (resolve_local(c, raw_head) >= 0 || is_upvalue_reachable(c, raw_head)))
+        return false;
 
     if (head == S_LAMBDA) {
         val_t params2 = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;

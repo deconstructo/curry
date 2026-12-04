@@ -87,6 +87,23 @@
 (check "a shadowing local stops inlining"
        (contains? (disassemble h1) "; gg") #f)
 (check "an unrelated local: value" (h14) 'global-proc)
+;; 7. Review: a local macro at the call site named like a global procedure
+;;    the body calls; a global macro in the body whose expansion uses a
+;;    free name the call site shadows.
+(define (h15) (define (f) (gg)) (let-syntax ((gg (syntax-rules () ((_) 'local-macro)))) (f)))
+(check "local macro at the call site (internal define)" (h15) 'global-proc)
+(check "local macro at the call site (let-bound)"
+       (let ((f (lambda () (gg))))
+         (let-syntax ((gg (syntax-rules () ((_) 'local-macro)))) (f)))
+       'global-proc)
+(define-syntax get-gv (syntax-rules () ((_) gv)))
+(define (h16) (define (f) (get-gv)) (let ((gv 'local)) (f)))
+(check "global macro in the body expanding to a shadowed name" (h16) 'global-value)
+;; A local named like a special form at the call site stops inlining.
+(define (h17) (define (f) (let ((a 1)) (gg))) (let ((let 0)) (f)))
+(check "local named like a special form at the call site" (h17) 'global-proc)
+(check "local named like a special form: not inlined"
+       (contains? (disassemble h17) "; gg") #f)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
