@@ -245,6 +245,28 @@
   (mkv v)
   (getv))
 (check "second prescan pass: macro-made define seen by a syntax-rules macro" (s6) 'made)
+;; 17. Code review: a template binder named like an enclosing local macro
+;;     is still renamed, so it does not capture the user's use.
+(check "template binder named like an enclosing let-syntax macro"
+       (let-syntax ((helper (syntax-rules () ((_ x) (list 'h x)))))
+         (let-syntax ((m (syntax-rules () ((_ e) (let ((helper 5)) e)))))
+           (m (helper 1))))
+       '(h 1))
+(define (r17)
+  (define-syntax helper (syntax-rules () ((_ x) (list 'h x))))
+  (define-syntax m (syntax-rules () ((_ e) (let ((helper 5)) e))))
+  (m (helper 1)))
+(check "template binder named like a body macro" (r17) '(h 1))
+
+;; 18. Code review: a name a macro use defines hides a global macro in the
+;;     rest of the body, also after an expression; a record type's names do.
+(define-syntax g-m (syntax-rules () ((_) (define gx 'g))))
+(define-syntax def-g-m (syntax-rules () ((_) (define (g-m) 'proc))))
+(define (r18) (def-g-m) (display "") (g-m))
+(check "macro-made define hides a global macro" (r18) 'proc)
+(define-syntax mk (syntax-rules () ((_ . a) (define zz 1))))
+(define (r19) (define-record-type p (mk a) p? (a pa)) (display "") (pa (mk 8)))
+(check "record constructor hides a global macro" (r19) 8)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

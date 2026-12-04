@@ -603,9 +603,12 @@ val_t visible_local_names(Compiler *c) {
 
 /* `names` with the names of the local macros visible here added: those of
  * this function and of every enclosing one (let-syntax, letrec-syntax, a
- * body's define-syntax). A macro's template may use them, and
- * sr_is_protected must not rename them as if the template introduced them
- * (#508). */
+ * body's define-syntax). A macro's template may refer to them, so they go
+ * with the local variable names (sr_current_local_vars), which
+ * sr_is_protected does not rename as references (#508). Not with
+ * sr_current_local_macros: a name there is also never renamed as a binder
+ * the template introduces, and a template's (let ((helper 5)) ...) must
+ * still not capture the user's helper. */
 val_t with_visible_local_macros(Compiler *c, val_t names) {
     for (Compiler *k = c; k; k = k->enclosing)
         for (int i = 0; i < k->syntax_local_count; i++)
@@ -693,8 +696,8 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
      * it via add_syntax_local below being unreachable for that branch. */
     val_t saved_locals = sr_get_current_local_macros();
     val_t saved_vars   = sr_get_current_local_vars();
-    sr_set_current_local_macros(with_visible_local_macros(c, scm_cons(name, saved_locals)));
-    sr_set_current_local_vars(visible_local_names(c));
+    sr_set_current_local_macros(scm_cons(name, saved_locals));
+    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
     /* A body-local macro the body prescan already built is used as it is,
      * so the expansions the prescan made with it are the real compile's
      * expansions too (#501). */
@@ -840,12 +843,12 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     begin_scope(c);
 
     val_t saved_locals = sr_get_current_local_macros();
-    val_t names = with_visible_local_macros(c, saved_locals);
+    val_t names = saved_locals;
     for (val_t b = bindings; vis_pair(b); b = vcdr(b))
         names = scm_cons(vcar(vcar(b)), names);
     sr_set_current_local_macros(names);
     val_t saved_vars = sr_get_current_local_vars();
-    sr_set_current_local_vars(visible_local_names(c));
+    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
 
     val_t b = bindings;
     ExnHandler ls_h;

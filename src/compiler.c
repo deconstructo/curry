@@ -847,10 +847,19 @@ static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
  * is spliced in (R7RS: its definitions are the body's definitions, #497), and
  * a macro use that expands to a define or a begin is expanded. Used only to
  * find what to reserve; the real compile still sees the original forms. */
+static void form_defined_names(val_t form, val_t *names, int *count);
+
 static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
     check_c_stack_depth("compile");
     for (; vis_pair(body); body = vcdr(body)) {
         val_t form = prescan_macroexpand_defines(c, vcar(body));
+        if (form != vcar(body)) {
+            /* A definition a macro use produced: its names hide a global
+             * macro in the rest of the body from now on (#507). */
+            int n = 0;
+            for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p)) n++;
+            form_defined_names(form, &c->prescan_vars, &n);
+        }
         if (vis_pair(form) && vis_symbol(vcar(form)) &&
             lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
             prescan_flatten(c, vcdr(form), rev);
@@ -875,10 +884,10 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     val_t name = vcar(vcdr(form));
                     val_t saved_locals = sr_get_current_local_macros();
                     val_t saved_vars   = sr_get_current_local_vars();
-                    val_t vars = visible_local_names(c);
+                    val_t vars = with_visible_local_macros(c, visible_local_names(c));
                     for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
                         vars = scm_cons(vcar(p), vars);
-                    sr_set_current_local_macros(with_visible_local_macros(c, scm_cons(name, saved_locals)));
+                    sr_set_current_local_macros(scm_cons(name, saved_locals));
                     sr_set_current_local_vars(vars);
                     ExnHandler h;
                     bool raised = false;
@@ -1061,33 +1070,60 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
  * expansion registered a body-local macro, its names are collected, the
  * expansions and macros are dropped, and the body is expanded again with
  * the names known. */
-/* The names a body's literal definitions bind -- (define name ...),
+/* Add the names the definition `form` binds to *names: (define name ...),
  * (define (name ...) ...) (also curried), (define-values formals ...),
- * also inside a body-level (begin ...) -- without expanding any macro.
- * The prescan treats them as local variables while it expands the body
+ * R7RS (define-record-type type ctor pred (field accessor [modifier])...).
+ * Anything else adds nothing. At most MAX_LOCALS + 1 names in all: more
+ * fails to compile anyway, and the cap keeps resolve_macro's search of the
+ * list short. */
+static void add_name(val_t name, val_t *names, int *count) {
+    if (vis_symbol(name) && *count <= MAX_LOCALS) {
+        *names = scm_cons(name, *names);
+        (*count)++;
+    }
+}
+
+static void form_defined_names(val_t form, val_t *names, int *count) {
+    if (!vis_pair(form) || !vis_symbol(vcar(form)) || !vis_pair(vcdr(form)))
+        return;
+    val_t head = lang_translate(vcar(form));
+    val_t target = vcar(vcdr(form));
+    if (head == S_DEFINE) {
+        for (int i = 0; i < 64 && vis_pair(target); i++) target = vcar(target);
+        add_name(target, names, count);
+    } else if (head == S_DEFINE_VALUES) {
+        for (; vis_pair(target); target = vcdr(target)) add_name(vcar(target), names, count);
+        add_name(target, names, count);
+    } else if (head == S_DEFINE_RECORD_TYPE) {
+        val_t rest = vcdr(vcdr(form));
+        if (!vis_pair(rest)) return;
+        val_t ctor = vcar(rest);
+        add_name(vis_pair(ctor) ? vcar(ctor) : ctor, names, count);
+        rest = vcdr(rest);
+        if (!vis_pair(rest)) return;
+        add_name(vcar(rest), names, count);
+        for (rest = vcdr(rest); vis_pair(rest); rest = vcdr(rest))
+            for (val_t f = vis_pair(vcar(rest)) ? vcdr(vcar(rest)) : V_NIL;
+                 vis_pair(f); f = vcdr(f))
+                add_name(vcar(f), names, count);
+    }
+}
+
+/* The names a body's literal definitions bind (form_defined_names), also
+ * inside a body-level (begin ...), without expanding any macro. The
+ * prescan treats them as local variables while it expands the body
  * (resolve_macro, #507), so a use of a body variable that is also the
- * name of a global macro is not expanded as that macro. A definition a
- * macro produces is found by the prescan's second pass (lambda_prescan). */
+ * name of a global macro is not expanded as that macro. prescan_flatten
+ * adds the names of a definition a macro use produces as it expands it. */
 static void literal_body_names(val_t body, val_t *names, int *count, int depth) {
     if (depth > 64) return;
-    /* More names than a procedure can have locals fails to compile anyway;
-     * the cap keeps resolve_macro's search of the list short. */
     for (; vis_pair(body) && *count <= MAX_LOCALS; body = vcdr(body)) {
         val_t form = vcar(body);
-        if (!vis_pair(form) || !vis_symbol(vcar(form)) || !vis_pair(vcdr(form)))
-            continue;
-        val_t head = lang_translate(vcar(form));
-        val_t target = vcar(vcdr(form));
-        if (head == S_BEGIN) {
+        if (vis_pair(form) && vis_symbol(vcar(form)) &&
+            lang_translate(vcar(form)) == S_BEGIN)
             literal_body_names(vcdr(form), names, count, depth + 1);
-        } else if (head == S_DEFINE) {
-            for (int i = 0; i < 64 && vis_pair(target); i++) target = vcar(target);
-            if (vis_symbol(target)) { *names = scm_cons(target, *names); (*count)++; }
-        } else if (head == S_DEFINE_VALUES) {
-            for (; vis_pair(target); target = vcdr(target))
-                if (vis_symbol(vcar(target))) { *names = scm_cons(vcar(target), *names); (*count)++; }
-            if (vis_symbol(target)) { *names = scm_cons(target, *names); (*count)++; }
-        }
+        else
+            form_defined_names(form, names, count);
     }
 }
 
