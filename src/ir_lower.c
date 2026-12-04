@@ -224,12 +224,27 @@ static bool head_is_macro(Compiler *c, val_t raw_head) {
  * internal-definition-ordering validation, since a genuinely malformed
  * body still gets a real compile-time error at real compile time
  * regardless of whether this candidate gets inlined. */
-static bool collect_body_def_names(val_t body, val_t *names_out) {
+static bool is_definer(val_t name) {
+    val_t k = lang_translate(name);
+    return k == S_DEFINE || k == S_DEFINE_VALUES || k == S_SYMBOLIC ||
+           k == S_DEFINE_RECORD_TYPE || k == S_DEFINE_RULE ||
+           k == S_DEFINE_RULESET || k == S_DEFINE_ALGEBRA || k == S_DEFINE_SYNTAX;
+}
+
+static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
+                                   val_t *names_out) {
     val_t names = V_NIL;
     for (val_t p = body; vis_pair(p); p = vcdr(p)) {
         val_t form = vcar(p);
         if (!vis_pair(form) || !vis_symbol(vcar(form))) continue;
-        val_t head = lang_translate(vcar(form));
+        val_t raw = vcar(form);
+        val_t head = lang_translate(raw);
+        /* A definition keyword bound by the candidate or around it is a
+         * variable here, not a definition (#557): give up. */
+        if (is_definer(raw) &&
+            (bound_scope_has(scope, raw) || resolve_local(c, raw) >= 0 ||
+             is_upvalue_reachable(c, raw)))
+            return false;
         if (head == S_DEFINE_RECORD_TYPE || head == S_DEFINE_RULE ||
             head == S_DEFINE_RULESET || head == S_DEFINE_ALGEBRA ||
             head == S_DEFINE_SYNTAX) {
@@ -243,11 +258,15 @@ static bool collect_body_def_names(val_t body, val_t *names_out) {
             for (val_t q = vars; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
                 names = scm_cons(vcar(q), names);
         } else if (head == S_DEFINE) {
+            if (!vis_pair(vcdr(form))) return false;   /* (define): malformed */
             val_t defname = vcar(vcdr(form));
             if (vis_symbol(defname)) names = scm_cons(defname, names);
             else if (vis_pair(defname)) names = scm_cons(vcar(defname), names);
         }
     }
+    /* Likewise one the body itself defines. */
+    for (val_t p = names; vis_pair(p); p = vcdr(p))
+        if (vis_symbol(vcar(p)) && is_definer(vcar(p))) return false;
     *names_out = names;
     return true;
 }
@@ -263,7 +282,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
  * form against the extended scope. */
 static bool body_is_closed(Compiler *c, val_t body, BoundScope *scope, int *budget) {
     val_t def_names;
-    if (!collect_body_def_names(body, &def_names)) return false;
+    if (!collect_body_def_names(c, scope, body, &def_names)) return false;
     BoundScope inner = { scope, def_names };
     for (val_t p = body; vis_pair(p); p = vcdr(p))
         if (!expr_is_closed(c, vcar(p), &inner, budget)) return false;
@@ -316,6 +335,16 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
     val_t raw_head = vcar(expr);
     val_t head = vis_symbol(raw_head) ? lang_translate(raw_head) : raw_head;
 
+    /* A head the candidate itself binds (parameter, named let, internal
+     * define) is that variable, whatever its name (#557): walk the form as
+     * a call. */
+    if (vis_symbol(raw_head) && bound_scope_has(scope, raw_head))
+        goto ordinary_form;
+    /* A head naming a local of the enclosing code: a capture (#558). */
+    if (vis_symbol(raw_head) &&
+        (resolve_local(c, raw_head) >= 0 || is_upvalue_reachable(c, raw_head)))
+        return false;
+
     if (head == S_QUOTE) return true;   /* quoted data, not a reference */
 
     /* Macro bail-out -- see this function's own header comment. Checked
@@ -325,14 +354,6 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
      * avoid, mirrored here). */
     if (vis_symbol(raw_head) && head_is_macro(c, raw_head)) return false;
     if (head == S_DEFINE_SYNTAX || head == S_LET_SYNTAX || head == S_LETREC_SYNTAX)
-        return false;
-    /* A head the walk would read as a special form, but which names a local
-     * variable here: not closed (#558). Locals do not hide special forms in
-     * the compiler yet (#557); once they do, an inlined body's (let ...)
-     * at a call site with a local named let would compile as a call while
-     * this walk read it as a binding form. */
-    if (vis_symbol(raw_head) && !bound_scope_has(scope, raw_head) &&
-        (resolve_local(c, raw_head) >= 0 || is_upvalue_reachable(c, raw_head)))
         return false;
 
     if (head == S_LAMBDA) {
@@ -496,6 +517,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
      * element, head included -- a head symbol shadowed by an outer local
      * (a rare edge case) is correctly caught by the same vis_symbol
      * branch above when THIS same function is re-entered for it. */
+ordinary_form:;
     val_t p = expr;
     for (; vis_pair(p); p = vcdr(p))
         if (!expr_is_closed(c, vcar(p), scope, budget)) return false;
@@ -893,7 +915,7 @@ static IRNode *ir_lower_let_star(Compiler *c, val_t args, bool tail, int line) {
         inner_body = body;
     } else {
         val_t let_star_sym = sym_intern_cstr("let*");
-        val_t inner_form   = scm_cons(let_star_sym, scm_cons(rest, body));
+        val_t inner_form   = kw_cons(let_star_sym, scm_cons(rest, body));
         inner_body = scm_cons(inner_form, V_NIL);
     }
     val_t params = scm_cons(name, V_NIL);
@@ -974,7 +996,7 @@ static IRNode *ir_lower_letrec(Compiler *c, val_t args, bool tail, int line, val
     for (val_t b = bindings; vis_pair(b); b = vcdr(b)) {
         val_t name = vcar(vcar(b));
         val_t init = vcar(vcdr(vcar(b)));
-        val_t def_form = scm_cons(S_DEFINE, scm_cons(name, scm_cons(init, V_NIL)));
+        val_t def_form = kw_cons(S_DEFINE, scm_cons(name, scm_cons(init, V_NIL)));
         rev = scm_cons(def_form, rev);
     }
     val_t new_body = body;
@@ -1004,7 +1026,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
     if (vis_pair(expr) && as_pair(expr)->hdr.flags)
-        line = (int)as_pair(expr)->hdr.flags;
+        line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms (mirrors compile()'s own checks exactly) ── */
     if (vis_fixnum(expr) || vis_flonum(expr) || vis_bignum(expr) ||
@@ -1047,8 +1069,20 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     }
 
     /* ── Compound form ── */
-    val_t head = lang_translate(vcar(expr));
+    bool shadowed = keyword_shadowed(c, expr);
+    val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
     val_t args = vcdr(expr);
+
+    /* #557: a local binding hides the special form of that name: an
+     * ordinary call, or a use of the local macro. */
+    if (shadowed) {
+        val_t transformer = V_FALSE;
+        if (classify_head(c, head, args, true, &transformer) == SF_NONE)
+            return ir_lower_call(c, head, args, tail, line);
+        IRNode *n = ir_node_new(c->ir_arena, IR_FALLBACK, tail, line);
+        n->as.fallback.expr = expr;
+        return n;
+    }
 
     /* The forms lowered natively below never reach compile(), so the check
      * there (operands of a special form are a proper list) is repeated here
@@ -1140,7 +1174,7 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
      * ordinary call (SF_NONE) gets natively lowered here. */
     {
         val_t transformer = V_FALSE;
-        if (classify_head(c, head, args, &transformer) == SF_NONE)
+        if (classify_head(c, head, args, false, &transformer) == SF_NONE)
             return ir_lower_call(c, head, args, tail, line);
     }
 

@@ -359,12 +359,12 @@
       (when (%timer-destroyed? tmr)
         (error (string-append who ": timer is cancelled") tmr)))
 
-    (define (timer-schedule! tmr thunk when . maybe-period)
+    (define (timer-schedule! tmr thunk at . maybe-period)
       (%check-live! tmr "timer-schedule!")
       ;; The time arguments are checked before the mutex is taken: an error
       ;; raised while it is held would leave it locked for good.
       (let* ((period (if (null? maybe-period) #f (car maybe-period)))
-             (when-ms (%->ms when "timer-schedule!"))
+             (when-ms (%->ms at "timer-schedule!"))
              (period-ms (and period (%normalize-period (%->ms period "timer-schedule!")))))
         (mutex-lock! (%timer-mutex tmr))
         (if (%timer-cancelled? tmr)
@@ -378,9 +378,9 @@
               (mutex-unlock! (%timer-mutex tmr))
               id))))
 
-    (define (timer-reschedule! tmr id when . maybe-period)
+    (define (timer-reschedule! tmr id at . maybe-period)
       (%check-live! tmr "timer-reschedule!")
-      (let* ((when-ms (%->ms when "timer-reschedule!"))
+      (let* ((when-ms (%->ms at "timer-reschedule!"))
              (period-given? (not (null? maybe-period)))
              (period-ms (and period-given? (%->ms (car maybe-period) "timer-reschedule!"))))
        (mutex-lock! (%timer-mutex tmr))

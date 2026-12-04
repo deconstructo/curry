@@ -28,6 +28,7 @@
  */
 
 #include "compiler.h"
+#include "builtins.h"
 #include "chunk.h"
 #include "ir.h"
 #include "value.h"
@@ -247,6 +248,18 @@ void end_scope(Compiler *c, int line);
 
 int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
 bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
+/* #557: is `form`'s head, a special form's name, bound as a local variable
+ * or local macro here (and the form not built by the compiler)? */
+bool keyword_shadowed(Compiler *c, val_t form);
+/* scm_cons for a form the compiler builds with a special-form head. */
+static inline val_t kw_cons(val_t keyword, val_t rest) {
+    val_t p = scm_cons(keyword, rest);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+/* The special-form symbol `form`'s head stands for (Akkadian names
+ * translated), or V_FALSE when a local binding hides it. */
+val_t form_keyword(Compiler *c, val_t form);
 unsigned long next_bind_seq(void);
 
 int  add_local(Compiler *c, val_t name);
@@ -280,7 +293,7 @@ void compile_seq(Compiler *c, val_t list, bool tail, int line);
 void compile_classic(Compiler *c, val_t expr, bool tail, int line);
 
 SpecialForm classify_head(Compiler *c, val_t head, val_t args,
-                           val_t *transformer_out);
+                           bool shadowed, val_t *transformer_out);
 
 bool is_quoted_symbol(val_t expr, val_t *out_sym);
 void emit_define_store_novoid(Compiler *c, val_t name, int line);
