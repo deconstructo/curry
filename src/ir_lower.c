@@ -974,7 +974,7 @@ static IRNode *ir_lower_letrec(Compiler *c, val_t args, bool tail, int line, val
     for (val_t b = bindings; vis_pair(b); b = vcdr(b)) {
         val_t name = vcar(vcar(b));
         val_t init = vcar(vcdr(vcar(b)));
-        val_t def_form = scm_cons(S_DEFINE, scm_cons(name, scm_cons(init, V_NIL)));
+        val_t def_form = kw_cons(S_DEFINE, scm_cons(name, scm_cons(init, V_NIL)));
         rev = scm_cons(def_form, rev);
     }
     val_t new_body = body;
@@ -1004,7 +1004,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
     if (vis_pair(expr) && as_pair(expr)->hdr.flags)
-        line = (int)as_pair(expr)->hdr.flags;
+        line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms (mirrors compile()'s own checks exactly) ── */
     if (vis_fixnum(expr) || vis_flonum(expr) || vis_bignum(expr) ||
@@ -1047,8 +1047,20 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     }
 
     /* ── Compound form ── */
-    val_t head = lang_translate(vcar(expr));
+    bool shadowed = keyword_shadowed(c, expr);
+    val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
     val_t args = vcdr(expr);
+
+    /* #557: a local binding hides the special form of that name: an
+     * ordinary call, or a use of the local macro. */
+    if (shadowed) {
+        val_t transformer = V_FALSE;
+        if (classify_head(c, head, args, true, &transformer) == SF_NONE)
+            return ir_lower_call(c, head, args, tail, line);
+        IRNode *n = ir_node_new(c->ir_arena, IR_FALLBACK, tail, line);
+        n->as.fallback.expr = expr;
+        return n;
+    }
 
     /* The forms lowered natively below never reach compile(), so the check
      * there (operands of a special form are a proper list) is repeated here
@@ -1140,7 +1152,7 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
      * ordinary call (SF_NONE) gets natively lowered here. */
     {
         val_t transformer = V_FALSE;
-        if (classify_head(c, head, args, &transformer) == SF_NONE)
+        if (classify_head(c, head, args, false, &transformer) == SF_NONE)
             return ir_lower_call(c, head, args, tail, line);
     }
 

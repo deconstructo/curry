@@ -16,6 +16,14 @@ static val_t rp_cons(val_t car, val_t cdr) {
     return vptr(p);
 }
 
+/* (quote x) in generated record code: a local named quote does not take it
+ * over (#557). `rest` is (x). */
+static val_t rp_quote(val_t rest) {
+    val_t p = rp_cons(S_QUOTE, rest);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+
 static int rp_list_length(val_t lst) {
     int n = 0;
     while (vis_pair(lst)) { n++; lst = vcdr(lst); }
@@ -44,7 +52,7 @@ static val_t rp_getter_body(val_t x_sym, val_t fi_val, val_t rtd_ref_expr) {
     return rp_cons(
         rp_cons(sym_intern_cstr("%record-ref"),
             rp_cons(x_sym,
-                rp_cons(rp_cons(S_QUOTE, rp_cons(fi_val, V_NIL)),
+                rp_cons(rp_quote(rp_cons(fi_val, V_NIL)),
                         rp_cons(rtd_ref_expr, V_NIL)))),
         V_NIL);
 }
@@ -54,7 +62,7 @@ static val_t rp_setter_body(val_t x_sym, val_t fi_val, val_t v_sym, val_t rtd_re
     return rp_cons(
         rp_cons(sym_intern_cstr("%record-set!"),
             rp_cons(x_sym,
-                rp_cons(rp_cons(S_QUOTE, rp_cons(fi_val, V_NIL)),
+                rp_cons(rp_quote(rp_cons(fi_val, V_NIL)),
                         rp_cons(v_sym, rp_cons(rtd_ref_expr, V_NIL))))),
         V_NIL);
 }
@@ -154,7 +162,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         val_t rtd_val = vptr(rtd);
         spec->rtd_val = rtd_val;
         val_t rtd_ref_expr = vis_false(rtd_ref)
-            ? rp_cons(S_QUOTE, rp_cons(rtd_val, V_NIL)) : rtd_ref;
+            ? rp_quote(rp_cons(rtd_val, V_NIL)) : rtd_ref;
 
         /* Build ordered field-name param list for constructor */
         val_t ctor_fields = V_NIL;
@@ -268,7 +276,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     val_t rtd_val = vptr(rtd);
     spec->rtd_val = rtd_val;
     val_t rtd_ref_expr = vis_false(rtd_ref)
-        ? rp_cons(S_QUOTE, rp_cons(rtd_val, V_NIL)) : rtd_ref;
+        ? rp_quote(rp_cons(rtd_val, V_NIL)) : rtd_ref;
 
     val_t ctor_name   = vcar(ctor_form);
     val_t ctor_fields = vcdr(ctor_form);

@@ -411,6 +411,23 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+bool keyword_shadowed(Compiler *c, val_t form) {
+    if (!vis_pair(form) || !vis_symbol(vcar(form))) return false;
+    if (as_pair(form)->hdr.flags & PAIR_GENERATED) return false;
+    val_t name = vcar(form);
+    if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name)) return true;
+    for (Compiler *cc = c; cc; cc = cc->enclosing) {
+        if (resolve_local(cc, name) >= 0) return true;
+        for (int i = 0; i < cc->syntax_local_count; i++)
+            if (cc->syntax_locals[i].name == name) return true;
+    }
+    return false;
+}
+
+val_t form_keyword(Compiler *c, val_t form) {
+    return keyword_shadowed(c, form) ? V_FALSE : lang_translate(vcar(form));
+}
+
 void check_call_argc(int argc) {
     if (argc > MAX_CALL_ARGS)
         scm_raise(V_FALSE, "compile: too many arguments in one call (%d, max %d); "
@@ -740,8 +757,12 @@ int compile_params(Compiler *c, val_t params) {
 static val_t prescan_macroexpand_defines(Compiler *c, val_t form) {
     for (int steps = 0; steps < 100000; steps++) {
         if (!vis_pair(form) || !vis_symbol(vcar(form))) return form;
-        val_t head = lang_translate(vcar(form));
-        if (head == S_DEFINE || head == S_DEFINE_SYNTAX || head == S_DEFINE_VALUES ||
+        /* A head a local binding hides is no keyword (#557), but it may
+         * still be a local macro, which resolve_macro finds. */
+        val_t head = keyword_shadowed(c, form) ? vcar(form) : lang_translate(vcar(form));
+        if (keyword_shadowed(c, form)) {
+            /* fall through to the macro lookup */
+        } else if (head == S_DEFINE || head == S_DEFINE_SYNTAX || head == S_DEFINE_VALUES ||
             head == S_DEFINE_RECORD_TYPE || head == S_DEFINE_RULE ||
             head == S_DEFINE_RULESET || head == S_DEFINE_ALGEBRA || head == S_SYMBOLIC)
             return form; /* already recognized as-is -- nothing to expand */
@@ -853,7 +874,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
     for (; vis_pair(body); body = vcdr(body)) {
         val_t form = prescan_macroexpand_defines(c, vcar(body));
         if (vis_pair(form) && vis_symbol(vcar(form)) &&
-            lang_translate(vcar(form)) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
+            form_keyword(c, form) == S_BEGIN && scm_list_length(vcdr(form)) >= 0)
             prescan_flatten(c, vcdr(form), rev);
         else {
             /* The names of every definition reached, also one a macro use
@@ -869,7 +890,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
              * evaluating the expression again. A failure is left for that
              * real pass to report. */
             if (vis_pair(form) && vis_symbol(vcar(form)) &&
-                lang_translate(vcar(form)) == S_DEFINE_SYNTAX &&
+                form_keyword(c, form) == S_DEFINE_SYNTAX &&
                 scm_list_length(form) == 3 && vis_symbol(vcar(vcdr(form)))) {
                 val_t xfm = vcar(vcdr(vcdr(form)));
                 {
@@ -941,13 +962,13 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
     while (vis_pair(bscan)) {
         val_t form = prescan_macroexpand_defines(c, vcar(bscan));
         bool is_def = vis_pair(form) && vis_symbol(vcar(form)) &&
-                      (lang_translate(vcar(form)) == S_DEFINE ||
-                       lang_translate(vcar(form)) == S_DEFINE_SYNTAX ||
-                       lang_translate(vcar(form)) == S_DEFINE_VALUES ||
-                       lang_translate(vcar(form)) == S_DEFINE_RECORD_TYPE ||
-                       lang_translate(vcar(form)) == S_DEFINE_RULE ||
-                       lang_translate(vcar(form)) == S_DEFINE_RULESET ||
-                       lang_translate(vcar(form)) == S_DEFINE_ALGEBRA);
+                      (form_keyword(c, form) == S_DEFINE ||
+                       form_keyword(c, form) == S_DEFINE_SYNTAX ||
+                       form_keyword(c, form) == S_DEFINE_VALUES ||
+                       form_keyword(c, form) == S_DEFINE_RECORD_TYPE ||
+                       form_keyword(c, form) == S_DEFINE_RULE ||
+                       form_keyword(c, form) == S_DEFINE_RULESET ||
+                       form_keyword(c, form) == S_DEFINE_ALGEBRA);
         /* (symbolic x y z ...) binds each name as a fresh runtime value
          * (see compile_symbolic) — not an R7RS-style internal definition
          * (no ordering restriction relative to expressions, matching its
@@ -961,7 +982,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
          * layout (confirmed: a local `symbolic` variable read back an
          * unrelated value). */
         if (vis_pair(form) && vis_symbol(vcar(form)) &&
-            lang_translate(vcar(form)) == S_SYMBOLIC) {
+            form_keyword(c, form) == S_SYMBOLIC) {
             for (val_t p = vcdr(form); vis_pair(p); p = vcdr(p)) {
                 if (!vis_symbol(vcar(p))) continue;
                 prescan_reserve(c, vcar(p), line, collect);
@@ -971,7 +992,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
         if (is_def) {
             if (body_has_expr)
                 scm_raise(V_FALSE, "internal definition after expression in body (R7RS violation)");
-            if (lang_translate(vcar(form)) == S_DEFINE_RECORD_TYPE) {
+            if (form_keyword(c, form) == S_DEFINE_RECORD_TYPE) {
                 /* define-record-type doesn't bind its own type-name symbol
                  * (matching record_type_build_spec/eval.c) — it binds a
                  * constructor, a predicate, and one accessor/mutator pair
@@ -983,14 +1004,14 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                 for (int i = 0; i < spec.count; i++) {
                     prescan_reserve(c, spec.bindings[i].name, line, collect);
                 }
-            } else if (lang_translate(vcar(form)) == S_DEFINE_SYNTAX) {
+            } else if (form_keyword(c, form) == S_DEFINE_SYNTAX) {
                 /* Macro registration is pure compile-time bookkeeping (see
                  * add_syntax_local/resolve_macro) — no VM stack slot
                  * to reserve.  compile_define_syntax registers it into
                  * c.syntax_locals sequentially as compile_seq reaches this
                  * form for real, so later forms in this same body see it. */
-            } else if (lang_translate(vcar(form)) == S_DEFINE_RULE ||
-                       lang_translate(vcar(form)) == S_DEFINE_RULESET) {
+            } else if (form_keyword(c, form) == S_DEFINE_RULE ||
+                       form_keyword(c, form) == S_DEFINE_RULESET) {
                 /* Neither binds a name into the enclosing scope: define-rule
                  * registers a global rewrite rule and binds nothing;
                  * define-ruleset's "name" argument is a rule-grouping label
@@ -1005,7 +1026,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                  * later bare reference to the special form name `quote`
                  * into a read of an uninitialised local instead of the
                  * expected unbound-variable error). */
-            } else if (lang_translate(vcar(form)) == S_DEFINE_ALGEBRA) {
+            } else if (form_keyword(c, form) == S_DEFINE_ALGEBRA) {
                 /* Only the compile-time-literal-quoted-operator case
                  * ((define-algebra 'sym ...), by far the common usage — see
                  * compile_define_algebra) gets a real lexical binding for
@@ -1019,7 +1040,7 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                 if (is_quoted_symbol(op_expr, &sym)) {
                     prescan_reserve(c, sym, line, collect);
                 }
-            } else if (lang_translate(vcar(form)) == S_DEFINE_VALUES) {
+            } else if (form_keyword(c, form) == S_DEFINE_VALUES) {
                 /* (define-values (var...) expr) binds N names, not one --
                  * falling into the generic (define name ...) case below
                  * would misread (var...) itself as a single defname (via

@@ -78,6 +78,10 @@ static val_t sc_list(int n, ...) {
     va_end(ap);
     val_t r = V_NIL;
     for (int i = n - 1; i >= 0; i--) r = scm_cons(items[i], r);
+    /* Code built here is the expander's own: no user binding hides its
+     * keywords (#557). */
+    if (n > 0 && (items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE))
+        as_pair(r)->hdr.flags |= PAIR_GENERATED;
     return r;
 }
 

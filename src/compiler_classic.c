@@ -92,7 +92,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
     Chunk *ch = end_compiler(c);
 
     /* Preserve source AST and upvalue names for tiered JIT hot-swap. */
-    ch->src_lambda = scm_cons(S_LAMBDA, scm_cons(params, body));
+    ch->src_lambda = kw_cons(S_LAMBDA, scm_cons(params, body));
     if (c->upval_count > 0) {
         ch->upval_names = (val_t *)gc_alloc_raw_pinned((size_t)c->upval_count * sizeof(val_t));
         for (int i = 0; i < c->upval_count; i++)
@@ -391,8 +391,8 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
     for (int i = (int)rtd->nfields - 1; i >= 0; i--)
         field_names = scm_cons(rtd->field_names[i], field_names);
     val_t make_rtd_call = scm_cons(sym_intern_cstr("%make-record-type"),
-        scm_cons(scm_cons(S_QUOTE, scm_cons(rtd->name, V_NIL)),
-         scm_cons(scm_cons(S_QUOTE, scm_cons(field_names, V_NIL)), V_NIL)));
+        scm_cons(kw_cons(S_QUOTE, scm_cons(rtd->name, V_NIL)),
+         scm_cons(kw_cons(S_QUOTE, scm_cons(field_names, V_NIL)), V_NIL)));
 
     if (c->scope_depth > 0) {
         add_local(c, rtd_ref);
@@ -403,7 +403,7 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
 
     for (int i = 0; i < spec.count; i++) {
         emit(c, OP_POP, line); /* discard the previous binding's OP_VOID */
-        val_t lam = scm_cons(S_LAMBDA,
+        val_t lam = kw_cons(S_LAMBDA,
                      scm_cons(spec.bindings[i].params, spec.bindings[i].body));
         val_t def_args = scm_cons(spec.bindings[i].name, scm_cons(lam, V_NIL));
         compile_define(c, def_args, line);
@@ -761,12 +761,12 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
              * just returns it verbatim, same as literals/rules/ellipsis
              * above); it shares the same not-yet-.scc-safe gap as
              * Chunk::target_env itself (both deferred together). */
-            val_t rebuild_args = scm_cons(scm_cons(S_QUOTE, scm_cons(literals, V_NIL)),
-                 scm_cons(scm_cons(S_QUOTE, scm_cons(rules, V_NIL)),
-                  scm_cons(scm_cons(S_QUOTE, scm_cons(ellipsis, V_NIL)), V_NIL)));
+            val_t rebuild_args = scm_cons(kw_cons(S_QUOTE, scm_cons(literals, V_NIL)),
+                 scm_cons(kw_cons(S_QUOTE, scm_cons(rules, V_NIL)),
+                  scm_cons(kw_cons(S_QUOTE, scm_cons(ellipsis, V_NIL)), V_NIL)));
             if (c->chunk->target_env != V_VOID)
                 rebuild_args = scm_append(rebuild_args,
-                    scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL));
+                    scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL));
             runtime_xfm_expr = scm_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
         } else {
             runtime_xfm_expr = xfm_expr;
@@ -783,9 +783,9 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
          * and which refuses GLOBAL_ENV; %define-syntax! is not on that list. */
         bool in_global = c->chunk->target_env == V_VOID || c->chunk->target_env == GLOBAL_ENV;
         val_t call = scm_cons(sym_intern_cstr(in_global ? "%define-syntax!" : "%define-syntax-in!"),
-                      scm_cons(scm_cons(S_QUOTE, scm_cons(name, V_NIL)),
+                      scm_cons(kw_cons(S_QUOTE, scm_cons(name, V_NIL)),
                        scm_cons(runtime_xfm_expr,
-                        scm_cons(scm_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
+                        scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
         compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
         /* The prescan registered a macro it built already; registering it
@@ -970,7 +970,7 @@ static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
     check_c_stack_depth("compile");
     if (!vis_pair(expr)) return false;
     val_t raw_head = vcar(expr);
-    val_t head = lang_translate(raw_head);
+    val_t head = vis_symbol(raw_head) ? form_keyword(c, expr) : raw_head;
     if (head == S_QUOTE) return false;
     if (head == S_SET && vis_pair(vcdr(expr)) && vcar(vcdr(expr)) == name)
         return true;
@@ -1294,7 +1294,7 @@ static val_t let_values_expand(val_t bindings, val_t body, int bi, val_t pairs) 
         val_t let_bindings = V_NIL;
         val_t p = pairs;
         while (vis_pair(p)) { let_bindings = scm_cons(vcar(p), let_bindings); p = vcdr(p); }
-        return scm_cons(S_LET, scm_cons(let_bindings, body));
+        return kw_cons(S_LET, scm_cons(let_bindings, body));
     }
     require_min_args(bindings, 1, "let-values");
     val_t binding  = vcar(bindings);
@@ -1304,10 +1304,10 @@ static val_t let_values_expand(val_t bindings, val_t body, int bi, val_t pairs) 
     int pi = 0;
     val_t temp_formals = let_values_temp_formals(formals, bi, &pi, &pairs);
     val_t inner = let_values_expand(vcdr(bindings), body, bi + 1, pairs);
-    val_t producer_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = scm_cons(S_LAMBDA, scm_cons(temp_formals, scm_cons(inner, V_NIL)));
+    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
+    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(temp_formals, scm_cons(inner, V_NIL)));
     val_t cwv = sym_intern_cstr("call-with-values");
-    return scm_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
+    return kw_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
 }
 
 static void compile_let_values(Compiler *c, val_t args, bool tail, int line) {
@@ -1343,14 +1343,14 @@ static void compile_let_star_values(Compiler *c, val_t args, bool tail, int line
     if (vis_nil(rest)) {
         inner_body = body;
     } else {
-        val_t inner_form = scm_cons(S_LET_STAR_VALUES, scm_cons(rest, body));
+        val_t inner_form = kw_cons(S_LET_STAR_VALUES, scm_cons(rest, body));
         inner_body = scm_cons(inner_form, V_NIL);
     }
 
-    val_t producer_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = scm_cons(S_LAMBDA, scm_cons(formals, inner_body));
+    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
+    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(formals, inner_body));
     val_t cwv = sym_intern_cstr("call-with-values");
-    val_t expanded = scm_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
+    val_t expanded = kw_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
     compile(c, expanded, tail, line);
 }
 
@@ -1454,20 +1454,20 @@ static void compile_cond(Compiler *c, val_t clauses, bool tail, int line) {
             val_t vals_sym  = sym_intern_cstr("%%srfi61-vals%%");
             val_t apply_sym = sym_intern_cstr("apply");
 
-            val_t apply_guard = scm_cons(apply_sym,
+            val_t apply_guard = kw_cons(apply_sym,
                 scm_cons(guard_expr, scm_cons(vals_sym, V_NIL)));
-            val_t apply_recv = scm_cons(apply_sym,
+            val_t apply_recv = kw_cons(apply_sym,
                 scm_cons(receiver_expr, scm_cons(vals_sym, V_NIL)));
-            val_t rest_cond = scm_cons(S_COND, clauses);
-            val_t if_expr = scm_cons(S_IF,
+            val_t rest_cond = kw_cons(S_COND, clauses);
+            val_t if_expr = kw_cons(S_IF,
                 scm_cons(apply_guard,
                     scm_cons(apply_recv, scm_cons(rest_cond, V_NIL))));
-            val_t consumer_lam = scm_cons(S_LAMBDA,
+            val_t consumer_lam = kw_cons(S_LAMBDA,
                 scm_cons(vals_sym, scm_cons(if_expr, V_NIL)));
-            val_t producer_lam = scm_cons(S_LAMBDA,
+            val_t producer_lam = kw_cons(S_LAMBDA,
                 scm_cons(V_NIL, scm_cons(test, V_NIL)));
             val_t cwv = sym_intern_cstr("call-with-values");
-            val_t expanded = scm_cons(cwv,
+            val_t expanded = kw_cons(cwv,
                 scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
             compile(c, expanded, tail, line);
             goto cond_done;
@@ -1585,7 +1585,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
         if (datums == S_ELSE) {
             test = S_ELSE;
         } else {
-            val_t quoted = scm_cons(S_QUOTE, scm_cons(datums, V_NIL));
+            val_t quoted = kw_cons(S_QUOTE, scm_cons(datums, V_NIL));
             test = scm_cons(memv, scm_cons(ksym, scm_cons(quoted, V_NIL)));
         }
 
@@ -1603,9 +1603,9 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
         cond_tail  = &as_pair(*cond_tail)->cdr;
     }
 
-    val_t cond_expr = scm_cons(S_COND, cond_head);
+    val_t cond_expr = kw_cons(S_COND, cond_head);
     val_t binding   = scm_cons(scm_cons(ksym, scm_cons(key, V_NIL)), V_NIL);
-    val_t let_expr  = scm_cons(S_LET, scm_cons(binding, scm_cons(cond_expr, V_NIL)));
+    val_t let_expr  = kw_cons(S_LET, scm_cons(binding, scm_cons(cond_expr, V_NIL)));
     compile(c, let_expr, tail, line);
 }
 
@@ -1978,7 +1978,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
      * index, not a case, so each clause costs one fixnum constant (shared
      * with its (set! %sel i)) instead of a quoted datum list of its own; the
      * constant table of a chunk holds 256. */
-#define GUARD_SEL_IS(i_) scm_cons(S_GUARD_EQ, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL)))
+#define GUARD_SEL_IS(i_) kw_cons(S_GUARD_EQ, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL)))
     int ci = 0, ni = 0;
     cl = clauses;
     while (vis_pair(cl)) {
@@ -1988,9 +1988,9 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
         val_t rest;
         /* (set! %exn var) (set! %sel i) (%guard-k 'tok): pick clause i, escape. */
         #define PICK(i_) \
-            scm_cons(scm_cons(S_SET, scm_cons(g_exn, scm_cons(var, V_NIL))), \
-              scm_cons(scm_cons(S_SET, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL))), \
-                scm_cons(scm_cons(gk, scm_cons(scm_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)), V_NIL)))
+            scm_cons(kw_cons(S_SET, scm_cons(g_exn, scm_cons(var, V_NIL))), \
+              scm_cons(kw_cons(S_SET, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL))), \
+                scm_cons(scm_cons(gk, scm_cons(kw_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)), V_NIL)))
         if (test == S_ELSE2 && !vis_pair(cbody) && !vis_nil(cbody))
             scm_raise(V_FALSE, "guard: malformed else clause");
         if (!vis_pair(cbody) && test != S_ELSE2) {
@@ -2010,9 +2010,9 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
             snprintf(nm, sizeof nm, "%%guard-a.%u.%d", serial, ci);
             val_t gv   = sym_intern_cstr(nm);
             val_t pick = PICK(ni);
-            val_t lam  = scm_cons(S_LAMBDA,
+            val_t lam  = kw_cons(S_LAMBDA,
                              scm_cons(scm_cons(gv, V_NIL),
-                                 scm_cons(scm_cons(S_SET, scm_cons(g_tv, scm_cons(gv, V_NIL))),
+                                 scm_cons(kw_cons(S_SET, scm_cons(g_tv, scm_cons(gv, V_NIL))),
                                           pick)));
             rest = scm_cons(S_ARROW, scm_cons(lam, V_NIL));
             val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
@@ -2033,7 +2033,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     }
     /* Append default (else (raise var)) if no else clause present */
     if (!has_else) {
-        val_t raise_form = scm_cons(S_GUARD_RERAISE,
+        val_t raise_form = kw_cons(S_GUARD_RERAISE,
                                scm_cons(var, scm_cons(unwound, V_NIL)));
         GUARD_APPEND(cond_tail, scm_cons(S_ELSE2, scm_cons(raise_form, V_NIL)));
     }
@@ -2042,39 +2042,39 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     val_t handler_cond = scm_cons(S_COND2, cond_list);
 
     /* (lambda (var . %guard-unwound) cond-form) */
-    val_t handler_lam = scm_cons(S_LAMBDA,
+    val_t handler_lam = kw_cons(S_LAMBDA,
                             scm_cons(scm_cons(var, unwound),
                                 scm_cons(handler_cond, V_NIL)));
     /* (lambda () body...) */
-    val_t thunk_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, body));
+    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
     /* (with-exception-handler handler thunk) */
-    val_t weh_form = scm_cons(S_GUARD_WEH,
+    val_t weh_form = kw_cons(S_GUARD_WEH,
                         scm_cons(handler_lam, scm_cons(thunk_lam, V_NIL)));
     /* (lambda (%guard-k) weh-form) */
-    val_t outer_lam = scm_cons(S_LAMBDA,
+    val_t outer_lam = kw_cons(S_LAMBDA,
                          scm_cons(scm_cons(gk, V_NIL),
                              scm_cons(weh_form, V_NIL)));
     /* (%guard-call/cc outer-lam) */
-    val_t callcc = scm_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
+    val_t callcc = kw_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
     /* (cond ((%guard-eq %sel 0) expr0 ...) ...) */
     val_t case_form = scm_cons(S_COND2, case_list);
     /* (let ((var %exn)) case-form) */
-    val_t bind_var = scm_cons(S_LET,
+    val_t bind_var = kw_cons(S_LET,
                          scm_cons(scm_cons(scm_cons(var, scm_cons(g_exn, V_NIL)), V_NIL),
                              scm_cons(case_form, V_NIL)));
     /* (if (%guard-eq %v 'tok) bind-var %v) */
-    val_t is_pick = scm_cons(S_GUARD_EQ,
-                        scm_cons(g_val, scm_cons(scm_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)));
-    val_t finish = scm_cons(S_IF, scm_cons(is_pick, scm_cons(bind_var, scm_cons(g_val, V_NIL))));
+    val_t is_pick = kw_cons(S_GUARD_EQ,
+                        scm_cons(g_val, scm_cons(kw_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)));
+    val_t finish = kw_cons(S_IF, scm_cons(is_pick, scm_cons(bind_var, scm_cons(g_val, V_NIL))));
     /* (let ((%v callcc)) finish) */
-    val_t inner = scm_cons(S_LET,
+    val_t inner = kw_cons(S_LET,
                       scm_cons(scm_cons(scm_cons(g_val, scm_cons(callcc, V_NIL)), V_NIL),
                           scm_cons(finish, V_NIL)));
     /* (let ((%sel #f) (%exn #f) (%tv #f)) inner) */
     val_t cells = scm_cons(scm_cons(g_sel, scm_cons(V_FALSE, V_NIL)),
                     scm_cons(scm_cons(g_exn, scm_cons(V_FALSE, V_NIL)),
                       scm_cons(scm_cons(g_tv,  scm_cons(V_FALSE, V_NIL)), V_NIL)));
-    val_t expanded = scm_cons(S_LET, scm_cons(cells, scm_cons(inner, V_NIL)));
+    val_t expanded = kw_cons(S_LET, scm_cons(cells, scm_cons(inner, V_NIL)));
     compile(c, expanded, tail, line);
 }
 
@@ -2107,7 +2107,7 @@ static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
     }
     val_t call_args = V_NIL;
     for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
-    val_t thunk_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, body));
+    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
     val_t call = scm_cons(sym_intern_cstr("%parameterize"), scm_cons(thunk_lam, call_args));
     compile(c, call, tail, line);
 }
@@ -2159,12 +2159,12 @@ static val_t build_define_rule_call(val_t pattern, val_t tmpl, val_t guard_expr,
                                      val_t ruleset_name_ast) {
     val_t pvars = sx_pattern_vars(pattern);
 
-    val_t pattern_quoted = scm_cons(S_QUOTE, scm_cons(pattern, V_NIL));
-    val_t pvars_quoted   = scm_cons(S_QUOTE, scm_cons(pvars, V_NIL));
+    val_t pattern_quoted = kw_cons(S_QUOTE, scm_cons(pattern, V_NIL));
+    val_t pvars_quoted   = kw_cons(S_QUOTE, scm_cons(pvars, V_NIL));
 
-    val_t action_lam = scm_cons(S_LAMBDA, scm_cons(pvars, scm_cons(tmpl, V_NIL)));
+    val_t action_lam = kw_cons(S_LAMBDA, scm_cons(pvars, scm_cons(tmpl, V_NIL)));
     val_t guard_lam  = (guard_expr != V_FALSE)
-        ? scm_cons(S_LAMBDA, scm_cons(pvars, scm_cons(guard_expr, V_NIL)))
+        ? kw_cons(S_LAMBDA, scm_cons(pvars, scm_cons(guard_expr, V_NIL)))
         : V_FALSE;
 
     val_t reg_sym = sym_intern_cstr("%define-rule!");
@@ -2208,7 +2208,7 @@ static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line)
         scm_raise(V_FALSE, "define-ruleset: expected (define-ruleset name clause ...)");
     }
     val_t name         = vcar(rest);
-    val_t name_quoted  = scm_cons(S_QUOTE, scm_cons(name, V_NIL));
+    val_t name_quoted  = kw_cons(S_QUOTE, scm_cons(name, V_NIL));
 
     /* Collect in reverse (cheap prepend), then reverse back so rules
      * register — and therefore fire, per sx_rules.c's append-to-chain-end
@@ -2276,13 +2276,13 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
          * in the global environment (see the comment above). */
         val_t op_v   = sym_intern_cstr("%%da-op");
         val_t reg    = scm_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
-        val_t lam_d  = scm_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
-                        scm_cons(scm_cons(sym_intern_cstr("apply"),
+        val_t lam_d  = kw_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
+                        scm_cons(kw_cons(sym_intern_cstr("apply"),
                          scm_cons(sym_intern_cstr("%sym-expr"),
                           scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
         val_t defg   = scm_cons(sym_intern_cstr("%define-global!"),
                         scm_cons(op_v, scm_cons(lam_d, V_NIL)));
-        val_t let_f  = scm_cons(S_LET, scm_cons(scm_cons(scm_cons(op_v, scm_cons(op_expr, V_NIL)), V_NIL),
+        val_t let_f  = kw_cons(S_LET, scm_cons(scm_cons(scm_cons(op_v, scm_cons(op_expr, V_NIL)), V_NIL),
                         scm_cons(reg, scm_cons(defg, V_NIL))));
         compile_seq(c, scm_cons(let_f, V_NIL), tail, line);
         return;
@@ -2294,13 +2294,13 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     val_t sym_expr_sym = sym_intern_cstr("%sym-expr");
     val_t apply_sym    = sym_intern_cstr("apply");
     val_t args_sym     = sym_intern_cstr("args");
-    val_t op_quoted    = scm_cons(S_QUOTE, scm_cons(sym, V_NIL));
-    val_t body = scm_cons(apply_sym,
+    val_t op_quoted    = kw_cons(S_QUOTE, scm_cons(sym, V_NIL));
+    val_t body = kw_cons(apply_sym,
                   scm_cons(sym_expr_sym,
                    scm_cons(op_quoted,
                     scm_cons(args_sym, V_NIL))));
-    val_t lam      = scm_cons(S_LAMBDA, scm_cons(args_sym, scm_cons(body, V_NIL)));
-    val_t def_form = scm_cons(S_DEFINE, scm_cons(sym, scm_cons(lam, V_NIL)));
+    val_t lam      = kw_cons(S_LAMBDA, scm_cons(args_sym, scm_cons(body, V_NIL)));
+    val_t def_form = kw_cons(S_DEFINE, scm_cons(sym, scm_cons(lam, V_NIL)));
     /* Not at the start of a body (no slot was reserved for the name): a local
      * define is not possible there (#497), so bind the operator globally, as
      * the dynamic-name case above does. */
@@ -2351,7 +2351,7 @@ static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int lin
     val_t call_args = V_NIL;
     for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
     if (body == V_NIL) body = scm_cons(V_VOID, V_NIL);
-    val_t thunk_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, body));
+    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
     val_t call = scm_cons(sym_intern_cstr("%with-assumptions"), scm_cons(thunk_lam, call_args));
     compile(c, call, tail, line);
 }
@@ -2365,9 +2365,9 @@ static void compile_receive(Compiler *c, val_t args, bool tail, int line) {
     val_t producer = vcar(vcdr(args));
     val_t body     = vcdr(vcdr(args));
 
-    val_t producer_lam = scm_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = scm_cons(S_LAMBDA, scm_cons(formals, body));
-    val_t cwv = scm_cons(S_CALL_WITH_VALUES,
+    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
+    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(formals, body));
+    val_t cwv = kw_cons(S_CALL_WITH_VALUES,
                  scm_cons(producer_lam,
                   scm_cons(consumer_lam, V_NIL)));
 
@@ -2519,7 +2519,8 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
  * sync by construction: compile() switches on this function's result
  * rather than re-testing `head` itself. */
 SpecialForm classify_head(Compiler *c, val_t head, val_t args,
-                           val_t *transformer_out) {
+                           bool shadowed, val_t *transformer_out) {
+    if (shadowed) goto not_a_keyword;   /* #557: a local binding of that name */
     if (head == S_QUOTE) return SF_QUOTE;
     if (head == S_QUASIQUOTE) return SF_QUASIQUOTE;
     if (head == S_IF) return SF_IF;
@@ -2568,6 +2569,7 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_DEFINE_ALGEBRA) return SF_DEFINE_ALGEBRA;
     if (head == S_IMPORT || head == S_DEFINE_LIBRARY || head == S_LIBRARY)
         return SF_MODULE_FORM;
+not_a_keyword:
     if (vis_symbol(head)) {
         val_t transformer;
         /* A match here means Chunk::uses_local_macro (chunk.h) is now set
@@ -2626,7 +2628,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
        hdr.flags with the 1-based line its car's datum started on (0 for
        pairs built by macros/runtime, which inherit the enclosing line). */
     if (vis_pair(expr) && as_pair(expr)->hdr.flags)
-        line = (int)as_pair(expr)->hdr.flags;
+        line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms ── */
     if (vis_fixnum(expr) || vis_flonum(expr) || vis_bignum(expr) ||
@@ -2659,11 +2661,12 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     }
 
     /* ── Compound form (head . args) ── */
-    val_t head = lang_translate(vcar(expr));
+    bool shadowed = keyword_shadowed(c, expr);
+    val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
     val_t args = vcdr(expr);
 
     val_t transformer = V_FALSE;
-    SpecialForm sf = classify_head(c, head, args, &transformer);
+    SpecialForm sf = classify_head(c, head, args, shadowed, &transformer);
     /* A special form's operands are a proper list: (when . 1) or
      * (let ((x 1)) . 2) is a syntax error, raised here like the tree-walker
      * did, not skipped over. A macro use may have a dotted tail by its own
@@ -3007,10 +3010,10 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
                                scm_cons(deferred_plain_data(eo->irritants, 0),
                                  scm_cons(eo->kind, scm_cons(eo->code, V_NIL))));
                 raise_form = scm_cons(sym_intern_cstr("%raise-deferred-error"),
-                               scm_cons(scm_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
+                               scm_cons(kw_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
             } else {
                 raise_form = scm_cons(sym_intern_cstr("%raise"),   /* #526 */
-                               scm_cons(scm_cons(S_QUOTE,
+                               scm_cons(kw_cons(S_QUOTE,
                                             scm_cons(exn_val, V_NIL)),
                                         V_NIL));
             }
@@ -3083,7 +3086,7 @@ void compile_seq(Compiler *c, val_t list, bool tail, int line) {
         /* track the sequence's own cons-cell line so glue ops (OP_POP)
            are stamped with the form they follow, not the seq's first line */
         if (as_pair(list)->hdr.flags)
-            line = (int)as_pair(list)->hdr.flags;
+            line = PAIR_LINE(as_pair(list)->hdr.flags);
         compile(c, expr, tail && last, line);
         if (!last) emit(c, OP_POP, line);
         list = rest;

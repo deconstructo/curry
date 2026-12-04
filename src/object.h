@@ -213,6 +213,12 @@ typedef struct {
     val_t  cdr;
 } Pair;
 
+/* A pair's hdr.flags holds the source line of its car (0: none). The top
+ * bit marks a form the compiler built itself, whose special-form head no
+ * user binding can hide (#557). */
+#define PAIR_GENERATED 0x80000000u
+#define PAIR_LINE(flags) ((int)((flags) & ~PAIR_GENERATED))
+
 typedef struct {
     Hdr      hdr;
     uint32_t len;

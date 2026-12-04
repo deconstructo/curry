@@ -501,6 +501,14 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 /* Whether a quasiquote template has an unquote or unquote-splicing anywhere
  * in it (through pairs and vectors). A cycle is walked only as far as the
  * stack check allows; the expansion itself would not end on one either. */
+/* (quote x) built by the expander: marked generated, so a local binding
+ * named quote does not take it over (#557). `rest` is (x). */
+static val_t make_quote_form(val_t rest) {
+    val_t p = make_pair(S_QUOTE, rest);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+
 static bool qq_has_unquote(val_t form) {
     check_c_stack_depth("quasiquote");
     /* The cdr chain with a tortoise: a circular one ends the walk (the
@@ -534,7 +542,7 @@ val_t expand_qq(val_t form, val_t env, int depth) {
          * `unquote` symbol among the elements is data, not a dotted
          * unquote of the rest (#539 review: `#(1 ,x unquote y) raised). */
         Vector *v = as_vec(form);
-        val_t acc = make_pair(S_QUOTE, make_pair(V_NIL, V_NIL));
+        val_t acc = make_quote_form(make_pair(V_NIL, V_NIL));
         for (uint32_t i = v->len; i > 0; i--) {
             val_t e = v->data[i - 1];
             if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
@@ -547,7 +555,7 @@ val_t expand_qq(val_t form, val_t env, int depth) {
         }
         return make_pair(sym_intern_cstr("%list->vector"), make_pair(acc, V_NIL));
     }
-    if (!vis_pair(form)) return make_pair(S_QUOTE, make_pair(form, V_NIL));
+    if (!vis_pair(form)) return make_quote_form(make_pair(form, V_NIL));
 
     val_t head = vcar(form);
     val_t rest = vcdr(form);
@@ -558,12 +566,12 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     if (head == S_UNQUOTE && vis_pair(rest)) {
         if (depth == 0) return vcar(rest);
         return make_pair(sym_intern_cstr("%list"), make_pair(
-            make_pair(S_QUOTE, make_pair(S_UNQUOTE, V_NIL)),
+            make_quote_form(make_pair(S_UNQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
     if (head == S_QUASIQUOTE && vis_pair(rest)) {
         return make_pair(sym_intern_cstr("%list"), make_pair(
-            make_pair(S_QUOTE, make_pair(S_QUASIQUOTE, V_NIL)),
+            make_quote_form(make_pair(S_QUASIQUOTE, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth+1), V_NIL)));
     }
 
@@ -577,7 +585,7 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     }
     if (head == S_UNQUOTE_SPLICING && vis_pair(rest) && depth > 0) {
         return make_pair(sym_intern_cstr("%list"), make_pair(
-            make_pair(S_QUOTE, make_pair(S_UNQUOTE_SPLICING, V_NIL)),
+            make_quote_form(make_pair(S_UNQUOTE_SPLICING, V_NIL)),
             make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
     }
 

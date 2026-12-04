@@ -219,7 +219,7 @@ static void ir_emit_inline_call(Compiler *c, val_t params, val_t body,
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
             if (as_pair(list)->hdr.flags)
-                seq_line = (int)as_pair(list)->hdr.flags;
+                seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
             IRNode *form_ir = ir_lower(c, expr, call_node->tail && last, seq_line);
             ir_emit(c, form_ir);
             if (!last) emit(c, OP_POP, seq_line);
@@ -294,7 +294,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
             if (as_pair(list)->hdr.flags)
-                seq_line = (int)as_pair(list)->hdr.flags;
+                seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
             IRNode *item_ir = ir_lower(c, expr, n->tail && last, seq_line);
             ir_emit(c, item_ir);
             if (!last) emit(c, OP_POP, seq_line);
@@ -773,7 +773,7 @@ void ir_emit(Compiler *c, IRNode *n) {
                 val_t rest = vcdr(list);
                 bool  last = vis_nil(rest);
                 if (as_pair(list)->hdr.flags)
-                    seq_line = (int)as_pair(list)->hdr.flags;
+                    seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
                 IRNode *form_ir = ir_lower(child, expr, last, seq_line);
                 ir_emit(child, form_ir);
                 if (!last) emit(child, OP_POP, seq_line);
@@ -785,7 +785,7 @@ void ir_emit(Compiler *c, IRNode *n) {
 
         /* Preserve source AST and upvalue names for tiered JIT hot-swap --
          * matches compile_lambda exactly. */
-        ch->src_lambda = scm_cons(S_LAMBDA,
+        ch->src_lambda = kw_cons(S_LAMBDA,
                               scm_cons(n->as.lambda.params, n->as.lambda.body));
         if (child->upval_count > 0) {
             ch->upval_names = (val_t *)gc_alloc_raw_pinned(
