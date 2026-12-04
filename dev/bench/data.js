@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796362987708,
+  "lastUpdate": 1796365882818,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27052,6 +27052,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 68.589,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66822a6e583e3a918dc92e0f56e07bd2f76bb007",
+          "message": "Merge pull request #563 from deconstructo/fix/562-flaky-overflow-test\n\ntest: make the vm_overflow_unwind stack checks deterministic (#562)",
+          "timestamp": "2026-12-04T17:28:17+11:00",
+          "tree_id": "573b886d17b36ec679acb9bdd3704bd7fd68e8fe",
+          "url": "https://github.com/deconstructo/curry/commit/66822a6e583e3a918dc92e0f56e07bd2f76bb007"
+        },
+        "date": 1796365881071,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.095,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.757,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 169.413,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 337.81,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 74.863,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 102.051,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 75.755,
             "unit": "ms"
           }
         ]
