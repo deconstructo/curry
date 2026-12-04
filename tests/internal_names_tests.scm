@@ -55,6 +55,20 @@
        'ok)
 (define (many i) (let ((%cons no)) (if (= i 0) `(done ,i) (many (- i 1)))))
 (check "hot loop" (many 2000) '(done 0))
+;; Review: syntax-case run directly under hostile locals, define-algebra's
+;; operator, error lines.
+(define (sc-direct %sc-match %sc-instantiate %sc-cons %sc-list)
+  (syntax-case '(1 2) () ((a b) (syntax->datum (syntax (b a))))))
+(check "direct syntax-case under hostile names" (sc-direct no no no no) '(2 1))
+(define (sc-none %sc-no-match) (syntax-case '(1 2) () ((a) 'x)))
+(check "no match still raises" (guard (e (#t 'raised)) (sc-none (lambda (v) 'hostile))) 'raised)
+(define (da %sym-expr %sym-expr-list apply)
+  (define-algebra (string->symbol "op560") #:commutative)
+  'ok)
+(da 1 2 3)
+(check "define-algebra operator under hostile names" (symbolic? (op560 'b 'a)) #t)
+(define-algebra 'op560b #:commutative)
+(check "static define-algebra operator" (symbolic? (op560b 1 2)) #t)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

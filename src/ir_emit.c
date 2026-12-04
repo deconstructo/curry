@@ -218,7 +218,7 @@ static void ir_emit_inline_call(Compiler *c, val_t params, val_t body,
             val_t expr = vcar(list);
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
-            if (as_pair(list)->hdr.flags)
+            if (PAIR_LINE(as_pair(list)->hdr.flags))
                 seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
             IRNode *form_ir = ir_lower(c, expr, call_node->tail && last, seq_line);
             ir_emit(c, form_ir);
@@ -293,7 +293,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             val_t expr = vcar(list);
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
-            if (as_pair(list)->hdr.flags)
+            if (PAIR_LINE(as_pair(list)->hdr.flags))
                 seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
             IRNode *item_ir = ir_lower(c, expr, n->tail && last, seq_line);
             ir_emit(c, item_ir);
@@ -773,7 +773,7 @@ void ir_emit(Compiler *c, IRNode *n) {
                 val_t expr = vcar(list);
                 val_t rest = vcdr(list);
                 bool  last = vis_nil(rest);
-                if (as_pair(list)->hdr.flags)
+                if (PAIR_LINE(as_pair(list)->hdr.flags))
                     seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
                 IRNode *form_ir = ir_lower(child, expr, last, seq_line);
                 ir_emit(child, form_ir);

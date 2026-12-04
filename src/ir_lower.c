@@ -1025,7 +1025,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
-    if (vis_pair(expr) && as_pair(expr)->hdr.flags)
+    if (vis_pair(expr) && PAIR_LINE(as_pair(expr)->hdr.flags))
         line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms (mirrors compile()'s own checks exactly) ── */

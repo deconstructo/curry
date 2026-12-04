@@ -2277,9 +2277,8 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
         val_t op_v   = sym_intern_cstr("%%da-op");
         val_t reg    = kw_cons(sym_intern_cstr("%define-algebra!"), scm_cons(op_v, kws));
         val_t lam_d  = kw_cons(S_LAMBDA, scm_cons(sym_intern_cstr("args"),
-                        scm_cons(kw_cons(sym_intern_cstr("apply"),
-                         kw_cons(sym_intern_cstr("%sym-expr"),
-                          scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL)))), V_NIL)));
+                        scm_cons(kw_cons(sym_intern_cstr("%sym-expr-list"),
+                          scm_cons(op_v, scm_cons(sym_intern_cstr("args"), V_NIL))), V_NIL)));
         val_t defg   = kw_cons(sym_intern_cstr("%define-global!"),
                         scm_cons(op_v, scm_cons(lam_d, V_NIL)));
         val_t let_f  = kw_cons(S_LET, scm_cons(scm_cons(scm_cons(op_v, scm_cons(op_expr, V_NIL)), V_NIL),
@@ -2291,14 +2290,10 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
     val_t reg_sym  = sym_intern_cstr("%define-algebra!");
     val_t reg_call = kw_cons(reg_sym, scm_cons(op_expr, kws));
 
-    val_t sym_expr_sym = sym_intern_cstr("%sym-expr");
-    val_t apply_sym    = sym_intern_cstr("apply");
     val_t args_sym     = sym_intern_cstr("args");
     val_t op_quoted    = kw_cons(S_QUOTE, scm_cons(sym, V_NIL));
-    val_t body = kw_cons(apply_sym,
-                  kw_cons(sym_expr_sym,
-                   scm_cons(op_quoted,
-                    scm_cons(args_sym, V_NIL))));
+    val_t body = kw_cons(sym_intern_cstr("%sym-expr-list"),
+                  scm_cons(op_quoted, scm_cons(args_sym, V_NIL)));
     val_t lam      = kw_cons(S_LAMBDA, scm_cons(args_sym, scm_cons(body, V_NIL)));
     val_t def_form = kw_cons(S_DEFINE, scm_cons(sym, scm_cons(lam, V_NIL)));
     /* Not at the start of a body (no slot was reserved for the name): a local
@@ -2627,7 +2622,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     /* Reader-annotated source line: the reader stamps each cons cell's
        hdr.flags with the 1-based line its car's datum started on (0 for
        pairs built by macros/runtime, which inherit the enclosing line). */
-    if (vis_pair(expr) && as_pair(expr)->hdr.flags)
+    if (vis_pair(expr) && PAIR_LINE(as_pair(expr)->hdr.flags))
         line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms ── */
@@ -3085,7 +3080,7 @@ void compile_seq(Compiler *c, val_t list, bool tail, int line) {
         bool  last = vis_nil(rest);
         /* track the sequence's own cons-cell line so glue ops (OP_POP)
            are stamped with the form they follow, not the seq's first line */
-        if (as_pair(list)->hdr.flags)
+        if (PAIR_LINE(as_pair(list)->hdr.flags))
             line = PAIR_LINE(as_pair(list)->hdr.flags);
         compile(c, expr, tail && last, line);
         if (!last) emit(c, OP_POP, line);

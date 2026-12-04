@@ -89,7 +89,8 @@ static val_t sc_list(int n, ...) {
      * keywords (#557). */
     if (n > 0 && (items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE ||
                   items[0] == SC_MATCH || items[0] == SC_EXTEND ||
-                  items[0] == SC_INSTANTIATE || items[0] == SC_CONS))
+                  items[0] == SC_INSTANTIATE || items[0] == SC_CONS ||
+                  items[0] == SC_NO_MATCH))
         as_pair(r)->hdr.flags |= PAIR_GENERATED;
     return r;
 }
@@ -505,8 +506,9 @@ static val_t mac_syntax_case(int ac, val_t *av, void *ud) {
             test = sc_list(4, S_IF, SC_M, sc_push_frame(vcadr(clause)), V_FALSE);
         else
             test = SC_M;
-        val_t match = sc_list(3, SC_MATCH, SC_V, sc_quote(pat));
-        match = scm_append(match, sc_list(1, sc_quote(lits)));
+        /* one sc_list: appending would copy the head pair and lose its
+         * generated mark (#560) */
+        val_t match = sc_list(4, SC_MATCH, SC_V, sc_quote(pat), sc_quote(lits));
         val_t ifform = sc_list(4, S_IF, test, body_form, next);
         next = sc_list(3, S_LET, sc_list(1, sc_list(2, SC_M, match)), ifform);
     }
