@@ -1059,7 +1059,9 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                     prescan_reserve(c, vcar(p), line, collect);
                 }
             } else {
-                val_t defname = vcar(vcdr(form));
+                /* (define) with no operand reserves nothing; compile_define
+                 * raises for it (#567). */
+                val_t defname = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_FALSE;
                 if (vis_symbol(defname) && prescan_reserved(c, defname)) {
                     /* defined twice: the first reservation serves both */
                 } else if (vis_symbol(defname)) {

@@ -99,6 +99,25 @@
   (begin (define z 2))
   z)
 (check "prescan: a local macro named define-values" (r7) 2)
+;; 7. Second review: a bound define, define-values or symbolic in a lambda
+;;    the inliner considers is a call, not a definition.
+(define x7 10)
+(define (s1) (let ((h (lambda (define) (define x7) x7))) (let ((x7 2)) (h (lambda (a) a)))))
+(check "inliner: parameter named define" (s1) 10)
+(define (s2) (let ((h (lambda (symbolic) (symbolic x7) x7))) (let ((x7 2)) (h (lambda a 0)))))
+(check "inliner: parameter named symbolic" (s2) 10)
+(define (s3) (let ((h (lambda (define) (let () (define x7 1) x7)))) (let ((x7 2)) (h (lambda a 0)))))
+(check "inliner: define parameter, inner body" (s3) 10)
+(define (s4)
+  (let ((h (lambda () (define-values (define) (values list)) (define x7 3) x7)))
+    (let ((x7 2)) (h))))
+(check "inliner: body binds define" (s4) 10)
+(define (s5) (let ((h (lambda (define) (define)))) (h (lambda () 7))))
+(check "call of a parameter named define with no arguments" (s5) 7)
+(check "(define) with no operand raises (#segfault)"
+       (guard (e (#t 'raised))
+         (eval '(let ((h (lambda () (define)))) 1) (interaction-environment)))
+       'raised)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

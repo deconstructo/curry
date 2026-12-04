@@ -224,12 +224,27 @@ static bool head_is_macro(Compiler *c, val_t raw_head) {
  * internal-definition-ordering validation, since a genuinely malformed
  * body still gets a real compile-time error at real compile time
  * regardless of whether this candidate gets inlined. */
-static bool collect_body_def_names(val_t body, val_t *names_out) {
+static bool is_definer(val_t name) {
+    val_t k = lang_translate(name);
+    return k == S_DEFINE || k == S_DEFINE_VALUES || k == S_SYMBOLIC ||
+           k == S_DEFINE_RECORD_TYPE || k == S_DEFINE_RULE ||
+           k == S_DEFINE_RULESET || k == S_DEFINE_ALGEBRA || k == S_DEFINE_SYNTAX;
+}
+
+static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
+                                   val_t *names_out) {
     val_t names = V_NIL;
     for (val_t p = body; vis_pair(p); p = vcdr(p)) {
         val_t form = vcar(p);
         if (!vis_pair(form) || !vis_symbol(vcar(form))) continue;
-        val_t head = lang_translate(vcar(form));
+        val_t raw = vcar(form);
+        val_t head = lang_translate(raw);
+        /* A definition keyword bound by the candidate or around it is a
+         * variable here, not a definition (#557): give up. */
+        if (is_definer(raw) &&
+            (bound_scope_has(scope, raw) || resolve_local(c, raw) >= 0 ||
+             is_upvalue_reachable(c, raw)))
+            return false;
         if (head == S_DEFINE_RECORD_TYPE || head == S_DEFINE_RULE ||
             head == S_DEFINE_RULESET || head == S_DEFINE_ALGEBRA ||
             head == S_DEFINE_SYNTAX) {
@@ -243,11 +258,15 @@ static bool collect_body_def_names(val_t body, val_t *names_out) {
             for (val_t q = vars; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
                 names = scm_cons(vcar(q), names);
         } else if (head == S_DEFINE) {
+            if (!vis_pair(vcdr(form))) return false;   /* (define): malformed */
             val_t defname = vcar(vcdr(form));
             if (vis_symbol(defname)) names = scm_cons(defname, names);
             else if (vis_pair(defname)) names = scm_cons(vcar(defname), names);
         }
     }
+    /* Likewise one the body itself defines. */
+    for (val_t p = names; vis_pair(p); p = vcdr(p))
+        if (vis_symbol(vcar(p)) && is_definer(vcar(p))) return false;
     *names_out = names;
     return true;
 }
@@ -263,7 +282,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
  * form against the extended scope. */
 static bool body_is_closed(Compiler *c, val_t body, BoundScope *scope, int *budget) {
     val_t def_names;
-    if (!collect_body_def_names(body, &def_names)) return false;
+    if (!collect_body_def_names(c, scope, body, &def_names)) return false;
     BoundScope inner = { scope, def_names };
     for (val_t p = body; vis_pair(p); p = vcdr(p))
         if (!expr_is_closed(c, vcar(p), &inner, budget)) return false;
