@@ -128,6 +128,19 @@ static val_t prim_sym_expr(int ac, val_t *av, void *ud) {
         scm_raise(V_FALSE, "sym-expr: first argument must be an operator symbol");
     return sx_simplify(sx_make_expr(av[0], ac - 1, av + 1));
 }
+/* (%sym-expr-list op args): sym-expr with the operands as a list, for
+ * define-algebra's operator procedure, so that it passes no internal name
+ * as a value a local could take over (#560). */
+static val_t prim_sym_expr_list(int ac, val_t *av, void *ud) {
+    (void)ac;
+    int n = scm_list_length(av[1]);
+    if (n < 0) scm_raise(V_FALSE, "sym-expr: the operands are not a list");
+    val_t *items = (val_t *)gc_alloc_obj(sizeof(val_t) * (size_t)(n + 1));
+    items[0] = av[0];
+    val_t p = av[1];
+    for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = vcar(p);
+    return prim_sym_expr(n + 1, items, ud);
+}
 static val_t prim_sym_expr_nargs(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_symexpr(av[0])) scm_raise(V_FALSE, "sym-expr-nargs: not a sym-expr");
@@ -1992,6 +2005,7 @@ void builtins_curry_register(val_t env) {
 
     /* Low-level SymExpr constructor and accessors */
     DEF("sym-expr",       prim_sym_expr,       1, -1);
+    DEF("%sym-expr-list", prim_sym_expr_list,  2,  2);
     DEF("sym-expr-nargs", prim_sym_expr_nargs, 1,  1);
     DEF("sym-expr-arg",   prim_sym_expr_arg,   2,  2);
     DEF("sym-expr-op",    prim_sym_expr_op,    1,  1);

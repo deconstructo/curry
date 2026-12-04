@@ -16,6 +16,13 @@ static val_t rp_cons(val_t car, val_t cdr) {
     return vptr(p);
 }
 
+/* A call to an internal %-procedure in generated record code (#560). */
+static val_t rp_gen(val_t head, val_t rest) {
+    val_t p = rp_cons(head, rest);
+    as_pair(p)->hdr.flags |= PAIR_GENERATED;
+    return p;
+}
+
 /* (quote x) in generated record code: a local named quote does not take it
  * over (#557). `rest` is (x). */
 static val_t rp_quote(val_t rest) {
@@ -33,7 +40,7 @@ static int rp_list_length(val_t lst) {
 /* (%record-ctor <rtd-ref-expr> field0 field1 ...) */
 static val_t rp_ctor_body(val_t rtd_ref_expr, val_t ctor_fields) {
     return rp_cons(
-        rp_cons(sym_intern_cstr("%record-ctor"),
+        rp_gen(sym_intern_cstr("%record-ctor"),
             rp_cons(rtd_ref_expr, ctor_fields)),
         V_NIL);
 }
@@ -41,7 +48,7 @@ static val_t rp_ctor_body(val_t rtd_ref_expr, val_t ctor_fields) {
 /* (%record-pred? <rtd-ref-expr> x) */
 static val_t rp_pred_body(val_t rtd_ref_expr, val_t x_sym) {
     return rp_cons(
-        rp_cons(sym_intern_cstr("%record-pred?"),
+        rp_gen(sym_intern_cstr("%record-pred?"),
             rp_cons(rtd_ref_expr, rp_cons(x_sym, V_NIL))),
         V_NIL);
 }
@@ -50,7 +57,7 @@ static val_t rp_pred_body(val_t rtd_ref_expr, val_t x_sym) {
  * primitive check that x is a record of this type (#544). */
 static val_t rp_getter_body(val_t x_sym, val_t fi_val, val_t rtd_ref_expr) {
     return rp_cons(
-        rp_cons(sym_intern_cstr("%record-ref"),
+        rp_gen(sym_intern_cstr("%record-ref"),
             rp_cons(x_sym,
                 rp_cons(rp_quote(rp_cons(fi_val, V_NIL)),
                         rp_cons(rtd_ref_expr, V_NIL)))),
@@ -60,7 +67,7 @@ static val_t rp_getter_body(val_t x_sym, val_t fi_val, val_t rtd_ref_expr) {
 /* (%record-set! x 'field-index v <rtd-ref-expr>) */
 static val_t rp_setter_body(val_t x_sym, val_t fi_val, val_t v_sym, val_t rtd_ref_expr) {
     return rp_cons(
-        rp_cons(sym_intern_cstr("%record-set!"),
+        rp_gen(sym_intern_cstr("%record-set!"),
             rp_cons(x_sym,
                 rp_cons(rp_quote(rp_cons(fi_val, V_NIL)),
                         rp_cons(v_sym, rp_cons(rtd_ref_expr, V_NIL))))),

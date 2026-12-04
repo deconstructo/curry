@@ -278,7 +278,7 @@ static EnvFrame *core_frame = NULL;
  * nothing must not reach. %define-global! is left out on purpose (it writes
  * GLOBAL_ENV); define-algebra with a computed name needs it imported. */
 static const char *desugar_names[] = {
-    "%memv", "%cons", "%list", "%append", "%list->vector", "%sym-expr", "%sym-var",
+    "%memv", "%cons", "%list", "%append", "%list->vector", "%sym-expr", "%sym-expr-list", "%sym-var",
     "%parameterize", "%with-assumptions",
     "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
     "%delay-promise", "%delay-force-promise", "%raise",

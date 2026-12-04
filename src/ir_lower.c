@@ -1025,7 +1025,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
-    if (vis_pair(expr) && as_pair(expr)->hdr.flags)
+    if (vis_pair(expr) && PAIR_LINE(as_pair(expr)->hdr.flags))
         line = PAIR_LINE(as_pair(expr)->hdr.flags);
 
     /* ── Self-evaluating atoms (mirrors compile()'s own checks exactly) ── */
@@ -1072,6 +1072,16 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     bool shadowed = keyword_shadowed(c, expr);
     val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
     val_t args = vcdr(expr);
+
+    /* #560: a call the compiler built to an internal %-procedure (%memv for
+     * case, %cons for quasiquote, ...) calls the global one, whatever local
+     * has that name. The %guard-... forms are special forms, not calls. */
+    if ((as_pair(expr)->hdr.flags & PAIR_GENERATED) && vis_symbol(head) &&
+        sym_cstr(head)[0] == '%' && strncmp(sym_cstr(head), "%guard", 6) != 0) {
+        IRNode *n = ir_lower_call(c, head, args, tail, line);
+        n->as.call.global_only = true;
+        return n;
+    }
 
     /* #557: a local binding hides the special form of that name: an
      * ordinary call, or a use of the local macro. */

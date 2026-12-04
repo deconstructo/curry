@@ -222,7 +222,8 @@ struct IRNode {
          * ir_emit never needs to call ir_lower mid-emit. `args` are
          * always lowered non-tail, matching every one of compile_call's
          * three branches. */
-        struct { val_t head; IRNode *callee; IRNode **args; int argc; } call; /* IR_CALL */
+        struct { val_t head; IRNode *callee; IRNode **args; int argc;
+                 bool global_only; /* #560: a compiler-built %-call */ } call; /* IR_CALL */
         /* `params`/`body` are deliberately the RAW, unprocessed val_t
          * forms compile_lambda itself takes -- NOT pre-lowered into an IR
          * tree during ir_lower, unlike every other node's subexpressions.
