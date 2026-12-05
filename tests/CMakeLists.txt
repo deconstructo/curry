@@ -162,6 +162,7 @@ add_test(NAME sets         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME sets_module  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sets_module_tests.scm)
 add_test(NAME oop          COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/oop_tests.scm)
 add_test(NAME yaml         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/yaml_tests.scm)
+add_test(NAME binary_file  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/binary_file_tests.scm)
 add_test(NAME toml         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/toml_tests.scm)
 add_test(NAME matchable    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/matchable_tests.scm)
 add_test(NAME csv          COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/csv_tests.scm)

@@ -293,6 +293,8 @@ AKK_PR("write-char",      "šaṭārum-ṣibtum",    "𒌝𒅆")
 AKK_PR("write-string",    "šaṭārum-ṭuppam",    "𒌝𒄀")   /* UM.GI = write-establish (was miscopied from read-string) */
 AKK_PR("open-input-file", "petûm-ṭuppi-erēbim","𒂍𒂗")
 AKK_PR("open-output-file","petûm-ṭuppi-waṣîm", "𒂍𒉡")
+AKK_PR("open-binary-input-file", "petûm-ṭuppi-ṣibtātim-erēbim","𒂍𒂗𒁀")
+AKK_PR("open-binary-output-file","petûm-ṭuppi-ṣibtātim-waṣîm", "𒂍𒉡𒁀")
 AKK_PR("close-port",      "sakārum",           "𒂍𒇲")   /* E2.LAL = bind the house */
 AKK_PR("flush-output-port","pašārum-bābim",    "𒂍𒁀")
 AKK_PR("eof-object?",     "qātum?",            "𒉡𒌝𒀸?")  /* NU.UM.AŠ2 = no-more-tablet-first? */
