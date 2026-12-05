@@ -36,7 +36,14 @@
 
 (define (check-num label got expected) (check label (= got expected) #t))
 
-(define test-path "/tmp/curry-hdf5-test.h5")
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
+(define test-path (tmp-file "curry-hdf5-test" ".h5"))
 ;; hdf5-open reuses an existing file (RDWR, not truncate) so a stale file
 ;; from a previous run would make hdf5-write's "create" fail on a name
 ;; that already exists — start from a clean slate every run.
@@ -101,8 +108,12 @@
                         (else (loop (- i 1)))))))
     (if slash (substring self 0 (+ slash 1)) "./")))
 
-(let* ((fixture (string-append (script-dir) "fixtures/hdf5/numeric_attrs.h5"))
-       (f (hdf5-open fixture))
+;; hdf5-open opens read-write and HDF5 locks the file, so parallel copies of
+;; this suite each read their own copy of the fixture.
+(define fixture-copy (tmp-file "curry-hdf5-fixture" ".h5"))
+(system (string-append "cp '" (script-dir) "fixtures/hdf5/numeric_attrs.h5' '" fixture-copy "'"))
+
+(let* ((f (hdf5-open fixture-copy))
        (attrs (hdf5-attributes f "data")))
   (check-num "int64 scalar" (cdr (assoc "int_scalar" attrs)) 42)
   (check-num "int32 scalar" (cdr (assoc "int32_scalar" attrs)) -7)
@@ -129,6 +140,7 @@
 ;;; ════════════════════════════════════════════════════════════
 
 (newline)
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
 (newline)

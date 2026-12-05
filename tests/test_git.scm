@@ -59,7 +59,7 @@
 
 ;;; ── Set up a fresh repo in /tmp ──────────────────────────────────────────
 
-(define repo-path "/tmp/curry-git-test")
+(define repo-path (string-append "/tmp/curry-git-test-" (number->string (random-integer 1000000000000))))
 
 ;; Remove any leftover from a previous run (best-effort via shell).
 ;; We use (system) if available; otherwise proceed and let git-init overwrite.

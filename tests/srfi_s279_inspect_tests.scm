@@ -490,7 +490,7 @@
 ;; fileno(3) path, entirely untested until now (only string/bytevector
 ;; ports were exercised above; found missing by independent code
 ;; review alongside the closed-port crash below).
-(let* ((path "/tmp/curry-s279-port-test.txt")
+(let* ((path (string-append "/tmp/curry-s279-port-test-" (number->string (random-integer 1000000000000)) ".txt"))
        (dummy1 (call-with-output-file path (lambda (p) (write-string "hello" p))))
        (ip (open-input-file path)))
   (check "port-file-descriptor is a real fd for an open file port"
@@ -514,7 +514,7 @@
 ;; inspect-properties/inspect-describe on a closed port (an entirely
 ;; ordinary thing to introspect, e.g. debugging why/when a port
 ;; closed). Must return #f, not crash.
-(let* ((path "/tmp/curry-s279-port-closed-test.txt")
+(let* ((path (string-append "/tmp/curry-s279-port-closed-test-" (number->string (random-integer 1000000000000)) ".txt"))
        (dummy1 (call-with-output-file path (lambda (p) (write-string "x" p))))
        (ip (open-input-file path))
        (dummy2 (close-port ip)))

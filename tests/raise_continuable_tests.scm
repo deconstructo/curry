@@ -254,7 +254,7 @@
                (p)))
        '(11 1))
 (define rc-load-file
-  (string-append (or (get-environment-variable "TMPDIR") "/tmp") "/raise_continuable_load_tmp.scm"))
+  (string-append (or (get-environment-variable "TMPDIR") "/tmp") "/raise_continuable_load_" (number->string (random-integer 1000000000000)) ".scm"))
 (call-with-output-file rc-load-file (lambda (p) (write '(+ 1 (raise-continuable 'x)) p)))
 (check "through load" (wch (lambda () (load rc-load-file))) 11)
 (delete-file rc-load-file)
@@ -343,7 +343,7 @@
            (lambda () (with-restarts ((r "r" 0)) (raise-continuable 'x)))))
        'handler-returned)
 (check "through call-with-output-file and with-output-to-file"
-       (let ((f (string-append (or (get-environment-variable "TMPDIR") "/tmp") "/rc_file_tmp.txt")))
+       (let ((f (string-append (or (get-environment-variable "TMPDIR") "/tmp") "/rc_file_" (number->string (random-integer 1000000000000)) ".txt")))
          (let ((r (wch (lambda ()
                     (list (call-with-output-file f (lambda (p) (+ 1 (raise-continuable 'x))))
                           (begin (with-output-to-file f (lambda () (display (raise-continuable 'y)))) 'w))))))

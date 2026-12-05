@@ -18,7 +18,14 @@
         (display " expected=") (write expected)
         (display " actual=") (write actual) (newline))))
 
-(define path "/tmp/curry-srfi272-fancy-test.scm")
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
+(define path (tmp-file "curry-srfi272-fancy-test" ".scm"))
 
 (define (with-source text thunk)
   (call-with-output-file path (lambda (p) (write-string text p)))
@@ -102,7 +109,7 @@
 (check "missing input leaves the output file untouched"
   "(define (f n) n)  ; keep\n"
   (begin
-    (guard (e (#t #f)) (pprint-file "/tmp/curry-srfi272-fancy-no-such-file.scm" path))
+    (guard (e (#t #f)) (pprint-file (tmp-file "curry-srfi272-fancy-no-such-file" ".scm") path))
     (let ((o (open-output-string))) (pprint-file path o) (get-output-string o))))
 
 ;; Items stay on separate lines even when the engine's own newline is off.
@@ -124,6 +131,7 @@
   ";; * pp-styles: bad := (_ e . \n(a b)\n"
   (call-with-input-file path (lambda (p) (read-string 1000 p))))
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display "SRFI-272 fancy tests: ") (display pass-count) (display " passed, ")
 (display fail-count) (display " failed") (newline)
 (if (> fail-count 0) (exit 1))

@@ -111,7 +111,7 @@
 ;; the round-tripped alist's key order is reversed from the original, same
 ;; as any other json-parse result. Written already in that expected order
 ;; rather than re-asserting the reversal is a bug it isn't.
-(let* ((path (string-append "/tmp/curry-json-file-roundtrip-test-" (number->string (current-jiffy)) ".json"))
+(let* ((path (string-append "/tmp/curry-json-file-roundtrip-test-" (number->string (random-integer 1000000000000)) ".json"))
        (doc (list (cons "title" "Example") (cons "nums" (vector 1 2 3)))))
   (json-dump-file doc path)
   (check "json-load-file . json-dump-file round trip"

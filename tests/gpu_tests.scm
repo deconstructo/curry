@@ -666,7 +666,7 @@ void main() { frag = texture(t[0], uv) + texture(t[1], uv); }")
       (gpu-render-pass! frame (lambda (p) #t) 'clear '(0 1 0 1)))))
 (let loop ((i 0))
   (when (< i 50) (make-vector 4000 (lambda (a) a)) (gc) (loop (+ i 1))))
-(define gc-png (string-append (or (get-environment-variable "TMPDIR") "/tmp/") "/curry-gpu-gc-test.png"))
+(define gc-png (string-append (or (get-environment-variable "TMPDIR") "/tmp/") "/curry-gpu-gc-test-" (number->string (random-integer 1000000000000)) ".png"))
 (when (gpu-canvas-save-png! gc-canvas gc-png)
   (check "canvas render closure survives GC" (> gc-render-calls 0) #t))
 

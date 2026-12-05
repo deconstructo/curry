@@ -56,7 +56,14 @@
 
 ;;; ── 2D line plot ─────────────────────────────────────────────────────────
 
-(define out-line "/tmp/curry-plplot-line.svg")
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
+(define out-line (tmp-file "curry-plplot-line" ".svg"))
 
 (plot-device "svg")
 (plot-output out-line)
@@ -83,7 +90,7 @@
 
 ;;; ── 2D scatter plot (plot-points) ────────────────────────────────────────
 
-(define out-scatter "/tmp/curry-plplot-scatter.svg")
+(define out-scatter (tmp-file "curry-plplot-scatter" ".svg"))
 
 (plot-device "svg")
 (plot-output out-scatter)
@@ -109,7 +116,7 @@
 
 ;;; ── Histogram ────────────────────────────────────────────────────────────
 
-(define out-hist "/tmp/curry-plplot-hist.svg")
+(define out-hist (tmp-file "curry-plplot-hist" ".svg"))
 
 (plot-device "svg")
 (plot-output out-hist)
@@ -138,7 +145,7 @@
 
 ;;; ── Error bars ───────────────────────────────────────────────────────────
 
-(define out-err "/tmp/curry-plplot-errbar.svg")
+(define out-err (tmp-file "curry-plplot-errbar" ".svg"))
 
 (plot-device "svg")
 (plot-output out-err)
@@ -168,7 +175,7 @@
 
 ;;; ── Subplot layout ───────────────────────────────────────────────────────
 
-(define out-sub "/tmp/curry-plplot-subplot.svg")
+(define out-sub (tmp-file "curry-plplot-subplot" ".svg"))
 
 (plot-device "svg")
 (plot-output out-sub)
@@ -204,7 +211,7 @@
 
 ;;; ── Text annotation (plot-text, plot-mtex) ───────────────────────────────
 
-(define out-txt "/tmp/curry-plplot-text.svg")
+(define out-txt (tmp-file "curry-plplot-text" ".svg"))
 
 (plot-device "svg")
 (plot-output out-txt)
@@ -231,7 +238,7 @@
 ;;; ── Color / style helpers ────────────────────────────────────────────────
 
 ;;; Exercise color, rgb-color, width, bg-color, font-size without crashing.
-(define out-style "/tmp/curry-plplot-style.svg")
+(define out-style (tmp-file "curry-plplot-style" ".svg"))
 
 (plot-device "svg")
 (plot-output out-style)
@@ -263,7 +270,7 @@
 
 ;;; ── 3D line ──────────────────────────────────────────────────────────────
 
-(define out-3d "/tmp/curry-plplot-3d.svg")
+(define out-3d (tmp-file "curry-plplot-3d" ".svg"))
 
 (plot-device "svg")
 (plot-output out-3d)
@@ -293,7 +300,7 @@
 ;;; ── plot-page-dimensions ─────────────────────────────────────────────────
 
 (plot-device "svg")
-(plot-output "/tmp/curry-plplot-dims.svg")
+(plot-output (tmp-file "curry-plplot-dims" ".svg"))
 (plot-init)
 (define dims (plot-page-dimensions))
 (check-pred "page-dimensions is pair" pair? dims)
@@ -305,7 +312,7 @@
 
 ;;; Mismatched x/y lengths must raise an error.
 (plot-device "svg")
-(plot-output "/tmp/curry-plplot-err.svg")
+(plot-output (tmp-file "curry-plplot-err" ".svg"))
 (plot-init)
 (check "plot-line length mismatch raises"
        (raises? (lambda ()
@@ -317,7 +324,7 @@
 ;;; ── Lissajous figure (a=3, b=2, δ=π/4) ─────────────────────────────────
 ;;; A classic parametric beauty — also stress-tests plot-line with floats.
 
-(define out-liss "/tmp/curry-plplot-lissajous.svg")
+(define out-liss (tmp-file "curry-plplot-lissajous" ".svg"))
 (define pi 3.14159265358979)
 
 (plot-device "svg")
@@ -346,7 +353,7 @@
 ;;; ── Butterfly curve (Temple H. Fay, 1989) ───────────────────────────────
 ;;; x = sin(t)(e^cos(t) − 2cos(4t) − sin^5(t/12))
 
-(define out-butterfly "/tmp/curry-plplot-butterfly.svg")
+(define out-butterfly (tmp-file "curry-plplot-butterfly" ".svg"))
 
 (plot-device "svg")
 (plot-output out-butterfly)
@@ -376,7 +383,7 @@
 ;;; ── Log-scale plot (plot-env-log) ────────────────────────────────────────
 ;;; Exponential decay on a semi-log axis — straight line is the tell.
 
-(define out-log "/tmp/curry-plplot-logscale.svg")
+(define out-log (tmp-file "curry-plplot-logscale" ".svg"))
 
 (plot-device "svg")
 (plot-output out-log)
@@ -404,7 +411,7 @@
 
 ;;; ── X-direction error bars (plot-error-x) ───────────────────────────────
 
-(define out-xerr "/tmp/curry-plplot-xerrbar.svg")
+(define out-xerr (tmp-file "curry-plplot-xerrbar" ".svg"))
 
 (plot-device "svg")
 (plot-output out-xerr)
@@ -434,7 +441,7 @@
 
 ;;; ── Custom axis box (plot-box) ───────────────────────────────────────────
 
-(define out-box "/tmp/curry-plplot-box.svg")
+(define out-box (tmp-file "curry-plplot-box" ".svg"))
 
 (plot-device "svg")
 (plot-output out-box)
@@ -463,7 +470,7 @@
 ;;; ── 3D sinc surface (plot-3d-surface) ────────────────────────────────────
 ;;; sinc(r) = sin(r)/r — the classic demo for 3-D surface plots.
 
-(define out-surf "/tmp/curry-plplot-surface.svg")
+(define out-surf (tmp-file "curry-plplot-surface" ".svg"))
 
 (plot-device "svg")
 (plot-output out-surf)
@@ -502,7 +509,7 @@
 ;;; ── 3D mesh (plot-3d-mesh) ───────────────────────────────────────────────
 ;;; Saddle surface  z = x² − y²
 
-(define out-mesh "/tmp/curry-plplot-mesh.svg")
+(define out-mesh (tmp-file "curry-plplot-mesh" ".svg"))
 
 (plot-device "svg")
 (plot-output out-mesh)
@@ -534,7 +541,7 @@
 ;;; ── plot-clear and plot-flush smoke test ─────────────────────────────────
 ;;; Just verify neither procedure raises.
 
-(define out-cf "/tmp/curry-plplot-clearflush.svg")
+(define out-cf (tmp-file "curry-plplot-clearflush" ".svg"))
 
 (plot-device "svg")
 (plot-output out-cf)
@@ -560,6 +567,9 @@
 ;;; ── Summary ──────────────────────────────────────────────────────────────
 
 (newline)
+;; Set CURRY_KEEP_TEST_OUTPUT to keep the plots for viewing.
+(unless (get-environment-variable "CURRY_KEEP_TEST_OUTPUT")
+  (for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files))
 (display pass) (display " passed, ")
 (display fail) (display " failed")
 (newline)

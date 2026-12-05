@@ -175,11 +175,18 @@
 ;;; regardless of whether Graphviz is installed (only render! itself
 ;;; needs it) -- so guard just this one check rather than the whole file.
 
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
 (define graphviz-libs-available
   (guard (e (#t #f))
     (let ((g (make-graph 'a)))
       (graph-add-node! g 'x)
-      (graph-render! g "/tmp/curry-graphviz-probe.png"))
+      (graph-render! g (tmp-file "curry-graphviz-probe" ".png")))
     #t))
 
 (if (not graphviz-libs-available)
@@ -191,7 +198,7 @@
       (display "  Fedora/RHEL:   dnf install graphviz-devel") (newline))
     (begin
       (check "graph-render! produces a file"
-        (let ((path "/tmp/curry-graphviz-test-output.png"))
+        (let ((path (tmp-file "curry-graphviz-test-output" ".png")))
           (let ((g (make-graph 'G)))
             (graph-add-node! g 'a) (graph-add-node! g 'b) (graph-add-edge! g 'a 'b)
             (graph-render! g path))
@@ -200,7 +207,7 @@
         ;; PNG magic bytes: \x89 P N G
         (list (integer->char 137) #\P #\N #\G))
       (check "graph-render! supports non-default formats"
-        (let ((path "/tmp/curry-graphviz-test-output.svg"))
+        (let ((path (tmp-file "curry-graphviz-test-output" ".svg")))
           (let ((g (make-graph 'G)))
             (graph-add-node! g 'a)
             (graph-render! g path "svg"))
@@ -211,7 +218,8 @@
         (lambda ()
           (let ((g (make-graph 'G)))
             (graph-add-node! g 'a)
-            (graph-render! g "/tmp/curry-graphviz-test-badengine.png" "png" "definitely-not-a-real-engine-xyz"))))))
+            (graph-render! g (tmp-file "curry-graphviz-test-badengine" ".png") "png" "definitely-not-a-real-engine-xyz"))))))
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (when (> fail 0) (exit 1))

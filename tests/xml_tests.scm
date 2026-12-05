@@ -146,9 +146,17 @@
 
 (check "xml-read from string port" (xml-tag (xml-read (open-input-string "<root/>"))) 'root)
 
-(let ((path "/tmp/curry-xml-test.xml"))
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
+(let ((path (tmp-file "curry-xml-test" ".xml")))
   (xml-dump-file (xml-element 'root "hi") path)
   (check "xml-load-file round-trip" (xml-element-text (xml-load-file path)) "hi"))
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (when (> fail 0) (exit 1))
