@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+**New: `open-binary-input-file` and `open-binary-output-file`** from R7RS `(scheme file)`, which were missing (#573).
+
 ### 1.35.1 - 2026-12-05
 
 **Breaking change.** A parameter, local variable or local macro named like a special form (`when`, `apply`, `values`, `if`, `quote`, `define`, Akkadian `u`, …) is now that binding inside its scope, as R7RS says (#557, local bindings only). Code that binds such a name and also uses the special form in the same scope now calls the variable. A global macro whose template uses such a form, used where the caller bound the name, also calls the caller's variable.

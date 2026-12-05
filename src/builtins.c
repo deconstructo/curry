@@ -1957,6 +1957,20 @@ static val_t prim_open_output_file(int ac, val_t *av, void *ud) {(void)ac;(void)
     if (p == V_FALSE) scm_raise(S_FILE_ERROR, "open-output-file: cannot create '%s'", str_data(as_str(av[0])));
     return p;
 }
+/* #573: R7RS (scheme file). Same as the textual openers, with PORT_BINARY
+ * set, so binary-port? answers #t and the file is opened in binary mode. */
+static val_t prim_open_binary_input_file(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
+    if (!vis_string(av[0])) scm_raise(V_FALSE, "open-binary-input-file: not a string");
+    val_t p = port_open_file(str_data(as_str(av[0])), PORT_INPUT | PORT_BINARY);
+    if (p == V_FALSE) scm_raise(S_FILE_ERROR, "open-binary-input-file: cannot open '%s'", str_data(as_str(av[0])));
+    return p;
+}
+static val_t prim_open_binary_output_file(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
+    if (!vis_string(av[0])) scm_raise(V_FALSE, "open-binary-output-file: not a string");
+    val_t p = port_open_file(str_data(as_str(av[0])), PORT_OUTPUT | PORT_BINARY);
+    if (p == V_FALSE) scm_raise(S_FILE_ERROR, "open-binary-output-file: cannot create '%s'", str_data(as_str(av[0])));
+    return p;
+}
 /* ---- R7RS gap-fill ---- */
 
 /* Arithmetic */
@@ -4286,6 +4300,8 @@ void builtins_register(val_t env) {
     DEF("write-shared",prim_write_shared,1,2);
     DEF("open-input-file",prim_open_input_file,1,1);
     DEF("open-output-file",prim_open_output_file,1,1);
+    DEF("open-binary-input-file",prim_open_binary_input_file,1,1);
+    DEF("open-binary-output-file",prim_open_binary_output_file,1,1);
     DEF("file-exists?",prim_file_exists_p,1,1);
     DEF("delete-file",prim_delete_file,1,1);
     DEF("call-with-input-file",prim_call_with_input_file,2,2);
