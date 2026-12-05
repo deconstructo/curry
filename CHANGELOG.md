@@ -1,5 +1,24 @@
 # Changelog
 
+### 1.35.1 - 2026-12-05
+
+**Breaking change.** A parameter, local variable or local macro named like a special form (`when`, `apply`, `values`, `if`, `quote`, `define`, Akkadian `u`, …) is now that binding inside its scope, as R7RS says (#557, local bindings only). Code that binds such a name and also uses the special form in the same scope now calls the variable. A global macro whose template uses such a form, used where the caller bound the name, also calls the caller's variable.
+
+**Fixed: scoping.**
+- A local variable hides a macro of the same name (#507).
+- A local macro sees the enclosing local macros (#508).
+- A procedural (`syntax-case`) macro in a body can produce definitions (#509).
+- Inlining no longer lets a local at the call site capture a global used by the inlined procedure (#558).
+- A local named `%memv`, `%cons`, `%parameterize` or another internal name no longer takes over `case`, quasiquote, `parameterize` and the other forms built on it (#560).
+
+**Behaviour changes from these fixes.** A local variable can now capture a macro name that a macro template introduced. A macro that defines its own name, used in a body, is now an error; 1.35.0 returned a value.
+
+**Fixed: crash.** `(define)` with no operand inside a `lambda` crashed the process (#567).
+
+**Tests.** Two test suites no longer depend on chance or on the process stack size (#562, #564).
+
+**Known limits.** Top-level and library definitions named like a special form are still compiled as the special form (#557), and so are local ones in the non-default LLVM source JIT backend and `curry-jit-eval` (#566). The `toml` test fails now and then on Ubuntu CI with the LLVM build; the cause is unknown (#570).
+
 ### 1.35.0 - 2026-12-03
 
 **Breaking changes.**
