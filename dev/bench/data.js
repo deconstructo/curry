@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796372097537,
+  "lastUpdate": 1796456804614,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27229,6 +27229,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 65.891,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "Scáth",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "metanoia@gmail.com",
+            "name": "Scáth",
+            "username": "deconstructo"
+          },
+          "distinct": true,
+          "id": "bd54bc2bd35b5f41bb6f2b446df77c50ccad8842",
+          "message": "Merge branch 'docs/trim-claude-md': shorten CLAUDE.md\n\nThe internal_names test row added on main moves to tests/README.md.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T18:45:53+11:00",
+          "tree_id": "d7d33dbe899b8acec4b061abbefa3b392361d51e",
+          "url": "https://github.com/deconstructo/curry/commit/bd54bc2bd35b5f41bb6f2b446df77c50ccad8842"
+        },
+        "date": 1796456802784,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.636,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.921,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 130.712,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 321.297,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 81.743,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 94.365,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 65.994,
             "unit": "ms"
           }
         ]
