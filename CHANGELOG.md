@@ -1,8 +1,12 @@
 # Changelog
 
-### Unreleased
+### 1.35.2 - 2026-12-05
 
 **New: `open-binary-input-file` and `open-binary-output-file`** from R7RS `(scheme file)`, which were missing (#573).
+
+**Tests.** Each suite now uses its own temporary files, so copies run in parallel no longer interfere (#572).
+
+**Known limits.** The `toml` test fails now and then on Ubuntu CI with the LLVM build; the cause is unknown (#570).
 
 ### 1.35.1 - 2026-12-05
 
