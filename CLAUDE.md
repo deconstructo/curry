@@ -1,25 +1,46 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Curry is a Scheme implementation in C11 (bytecode compiler and VM, LLVM JIT, Boehm GC).
 
-## Commits
+**Keep this file short.** It holds only rules and traps that apply across tasks. Don't add a row or paragraph for a new test or fix: put that in the test file's header comment or in `docs/`.
 
-Commit after each meaningful task step, not just at the end. This keeps the history bisectable and lets either party revert to a known-good state if something goes wrong mid-task.
+## Workflow
 
-## Code review
+- Commit after each meaningful step, so history stays bisectable.
+- After non-trivial C or Scheme, get an independent code review and security review (a fresh subagent that doesn't share your context, or `/code-review` and `/security-review`). Watch array bounds vs loop bounds, off-by-one errors in sexagesimal/numeric code, and cuneiform reader edge cases.
+- File every real bug found in existing code as a GitHub issue (`gh issue create`), even if you fix it in the same session.
+- For a dependency not in Homebrew/apt, write a tap-local formula (`Formula/libpiper.rb` is an example) rather than adding conda/pip/etc.
 
-After writing non-trivial C or Scheme code, spawn a fresh subagent (or use the `/code-review` skill) to review it before declaring the task done. The subagent should not share context with the writing session — the point is an independent read. Pay particular attention to: array bounds vs loop bounds, off-by-one errors in sexagesimal/numeric code, and cuneiform reader edge cases.
+## Build and test
 
-## Security review
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j$(sysctl -n hw.logicalcpu)   # Linux: -j$(nproc)
+ctest --test-dir build
+./build/curry --clear-cache tests/r7rs_tests.scm   # one suite
+```
 
-After writing non-trivial C or Scheme code, spawn a fresh subagent (or use the `/security-review` skill) to review it before declaring the task done. The subagent should not share context with the writing session — the point is an independent read. Pay particular attention to: array bounds vs loop bounds, off-by-one errors in sexagesimal/numeric code, and cuneiform reader edge cases.
+- **Stale `.scc` caches give false passes.** The cache is keyed on source content, not compiler version. After changing the compiler or VM, run `find tests -name '*.scc' -delete` before `ctest`, and use `--clear-cache` on direct runs. `--timings` shows HIT/MISS.
+- CI builds Debug on Linux and macOS. Check the type of an existing `build/` before trusting it for VM, runtime or thread changes.
+- Register new test files in `tests/CMakeLists.txt`.
 
-## Bug reports
+## Code traps
 
-When you find a real bug in existing code — whether stumbled on while working on something else, or surfaced by a review pass — file it as a GitHub issue (`gh issue create`) rather than only fixing it silently or only mentioning it in conversation. This keeps a durable, searchable record independent of any one session's chat history. Fixing it in the same session afterward, when small and in scope, is still fine and often the right call — the issue documents what was wrong and why, the fix closes it.
+- The compiler and VM are the only evaluator; there is no tree-walking `eval()`.
+- A `define-library` body sees only what it imports, not even core builtins. `(import (scheme base))` gives the core set.
+- `syntax-rules` isn't hygienic across libraries: export everything an exported macro's expansion references.
+- Akkadian/cuneiform aliases are declared where the name is defined: core and C-module names in `src/akkadian_names.h`; pure-Scheme library names in that library, using `(curry private lang-aliases)`.
+- Call `gc_register_thread()` at the start of every new pthread.
+- `ffi.h` is libffi's; curry's header is `curry_ffi.h`.
 
-## Moved sections
+## Where to look
 
-- Build, dependencies, packaging: `docs/guides/building.md`
-- Tests: `tests/README.md`
-- Architecture, CLI, REPL, modules: `docs/reference/architecture.md`
+| Topic | File |
+|-------|------|
+| Value representation, numeric tower, subsystems, CLI, REPL | `docs/reference/architecture.md` |
+| Optional modules, dependencies, macOS flags, Docker checks | `docs/guides/building.md` |
+| What each test suite covers | `tests/README.md` |
+| Writing a Scheme module | `docs/reference/writing-a-module.md` |
+| Per-feature references (CAS, debugger, GC, modules) | `docs/reference/` |
+
+Adding a builtin: write the function in `src/builtins.c` and register it with `DEF` in `builtins_register()`. Adding a C module: see "Adding a new C module" in the architecture doc.

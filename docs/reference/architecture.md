@@ -100,7 +100,7 @@ CL-style condition system (`src/condition.h`): `handler-bind` installs non-unwin
 
 C FFI (`src/ffi.c`, `BUILD_FFI=ON`): libffi-backed. Types `T_CPTR`, `T_FOREIGN_LIB`, `T_FOREIGN_FN`. `curry_ffi.h` (renamed from `ffi.h` to avoid collision with libffi's `<ffi.h>`).
 
-Before dispatching special forms, the compiler calls `lang_translate(op)` to remap Akkadian/cuneiform synonyms to their canonical English symbols. `lang_translate`/`lang_pr_lookup` (`src/lang_registry.h`) are the language-agnostic entry points into a pluggable registry of "language packs" (`src/akkadian_lang.c` is Akkadian's own pack, built from `src/akkadian_names.h`); adding another language means writing a new names header + pack file and registering it in `lang_registry_init()`, not touching `eval.c`/`compiler.c`/`builtins.c`/`modules.c`.
+Before dispatching special forms, the compiler calls `lang_translate(op)` to remap Akkadian/cuneiform synonyms to their canonical English symbols. `lang_translate`/`lang_pr_lookup` (`src/lang_registry.h`) are the language-agnostic entry points into a pluggable registry of "language packs" (`src/akkadian_lang.c` is Akkadian's own pack, built from `src/akkadian_names.h`); adding another language means writing a new names header + pack file and registering it in `lang_registry_init()`, not touching `compiler.c`/`builtins.c`/`modules.c`.
 
 ### Environments (`src/env.h`, `src/env.c`)
 
@@ -168,7 +168,7 @@ Not yet implemented:
 
 ## Akkadian error messages
 
-All runtime errors carry a Standard Babylonian Akkadian preamble (𒀭 ḫiṭītu — *great fault*) from `src/akkadian.h`. Special-form names have Akkadian/cuneiform synonyms in `src/akkadian_names.h`; `eval()` translates them transparently — Akkadian code is valid Curry Scheme.
+All runtime errors carry a Standard Babylonian Akkadian preamble (𒀭 ḫiṭītu — *great fault*) from `src/akkadian.h`. Special-form names have Akkadian/cuneiform synonyms in `src/akkadian_names.h`; the compiler translates them transparently — Akkadian code is valid Curry Scheme.
 
 Two mechanisms distribute foreign-language procedure aliases, chosen by where the name is defined:
 - **Names bound in `GLOBAL_ENV` at `builtins_register()` time** (R7RS/R6RS core, and C `.so` modules like `crypto`/`json`/`mcp`/`posix`/`codesets`) get their aliases from `src/akkadian_names.h`'s `AKK_PR`/`AKK_SF` entries, compiled into the `src/lang_registry.c` pack and applied by `builtins.c`'s startup loop (core) or `modules.c`'s `import_binding()` at import time (C modules — those aliases only come to exist once the module is imported, since the module's own env doesn't exist before then).
