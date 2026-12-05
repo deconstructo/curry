@@ -44,7 +44,7 @@ platform-specific instructions (Homebrew on macOS, apt on Debian/Ubuntu).
 
 If your change touches a module gated behind a `-DBUILD_MODULE_X=ON` flag or
 `-DBUILD_FFI=ON`, configure with that flag on before building — see
-[`CLAUDE.md`](CLAUDE.md#build) for the full configure line covering every
+[`docs/guides/building.md`](docs/guides/building.md#build) for the full configure line covering every
 optional module.
 
 ## Testing
@@ -61,7 +61,7 @@ is faster for everyone. To run a single suite while iterating:
 ./build/curry tests/r7rs_tests.scm           # one Scheme suite
 ```
 
-See the table in [`CLAUDE.md`](CLAUDE.md#tests) for what each registered
+See the table in [`tests/README.md`](tests/README.md#tests) for what each registered
 `ctest` suite covers. If you add a new `.scm` test file, register it in
 `CMakeLists.txt` so `ctest` actually runs it.
 
