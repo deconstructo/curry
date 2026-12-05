@@ -22,7 +22,9 @@
       (begin (display "FAIL: ") (display label) (display " did not raise") (newline)
              (set! fail (+ fail 1)))))
 
-(define (fresh-path n) (string-append "/tmp/curry-dot-locking-test-" (number->string n)))
+;; #572: a tag per run, so parallel copies do not share lock files.
+(define run-tag (string-append "curry-dot-locking-test-" (number->string (random-integer 1000000000000)) "-"))
+(define (fresh-path n) (string-append "/tmp/" run-tag (number->string n)))
 
 ;;; Basic obtain / release
 
@@ -55,7 +57,8 @@
   (obtain-dot-lock f)
   (obtain-dot-lock f 0.05 2) ; fails, but shouldn't leave its own temp file behind
   (check "no leftover .lock.<host>.<pid>.* temp files after a failed obtain"
-    (filter (lambda (name) (and (>= (string-length name) 5) (string=? (substring name 0 5) "curry")
+    (filter (lambda (name) (and (>= (string-length name) (string-length run-tag))
+                                 (string=? (substring name 0 (string-length run-tag)) run-tag)
                                  (%contains-lock-temp-suffix? name)))
             (directory-files "/tmp"))
     '())

@@ -1369,6 +1369,13 @@
 (check "read-line"
   (read-line (open-input-string "hello\nworld"))
   "hello")
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
 ;; Regression: read-line on a real (non-string) port used to bypass the
 ;; one-codepoint peek-char lookahead entirely, silently dropping
 ;; whatever character a preceding peek-char had already buffered, and
@@ -1378,7 +1385,7 @@
 ;; reproduces on a real FILE*-backed port -- open-input-string's
 ;; peek-char restores its position immediately rather than caching a
 ;; persistent lookahead, so it never hit this path.
-(let ((path "/tmp/curry-portline-regression-test.txt"))
+(let ((path (tmp-file "curry-portline-regression-test" ".txt")))
   (call-with-output-file path (lambda (p) (display "line1\nline2\n" p)))
   (check "peek-char then read-line on a file port doesn't drop the peeked character"
     (call-with-input-file path
@@ -2155,6 +2162,7 @@
 ;;; Summary
 (newline)
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
 (newline)

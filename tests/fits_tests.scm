@@ -22,7 +22,12 @@
 (define (check-num label got expected)
   (check label (= got expected) #t))
 
-(define (tmppath name) (string-append "/tmp/" name))
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmppath name)
+  (let ((p (string-append "/tmp/" (number->string (random-integer 1000000000000)) "-" name)))
+    (set! tmp-files (cons p tmp-files))
+    p))
 
 ;;; ════════════════════════════════════════════════════════════
 ;;; § 1  2-D roundtrip
@@ -115,6 +120,7 @@
 ;;; ════════════════════════════════════════════════════════════
 
 (newline)
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
 (newline)

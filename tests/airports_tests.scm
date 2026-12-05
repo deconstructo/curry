@@ -7,7 +7,7 @@
 
 (import (curry posix))
 
-(define %test-home "/tmp/curry-airports-test-home")
+(define %test-home (string-append "/tmp/curry-airports-test-home-" (number->string (random-integer 1000000000000))))
 (define %cache-dir (string-append %test-home "/.cache/curry"))
 
 (define (%mkdir-p path)
@@ -82,6 +82,12 @@
 (check "search with no match returns empty list"
        (airport-search "nonexistent-airport-name-xyz")
        '())
+
+;; #572: remove this run's home directory.
+(delete-file (string-append %cache-dir "/airports.csv"))
+(delete-file (string-append %cache-dir "/airports.csv.meta"))
+(for-each delete-directory
+          (list %cache-dir (string-append %test-home "/.cache") %test-home))
 
 (display "\n")
 (display pass) (display " passed, ") (display fail) (display " failed\n")

@@ -181,7 +181,7 @@
        (guard (e (#t 'raised)) (toml-write 5 (open-output-string)) 'not-raised)
        'raised)
 
-(let* ((path "/tmp/curry-toml-file-roundtrip-test.toml")
+(let* ((path (string-append "/tmp/curry-toml-file-roundtrip-test-" (number->string (random-integer 1000000000000)) ".toml"))
        (doc (list (cons "title" "Example") (cons "nums" (list 1 2 3)))))
   (toml-dump-file doc path)
   (check "toml-load-file . toml-dump-file round trip" (toml-load-file path) doc)

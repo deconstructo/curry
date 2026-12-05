@@ -77,6 +77,15 @@
 ;;; § 4  Per-backend live checks — only when actually available
 ;;; ════════════════════════════════════════════════════════════
 
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+;; One tag for the whole run: a later check reads a file an earlier one wrote.
+(define run-tag (number->string (random-integer 1000000000000)))
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" run-tag ext)))
+    (unless (member p tmp-files) (set! tmp-files (cons p tmp-files)))
+    p))
+
 (define (exercise-backend sym ext)
   (if (not (tts-backend-available? sym))
       (begin
@@ -86,7 +95,7 @@
           (lambda () (tts-speak "hi" #:backend sym #:voice "definitely-not-a-real-voice-xyz")))
 
         (let* ((voices (tts-voices #:backend sym))
-               (path (string-append "/tmp/curry-tts-test-" (symbol->string sym) "." ext)))
+               (path (tmp-file (string-append "curry-tts-test-" (symbol->string sym)) (string-append "." ext))))
           (check (string-append "tts-voices returns a non-empty list (" (symbol->string sym) ")")
             (> (length voices) 0) #t)
 
@@ -110,14 +119,14 @@
 ;;; matching graphviz_tests.scm's own PNG-magic-byte precedent) --
 ;;; skipped, not failed, when say isn't available (e.g. running on Linux).
 (when (tts-backend-available? 'macos-say)
-  (let ((path "/tmp/curry-tts-test-macos-say.aiff"))
+  (let ((path (tmp-file "curry-tts-test-macos-say" ".aiff")))
     (check "macOS tts-save output has AIFF-C magic bytes (FORM)"
       (list-head (magic-bytes path 4) 4)
       (list #\F #\O #\R #\M))))
 
 ;;; espeak-ng-specific: confirm the "RIFF"/WAVE magic bytes.
 (when (tts-backend-available? 'espeak-ng)
-  (let ((path "/tmp/curry-tts-test-espeak-ng.wav"))
+  (let ((path (tmp-file "curry-tts-test-espeak-ng" ".wav")))
     (check "espeak-ng tts-save output has RIFF magic bytes"
       (list-head (magic-bytes path 4) 4)
       (list #\R #\I #\F #\F))))
@@ -191,4 +200,5 @@
 (exercise-language-default 'espeak-ng)
 
 (display (string-append (number->string pass) " passed, " (number->string fail) " failed")) (newline)
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (if (> fail 0) (exit 1) (exit 0))

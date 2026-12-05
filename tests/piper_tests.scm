@@ -67,6 +67,13 @@
 ;;; § 3  Live round trip -- only when a real voice model is present.
 ;;; ════════════════════════════════════════════════════════════
 
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
 (if (not (tts-backend-available? 'piper))
     (begin
       (display "SKIP: piper backend not available (no .onnx voice model found in ")
@@ -78,7 +85,7 @@
         (lambda () (tts-speak "hi" #:backend 'piper #:voice "definitely-not-a-real-voice-xyz")))
 
       (let* ((voices (tts-voices #:backend 'piper))
-             (path "/tmp/curry-tts-test-piper.wav"))
+             (path (tmp-file "curry-tts-test-piper" ".wav")))
         (check "tts-voices returns a non-empty list (piper)"
           (> (length voices) 0) #t)
 
@@ -106,6 +113,7 @@
 
 ;;; Summary
 (newline)
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
 (newline)

@@ -114,10 +114,17 @@
   (begin (int:pretty-style 'accent 'blue) (int:pretty-style 'accent)))
 (check "int pretty-style missing" #f (int:pretty-style 'never-set-xyz))
 
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
 ;; pprint-file: naive read+reprint round trip (no comment preservation
 ;; at this tier -- that's the fancy tier's own enhancement, tested below)
-(let* ((in "/tmp/curry-srfi272-test-in.scm")
-       (out "/tmp/curry-srfi272-test-out.scm"))
+(let* ((in (tmp-file "curry-srfi272-test-in" ".scm"))
+       (out (tmp-file "curry-srfi272-test-out" ".scm")))
   (call-with-port (open-output-file in) (lambda (p) (write '(define (f x) (+ x 1)) p)))
   (int:pprint-file in out)
   (check "int pprint-file produces valid re-readable output"
@@ -169,7 +176,7 @@
             ((string=? (substring s i (+ i sublen)) sub) i)
             (else (loop (+ i 1)))))))
 
-(let* ((in "/tmp/curry-srfi272-test-fancy-in.scm"))
+(let* ((in (tmp-file "curry-srfi272-test-fancy-in" ".scm")))
   (call-with-port (open-output-file in)
     (lambda (p)
       (display ";; leading comment\n" p)
@@ -185,7 +192,7 @@
 ;; line-comment branch (a bare `;` right after `#`), swallowing
 ;; everything to end-of-line -- including any other top-level form on
 ;; that same line -- instead of skipping just the commented-out datum.
-(let ((in "/tmp/curry-srfi272-test-fancy-dc.scm"))
+(let ((in (tmp-file "curry-srfi272-test-fancy-dc" ".scm")))
   (call-with-port (open-output-file in)
     (lambda (p) (display "(+ 1 #;(ignored) 2)\n(display \"after\")\n" p)))
   (check "fancy pprint-file #;datum comment doesn't eat following code" #t
@@ -253,6 +260,7 @@
 
 ;; ── summary ──────────────────────────────────────────────────────────────
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display "SRFI-272 tests: ") (display pass-count) (display " passed, ")
 (display fail-count) (display " failed") (newline)
 (if (> fail-count 0) (exit 1))

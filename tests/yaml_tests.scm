@@ -210,7 +210,7 @@
 
 ;;; File convenience wrappers
 
-(define tmp-path (string-append "/tmp/curry-yaml-test-" (number->string (current-jiffy))))
+(define tmp-path (string-append "/tmp/curry-yaml-test-" (number->string (random-integer 1000000000000))))
 (yaml-dump-file '(("hello" . "world") ("n" . 5)) tmp-path)
 (check "yaml-load-file round-trips yaml-dump-file"
        (yaml-load-file tmp-path)

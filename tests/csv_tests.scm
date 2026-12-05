@@ -82,7 +82,14 @@
   (csv-read (open-input-string "a,b\nc,d"))
   '(("a" "b") ("c" "d")))
 
-(let ((path "/tmp/curry-csv-test.csv"))
+;; #572: a random name per run, so parallel copies do not share files.
+(define tmp-files '())
+(define (tmp-file stem ext)
+  (let ((p (string-append "/tmp/" stem "-" (number->string (random-integer 1000000000000)) ext)))
+    (set! tmp-files (cons p tmp-files))
+    p))
+
+(let ((path (tmp-file "curry-csv-test" ".csv")))
   (csv-dump-file '(("a" "b") ("c" "d")) path)
   (check "csv-load-file round-trip" (csv-load-file path) '(("a" "b") ("c" "d"))))
 
@@ -119,5 +126,6 @@
   (csv-parse (csv-stringify '(("a,b" "c\"d" "e\nf"))))
   '(("a,b" "c\"d" "e\nf")))
 
+(for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (when (> fail 0) (exit 1))
