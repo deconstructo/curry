@@ -7,7 +7,7 @@ class Curry < Formula
   #   git tag v1.35.2 && git push origin v1.35.2
   #   curl -L https://github.com/deconstructo/curry/archive/refs/tags/v1.35.2.tar.gz | shasum -a 256
   url "https://github.com/deconstructo/curry/archive/refs/tags/v1.35.2.tar.gz"
-  sha256 "7b030c947053057a1ba17079604ba33c245a729c0a85d40fed2091282582bbb1"
+  sha256 "611c55d47894386b3d7ba1a07210e1de62c2a3f5f92403d65368b438309946c7"
   version "1.35.2"
 
   head "https://github.com/deconstructo/curry.git", branch: "main"
