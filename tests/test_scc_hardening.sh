@@ -21,6 +21,12 @@ set -uo pipefail
 CURRY="${1:?usage: test_scc_hardening.sh <curry>}"
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not found"; exit 0; }
 
+# Stock macOS has no timeout(1); without one the run is not time-limited
+# here, and the TIMEOUT property in tests/CMakeLists.txt is the backstop.
+if command -v timeout >/dev/null 2>&1; then TMO=(timeout 60)
+elif command -v gtimeout >/dev/null 2>&1; then TMO=(gtimeout 60)
+else TMO=(); fi
+
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 cat > "$dir/a.scm" <<'SCM'
@@ -99,7 +105,7 @@ size=$(wc -c < "$dir/a.scc")
 
 refused() {   # refused <label> <file> : exit status 1..127
     local label="$1" file="$2" rc
-    ( ulimit -v 2000000 2>/dev/null; timeout 60 "$CURRY" "$file" >/dev/null 2>&1 )
+    ( ulimit -v 2000000 2>/dev/null; ${TMO[@]+"${TMO[@]}"} "$CURRY" "$file" >/dev/null 2>&1 )
     rc=$?
     if [ "$rc" -ge 1 ] && [ "$rc" -lt 124 ]; then ok "$label"; else bad "$label (exit $rc)"; fi
 }
@@ -111,7 +117,7 @@ refused "an opcode the VM runs unchecked is refused" "$dir/veclen.scc"
 
 crashes=0
 for ((n = 0; n < size; n++)); do
-    ( ulimit -v 2000000 2>/dev/null; timeout 60 "$CURRY" "$dir/trunc.$n.scc" >/dev/null 2>&1 )
+    ( ulimit -v 2000000 2>/dev/null; ${TMO[@]+"${TMO[@]}"} "$CURRY" "$dir/trunc.$n.scc" >/dev/null 2>&1 )
     rc=$?
     if [ "$rc" -ge 124 ]; then crashes=$((crashes + 1)); echo "  truncation at $n: exit $rc"; fi
 done
