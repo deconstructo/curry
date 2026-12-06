@@ -67,6 +67,33 @@
 (check "library: when defined later in the body" (use-when) 50)
 (check "another library keeps the form" (use-values-b) '(1 2))
 
+;; 6. A define inside a nested begin is also seen before the body runs.
+(define-library (t shadow-c)
+  (export use-delay)
+  (import (scheme base))
+  (begin
+    (define (use-delay) (delay 3))
+    (begin (define (delay x) (list 'mine-delay x)))))
+(import (t shadow-c))
+(check "library: a define in a nested begin hides the form for the body"
+       (use-delay) '(mine-delay 3))
+
+;; 7. A procedure that captures a variable, when the hidden name's operands
+;;    are read as a call (the closedness scan agrees with the compiler).
+(define (guard e . rest) (list 'g e rest))
+(define (capture-through-guard x) (lambda () (guard x 1 2)))
+(check "a hidden guard is a call: its first operand is a captured variable"
+       ((capture-through-guard 5)) '(g 5 (1 2)))
+
+;; 8. Importing a variable that a library defined under the name of a form
+;;    hides the form in the importing environment too.
+(define-library (t shadow-d)
+  (export receive)
+  (import (scheme base))
+  (begin (define (receive a b c) (list 'recv a b c))))
+(import (t shadow-d))
+(check "an imported variable hides the form" (receive 1 2 3) '(recv 1 2 3))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

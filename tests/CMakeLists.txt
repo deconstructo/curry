@@ -67,6 +67,9 @@ add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
 add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_form_shadowing_tests.scm)
+add_test(NAME global_shadowing_cache
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_global_shadowing_cache.sh
+            $<TARGET_FILE:curry>)
 add_test(NAME let_star_malformed COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/let_star_malformed_tests.scm)
 add_test(NAME nested_lambda_compile COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nested_lambda_compile_tests.scm)
 set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 60)

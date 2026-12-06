@@ -977,6 +977,9 @@ static inline void def_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
     val_t sym = chunk->constants[ci];
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     env_define(target, sym, val);
+    /* #557: a script run from its .scc cache never reaches the compiler that
+     * registers a definition hiding a form, so register it as it runs too. */
+    compiler_note_defined_name(chunk->target_env, sym);
     /* Fill cache after define, using the (slot, version) pair from
      * one atomic frame_lookup_versioned call rather than fetching
      * the slot and then separately re-reading root->version — the

@@ -729,6 +729,12 @@ val_t modules_import(val_t spec, val_t env) {
              * concurrently writable by another actor still loading/
              * defining into this module. */
             import_binding(sym, env_slot_load(slot), spec, filter, env, false, NULL);
+            /* #557: importing a variable the library defined under the name of
+             * a form hides the form in the importing environment as well. */
+            if (compiler_name_defined_in(mod_env_val, sym)) {
+                val_t local = import_local_name(sym, spec, filter);
+                if (local != V_FALSE) compiler_note_defined_name(env, local);
+            }
         }
     } else {
         /* No export list: every binding in the module's own environment is
@@ -828,6 +834,20 @@ static void register_library(val_t name_list, val_t mod_env, val_t exports,
  * is exactly how SRFI 279's own 279.sld picks its per-implementation
  * (import ...)/(include ...) pair), not expressions, so it can't just be
  * handed to eval() the way S_BEGIN's body is. */
+/* #557: see define_library_clause. */
+static void note_body_definitions(val_t forms, val_t lib_env, int depth) {
+    if (depth > 64) return;
+    for (val_t f = forms; vis_pair(f); f = vcdr(f)) {
+        val_t form = vcar(f);
+        if (!vis_pair(form)) continue;
+        if (vcar(form) == S_BEGIN) { note_body_definitions(vcdr(form), lib_env, depth + 1); continue; }
+        if (vcar(form) != S_DEFINE || !vis_pair(vcdr(form))) continue;
+        val_t target = vcar(vcdr(form));
+        if (vis_pair(target)) target = vcar(target);
+        compiler_note_defined_name(lib_env, target);
+    }
+}
+
 static void define_library_clause(val_t clause, val_t *exports, bool *has_exports,
                                    val_t lib_env) {
     check_c_stack_depth("define-library");
@@ -855,14 +875,10 @@ static void define_library_clause(val_t clause, val_t *exports, bool *has_export
          * eval() loop it replaces, so a later form still sees an earlier
          * form's own top-level defines. */
         /* #557: a definition in the body hides a form of its name for the
-         * whole body, also for the forms before it, so note them all first. */
-        for (val_t f = body; vis_pair(f); f = vcdr(f)) {
-            val_t form = vcar(f);
-            if (!vis_pair(form) || vcar(form) != S_DEFINE || !vis_pair(vcdr(form))) continue;
-            val_t target = vcar(vcdr(form));
-            if (vis_pair(target)) target = vcar(target);
-            compiler_note_defined_name(lib_env, target);
-        }
+         * whole body, also for the forms before it, so note them all first
+         * (also inside a nested begin; a define inside cond-expand is noted
+         * only when it runs). */
+        note_body_definitions(body, lib_env, 0);
         while (vis_pair(body)) { vm_eval(vcar(body), lib_env); body = vcdr(body); }
     } else if (clause_type == S_INCLUDE) {
         val_t files = vcdr(clause);

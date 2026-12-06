@@ -243,7 +243,7 @@ static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
          * variable here, not a definition (#557): give up. */
         if (is_definer(raw) &&
             (bound_scope_has(scope, raw) || resolve_local(c, raw) >= 0 ||
-             is_upvalue_reachable(c, raw)))
+             is_upvalue_reachable(c, raw) || global_definition_hides(c, raw)))
             return false;
         if (head == S_DEFINE_RECORD_TYPE || head == S_DEFINE_RULE ||
             head == S_DEFINE_RULESET || head == S_DEFINE_ALGEBRA ||
@@ -339,6 +339,10 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
      * define) is that variable, whatever its name (#557): walk the form as
      * a call. */
     if (vis_symbol(raw_head) && bound_scope_has(scope, raw_head))
+        goto ordinary_form;
+    /* A head a definition hides (#557): the compiler treats the form as a
+     * call, so this walk must too. */
+    if (vis_symbol(raw_head) && global_definition_hides(c, raw_head))
         goto ordinary_form;
     /* A head naming a local of the enclosing code: a capture (#558). */
     if (vis_symbol(raw_head) &&

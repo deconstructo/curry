@@ -525,7 +525,7 @@ void compiler_note_defined_name(val_t target_env, val_t name) {
     pthread_mutex_unlock(&g_shadow_lock);
 }
 
-static bool global_definition_hides(Compiler *c, val_t name) {
+bool global_definition_hides(Compiler *c, val_t name) {
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
     val_t env = shadow_env_key(c->chunk->target_env);
@@ -533,6 +533,21 @@ static bool global_definition_hides(Compiler *c, val_t name) {
     pthread_mutex_lock(&g_shadow_lock);
     for (int i = 0; i < g_shadow_count && !found; i++)
         found = g_shadow_entries[i].env == env && g_shadow_entries[i].name == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
+/* True if `name` was defined at top level in `env` as a hidden form name
+ * (modules.c: an import of that name from a library hides the form too). */
+bool compiler_name_defined_in(val_t env, val_t name) {
+    if (!vis_symbol(name)) return false;
+    if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
+        return false;
+    val_t key = shadow_env_key(env);
+    bool found = false;
+    pthread_mutex_lock(&g_shadow_lock);
+    for (int i = 0; i < g_shadow_count && !found; i++)
+        found = g_shadow_entries[i].env == key && g_shadow_entries[i].name == name;
     pthread_mutex_unlock(&g_shadow_lock);
     return found;
 }
