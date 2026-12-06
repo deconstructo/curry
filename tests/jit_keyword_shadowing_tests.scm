@@ -25,6 +25,12 @@
        (curry-jit-eval '(let loop ((n 3) (and (lambda (a b) (+ a b))))
                           (if (= n 0) 0 (and 1 (loop (- n 1) and)))))
        3)
+;; #557: a top-level definition that hides a form also keeps curry-jit-eval on
+;; bytecode, where the definition is honoured. This one goes last, since it
+;; changes the meaning of `unless` for the forms compiled after it.
+(define (unless x) (list 'mine x))
+(check "curry-jit-eval: the procedure calls the definition"
+       ((curry-jit-eval '(lambda (a) (unless a))) 5) '(mine 5))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

@@ -100,6 +100,8 @@ CL-style condition system (`src/condition.h`): `handler-bind` installs non-unwin
 
 C FFI (`src/ffi.c`, `BUILD_FFI=ON`): libffi-backed. Types `T_CPTR`, `T_FOREIGN_LIB`, `T_FOREIGN_FN`. `curry_ffi.h` (renamed from `ffi.h` to avoid collision with libffi's `<ffi.h>`).
 
+A name that is bound as a variable hides the special form of that name (R7RS). Local bindings always do (`keyword_shadowed`, `src/compiler.c`). A top-level `define` does for a fixed set of forms only: `when`, `unless`, `delay`, `delay-force`, `values`, `apply`, `call-with-values`, `parameterize`, `guard`, `receive`, `with-exception-handler`, `symbolic`, `with-assumptions`, `define-rule`, `define-ruleset`, `define-algebra`, `defined?` (`form_name_overridable`). Core syntax (`if`, `define`, `lambda`, `let`, `cond`, `and`, ...) stays a form whatever is defined. In a script the definition hides the name in the forms compiled after it; in a `define-library` body, in the whole body (`modules.c` notes the definitions before running it); it is per environment. A form compiled before the definition keeps the form's meaning. Tests: `keyword_shadowing_tests.scm`, `global_form_shadowing_tests.scm`.
+
 Before dispatching special forms, the compiler calls `lang_translate(op)` to remap Akkadian/cuneiform synonyms to their canonical English symbols. `lang_translate`/`lang_pr_lookup` (`src/lang_registry.h`) are the language-agnostic entry points into a pluggable registry of "language packs" (`src/akkadian_lang.c` is Akkadian's own pack, built from `src/akkadian_names.h`); adding another language means writing a new names header + pack file and registering it in `lang_registry_init()`, not touching `compiler.c`/`builtins.c`/`modules.c`.
 
 ### Environments (`src/env.h`, `src/env.c`)

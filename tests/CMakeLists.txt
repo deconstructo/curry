@@ -66,6 +66,7 @@ add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOU
 add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
+add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_form_shadowing_tests.scm)
 add_test(NAME let_star_malformed COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/let_star_malformed_tests.scm)
 add_test(NAME nested_lambda_compile COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nested_lambda_compile_tests.scm)
 set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 60)
@@ -454,7 +455,7 @@ if(BUILD_LLVM)
     # the same suites with it forced.
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing jit_keyword_shadowing)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing jit_keyword_shadowing global_form_shadowing)
         add_test(NAME jit_src_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_src_force_${t} PROPERTIES

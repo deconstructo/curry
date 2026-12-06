@@ -1,4 +1,5 @@
 #include "modules.h"
+#include "compiler.h"
 #include "object.h"
 #include "eval.h"
 #include "env.h"
@@ -853,6 +854,15 @@ static void define_library_clause(val_t clause, val_t *exports, bool *has_export
          * form is compiled and run individually, same sequencing as the
          * eval() loop it replaces, so a later form still sees an earlier
          * form's own top-level defines. */
+        /* #557: a definition in the body hides a form of its name for the
+         * whole body, also for the forms before it, so note them all first. */
+        for (val_t f = body; vis_pair(f); f = vcdr(f)) {
+            val_t form = vcar(f);
+            if (!vis_pair(form) || vcar(form) != S_DEFINE || !vis_pair(vcdr(form))) continue;
+            val_t target = vcar(vcdr(form));
+            if (vis_pair(target)) target = vcar(target);
+            compiler_note_defined_name(lib_env, target);
+        }
         while (vis_pair(body)) { vm_eval(vcar(body), lib_env); body = vcdr(body); }
     } else if (clause_type == S_INCLUDE) {
         val_t files = vcdr(clause);

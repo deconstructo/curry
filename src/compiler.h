@@ -184,4 +184,10 @@ Compiler *compiler_ir_session_new_root(const char *name, IRArena **out_arena);
 Compiler *compiler_ir_session_new_child(Compiler *parent, const char *name);
 IRNode   *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int line);
 
+/* #557: a top-level definition of `name` in `target_env` (V_VOID: the global
+ * environment) hides the form of that name, if it is one that may be hidden.
+ * modules.c calls this for a library body before running it. */
+void compiler_note_defined_name(val_t target_env, val_t name);
+bool compiler_global_hides_form(val_t name);   /* global environment only */
+
 #endif /* CURRY_COMPILER_H */

@@ -48,6 +48,8 @@ extern "C" {
  * #118): once true, permanently, ARITH2/ARITH1 below must never be
  * consulted again for any future compilation. */
 bool jit_arith_tainted(void);
+/* compiler.c (#557): a top-level definition hides a form in the global env */
+bool compiler_global_hides_form(val_t name);
 }
 
 #include <llvm/IR/IRBuilder.h>
@@ -814,7 +816,7 @@ static void reject_captured_assignment(val_t forms, val_t params = V_NIL) {
         "let-values", "let*-values", "receive", "guard", "delay",
         "delay-force", "make-promise", "parameterize", "case-lambda", nullptr };
     for (const char *const *f = forms_hidden; *f; ++f)
-        if (cs.binders.count(*f))
+        if (cs.binders.count(*f) || compiler_global_hides_form(sym_intern_cstr(*f)))   /* #557 */
             throw std::runtime_error(
                 std::string("JIT: a local named '") + *f +
                 "' hides a special form; staying on bytecode (#566)");
