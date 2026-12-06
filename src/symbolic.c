@@ -597,7 +597,23 @@ void sx_invalidate_simplify_cache_op(val_t op) {
         sx_gen_bump(&sx_op_gen_table[SX_OP_GEN_OVERFLOW_IDX].gen);
 }
 
+/* #515: sx_is_nc answers "does this expression contain a quaternion or an
+ * octonion", and sx_mul asks it of both operands on every product. Walking
+ * the operand each time made a chain of n products quadratic. Each SymExpr
+ * remembers the answer in hdr.flags, with the epoch it was computed in. The
+ * answer depends on variables' SYM_ASSUME_QUATERNION flag, which can change
+ * (assume, with-assumptions), and every such change calls
+ * sx_invalidate_simplify_cache_var, which bumps the epoch and so makes every
+ * remembered answer stale. Layout: bit 0 valid, bit 1 result, bits 2..31 the
+ * epoch (mod 2^30). */
+static _Atomic uint32_t g_sx_nc_epoch = 1;
+#define SX_NC_VALID   0x1u
+#define SX_NC_RESULT  0x2u
+#define SX_NC_EPOCH_SHIFT 2
+#define SX_NC_EPOCH_MASK  0x3FFFFFFFu
+
 void sx_invalidate_simplify_cache_var(val_t var_name) {
+    atomic_fetch_add_explicit(&g_sx_nc_epoch, 1, memory_order_relaxed);   /* #515 */
     sx_gen_tables_init();
     int idx = sx_var_gen_index(var_name);
     sx_gen_bump(&sx_var_gen_table[idx].gen);
@@ -1753,10 +1769,18 @@ static bool sx_is_nc(val_t v) {
     if (vis_symvar(v)) return (sym_var_flags(v) & SYM_ASSUME_QUATERNION) != 0;
     if (!vis_symexpr(v)) return false;
     SymExpr *e = as_symexpr(v);
-    if (e->op == SX_NCMUL) return true;
-    for (uint32_t i = 0; i < e->nargs; i++)
-        if (sx_is_nc(e->args[i])) return true;
-    return false;
+    /* #515: reuse the answer if it was computed in the current epoch */
+    uint32_t epoch = atomic_load_explicit(&g_sx_nc_epoch, memory_order_relaxed) & SX_NC_EPOCH_MASK;
+    uint32_t fl = __atomic_load_n(&e->hdr.flags, __ATOMIC_RELAXED);
+    if ((fl & SX_NC_VALID) && (fl >> SX_NC_EPOCH_SHIFT) == epoch)
+        return (fl & SX_NC_RESULT) != 0;
+    bool nc = (e->op == SX_NCMUL);
+    for (uint32_t i = 0; !nc && i < e->nargs; i++)
+        nc = sx_is_nc(e->args[i]);
+    __atomic_store_n(&e->hdr.flags,
+                     (epoch << SX_NC_EPOCH_SHIFT) | SX_NC_VALID | (nc ? SX_NC_RESULT : 0),
+                     __ATOMIC_RELAXED);
+    return nc;
 }
 
 val_t sx_neg(val_t a) {
