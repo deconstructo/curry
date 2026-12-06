@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796538305006,
+  "lastUpdate": 1796540760063,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27583,6 +27583,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 66.634,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1c2adb4afb2936f295b0cdd25d12947edb62a47",
+          "message": "Merge pull request #579 from deconstructo/fix/576-jit-malformed-forms\n\nfix(#576): the LLVM JIT refuses a malformed special form instead of crashing",
+          "timestamp": "2026-12-06T18:05:12+11:00",
+          "tree_id": "fe6cf66c774a7b37fe84e902bd4d141a20a1b76a",
+          "url": "https://github.com/deconstructo/curry/commit/f1c2adb4afb2936f295b0cdd25d12947edb62a47"
+        },
+        "date": 1796540758311,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.597,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.762,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 175.263,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 357.873,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 84.749,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 114.008,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 84.2,
             "unit": "ms"
           }
         ]
