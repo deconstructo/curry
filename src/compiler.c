@@ -372,6 +372,7 @@ int add_syntax_local(Compiler *c, val_t name, val_t transformer) {
                   MAX_SYNTAX_LOCALS);
     ensure_syntax_local_capacity(c);
     SyntaxLocal *s = &c->syntax_locals[c->syntax_local_count];
+    mark_name_bound(name);   /* #514 */
     s->name        = name;
     s->transformer = transformer;
     s->depth       = c->scope_depth;
@@ -424,7 +425,7 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     if (!vis_symbol(name)) return false;
     if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name))
         return false;
-    for (Compiler *cc = c; cc; cc = cc->enclosing) {
+    for (Compiler *cc = name_may_be_local(name) ? c : NULL; cc; cc = cc->enclosing) {   /* #514 */
         int li = resolve_local(cc, name);
         int si = -1;
         for (int i = cc->syntax_local_count - 1; i >= 0; i--)
@@ -461,6 +462,7 @@ bool keyword_shadowed(Compiler *c, val_t form) {
     if (as_pair(form)->hdr.flags & PAIR_GENERATED) return false;
     val_t name = vcar(form);
     if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name)) return true;
+    if (!name_may_be_local(name)) return false;   /* #514 */
     for (Compiler *cc = c; cc; cc = cc->enclosing) {
         if (resolve_local(cc, name) >= 0) return true;
         for (int i = 0; i < cc->syntax_local_count; i++)
@@ -485,6 +487,7 @@ int add_local(Compiler *c, val_t name) {
                   MAX_LOCALS);
     ensure_local_capacity(c);
     Local *l = &c->locals[c->local_count];
+    mark_name_bound(name);   /* #514 */
     l->name     = name;
     l->depth    = c->scope_depth;
     l->captured = false;
