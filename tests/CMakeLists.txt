@@ -405,6 +405,7 @@ endif()
 
 if(BUILD_LLVM)
     add_test(NAME jit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_tests.scm)
+    add_test(NAME jit_keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_keyword_shadowing_tests.scm)
     # The same suites again with CURRY_JIT=force: every closure the JIT
     # accepts is compiled on its first call, so the tests run as native
     # code instead of only the few functions that happen to get hot. A
@@ -438,7 +439,7 @@ if(BUILD_LLVM)
     # the same suites with it forced.
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing jit_keyword_shadowing)
         add_test(NAME jit_src_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_src_force_${t} PROPERTIES
