@@ -406,6 +406,7 @@ endif()
 if(BUILD_LLVM)
     add_test(NAME jit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_tests.scm)
     add_test(NAME jit_keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_keyword_shadowing_tests.scm)
+    add_test(NAME jit_malformed_forms COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_malformed_forms_tests.scm)
     # The same suites again with CURRY_JIT=force: every closure the JIT
     # accepts is compiled on its first call, so the tests run as native
     # code instead of only the few functions that happen to get hot. A
