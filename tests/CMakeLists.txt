@@ -165,6 +165,10 @@ add_test(NAME oop          COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME yaml         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/yaml_tests.scm)
 add_test(NAME binary_file  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/binary_file_tests.scm)
 add_test(NAME toml         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/toml_tests.scm)
+# #570: this test fails now and then on CI with "unbound variable: existing".
+# The VM prints the failing chunk's bytecode when a global lookup fails (only
+# shown by ctest for a failed test). Remove with the #570 diagnostics.
+set_tests_properties(toml PROPERTIES ENVIRONMENT "CURRY_DEBUG_UNBOUND=1")
 add_test(NAME matchable    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/matchable_tests.scm)
 add_test(NAME csv          COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/csv_tests.scm)
 add_test(NAME schematic    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/schematic_tests.scm)

@@ -40,6 +40,7 @@ that is called once is not compiled either.
 | `CURRY_JIT_BACKEND=source` | Compile from the saved source form of the procedure (the old default; refuses closures that capture variables and library code) |
 | `CURRY_JIT_LOG=1` | At exit, print to stderr how many chunks were compiled and how many were refused, by reason |
 | `CURRY_JIT_LOG=2` | Also print one line for each chunk when it is compiled or refused |
+| `CURRY_DEBUG_UNBOUND=1` | Not JIT-specific. When a global lookup fails, print to stderr the symbol, the chunk and its environment, and the chunk's bytecode before raising the error (#570). Used by the `toml` test |
 
 To check a program for JIT bugs, run it with `CURRY_JIT=off` and with
 `CURRY_JIT=force` and compare the output. `ctest` does this for a set of
