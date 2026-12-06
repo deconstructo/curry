@@ -164,6 +164,7 @@ static void ir_emit_inline_call(Compiler *c, val_t params, val_t body,
     val_t p = params;
     for (int i = 0; i < argc; i++) {
         val_t name = vcar(p);
+        dbg_compile_inline_bind(c, base + i, name);   /* #570 */
         c->locals[base + i].name    = name;
         c->locals[base + i].seq     = next_bind_seq();   /* #507 */
         c->locals[base + i].dbg_idx = chunk_local_debug_add(
