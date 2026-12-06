@@ -899,6 +899,11 @@ static IRNode *ir_lower_let_star(Compiler *c, val_t args, bool tail, int line) {
     if (vis_nil(bindings))
         return ir_lower_seq(c, body, tail, line);
 
+    /* (let* 1), (let* else), (let* ((a 1) . 2) a): the list of bindings is
+     * not a list, so vcar below would read through a non-pair (#578). The
+     * recursion on the rest of the bindings reaches this check too. */
+    require_min_args(bindings, 1, "let*");
+
     val_t binding = vcar(bindings);
     /* See ir_lower_let's identical comment (issue #124): validates this
      * one binding before destructuring it. Only the first binding needs
