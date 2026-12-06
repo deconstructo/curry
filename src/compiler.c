@@ -253,6 +253,49 @@ void patch_jump(Compiler *c, int placeholder) {
 
 void begin_scope(Compiler *c) { c->scope_depth++; }
 
+/* Issue #570 diagnostic: CURRY_DEBUG_COMPILE_SYM=<name> logs, to stderr,
+ * every place the compiler binds, drops or loads a variable of that name,
+ * with the compiler's local list. Off unless the variable is set. */
+static const char *dbg_compile_sym(void) {
+    static int init = 0;
+    static const char *s = NULL;
+    if (!init) { s = getenv("CURRY_DEBUG_COMPILE_SYM"); init = 1; }
+    return s;
+}
+static bool dbg_compile_match(val_t name) {
+    const char *s = dbg_compile_sym();
+    return s && vis_symbol(name) && strcmp(s, sym_cstr(name)) == 0;
+}
+static void dbg_compile_locals(const Compiler *c, const char *what, val_t name) {
+    fprintf(stderr, "[curry-debug-compile] %s %s: compiler=%p fn=%s count=%d depth=%d locals=[",
+            what, vis_symbol(name) ? sym_cstr(name) : "?", (const void *)c,
+            c->chunk && c->chunk->name ? c->chunk->name : "(none)",
+            c->local_count, c->scope_depth);
+    for (int i = 0; i < c->local_count; i++)
+        fprintf(stderr, "%s%s@%d", i ? " " : "",
+                vis_symbol(c->locals[i].name) ? sym_cstr(c->locals[i].name) : "?",
+                c->locals[i].depth);
+    fprintf(stderr, "]\n");
+}
+
+/* Called by ir_emit_inline_call for each inlined parameter it names. With
+ * CURRY_DEBUG_COMPILE_SYM set, logs every such binding (the name may be a
+ * non-symbol if the parameter list was damaged). */
+void dbg_compile_inline_bind(Compiler *c, int slot, val_t name) {
+    if (!dbg_compile_sym()) return;
+    if (vis_symbol(name)) {
+        fprintf(stderr, "[curry-debug-compile] inline bind %s: slot=%d compiler=%p fn=%s count=%d depth=%d%s\n",
+                sym_cstr(name), slot, (const void *)c,
+                c->chunk && c->chunk->name ? c->chunk->name : "(none)",
+                c->local_count, c->scope_depth,
+                dbg_compile_match(name) ? " <== match" : "");
+    } else {
+        fprintf(stderr, "[curry-debug-compile] inline bind NOT A SYMBOL: val=0x%llx slot=%d compiler=%p fn=%s\n",
+                (unsigned long long)name, slot, (const void *)c,
+                c->chunk && c->chunk->name ? c->chunk->name : "(none)");
+    }
+}
+
 void end_scope(Compiler *c, int line) {
     c->scope_depth--;
     int n = 0;
@@ -264,6 +307,8 @@ void end_scope(Compiler *c, int line) {
         chunk_local_debug_end(c->chunk,
                               c->locals[c->local_count - 1].dbg_idx,
                               chunk_pos(c->chunk));
+        if (dbg_compile_match(c->locals[c->local_count - 1].name))
+            dbg_compile_locals(c, "end_scope drops", c->locals[c->local_count - 1].name);
         c->local_count--;
         n++;
     }
@@ -454,6 +499,7 @@ int add_local(Compiler *c, val_t name) {
      * not by variable identity) -- clear it so `name` doesn't inherit
      * that stale entry. */
     c->known[c->local_count].valid = false;
+    if (dbg_compile_match(name)) dbg_compile_locals(c, "add_local", name);
     return c->local_count++;
 }
 
@@ -543,6 +589,10 @@ int reserve_pending_slot(Compiler *c) {
 }
 
 void release_pending_slots(Compiler *c, int saved_local_count) {
+    if (dbg_compile_sym())
+        for (int i = saved_local_count; i < c->local_count; i++)
+            if (dbg_compile_match(c->locals[i].name))
+                dbg_compile_locals(c, "release_pending_slots drops", c->locals[i].name);
     c->local_count = saved_local_count;
 }
 
@@ -640,6 +690,7 @@ void emit_load(Compiler *c, val_t name, int line) {
         if (c->upvals[up].boxed) emit(c, OP_UNBOX, line);
         return;
     }
+    if (dbg_compile_match(name)) dbg_compile_locals(c, "emit_load GLOBAL", name);
     emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
 }
 

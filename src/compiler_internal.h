@@ -284,6 +284,7 @@ val_t visible_local_names(Compiler *c);
 val_t with_visible_local_macros(Compiler *c, val_t names);
 
 void require_min_args(val_t args, int min, const char *form_name);
+void dbg_compile_inline_bind(Compiler *c, int slot, val_t name);   /* #570 diagnostic */
 bool currently_inlining(val_t body);
 
 /* ── compiler_classic.c: classic (pre-IR) dispatcher ────────────────────── */

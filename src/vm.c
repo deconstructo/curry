@@ -844,6 +844,37 @@ static val_t *lookup_global_slot_for_load(EnvFrame *root, val_t sym, uint32_t *v
     return slot;
 }
 
+/* Issue #570: a flaky "unbound variable" seen only on CI. With
+ * CURRY_DEBUG_UNBOUND set, a failed global lookup first prints what the
+ * lookup saw (the symbol, the chunk and its environment, and whether the
+ * symbol exists in the global environment) and the chunk's bytecode.
+ * Without it, only the usual error is raised. Cold path. */
+static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const char *what)
+    __attribute__((noreturn, cold, noinline));
+static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const char *what) {
+    if (getenv("CURRY_DEBUG_UNBOUND")) {
+        uint32_t ver = 0;
+        bool inh = false;
+        val_t *in_global = lookup_global_slot_for_load(as_env(GLOBAL_ENV), sym, &ver, &inh);
+        fprintf(stderr,
+                "[curry-debug-unbound] %s: %s\n"
+                "  chunk %p name=%s source=%s\n"
+                "  target_env=%s root=%p global_env=%p root_version=%u\n"
+                "  symbol present in GLOBAL_ENV: %s\n",
+                what, sym_cstr(sym), (void *)chunk,
+                chunk->name ? chunk->name : "(none)",
+                chunk->source_name ? chunk->source_name : "(none)",
+                chunk->target_env == V_VOID ? "(void, uses GLOBAL_ENV)" : "(library or local env)",
+                (void *)root, (void *)as_env(GLOBAL_ENV),
+                (unsigned)atomic_load_explicit((_Atomic uint32_t *)&root->version,
+                                               memory_order_acquire),
+                in_global ? "yes" : "no");
+        chunk_disasm(chunk, "chunk with the failed global lookup", stderr);
+        fflush(stderr);
+    }
+    scm_raise_code(EC_UNBOUND_VARIABLE, "%s: %s", what, sym_cstr(sym));
+}
+
 static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
     GlobCacheEntry *cache = chunk->glob_cache;
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
@@ -857,7 +888,7 @@ static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
     val_t sym = chunk->constants[ci];
     uint32_t ver; bool inherited;
     val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
-    if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
+    if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
     if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
     return gslot_load(slot);
 }
@@ -1169,7 +1200,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 val_t sym = CONSTS[ci];
                 uint32_t ver; bool inherited;
                 val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
-                if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "unbound variable: %s", sym_cstr(sym));
+                if (!slot) raise_unbound_global(frame->closure->chunk, sym, root, "unbound variable");
                 if (cache && !inherited) gcache_store(frame->closure->chunk, ci, slot, ver);
                 loaded_gval = gslot_load(slot);
             }
