@@ -796,10 +796,29 @@ static void scan_captures(val_t e, CaptureScan &cs, int depth = 0) {
 
 /* Throws (so the caller falls back to bytecode) if any form in `forms`
  * (a list) has a local variable that is both captured and assigned. */
-static void reject_captured_assignment(val_t forms) {
+static void reject_captured_assignment(val_t forms, val_t params = V_NIL) {
     CaptureScan cs;
+    add_param_names(params, cs.binders);
     for (val_t f = forms; vis_pair(f); f = as_pair(f)->cdr)
         scan_captures(as_pair(f)->car, cs);
+
+    /* A local named like a special form makes emit_expr compile its calls
+     * as plain calls (#557, #566). collect_free_vars, scan_captures and
+     * self_calls_all_tail still classify by the head symbol alone, so they
+     * would miss captures or approve a non-tail self-call. Rather than
+     * teach each walker the scope, stay on bytecode when it happens. */
+    static const char *const forms_hidden[] = {
+        "quote", "quasiquote", "lambda", "define", "set!", "let", "let*",
+        "letrec", "letrec*", "do", "if", "cond", "case", "and", "or",
+        "when", "unless", "begin", "named-lambda", "define-values",
+        "let-values", "let*-values", "receive", "guard", "delay",
+        "delay-force", "make-promise", "parameterize", "case-lambda", nullptr };
+    for (const char *const *f = forms_hidden; *f; ++f)
+        if (cs.binders.count(*f))
+            throw std::runtime_error(
+                std::string("JIT: a local named '") + *f +
+                "' hides a special form; staying on bytecode (#566)");
+
     if (cs.assigned.empty()) return;
     for (auto &lam : cs.lambdas) {
         std::unordered_set<std::string> bound, free;
@@ -1955,7 +1974,7 @@ std::unique_ptr<llvm::Module> codegen_procedure(LLVMContext &llvm_ctx,
                                            const std::string &name) {
     if (!vis_closure(proc))
         throw std::runtime_error("codegen_procedure: not a T_CLOSURE");
-    reject_captured_assignment(as_clos(proc)->body);
+    reject_captured_assignment(as_clos(proc)->body, as_clos(proc)->params);
 
     auto M  = make_module(llvm_ctx, name);
     auto *ft = scheme_fn_type(llvm_ctx);
