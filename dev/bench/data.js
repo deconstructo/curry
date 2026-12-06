@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796547978280,
+  "lastUpdate": 1796549757242,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27878,6 +27878,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 66.749,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d281ab626142e97606e978fa670366a24ad5586f",
+          "message": "Merge pull request #584 from deconstructo/perf/514-nested-lambda-compile\n\nperf(#514): nested lambdas compile in linear time",
+          "timestamp": "2026-12-06T20:35:15+11:00",
+          "tree_id": "607114fb6034aac9d7ef7826398b3b239b93416c",
+          "url": "https://github.com/deconstructo/curry/commit/d281ab626142e97606e978fa670366a24ad5586f"
+        },
+        "date": 1796549755692,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.838,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.605,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 167.062,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 338.892,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 84.34,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 108.336,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 79.428,
             "unit": "ms"
           }
         ]
