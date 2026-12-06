@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# test_scc_hardening.sh -- a damaged or forged .scc file is refused, not run (#518).
+#
+# Usage: test_scc_hardening.sh <curry-binary>
+#
+# Compiles a small script to a .scc, then checks that:
+#   - the good file runs;
+#   - an immediate constant holding a forged heap pointer is refused;
+#   - a vector length of 0xFFFFFFFF in a 100-byte file is refused without
+#     allocating gigabytes (run under a 2 GB address-space limit);
+#   - an OP_CONST whose constant index is out of range is refused;
+#   - every truncation of the file is refused or runs, and none crashes.
+# "Refused" means a nonzero exit status below 128 (not killed by a signal).
+#
+# Not covered by the loader checks, and so not tested: local-slot indexes
+# and stack depth (see verify_chunk in src/scc.c).
+
+set -uo pipefail
+CURRY="${1:?usage: test_scc_hardening.sh <curry>}"
+command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not found"; exit 0; }
+
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+cat > "$dir/a.scm" <<'SCM'
+(define v '#(1 2 3))
+(display 12345)
+(display (vector-length v))
+SCM
+"$CURRY" -c "$dir/a.scm" -o "$dir/a.scc" || { echo "FAIL: could not compile"; exit 1; }
+
+pass=0; fail=0
+ok()   { echo "PASS: $1"; pass=$((pass + 1)); }
+bad()  { echo "FAIL: $1"; fail=$((fail + 1)); }
+
+out="$("$CURRY" "$dir/a.scc" 2>&1)"
+[ "$out" = "123453" ] && ok "the good file runs" || bad "the good file runs (got: $out)"
+
+# Rewrite the file three ways and run each.
+python3 -I - "$dir" <<'PY'
+import struct, sys
+d = sys.argv[1]
+data = open(d + "/a.scc", "rb").read()
+
+# 1. forged pointer: the fixnum 12345 as an immediate (tag 0 + 8 bytes)
+fix = struct.pack("<Q", (12345 << 2) | 1)
+i = data.find(b"\x00" + fix)
+assert i >= 0, "fixnum constant not found"
+open(d + "/imm.scc", "wb").write(data[:i + 1] + struct.pack("<Q", 0x414141414140) + data[i + 9:])
+
+# 2. vector of length 3 (tag 11 + u32) claims 0xFFFFFFFF elements
+i = data.find(b"\x0b" + struct.pack("<I", 3))
+assert i >= 0, "vector constant not found"
+open(d + "/vec.scc", "wb").write(data[:i + 1] + struct.pack("<I", 0xFFFFFFFF) + data[i + 5:])
+
+# 3. the first instruction, OP_CONST, gets an index past the constants
+p = 8                                  # magic and format version
+p += 1 + data[p]                       # version string
+p += 8 + 4                             # source hash, chunk count
+p += 12                                # arity, local_count, upval_count
+nlen = struct.unpack_from("<I", data, p)[0]
+p += 4 + nlen
+code_len = struct.unpack_from("<i", data, p)[0]
+p += 4
+assert code_len > 2 and data[p] == 0, "first instruction is not OP_CONST"
+open(d + "/idx.scc", "wb").write(data[:p + 1] + bytes([200]) + data[p + 2:])
+
+# 4. every truncation
+for n in range(0, len(data)):
+    open("%s/trunc.%d.scc" % (d, n), "wb").write(data[:n])
+print(len(data))
+PY
+size=$(wc -c < "$dir/a.scc")
+
+refused() {   # refused <label> <file> : exit status 1..127
+    local label="$1" file="$2" rc
+    ( ulimit -v 2000000 2>/dev/null; timeout 60 "$CURRY" "$file" >/dev/null 2>&1 )
+    rc=$?
+    if [ "$rc" -ge 1 ] && [ "$rc" -lt 124 ]; then ok "$label"; else bad "$label (exit $rc)"; fi
+}
+refused "a forged heap pointer in an immediate is refused" "$dir/imm.scc"
+refused "a vector claiming 4 billion elements is refused" "$dir/vec.scc"
+refused "a constant index past the constants is refused" "$dir/idx.scc"
+
+crashes=0
+for ((n = 0; n < size; n++)); do
+    ( ulimit -v 2000000 2>/dev/null; timeout 60 "$CURRY" "$dir/trunc.$n.scc" >/dev/null 2>&1 )
+    rc=$?
+    if [ "$rc" -ge 124 ]; then crashes=$((crashes + 1)); echo "  truncation at $n: exit $rc"; fi
+done
+[ "$crashes" -eq 0 ] && ok "no truncation of the file crashes or hangs" \
+                     || bad "$crashes truncations crashed or hung"
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
