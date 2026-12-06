@@ -631,9 +631,22 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!rtd) return false;
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
         rtd->name = name; rtd->nfields = nfields;
-        for (uint32_t i = 0; i < nfields; i++)
+        /* #518: set up as record_type.c does, so a forged type has no NULL
+         * accessor or mutator table for %rtd-set-accessor! to write through. */
+        rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
+        rtd->accessors = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        rtd->mutators  = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        if (!rtd->accessors || !rtd->mutators) return false;
+        for (uint32_t i = 0; i < nfields; i++) {
+            rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE;
+            rtd->field_names[i] = V_FALSE;
+        }
+        *out = vptr(rtd);   /* published before the reads below, so the GC sees it */
+        if (!vis_symbol(name)) return false;
+        for (uint32_t i = 0; i < nfields; i++) {
             if (!read_const(f, &rtd->field_names[i])) return false;
-        *out = vptr(rtd);
+            if (!vis_symbol(rtd->field_names[i])) return false;
+        }
         return true;
     }
     case CTAG_CHUNK: {
@@ -807,11 +820,25 @@ static bool verify_chunk(const Chunk *c) {
         last_op = op;
         int operands = 0;
         switch ((OpCode)op) {
-        case OP_CONST: case OP_MODULE_FORM:
+        case OP_CONST:
             operands = 1;
             if (pc + 1 >= len) goto out;
             if (code[pc + 1] >= c->const_len) goto out;
             break;
+        case OP_MODULE_FORM:   /* the constant is a form: the VM takes its car and cdr */
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            if (code[pc + 1] >= c->const_len ||
+                !vis_pair(c->constants[code[pc + 1]])) goto out;
+            break;
+        case OP_APPLY: case OP_TAIL_APPLY:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            break;   /* the VM refuses an operand below 2 (the compiler emits 1 for (apply f)) */
+        case OP_VECREF: case OP_VECSET: case OP_VECLEN: case OP_SETCAR: case OP_SETCDR:
+            /* The VM runs these without type or bounds checks and the compiler
+             * never emits them, so a file that has one is not ours. */
+            goto out;
         case OP_CONST_W:
             operands = 2;
             if (pc + 2 >= len) goto out;
@@ -841,7 +868,7 @@ static bool verify_chunk(const Chunk *c) {
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE:
         case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
         case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
-        case OP_APPLY: case OP_TAIL_APPLY: case OP_BOX_LOCAL:
+        case OP_BOX_LOCAL:
             operands = 1;
             if (pc + 1 >= len) goto out;
             break;
@@ -1137,6 +1164,8 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
         chunks[i] = chunk_new();
         scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
         if (!read_chunk(f, chunks[i])) { n = (int)i; goto done; }
+        /* #518: main.c runs a top-level chunk in a closure with no upvalues */
+        if (chunks[i]->upval_count != 0) { n = (int)i; goto done; }
     }
     n = (int)n_chunks;
 

@@ -79,6 +79,17 @@
        (guard (e (#t 'raised)) (bad-apply-in-tail-position))
        'raised)
 
+;; #518: (apply '(1 2 3)) read the list as the function and wrote one slot
+;; before the argument buffer, in both the plain and the tail form.
+(define (bad-apply-list) (apply '(1 2 3)))
+(define (bad-apply-list-tail) (+ 0 0) (apply '(1 2 3)))
+(check "apply: a one-operand apply of a list raises cleanly"
+       (guard (e (#t 'raised)) (bad-apply-list))
+       'raised)
+(check "apply: a one-operand apply of a list, not in tail position, raises cleanly"
+       (guard (e (#t 'raised)) (list (apply '(1 2 3))))
+       'raised)
+
 ;; 2. Nothing bounded total_args against the actual value stack size:
 ;;    OP_APPLY's own path always goes through vm_push (which DOES check
 ;;    against VM_STACK_MAX), but the direct frame-reuse memmove bypassed

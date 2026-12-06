@@ -9,6 +9,8 @@
 #   - a vector length of 0xFFFFFFFF in a 100-byte file is refused without
 #     allocating gigabytes (run under a 2 GB address-space limit);
 #   - an OP_CONST whose constant index is out of range is refused;
+#   - a top-level chunk with an upvalue and an unchecked opcode (OP_VECLEN)
+#     are refused;
 #   - every truncation of the file is refused or runs, and none crashes.
 # "Refused" means a nonzero exit status below 128 (not killed by a signal).
 #
@@ -36,10 +38,25 @@ out="$("$CURRY" "$dir/a.scc" 2>&1)"
 [ "$out" = "123453" ] && ok "the good file runs" || bad "the good file runs (got: $out)"
 
 # Rewrite the file three ways and run each.
-python3 -I - "$dir" <<'PY'
-import struct, sys
+python3 -I - "$dir" "$(dirname "$0")/../src/opcode.h" <<'PY'
+import re, struct, sys
 d = sys.argv[1]
+src = open(sys.argv[2]).read()
+body = src[src.index("typedef enum {"):src.index("} OpCode;")]
+body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+ops = re.findall(r"\b(OP_[A-Z0-9_]+)\s*,", body)
+OP = {name: i for i, name in enumerate(ops)}
 data = open(d + "/a.scc", "rb").read()
+
+def code_start(buf):
+    p = 8
+    p += 1 + buf[p]
+    p += 8 + 4
+    p += 12
+    nlen = struct.unpack_from("<I", buf, p)[0]
+    p += 4 + nlen
+    code_len = struct.unpack_from("<i", buf, p)[0]
+    return p + 4, code_len, p - 4 - nlen - 12   # code, length, start of the chunk header
 
 # 1. forged pointer: the fixnum 12345 as an immediate (tag 0 + 8 bytes)
 fix = struct.pack("<Q", (12345 << 2) | 1)
@@ -64,7 +81,16 @@ p += 4
 assert code_len > 2 and data[p] == 0, "first instruction is not OP_CONST"
 open(d + "/idx.scc", "wb").write(data[:p + 1] + bytes([200]) + data[p + 2:])
 
-# 4. every truncation
+# 4. the first chunk claims an upvalue (a top-level closure has none)
+_, _, hdr = code_start(data)
+open(d + "/upv.scc", "wb").write(data[:hdr + 8] + struct.pack("<i", 1) + data[hdr + 12:])
+
+# 5. the last instruction becomes OP_VECLEN, which the VM runs unchecked
+cs, cl, _ = code_start(data)
+assert data[cs + cl - 1] == OP["OP_RETURN"], "last instruction is not OP_RETURN"
+open(d + "/veclen.scc", "wb").write(data[:cs + cl - 1] + bytes([OP["OP_VECLEN"]]) + data[cs + cl:])
+
+# 6. every truncation
 for n in range(0, len(data)):
     open("%s/trunc.%d.scc" % (d, n), "wb").write(data[:n])
 print(len(data))
@@ -80,6 +106,8 @@ refused() {   # refused <label> <file> : exit status 1..127
 refused "a forged heap pointer in an immediate is refused" "$dir/imm.scc"
 refused "a vector claiming 4 billion elements is refused" "$dir/vec.scc"
 refused "a constant index past the constants is refused" "$dir/idx.scc"
+refused "a top-level chunk with an upvalue is refused" "$dir/upv.scc"
+refused "an opcode the VM runs unchecked is refused" "$dir/veclen.scc"
 
 crashes=0
 for ((n = 0; n < size; n++)); do
