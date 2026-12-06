@@ -1151,6 +1151,8 @@ static Value *emit_lambda(CompileCtx &cc, val_t params_val, val_t body_val) {
 
 /* ---- Body emitter (handles internal defines as letrec*) ---- */
 
+static void require_form_shape(val_t op, val_t rst);
+
 static Value *emit_body(CompileCtx &cc, val_t forms) {
     /* Pre-scan leading defines: collect (name, init-expr) pairs.
      * Skipped at top level — defines there go to global env via emit_expr. */
@@ -1165,6 +1167,7 @@ static Value *emit_body(CompileCtx &cc, val_t forms) {
             val_t op = as_pair(form)->car;
             if (!vis_symbol(op) || op != S("define")) break;
             if (cc.lookup(as_sym(op)->data)) break;   /* a local named define (#557) */
+            require_form_shape(op, as_pair(form)->cdr);   /* #576 */
 
             val_t first = as_pair(as_pair(form)->cdr)->car;
             if (vis_symbol(first)) {
@@ -1404,6 +1407,82 @@ static Value *emit_do(CompileCtx &cc, val_t rst) {
 
 /* ---- Main expression emitter ---- */
 
+/* ---- Special-form shape check (issue #576) ----
+ * emit_expr reads operands with as_pair without checking them, so a
+ * malformed form such as (define) or (set! 1 2) crashed the process. This
+ * checks the shapes those reads rely on and throws, so the JIT falls back
+ * to bytecode, which reports the error. */
+static void require_form_shape(val_t op, val_t rst) {
+    if (!vis_symbol(op)) return;
+    struct Min { const char *name; int n; };
+    static const Min mins[] = {
+        {"quote", 1}, {"cond", 0}, {"if", 2}, {"case", 1}, {"when", 1}, {"unless", 1},
+        {"lambda", 2}, {"define", 2}, {"let", 2}, {"let*", 2},
+        {"letrec", 2}, {"letrec*", 2}, {"set!", 2}, {"do", 2}, {nullptr, 0} };
+    for (const Min *m = mins; m->name; ++m) {
+        if (op != S(m->name)) continue;
+        int n = 0;
+        val_t p = rst;
+        for (; vis_pair(p); p = as_pair(p)->cdr) ++n;
+        if (p != V_NIL || n < m->n)
+            throw std::runtime_error(std::string("JIT: ill-formed ") + m->name);
+        if (n == 0) return;
+        val_t first = as_pair(rst)->car;
+        if (op == S("set!") && !vis_symbol(first))
+            throw std::runtime_error("JIT: ill-formed set!");
+        if (op == S("define")) {
+            if (!vis_symbol(first) && !(vis_pair(first) && vis_symbol(as_pair(first)->car)))
+                throw std::runtime_error("JIT: ill-formed define");
+        }
+        if (op == S("do")) {
+            /* (do ((var init [step]) ...) (test expr ...) body ...) */
+            val_t test_clause = as_pair(as_pair(rst)->cdr)->car;
+            if (!vis_pair(test_clause))
+                throw std::runtime_error("JIT: ill-formed do");
+            for (val_t b = first; ; b = as_pair(b)->cdr) {
+                if (b == V_NIL) break;
+                if (!vis_pair(b)) throw std::runtime_error("JIT: ill-formed do");
+                val_t spec = as_pair(b)->car;
+                if (!vis_pair(spec) || !vis_symbol(as_pair(spec)->car) ||
+                    !vis_pair(as_pair(spec)->cdr))
+                    throw std::runtime_error("JIT: ill-formed do");
+            }
+            return;
+        }
+        if (op == S("cond")) {
+            for (val_t c = rst; c != V_NIL; c = as_pair(c)->cdr)
+                if (!vis_pair(c) || !vis_pair(as_pair(c)->car))
+                    throw std::runtime_error("JIT: ill-formed cond");
+            return;
+        }
+        if (op == S("case")) {
+            /* (case key (datums expr ...) ... [(else expr ...)]) */
+            for (val_t c = as_pair(rst)->cdr; c != V_NIL; c = as_pair(c)->cdr) {
+                if (!vis_pair(c) || !vis_pair(as_pair(c)->car))
+                    throw std::runtime_error("JIT: ill-formed case");
+            }
+            return;
+        }
+        if (op == S("let") || op == S("let*") || op == S("letrec") ||
+            op == S("letrec*")) {
+            val_t b = first;
+            if (op == S("let") && vis_symbol(b)) {          /* named let */
+                if (n < 3) throw std::runtime_error("JIT: ill-formed let");
+                b = as_pair(as_pair(rst)->cdr)->car;
+            }
+            for (; vis_pair(b); b = as_pair(b)->cdr) {
+                val_t bnd = as_pair(b)->car;
+                if (!vis_pair(bnd) || !vis_symbol(as_pair(bnd)->car) ||
+                    !vis_pair(as_pair(bnd)->cdr))
+                    throw std::runtime_error(std::string("JIT: ill-formed ") + m->name);
+            }
+            if (b != V_NIL)
+                throw std::runtime_error(std::string("JIT: ill-formed ") + m->name);
+        }
+        return;
+    }
+}
+
 static Value *emit_expr(CompileCtx &cc, val_t expr) {
 
     /* ---- Symbol — variable reference ---- */
@@ -1463,6 +1542,8 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
     if (vis_symbol(as_pair(expr)->car) &&
         cc.lookup(as_sym(as_pair(expr)->car)->data))
         return emit_call(cc, as_pair(expr)->car, rst);
+
+    require_form_shape(op, rst);
 
     /* ---- (quote datum) ---- */
     if (vis_symbol(op) && op == S("quote"))
