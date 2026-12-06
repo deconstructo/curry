@@ -250,6 +250,22 @@ int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
 bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
 /* #557: is `form`'s head, a special form's name, bound as a local variable
  * or local macro here (and the form not built by the compiler)? */
+/* #514: keyword_shadowed and resolve_macro walk every enclosing Compiler for
+ * each form, which made deeply nested code compile in quadratic time. A
+ * symbol that has never been bound as a local variable or a local macro
+ * cannot be shadowed, so every place that binds one marks the symbol, and
+ * those two functions skip the walk for an unmarked head. The mark is never
+ * cleared (a later form with the same head takes the slow path, which is
+ * correct, only slower). Symbol::hdr.flags has no other use. */
+#define SYM_BOUND_LOCAL 0x1u
+static inline void mark_name_bound(val_t name) {
+    if (vis_symbol(name))
+        __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_BOUND_LOCAL, __ATOMIC_RELAXED);
+}
+static inline bool name_may_be_local(val_t name) {
+    if (!vis_symbol(name)) return true;   /* not a symbol: no shortcut */
+    return (__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_BOUND_LOCAL) != 0;
+}
 bool keyword_shadowed(Compiler *c, val_t form);
 /* scm_cons for a form the compiler builds with a special-form head. */
 static inline val_t kw_cons(val_t keyword, val_t rest) {
