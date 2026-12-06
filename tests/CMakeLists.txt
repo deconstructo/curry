@@ -68,7 +68,7 @@ add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOU
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
 add_test(NAME let_star_malformed COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/let_star_malformed_tests.scm)
 add_test(NAME nested_lambda_compile COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nested_lambda_compile_tests.scm)
-set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 20)   # #514: 37 s before the fix
+set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 60)
 add_test(NAME internal_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/internal_names_tests.scm)
 add_test(NAME inline_capture COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/inline_capture_tests.scm)
 add_test(NAME macro_scoping COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_scoping_tests.scm)

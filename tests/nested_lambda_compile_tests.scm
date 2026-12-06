@@ -1,7 +1,7 @@
 ;;; #514: compiling nested lambdas took quadratic time, because every form
 ;;; walked all its enclosing compilers to see whether its head was shadowed.
-;;; Depth 64000 took 37 s before the fix and about 0.1 s after; the test has a
-;;; time limit in tests/CMakeLists.txt that the old code exceeds.
+;;; The checks below time repeated compiles of nests that the old code needs
+;;; several seconds for and the new code well under one second.
 
 (define pass 0)
 (define fail 0)
@@ -15,24 +15,31 @@
 
 (define (nest n f x) (if (= n 0) x (nest (- n 1) f (f x))))
 
-(define deep (nest 64000 (lambda (b) (list 'lambda '() b)) 1))
-(check "a 64000-deep nest of lambdas compiles"
-       (procedure? (eval deep (interaction-environment))) #t)
-
-;; A global referenced or assigned at every level used to walk all enclosing
-;; compilers too (resolve_upvalue, box_mark_assigned). Depth 30000 took about
-;; 6 s before the fix and under 0.1 s after, so a 2 s limit tells them apart.
+;; Depths are small because the compiler's stack guard stops at a smaller
+;; depth in a Debug build on Linux (plain nests overflow at 16000 there, nests
+;; that reference a global at 8000). Each form is compiled several times, so a
+;; quadratic compiler is clearly slower than a linear one even at this size.
 (define g 0)
-(define (seconds-to-compile form)
+(define (seconds-to-compile form reps)
   (let ((t0 (current-jiffy)))
-    (eval form (interaction-environment))
+    (do ((i 0 (+ i 1))) ((= i reps))
+      (eval form (interaction-environment)))
     (/ (- (current-jiffy) t0) (jiffies-per-second) 1.0)))
-(define ref-form (nest 30000 (lambda (b) (list 'lambda '() (list 'car b))) 1))
-(define set-form (nest 30000 (lambda (b) (list 'lambda '() (list 'set! 'g b))) 1))
-(check "a global referenced at every one of 30000 levels compiles in under 2 s"
-       (< (seconds-to-compile ref-form) 2.0) #t)
-(check "a global assigned at every one of 30000 levels compiles in under 2 s"
-       (< (seconds-to-compile set-form) 2.0) #t)
+
+;; Before the fix: 1.7 s per compile of this form, 0.01 s after.
+(define plain-form (nest 6000 (lambda (b) (list 'lambda '() b)) 1))
+(check "6000 nested lambdas compile 4 times in under 2 s"
+       (< (seconds-to-compile plain-form 4) 2.0) #t)
+
+;; A global referenced or assigned at every level also walked every enclosing
+;; compiler (resolve_upvalue, box_mark_assigned). Before the fix: 0.04 s and
+;; 0.08 s per compile of these, 0.003 s after.
+(define ref-form (nest 2500 (lambda (b) (list 'lambda '() (list 'car b))) 1))
+(define set-form (nest 2500 (lambda (b) (list 'lambda '() (list 'set! 'g b))) 1))
+(check "2500 levels with a global reference compile 100 times in under 2 s"
+       (< (seconds-to-compile ref-form 100) 2.0) #t)
+(check "2500 levels with a global assignment compile 100 times in under 2 s"
+       (< (seconds-to-compile set-form 100) 2.0) #t)
 
 ;; A name that is bound as a local must still hide a special form, also after
 ;; the compiler has seen it used as a plain head many times.
