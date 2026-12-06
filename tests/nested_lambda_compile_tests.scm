@@ -19,6 +19,21 @@
 (check "a 64000-deep nest of lambdas compiles"
        (procedure? (eval deep (interaction-environment))) #t)
 
+;; A global referenced or assigned at every level used to walk all enclosing
+;; compilers too (resolve_upvalue, box_mark_assigned). Depth 30000 took about
+;; 6 s before the fix and under 0.1 s after, so a 2 s limit tells them apart.
+(define g 0)
+(define (seconds-to-compile form)
+  (let ((t0 (current-jiffy)))
+    (eval form (interaction-environment))
+    (/ (- (current-jiffy) t0) (jiffies-per-second) 1.0)))
+(define ref-form (nest 30000 (lambda (b) (list 'lambda '() (list 'car b))) 1))
+(define set-form (nest 30000 (lambda (b) (list 'lambda '() (list 'set! 'g b))) 1))
+(check "a global referenced at every one of 30000 levels compiles in under 2 s"
+       (< (seconds-to-compile ref-form) 2.0) #t)
+(check "a global assigned at every one of 30000 levels compiles in under 2 s"
+       (< (seconds-to-compile set-form) 2.0) #t)
+
 ;; A name that is bound as a local must still hide a special form, also after
 ;; the compiler has seen it used as a plain head many times.
 (define (use-when-as-form x) (when x 1))

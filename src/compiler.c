@@ -636,6 +636,7 @@ int resolve_local(Compiler *c, val_t name) {
  * a stale, now-wrong known[] entry stays live after a real mutation. No
  * re-marking after poisoning: deliberately simple and conservative. */
 void poison_known(Compiler *c, val_t name) {
+    if (!name_may_be_local(name)) return;   /* #514 */
     for (Compiler *cc = c; cc; cc = cc->enclosing) {
         int slot = resolve_local(cc, name);
         if (slot >= 0) { cc->known[slot].valid = false; return; }
@@ -645,6 +646,7 @@ void poison_known(Compiler *c, val_t name) {
 int resolve_upvalue(Compiler *c, val_t name) {
     check_c_stack_depth("compile");
     if (!c->enclosing) return -1;
+    if (!name_may_be_local(name)) return -1;   /* #514: never a local, so a global */
     int local = resolve_local(c->enclosing, name);
     if (local >= 0) {
         c->enclosing->locals[local].captured = true;
@@ -673,6 +675,7 @@ int resolve_upvalue(Compiler *c, val_t name) {
  * containing a (defined? outer-var) check a real, otherwise-unused
  * upvalue capture, needlessly enlarging it (independent code review). */
 bool is_upvalue_reachable(Compiler *c, val_t name) {
+    if (!name_may_be_local(name)) return false;   /* #514 */
     for (Compiler *cc = c->enclosing; cc; cc = cc->enclosing)
         if (resolve_local(cc, name) >= 0) return true;
     return false;
@@ -1524,6 +1527,7 @@ void box_mark_captured(Compiler *c, int slot) {
 void box_mark_assigned(Compiler *c, val_t name) {
     BoxSession *s = g_box_session;
     if (!s) return;
+    if (!name_may_be_local(name)) return;   /* #514 */
     for (Compiler *cc = c; cc; cc = cc->enclosing) {
         int slot = resolve_local(cc, name);
         if (slot >= 0) {

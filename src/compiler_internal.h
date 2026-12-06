@@ -263,6 +263,7 @@ static inline void mark_name_bound(val_t name) {
         __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_BOUND_LOCAL, __ATOMIC_RELAXED);
 }
 static inline bool name_may_be_local(val_t name) {
+    if (!vis_symbol(name)) return true;   /* not a symbol: no shortcut */
     return (__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_BOUND_LOCAL) != 0;
 }
 bool keyword_shadowed(Compiler *c, val_t form);
