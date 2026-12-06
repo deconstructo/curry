@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796462594889,
+  "lastUpdate": 1796538305006,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27524,6 +27524,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 45.606,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "230d463937ce3215b51d5ec65374653d41c58e29",
+          "message": "Merge pull request #577 from deconstructo/fix/566-codegen-shadowed-special-forms\n\nfix(#566): LLVM source JIT honours a local that hides a special form",
+          "timestamp": "2026-12-06T17:24:20+11:00",
+          "tree_id": "eb4d2ac9b6b968efa8e575806b8d24f91dc2f9cb",
+          "url": "https://github.com/deconstructo/curry/commit/230d463937ce3215b51d5ec65374653d41c58e29"
+        },
+        "date": 1796538302630,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.006,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.432,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 140.731,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 276.906,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 59.089,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 84.686,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 66.634,
             "unit": "ms"
           }
         ]
