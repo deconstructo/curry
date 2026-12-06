@@ -1891,6 +1891,11 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                total = argc operand (includes fn + all args).
                Result: call fn with (append (list arg1..argN-1) last-list). */
             uint8_t total    = READ_U8();
+            /* (apply f) compiles to operand 1: with the function taken as the
+             * list, n_fixed below is -1 and the copy loop wrote call_args[-1]. */
+            if (total < 2)
+                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
+                               "apply: needs a procedure and a list of arguments");
             val_t *base      = vm->sp - total;
             val_t fn         = base[0];
             val_t last_list  = base[total - 1];
@@ -1954,6 +1959,9 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * site specifically, since it never dispatches through the
              * compiled code. */
             uint8_t total = READ_U8();
+            if (total < 2)   /* see OP_APPLY */
+                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
+                               "apply: needs a procedure and a list of arguments");
             val_t *base      = vm->sp - total;
             val_t fn         = base[0];
             val_t last_list  = base[total - 1];

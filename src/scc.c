@@ -209,12 +209,31 @@ static bool ru64(FILE *f, uint64_t *v) {
     return true;
 }
 
+/* #518: a count or length read from the file is checked against the bytes
+ * left in the file before anything is allocated for it, so a ~100-byte file
+ * cannot ask for gigabytes. scc_file_size is set by load_chunks_from_file
+ * (a file we cannot size gets no limit). */
+static CURRY_THREAD_LOCAL uint64_t scc_file_size;
+
+static uint64_t scc_left(FILE *f) {
+    long pos = ftell(f);
+    if (pos < 0 || (uint64_t)pos >= scc_file_size) return 0;
+    return scc_file_size - (uint64_t)pos;
+}
+
+/* True if `count` items of at least `min_bytes` each can still be in the file. */
+static bool scc_fits(FILE *f, uint64_t count, uint64_t min_bytes) {
+    uint64_t left = scc_left(f);
+    return min_bytes == 0 || count <= left / min_bytes;
+}
+
 /* Read a length-prefixed byte string into a malloc'd NUL-terminated buffer.
    Returns NULL on failure.  Caller must free(). */
 static char *rstr(FILE *f, uint32_t *len_out) {
     uint32_t len;
     if (!ru32(f, &len)) return NULL;
     if (len == UINT32_MAX) return NULL;  /* would wrap malloc(len+1) */
+    if (!scc_fits(f, len, 1)) return NULL;   /* #518 */
     char *buf = malloc(len + 1);
     if (!buf) return NULL;
     if (len && fread(buf, 1, len, f) != len) { free(buf); return NULL; }
@@ -229,6 +248,7 @@ static bool write_chunk(FILE *f, const Chunk *c);
 static bool read_chunk(FILE *f, Chunk *c);
 static bool write_const_body(FILE *f, val_t v);
 static bool read_const_body(FILE *f, val_t *out);
+static bool verify_chunk(const Chunk *c);
 
 /* Constants (and the chunks inside them) nest at most this deep in a .scc
  * file. The writer and the reader share the limit, so a file the writer
@@ -457,6 +477,15 @@ static bool read_const_body(FILE *f, val_t *out) {
     case CTAG_IMM: {
         uint64_t raw;
         if (!ru64(f, &raw)) return false;
+        /* #518: an immediate is a fixnum, a char or one of the sentinels. A
+         * raw heap pointer here would be dereferenced as an object. */
+        {
+            val_t v = (val_t)raw;
+            bool ok_imm = (vtag(v) == VTAG_FIX) || (vtag(v) == VTAG_CHR) ||
+                          v == V_FALSE || v == V_TRUE || v == V_NIL ||
+                          v == V_VOID || v == V_EOF || v == V_UNDEF;
+            if (!ok_imm) return false;
+        }
         *out = (val_t)raw;
         return true;
     }
@@ -561,7 +590,9 @@ static bool read_const_body(FILE *f, val_t *out) {
     case CTAG_VECTOR: {
         uint32_t len;
         if (!ru32(f, &len)) return false;
-        Vector *vec = (Vector *)gc_alloc_obj(sizeof(Vector) + len * sizeof(val_t));
+        if (!scc_fits(f, len, 1)) return false;   /* #518: each element is at least a tag byte */
+        Vector *vec = (Vector *)gc_alloc_obj(sizeof(Vector) + (size_t)len * sizeof(val_t));
+        if (!vec) return false;
         vec->hdr.type = T_VECTOR; vec->hdr.flags = 0; vec->len = len;
         *out = vptr(vec);
         for (uint32_t i = 0; i < len; i++) {
@@ -594,13 +625,28 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!read_const(f, &name)) return false;
         uint32_t nfields;
         if (!ru32(f, &nfields)) return false;
+        if (!scc_fits(f, nfields, 1)) return false;   /* #518 */
         RecordType *rtd = (RecordType *)gc_alloc_pinned(
-            sizeof(RecordType) + nfields * sizeof(val_t));
+            sizeof(RecordType) + (size_t)nfields * sizeof(val_t));
+        if (!rtd) return false;
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
         rtd->name = name; rtd->nfields = nfields;
-        for (uint32_t i = 0; i < nfields; i++)
+        /* #518: set up as record_type.c does, so a forged type has no NULL
+         * accessor or mutator table for %rtd-set-accessor! to write through. */
+        rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
+        rtd->accessors = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        rtd->mutators  = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        if (!rtd->accessors || !rtd->mutators) return false;
+        for (uint32_t i = 0; i < nfields; i++) {
+            rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE;
+            rtd->field_names[i] = V_FALSE;
+        }
+        *out = vptr(rtd);   /* published before the reads below, so the GC sees it */
+        if (!vis_symbol(name)) return false;
+        for (uint32_t i = 0; i < nfields; i++) {
             if (!read_const(f, &rtd->field_names[i])) return false;
-        *out = vptr(rtd);
+            if (!vis_symbol(rtd->field_names[i])) return false;
+        }
         return true;
     }
     case CTAG_CHUNK: {
@@ -648,6 +694,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (!ru32(f, &nlen)) return false;
     if (nlen) {
         if (nlen == UINT32_MAX) return false;
+        if (!scc_fits(f, nlen, 1)) return false;   /* #518 */
         char *nbuf = malloc(nlen + 1);
         if (!nbuf) return false;
         if (fread(nbuf, 1, nlen, f) != nlen) { free(nbuf); return false; }
@@ -662,6 +709,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
     /* Code */
     if (!ri32(f, &c->code_len)) return false;
     if (c->code_len < 0) return false;
+    /* #518: the code bytes and a 4-byte line number for each follow. */
+    if (!scc_fits(f, (uint64_t)c->code_len, 5)) return false;
     c->code_cap = c->code_len;
     /* Pointer-free GC memory, like the compiler's own GC_REALLOC'd code
      * buffers (chunk.c's chunk_reserve). */
@@ -680,6 +729,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     /* Constants */
     if (!ri32(f, &c->const_len)) return false;
     if (c->const_len < 0) return false;
+    if (!scc_fits(f, (uint64_t)c->const_len, 1)) return false;   /* #518 */
     c->const_cap = c->const_len;
     c->constants = (val_t *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(val_t));
     if (c->const_len && !c->constants) return false;
@@ -689,6 +739,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     /* Local-variable debug table (v3+) */
     if (!ri32(f, &c->local_debug_len)) return false;
     if (c->local_debug_len < 0) return false;
+    if (!scc_fits(f, (uint64_t)c->local_debug_len, 16)) return false;   /* #518: name length, slot, two pcs */
     c->local_debug_cap = c->local_debug_len;
     if (c->local_debug_len) {
         c->local_debug = (LocalDebugEntry *)
@@ -733,7 +784,164 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (!rb(f, &local_macro)) return false;
     c->uses_local_macro = (bool)local_macro;
 
-    return true;
+    return verify_chunk(c);   /* #518 */
+}
+
+/* ── Validate a loaded Chunk (#518) ─────────────────────────────────────── */
+
+/* The VM trusts a chunk's bytecode: it reads constants[A] without a bounds
+ * check, jumps to any offset, and reads operands past the end of the code.
+ * A .scc file is not trusted, so after a chunk is read, walk its code once.
+ * Every instruction must be a known opcode with all its operand bytes
+ * inside the code; constant indexes must be in range and name the kind of
+ * constant the instruction uses (a symbol for a global, a chunk for
+ * OP_CLOSURE); upvalue indexes must be in range; jump targets must be the
+ * start of an instruction; and the code must end in an instruction that
+ * does not fall off the end. The operand layouts below are the ones
+ * chunk.c's disasm_one decodes: keep the two in step.
+ *
+ * Not checked: local-slot indexes (a chunk's local_count is not recorded
+ * by the compiler, so there is no bound to check against) and stack depth.
+ * A forged .scc can still misuse those; this removes the arbitrary-pointer
+ * and out-of-bounds-constant routes. */
+static bool verify_chunk(const Chunk *c) {
+    if (c->code_len <= 0 || c->const_len < 0) return false;
+    const uint8_t *code = c->code;
+    int len = c->code_len;
+    uint8_t *starts = (uint8_t *)calloc((size_t)len + 1, 1);
+    if (!starts) return false;
+    bool ok = false;
+    int pc = 0, last_op = -1;
+
+    while (pc < len) {
+        uint8_t op = code[pc];
+        if (op >= OP_COUNT) goto out;
+        starts[pc] = 1;
+        last_op = op;
+        int operands = 0;
+        switch ((OpCode)op) {
+        case OP_CONST:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            if (code[pc + 1] >= c->const_len) goto out;
+            break;
+        case OP_MODULE_FORM:   /* the constant is a form: the VM takes its car and cdr */
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            if (code[pc + 1] >= c->const_len ||
+                !vis_pair(c->constants[code[pc + 1]])) goto out;
+            break;
+        case OP_APPLY: case OP_TAIL_APPLY:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            break;   /* the VM refuses an operand below 2 (the compiler emits 1 for (apply f)) */
+        case OP_VECREF: case OP_VECSET: case OP_VECLEN: case OP_SETCAR: case OP_SETCDR:
+            /* The VM runs these without type or bounds checks and the compiler
+             * never emits them, so a file that has one is not ours. */
+            goto out;
+        case OP_CONST_W:
+            operands = 2;
+            if (pc + 2 >= len) goto out;
+            if ((code[pc + 1] | (code[pc + 2] << 8)) >= c->const_len) goto out;
+            break;
+        case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
+        case OP_DEFINED_GLOBAL:
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
+        case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+        case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            if (code[pc + 1] >= c->const_len ||
+                !vis_symbol(c->constants[code[pc + 1]])) goto out;
+            break;
+        case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
+            operands = 2;
+            if (pc + 2 >= len) goto out;
+            if (code[pc + 1] >= c->const_len ||
+                !vis_symbol(c->constants[code[pc + 1]])) goto out;
+            break;
+        case OP_LOAD_UP: case OP_STORE_UP:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            if (code[pc + 1] >= c->upval_count) goto out;
+            break;
+        case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE:
+        case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
+        case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
+        case OP_BOX_LOCAL:
+            operands = 1;
+            if (pc + 1 >= len) goto out;
+            break;
+        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER:
+            operands = 2;
+            if (pc + 2 >= len) goto out;
+            break;   /* targets are checked once every instruction start is known */
+        case OP_CLOSURE: {
+            if (pc + 1 >= len) goto out;
+            uint8_t ci = code[pc + 1];
+            if (ci >= c->const_len || !vis_type(c->constants[ci], T_CHUNK)) goto out;
+            int n = vunptr(Chunk, c->constants[ci])->upval_count;
+            if (n < 0 || n > SCC_MAX_UPVALS) goto out;
+            operands = 1 + 2 * n;
+            if (pc + operands >= len) goto out;
+            /* each capture is (is_local, index); a non-local index names one
+             * of this chunk's own upvalues */
+            for (int i = 0; i < n; i++) {
+                uint8_t is_local = code[pc + 2 + 2 * i];
+                uint8_t idx      = code[pc + 3 + 2 * i];
+                if (!is_local && idx >= c->upval_count) goto out;
+            }
+            break;
+        }
+        default:
+            break;   /* no operands */
+        }
+        pc += 1 + operands;
+    }
+    if (pc != len) goto out;
+    switch ((OpCode)last_op) {
+    case OP_RETURN: case OP_JUMP: case OP_TAIL_CALL: case OP_TAIL_CALL_GLOBAL:
+    case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY: case OP_TAIL_CALL_WITH_VALUES:
+    case OP_RAISE: case OP_HANDLER_RETURNED:
+        break;
+    default:
+        goto out;
+    }
+    /* second pass: jump targets */
+    for (pc = 0; pc < len; ) {
+        uint8_t op = code[pc];
+        int operands = 0;
+        switch ((OpCode)op) {
+        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER: {
+            int t = code[pc + 1] | (code[pc + 2] << 8);
+            if (t >= len || !starts[t]) goto out;
+            operands = 2;
+            break;
+        }
+        case OP_CONST_W: case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
+            operands = 2; break;
+        case OP_CLOSURE:
+            operands = 1 + 2 * vunptr(Chunk, c->constants[code[pc + 1]])->upval_count;
+            break;
+        case OP_CONST: case OP_MODULE_FORM:
+        case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_DEFINED_GLOBAL:
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
+        case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+        case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
+        case OP_LOAD_UP: case OP_STORE_UP:
+        case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE:
+        case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
+        case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
+        case OP_APPLY: case OP_TAIL_APPLY: case OP_BOX_LOCAL:
+            operands = 1; break;
+        default: break;
+        }
+        pc += 1 + operands;
+    }
+    ok = true;
+out:
+    free(starts);
+    return ok;
 }
 
 /* ── Source file content hash (cache key) ────────────────────────────────── */
@@ -908,6 +1116,17 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
                                    Chunk ***chunks_out, int *n_out) {
     skip_shebang(f);
 
+    /* #518: the size bounds every count read below. A file whose size we
+     * cannot get (a pipe) is not loaded. */
+    {
+        struct stat st;
+        if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+            *chunks_out = NULL; *n_out = 0;
+            return false;
+        }
+        scc_file_size = (uint64_t)st.st_size;
+    }
+
     bool ok = false;
     Chunk **chunks = NULL;
     int n = 0;
@@ -936,6 +1155,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
 
     uint32_t n_chunks;
     if (!ru32(f, &n_chunks)) goto done;
+    if (!scc_fits(f, n_chunks, 8)) goto done;   /* #518 */
 
     chunks = GC_MALLOC(n_chunks * sizeof(Chunk *));
     if (!chunks && n_chunks > 0) goto done;
@@ -944,6 +1164,8 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
         chunks[i] = chunk_new();
         scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
         if (!read_chunk(f, chunks[i])) { n = (int)i; goto done; }
+        /* #518: main.c runs a top-level chunk in a closure with no upvalues */
+        if (chunks[i]->upval_count != 0) { n = (int)i; goto done; }
     }
     n = (int)n_chunks;
 
