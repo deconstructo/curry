@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796546707496,
+  "lastUpdate": 1796547978280,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27819,6 +27819,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 77.153,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cdec3bd7632b469883cf86d8fb37f45b960a07cd",
+          "message": "Merge pull request #585 from deconstructo/perf/515-symbolic-nc-cache\n\nperf(#515): a chain of symbolic products builds in linear time",
+          "timestamp": "2026-12-06T20:05:28+11:00",
+          "tree_id": "27bed27ce034fdeaae52e1d449f0965dd5c4abda",
+          "url": "https://github.com/deconstructo/curry/commit/cdec3bd7632b469883cf86d8fb37f45b960a07cd"
+        },
+        "date": 1796547976699,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.574,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.373,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 142.817,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 275.528,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 65.561,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 89.963,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 66.749,
             "unit": "ms"
           }
         ]
