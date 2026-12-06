@@ -1450,9 +1450,15 @@ static void require_form_shape(val_t op, val_t rst) {
             return;
         }
         if (op == S("cond")) {
-            for (val_t c = rst; c != V_NIL; c = as_pair(c)->cdr)
+            for (val_t c = rst; c != V_NIL; c = as_pair(c)->cdr) {
                 if (!vis_pair(c) || !vis_pair(as_pair(c)->car))
                     throw std::runtime_error("JIT: ill-formed cond");
+                /* (test => proc) needs the proc */
+                val_t body = as_pair(as_pair(c)->car)->cdr;
+                if (vis_pair(body) && as_pair(body)->car == S("=>") &&
+                    !vis_pair(as_pair(body)->cdr))
+                    throw std::runtime_error("JIT: ill-formed cond");
+            }
             return;
         }
         if (op == S("case")) {

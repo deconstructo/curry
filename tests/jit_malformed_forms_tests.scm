@@ -20,7 +20,7 @@
  '((define) (define x) (lambda () (define)) (lambda () (define x))
    (set! 1 2) (set! x) (if) (if 1) (lambda) (let) (let 1 2) (let ((x)) x)
    (let loop) (let* ((1 2)) 3) (letrec (x) 1) (do () 1) (do ((x)) (#t))
-   (case) (case 1 x) (case 1 ((1))) (cond 1) (cond (())) (cond x 1)
+   (case) (case 1 x) (case 1 ((1))) (cond 1) (cond (())) (cond x 1) (cond (x =>)) (cond (1 => ))
    (when) (unless) (quote)))
 
 ;; Well-formed forms still compile and run.
@@ -29,6 +29,8 @@
        (curry-jit-eval '(do ((i 0 (+ i 1)) (s 0 (+ s i))) ((= i 4) s))) 6)
 (check "well-formed case"
        (curry-jit-eval '(case 2 ((1) 'a) ((2 3) 'b) (else 'c))) 'b)
+(check "well-formed cond =>"
+       (curry-jit-eval '(cond ((assv 2 '((1 . a) (2 . b))) => cdr) (else 0))) 'b)
 (check "well-formed cond"
        (curry-jit-eval '(cond (#f 1) ((= 1 1) 2) (else 3))) 2)
 
