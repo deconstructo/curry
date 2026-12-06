@@ -438,7 +438,7 @@ if(BUILD_LLVM)
     # the same suites with it forced.
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing)
         add_test(NAME jit_src_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_src_force_${t} PROPERTIES

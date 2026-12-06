@@ -1145,6 +1145,7 @@ static Value *emit_body(CompileCtx &cc, val_t forms) {
             if (!vis_pair(form)) break;
             val_t op = as_pair(form)->car;
             if (!vis_symbol(op) || op != S("define")) break;
+            if (cc.lookup(as_sym(op)->data)) break;   /* a local named define (#557) */
 
             val_t first = as_pair(as_pair(form)->cdr)->car;
             if (vis_symbol(first)) {
@@ -1435,6 +1436,14 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
      * English ones, so this is safe to apply unconditionally. */
     val_t op  = lang_translate(as_pair(expr)->car);
     val_t rst = as_pair(expr)->cdr;
+
+    /* A local binding hides a special form of the same name (#557, #566).
+     * Only the head as written counts: a local named `if` does not hide
+     * the alias spelling of `if`. Such a call is a plain call, and
+     * emit_call handles named-let self-calls. */
+    if (vis_symbol(as_pair(expr)->car) &&
+        cc.lookup(as_sym(as_pair(expr)->car)->data))
+        return emit_call(cc, as_pair(expr)->car, rst);
 
     /* ---- (quote datum) ---- */
     if (vis_symbol(op) && op == S("quote"))

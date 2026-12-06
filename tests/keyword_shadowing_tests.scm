@@ -119,6 +119,14 @@
          (eval '(let ((h (lambda () (define)))) 1) (interaction-environment)))
        'raised)
 
+;; #566: the LLVM source JIT (curry-jit-eval) honours a local that hides a form.
+(check "curry-jit-eval: local if"
+       ((curry-jit-eval '(lambda (if) (if 1 2 3))) list) '(1 2 3))
+(check "curry-jit-eval: local when"
+       ((curry-jit-eval '(lambda (when) (when 5))) (lambda (x) (* x 2))) 10)
+(check "curry-jit-eval: real if still works"
+       ((curry-jit-eval '(lambda (x) (if x 2 3))) #t) 2)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
