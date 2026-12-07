@@ -267,6 +267,8 @@ static inline bool name_may_be_local(val_t name) {
     return (__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_BOUND_LOCAL) != 0;
 }
 bool keyword_shadowed(Compiler *c, val_t form);
+void compiler_note_toplevel_define(Compiler *c, val_t args);   /* #557 */
+bool global_definition_hides(Compiler *c, val_t name);       /* #557: a top-level define hides this form name */
 /* scm_cons for a form the compiler builds with a special-form head. */
 static inline val_t kw_cons(val_t keyword, val_t rest) {
     val_t p = scm_cons(keyword, rest);

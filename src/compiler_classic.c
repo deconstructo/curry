@@ -2703,7 +2703,9 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* define -- the one case where IR_OR_CLASSIC's fallback path is
      * actually reachable (a malformed target); see its own comment. */
-    case SF_DEFINE: IR_OR_CLASSIC(compile_define(c, args, line));
+    case SF_DEFINE:
+        compiler_note_toplevel_define(c, args);   /* #557 */
+        IR_OR_CLASSIC(compile_define(c, args, line));
 
     /* define-values */
     case SF_DEFINE_VALUES: compile_define_values(c, args, line); return;

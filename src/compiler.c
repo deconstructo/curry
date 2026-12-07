@@ -58,6 +58,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <pthread.h>
 
 #include "compiler.h"
 #include "compiler_internal.h"
@@ -457,18 +458,136 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+/* ---- Top-level definitions that hide a form (#557) ----
+ * R7RS lets a program or library define a variable with the name of a
+ * syntactic keyword; from then on, in that scope, the name is a variable.
+ * Names of the forms the compiler handles itself are in two groups:
+ *   - core syntax (quote, if, define, lambda, let, cond, ...): not
+ *     overridable, a definition of one is an ordinary variable that the
+ *     compiler never sees as a head. Code built from these forms by the
+ *     compiler and by macros depends on their meaning.
+ *   - the rest (when, unless, apply, values, receive, guard, ...): a
+ *     top-level `define` of the name registers (target environment, name),
+ *     and later forms in that environment treat the name as a variable.
+ * A script registers a name when its define is compiled, so the forms
+ * after it see it; a library body is pre-scanned (modules.c), so the order
+ * of its definitions does not matter. The registry only grows. */
+#define SYM_DEFINED_GLOBAL 0x2u   /* Symbol::hdr.flags, see SYM_BOUND_LOCAL */
+
+static bool form_name_overridable(val_t name) {
+    return name == S_WHEN || name == S_UNLESS || name == S_DELAY ||
+           name == S_DELAY_FORCE || name == S_VALUES || name == S_APPLY ||
+           name == S_CALL_WITH_VALUES || name == S_PARAMETERIZE ||
+           name == S_GUARD || name == S_RECEIVE ||
+           name == S_WITH_EXCEPTION_HANDLER || name == S_SYMBOLIC ||
+           name == S_WITH_ASSUMPTIONS || name == S_DEFINE_RULE ||
+           name == S_DEFINE_RULESET || name == S_DEFINE_ALGEBRA ||
+           name == S_DEFINED_P;
+}
+
+typedef struct { val_t env; val_t name; } ShadowEntry;
+static ShadowEntry *g_shadow_entries;   /* GC_MALLOC_UNCOLLECTABLE: keeps the envs alive */
+static int g_shadow_count, g_shadow_cap;
+static pthread_mutex_t g_shadow_lock = PTHREAD_MUTEX_INITIALIZER;
+#define SHADOW_MAX 4096
+
+static val_t shadow_env_key(val_t target_env) {
+    return target_env == V_VOID ? GLOBAL_ENV : target_env;
+}
+
+void compiler_note_defined_name(val_t target_env, val_t name) {
+    if (!vis_symbol(name) || !form_name_overridable(name)) return;
+    val_t env = shadow_env_key(target_env);
+    pthread_mutex_lock(&g_shadow_lock);
+    for (int i = 0; i < g_shadow_count; i++)
+        if (g_shadow_entries[i].env == env && g_shadow_entries[i].name == name) {
+            pthread_mutex_unlock(&g_shadow_lock);
+            return;
+        }
+    if (g_shadow_count < SHADOW_MAX) {
+        if (g_shadow_count == g_shadow_cap) {
+            int ncap = g_shadow_cap ? g_shadow_cap * 2 : 16;
+            ShadowEntry *n = (ShadowEntry *)GC_MALLOC_UNCOLLECTABLE((size_t)ncap * sizeof(ShadowEntry));
+            if (n) {
+                if (g_shadow_count) memcpy(n, g_shadow_entries, (size_t)g_shadow_count * sizeof(ShadowEntry));
+                if (g_shadow_entries) GC_FREE(g_shadow_entries);
+                g_shadow_entries = n;
+                g_shadow_cap = ncap;
+            }
+        }
+        if (g_shadow_count < g_shadow_cap) {
+            g_shadow_entries[g_shadow_count].env  = env;
+            g_shadow_entries[g_shadow_count].name = name;
+            g_shadow_count++;
+            __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_DEFINED_GLOBAL, __ATOMIC_RELAXED);
+        }
+    }
+    pthread_mutex_unlock(&g_shadow_lock);
+}
+
+bool global_definition_hides(Compiler *c, val_t name) {
+    if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
+        return false;
+    val_t env = shadow_env_key(c->chunk->target_env);
+    bool found = false;
+    pthread_mutex_lock(&g_shadow_lock);
+    for (int i = 0; i < g_shadow_count && !found; i++)
+        found = g_shadow_entries[i].env == env && g_shadow_entries[i].name == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
+/* True if `name` was defined at top level in `env` as a hidden form name
+ * (modules.c: an import of that name from a library hides the form too). */
+bool compiler_name_defined_in(val_t env, val_t name) {
+    if (!vis_symbol(name)) return false;
+    if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
+        return false;
+    val_t key = shadow_env_key(env);
+    bool found = false;
+    pthread_mutex_lock(&g_shadow_lock);
+    for (int i = 0; i < g_shadow_count && !found; i++)
+        found = g_shadow_entries[i].env == key && g_shadow_entries[i].name == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
+/* For the source-backend JIT (llvm/codegen.cpp), which classifies forms itself:
+ * true if a top-level definition in the global environment hides the form. */
+bool compiler_global_hides_form(val_t name) {
+    if (!vis_symbol(name)) return false;
+    if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
+        return false;
+    bool found = false;
+    pthread_mutex_lock(&g_shadow_lock);
+    for (int i = 0; i < g_shadow_count && !found; i++)
+        found = g_shadow_entries[i].env == GLOBAL_ENV && g_shadow_entries[i].name == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
+/* Called as a top-level (define ...) is compiled, before its value, so the
+ * body of (define (when x) ... (when ...)) already sees the new meaning. */
+void compiler_note_toplevel_define(Compiler *c, val_t args) {
+    if (c->enclosing || c->scope_depth != 0 || !vis_pair(args)) return;
+    val_t target = vcar(args);
+    if (vis_pair(target)) target = vcar(target);
+    compiler_note_defined_name(c->chunk->target_env, target);
+}
+
 bool keyword_shadowed(Compiler *c, val_t form) {
     if (!vis_pair(form) || !vis_symbol(vcar(form))) return false;
     if (as_pair(form)->hdr.flags & PAIR_GENERATED) return false;
     val_t name = vcar(form);
     if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name)) return true;
-    if (!name_may_be_local(name)) return false;   /* #514 */
-    for (Compiler *cc = c; cc; cc = cc->enclosing) {
-        if (resolve_local(cc, name) >= 0) return true;
-        for (int i = 0; i < cc->syntax_local_count; i++)
-            if (cc->syntax_locals[i].name == name) return true;
+    if (name_may_be_local(name)) {   /* #514: never-bound names skip the walk */
+        for (Compiler *cc = c; cc; cc = cc->enclosing) {
+            if (resolve_local(cc, name) >= 0) return true;
+            for (int i = 0; i < cc->syntax_local_count; i++)
+                if (cc->syntax_locals[i].name == name) return true;
+        }
     }
-    return false;
+    return global_definition_hides(c, name);
 }
 
 val_t form_keyword(Compiler *c, val_t form) {
