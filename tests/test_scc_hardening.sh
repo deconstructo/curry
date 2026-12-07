@@ -11,12 +11,13 @@
 #   - an OP_CONST whose constant index is out of range is refused;
 #   - a top-level chunk with an upvalue and an unchecked opcode (OP_VECLEN)
 #     are refused;
-#   - a local slot above the stack and a pop of an empty stack are refused;
+#   - a local slot above the stack, a pop of an empty stack and a handler
+#     left pushed at return are refused;
 #   - every truncation of the file is refused or runs, and none crashes.
 # "Refused" means a nonzero exit status below 128 (not killed by a signal).
 #
-# Not covered by the loader checks, and so not tested: that exception
-# handlers are pushed and popped in pairs (see verify_chunk in src/scc.c).
+# Not covered by the loader checks, and so not tested: popping below a live
+# handler's stack, and popping a captured slot without OP_CLOSE_UP.
 
 set -uo pipefail
 CURRY="${1:?usage: test_scc_hardening.sh <curry>}"
@@ -36,6 +37,11 @@ cat > "$dir/a.scm" <<'SCM'
 (display (vector-length v))
 SCM
 "$CURRY" -c "$dir/a.scm" -o "$dir/a.scc" || { echo "FAIL: could not compile"; exit 1; }
+cat > "$dir/h.scm" <<'SCM'
+(define (f) (with-exception-handler (lambda (e) 1) (lambda () 2)))
+(f)
+SCM
+"$CURRY" -c "$dir/h.scm" -o "$dir/h.scc" || { echo "FAIL: could not compile"; exit 1; }
 
 pass=0; fail=0
 ok()   { echo "PASS: $1"; pass=$((pass + 1)); }
@@ -102,7 +108,13 @@ open(d + "/veclen.scc", "wb").write(data[:cs + cl - 1] + bytes([OP["OP_VECLEN"]]
 open(d + "/slot.scc", "wb").write(data[:p] + bytes([OP["OP_LOAD_LOCAL"], 200]) + data[p + 2:])
 open(d + "/under.scc", "wb").write(data[:p] + bytes([OP["OP_POP"], OP["OP_NOP"]]) + data[p + 2:])
 
-# 7. every truncation
+# 7. a function that returns with its exception handler still pushed
+h = open(d + "/h.scc", "rb").read()
+seq = bytes([OP["OP_CALL"], 0, OP["OP_POP_HANDLER"]])
+assert h.count(seq) == 1, "OP_CALL 0; OP_POP_HANDLER not found once"
+open(d + "/handler.scc", "wb").write(h.replace(seq, seq[:2] + bytes([OP["OP_NOP"]])))
+
+# 8. every truncation
 for n in range(0, len(data)):
     open("%s/trunc.%d.scc" % (d, n), "wb").write(data[:n])
 print(len(data))
@@ -133,6 +145,7 @@ rejected_by_loader() {   # rejected_by_loader <label> <file>
 }
 rejected_by_loader "a local slot above the stack is refused" "$dir/slot.scc"
 rejected_by_loader "a pop of an empty stack is refused" "$dir/under.scc"
+rejected_by_loader "a handler left pushed at return is refused" "$dir/handler.scc"
 
 crashes=0
 for ((n = 0; n < size; n++)); do

@@ -800,8 +800,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
  * does not fall off the end. The operand layouts below are the ones
  * chunk.c's disasm_one decodes: keep the two in step.
  *
- * Local slots and stack depth are checked by verify_stack below. Not
- * checked: that OP_PUSH_HANDLER and OP_POP_HANDLER are balanced. */
+ * Local slots, stack depth and the pairing of OP_PUSH_HANDLER with
+ * OP_POP_HANDLER are checked by verify_stack below. */
 
 /* A local is a stack position counted from the frame base, and the VM never
  * compares a slot index or a pop with the stack pointer. Find the lowest
@@ -810,7 +810,11 @@ static bool read_chunk(FILE *f, Chunk *c) {
  * above it. The lowest height rather than one exact height, so that paths
  * which meet at different heights are still accepted. Heights only go down,
  * so the loop ends. next[pc] is the offset of the following instruction.
- * bcjit.cpp's analyse() does the same for the JIT: keep the effects in step. */
+ * bcjit.cpp's analyse() does the same for the JIT: keep the effects in step.
+ *
+ * The number of handlers pushed must be the same on every path to an
+ * instruction, and zero where the frame is left: a handler that outlives its
+ * frame makes a later raise longjmp into a returned C function. */
 static bool verify_stack(const Chunk *c, const int *next) {
     /* The compiler allows 256 locals, parameters included. */
     if (c->arity > 256 || c->arity < -257) return false;
@@ -820,21 +824,24 @@ static bool verify_stack(const Chunk *c, const int *next) {
     int *height = (int *)malloc((size_t)len * sizeof(int));
     int *work   = (int *)malloc((size_t)len * sizeof(int));
     uint8_t *queued = (uint8_t *)calloc((size_t)len, 1);
+    int *handlers = (int *)malloc((size_t)len * sizeof(int));
     bool ok = false;
     int n_work = 0;
-    if (!height || !work || !queued) goto done;
+    if (!height || !work || !queued || !handlers) goto done;
     for (int i = 0; i < len; i++) height[i] = INT_MAX;
 
-#define REACH(target, h_) do {                                      \
-        int t_ = (target), v_ = (h_);                               \
+#define REACH(target, h_, n_) do {                                  \
+        int t_ = (target), v_ = (h_), d_ = (n_);                    \
         if (t_ >= len) goto done;                                   \
+        if (height[t_] == INT_MAX) handlers[t_] = d_;               \
+        else if (handlers[t_] != d_) goto done;                     \
         if (v_ < height[t_]) {                                      \
             height[t_] = v_;                                        \
             if (!queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
         }                                                           \
     } while (0)
 
-    REACH(0, entry);
+    REACH(0, entry, 0);
     while (n_work > 0) {
         int pc = work[--n_work];
         queued[pc] = 0;
@@ -905,13 +912,26 @@ static bool verify_stack(const Chunk *c, const int *next) {
         }
         if (h < pops) goto done;
         int after = h - pops + pushes;
-        if (falls) REACH(next[pc], after);
+        int depth = handlers[pc], depth_after = depth;
+        switch ((OpCode)code[pc]) {
+        case OP_PUSH_HANDLER: depth_after++; break;
+        case OP_POP_HANDLER:
+            if (depth == 0) goto done;
+            depth_after--;
+            break;
+        case OP_RETURN: case OP_TAIL_CALL: case OP_TAIL_CALL_GLOBAL:
+        case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY: case OP_TAIL_CALL_WITH_VALUES:
+            if (depth != 0) goto done;
+            break;
+        default: break;
+        }
+        if (falls) REACH(next[pc], after, depth_after);
         switch ((OpCode)code[pc]) {
         case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
-            REACH(code[pc + 1] | (code[pc + 2] << 8), after);
+            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after);
             break;
         case OP_PUSH_HANDLER:   /* entered with the saved stack plus the exception */
-            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1);
+            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth);
             break;
         default: break;
         }
@@ -922,6 +942,7 @@ done:
     free(height);
     free(work);
     free(queued);
+    free(handlers);
     return ok;
 }
 
