@@ -1031,11 +1031,11 @@ static void mkdirs_for(const char *file_path) {
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            mkdir(tmp, 0755);
+            mkdir(tmp, 0700);
             *p = '/';
         }
     }
-    mkdir(tmp, 0755);
+    mkdir(tmp, 0700);
 }
 
 /* Cache path: ~/.cache/curry/<abs-path-mirrored>.scc
@@ -1070,13 +1070,21 @@ static char *cache_path(const char *src_path) {
 
 /* ── Low-level write / read a single .scc file ──────────────────────────── */
 
+/* private_file: an automatic cache, readable and writable by its owner only.
+ * It holds the source's constants and lambda forms, and whoever can write it
+ * decides what runs. */
 static int write_scc(const char *scc_path, const char *src_path,
-                     Chunk **chunks, int n_chunks, bool executable) {
+                     Chunk **chunks, int n_chunks, bool executable,
+                     bool private_file) {
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return -1;
 
-    FILE *f = fopen(scc_path, "wb");
-    if (!f) return -1;
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC, private_file ? 0600 : 0666);
+    if (fd < 0) return -1;
+    /* an existing file keeps its mode through open() */
+    if (private_file && fchmod(fd, 0600) != 0) { close(fd); return -1; }
+    FILE *f = fdopen(fd, "wb");
+    if (!f) { close(fd); return -1; }
 
     bool ok = true;
     if (executable)
@@ -1181,6 +1189,14 @@ static bool read_scc(const char *scc_path, const char *src_path,
                      Chunk ***chunks_out, int *n_out) {
     FILE *f = fopen(scc_path, "rb");
     if (!f) return false;
+    /* Only the user's own cache: not another user's file (a shared HOME), nor
+     * one that others can write. */
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || st.st_uid != geteuid() ||
+        (st.st_mode & (S_IWGRP | S_IWOTH))) {
+        fclose(f);
+        return false;
+    }
     bool ok = load_chunks_from_file(f, src_path, chunks_out, n_out);
     fclose(f);
     return ok;
@@ -1192,7 +1208,7 @@ void scc_write(const char *src_path, Chunk **chunks, int n_chunks) {
     char *p = cache_path(src_path);
     if (!p) return;
     mkdirs_for(p);
-    write_scc(p, src_path, chunks, n_chunks, false);
+    write_scc(p, src_path, chunks, n_chunks, false, true);
     free(p);
 }
 
@@ -1200,14 +1216,14 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
     char *p = malloc(strlen(src_path) + 5);
     if (!p) return false;
     set_scc_ext(p, src_path);
-    bool ok = write_scc(p, src_path, chunks, n_chunks, false) == 0;
+    bool ok = write_scc(p, src_path, chunks, n_chunks, false, false) == 0;
     free(p);
     return ok;
 }
 
 void scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
-    write_scc(out_path, src_path, chunks, n_chunks, executable);
+    write_scc(out_path, src_path, chunks, n_chunks, executable, false);
 }
 
 void scc_clear(const char *src_path) {

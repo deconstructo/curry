@@ -6,19 +6,19 @@
  *
  * A .scc file stores one Chunk per top-level expression, preserving the
  * one-at-a-time compilation semantics of the original interpreter loop.
- * The cache is valid when the source file's mtime and byte-size still match
- * the values recorded at write time, and the Curry version string is the same.
+ * The cache is valid when a hash of the source file's contents matches the one
+ * recorded at write time, and the Curry version string is the same.
  *
  * Cache location: ~/.cache/curry/<abs-path-mirrored>.scc, and nowhere else.
  * A .scc beside a source file is never picked up automatically (#518); it
- * runs only when named on the command line.
+ * runs only when named on the command line. Cache files are mode 0600, and
+ * one owned by another user or writable by others is not loaded.
  *
  * File layout:
  *   8 bytes    magic + format version  ("CURRYBC\x01")
  *   1 byte     CURRY_VERSION string length
  *   N bytes    CURRY_VERSION string (no NUL)
- *   8 bytes    source mtime  (int64_t, little-endian)
- *   8 bytes    source size   (int64_t, little-endian)
+ *   8 bytes    FNV-1a 64 hash of the source (uint64_t, little-endian)
  *   4 bytes    number of chunks (uint32_t)
  *   ...        repeated Chunk records
  *   4 bytes    sentinel 0xCAFEBEEF

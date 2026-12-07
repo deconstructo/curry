@@ -130,11 +130,25 @@ evil = open(d + "/q.scc", "rb").read()
 h = 9 + good[8]                      # magic, format, version string
 open(d + "/p.scc", "wb").write(evil[:h] + good[h:h + 8] + evil[h + 8:])
 PY
+# Control: the planted file is a working program when it is named.
+out="$("$CURRY" "$dir/p.scc" 2>&1)"
+[ "$out" = "planted" ] && ok "the planted .scc runs when named" \
+                       || bad "the planted .scc runs when named (got: $out)"
+cache="$HOME/.cache/curry$(cd "$dir" && pwd -P)/p.scc"
 for run in first second; do
     out="$("$CURRY" "$dir/p.scm" 2>&1)"
     [ "$out" = "from-source" ] && ok "$run run ignores a .scc beside the source" \
                                || bad "$run run ignores a .scc beside the source (got: $out)"
 done
+mode="$(ls -l "$cache" 2>/dev/null | cut -c1-10)"
+[ "$mode" = "-rw-------" ] && ok "the cache is private to its owner" \
+                           || bad "the cache is private to its owner (got: $mode)"
+chmod 666 "$cache"
+out="$("$CURRY" --timings "$dir/p.scm" 2>&1)"
+case "$out" in
+    *MISS*) ok "a cache that others can write is not loaded" ;;
+    *) bad "a cache that others can write is not loaded (got: $out)" ;;
+esac
 "$CURRY" --clear-cache "$dir/p.scm" >/dev/null 2>&1
 [ -f "$dir/p.scc" ] && ok "--clear-cache leaves the .scc beside the source" \
                     || bad "--clear-cache leaves the .scc beside the source"

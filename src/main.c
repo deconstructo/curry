@@ -593,7 +593,7 @@ static void usage(const char *argv0) {
         "  --timings         Print a read/expand/compile/execute pipeline timing\n"
         "                    report to stderr on exit\n"
         "  --clear-cache     Delete any existing .scc cache for the script being\n"
-        "                    run (both cache-location tiers) before compiling,\n"
+        "                    run (in ~/.cache/curry) before compiling,\n"
         "                    forcing a fresh compile instead of a stale cache hit\n",
         argv0);
 }
