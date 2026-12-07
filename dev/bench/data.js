@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796549757242,
+  "lastUpdate": 1796658263090,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -27937,6 +27937,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 79.428,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "afa392500fbc35dce6ed88bbde2f1b78a93226bd",
+          "message": "Merge pull request #586 from deconstructo/fix/557-global-definitions-shadow-forms\n\nfix(#557): a top-level define hides the form of its name",
+          "timestamp": "2026-12-08T02:43:09+11:00",
+          "tree_id": "12a9333319141fd80b4f24371d54ebd54e6a483a",
+          "url": "https://github.com/deconstructo/curry/commit/afa392500fbc35dce6ed88bbde2f1b78a93226bd"
+        },
+        "date": 1796658261802,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.551,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.611,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 96.571,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 214.841,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.348,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 65.773,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 49.335,
             "unit": "ms"
           }
         ]
