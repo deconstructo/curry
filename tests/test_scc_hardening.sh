@@ -11,11 +11,12 @@
 #   - an OP_CONST whose constant index is out of range is refused;
 #   - a top-level chunk with an upvalue and an unchecked opcode (OP_VECLEN)
 #     are refused;
+#   - a local slot above the stack and a pop of an empty stack are refused;
 #   - every truncation of the file is refused or runs, and none crashes.
 # "Refused" means a nonzero exit status below 128 (not killed by a signal).
 #
-# Not covered by the loader checks, and so not tested: local-slot indexes
-# and stack depth (see verify_chunk in src/scc.c).
+# Not covered by the loader checks, and so not tested: that exception
+# handlers are pushed and popped in pairs (see verify_chunk in src/scc.c).
 
 set -uo pipefail
 CURRY="${1:?usage: test_scc_hardening.sh <curry>}"
@@ -96,7 +97,12 @@ cs, cl, _ = code_start(data)
 assert data[cs + cl - 1] == OP["OP_RETURN"], "last instruction is not OP_RETURN"
 open(d + "/veclen.scc", "wb").write(data[:cs + cl - 1] + bytes([OP["OP_VECLEN"]]) + data[cs + cl:])
 
-# 6. every truncation
+# 6. the first instruction reads a local slot above the stack, or pops the
+#    empty stack (p is still the first instruction's offset)
+open(d + "/slot.scc", "wb").write(data[:p] + bytes([OP["OP_LOAD_LOCAL"], 200]) + data[p + 2:])
+open(d + "/under.scc", "wb").write(data[:p] + bytes([OP["OP_POP"], OP["OP_NOP"]]) + data[p + 2:])
+
+# 7. every truncation
 for n in range(0, len(data)):
     open("%s/trunc.%d.scc" % (d, n), "wb").write(data[:n])
 print(len(data))
@@ -114,6 +120,19 @@ refused "a vector claiming 4 billion elements is refused" "$dir/vec.scc"
 refused "a constant index past the constants is refused" "$dir/idx.scc"
 refused "a top-level chunk with an upvalue is refused" "$dir/upv.scc"
 refused "an opcode the VM runs unchecked is refused" "$dir/veclen.scc"
+
+# These two also fail at run time without the check, so a nonzero status
+# proves nothing: require the loader's own message.
+rejected_by_loader() {   # rejected_by_loader <label> <file>
+    local msg
+    msg="$( ${TMO[@]+"${TMO[@]}"} "$CURRY" "$2" 2>&1 )"
+    case "$msg" in
+        *"cannot load bytecode file"*) ok "$1" ;;
+        *) bad "$1 (got: $msg)" ;;
+    esac
+}
+rejected_by_loader "a local slot above the stack is refused" "$dir/slot.scc"
+rejected_by_loader "a pop of an empty stack is refused" "$dir/under.scc"
 
 crashes=0
 for ((n = 0; n < size; n++)); do
