@@ -840,7 +840,10 @@ static int curry_main(int argc, char **argv) {
             fprintf(stderr, "Compiled %s -> %s (%d chunk%s)\n",
                     compile_file, compile_out, n_chunks, n_chunks == 1 ? "" : "s");
         } else {
-            scc_write(compile_file, chunks, n_chunks);
+            if (!scc_write_beside(compile_file, chunks, n_chunks)) {
+                fprintf(stderr, "Error: cannot write the bytecode file beside %s\n", compile_file);
+                return 1;
+            }
             fprintf(stderr, "Compiled %s (%d chunk%s)\n",
                     compile_file, n_chunks, n_chunks == 1 ? "" : "s");
         }

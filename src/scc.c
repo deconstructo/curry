@@ -1019,15 +1019,6 @@ static void set_scc_ext(char *out, const char *path) {
         strcpy(out + len, ".scc");
 }
 
-/* Primary cache path: source-adjacent <name>.scc.
-   Returns malloc'd string; caller frees.  Never NULL unless OOM. */
-static char *primary_path(const char *src_path) {
-    size_t len = strlen(src_path);
-    char *out = malloc(len + 5);
-    if (out) set_scc_ext(out, src_path);
-    return out;
-}
-
 /* Recursively create directories for the given file path (mkdir -p on parent). */
 static void mkdirs_for(const char *file_path) {
     char tmp[4096];
@@ -1047,12 +1038,17 @@ static void mkdirs_for(const char *file_path) {
     mkdir(tmp, 0755);
 }
 
-/* Fallback cache path: ~/.cache/curry/<abs-path-mirrored>.scc
+/* Cache path: ~/.cache/curry/<abs-path-mirrored>.scc
+   The only place a cache is read from or written to automatically (#518): a
+   .scc beside a source file may have come with the source from somewhere
+   else, and it, not the source, would be what runs.
    Uses realpath to resolve symlinks / relative paths.
-   Returns malloc'd string, or NULL if HOME is unset or realpath fails. */
-static char *fallback_path(const char *src_path) {
+   Returns malloc'd string, or NULL if realpath fails or HOME is unset or not
+   absolute (a relative HOME would put the cache under the current
+   directory). */
+static char *cache_path(const char *src_path) {
     const char *home = getenv("HOME");
-    if (!home) return NULL;
+    if (!home || home[0] != '/') return NULL;
 
     char abs[4096];
     if (!realpath(src_path, abs)) return NULL;
@@ -1193,19 +1189,20 @@ static bool read_scc(const char *scc_path, const char *src_path,
 /* ── Public API ─────────────────────────────────────────────────────────── */
 
 void scc_write(const char *src_path, Chunk **chunks, int n_chunks) {
-    char *p = primary_path(src_path);
-    if (p && write_scc(p, src_path, chunks, n_chunks, false) == 0) {
-        free(p);
-        return;
-    }
+    char *p = cache_path(src_path);
+    if (!p) return;
+    mkdirs_for(p);
+    write_scc(p, src_path, chunks, n_chunks, false);
     free(p);
-    /* Primary failed (e.g. read-only directory) — try user cache */
-    char *fb = fallback_path(src_path);
-    if (fb) {
-        mkdirs_for(fb);
-        write_scc(fb, src_path, chunks, n_chunks, false);
-        free(fb);
-    }
+}
+
+bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
+    char *p = malloc(strlen(src_path) + 5);
+    if (!p) return false;
+    set_scc_ext(p, src_path);
+    bool ok = write_scc(p, src_path, chunks, n_chunks, false) == 0;
+    free(p);
+    return ok;
 }
 
 void scc_write_to(const char *out_path, const char *src_path,
@@ -1214,24 +1211,15 @@ void scc_write_to(const char *out_path, const char *src_path,
 }
 
 void scc_clear(const char *src_path) {
-    char *p = primary_path(src_path);
+    char *p = cache_path(src_path);
     if (p) { remove(p); free(p); }
-    char *fb = fallback_path(src_path);
-    if (fb) { remove(fb); free(fb); }
 }
 
 bool scc_load(const char *src_path, Chunk ***chunks_out, int *n_out) {
-    char *p = primary_path(src_path);
-    if (p && read_scc(p, src_path, chunks_out, n_out)) {
-        free(p);
-        return true;
-    }
+    char *p = cache_path(src_path);
+    if (!p) return false;
+    bool hit = read_scc(p, src_path, chunks_out, n_out);
     free(p);
-    /* Try user cache */
-    char *fb = fallback_path(src_path);
-    if (!fb) { return false; }
-    bool hit = read_scc(fb, src_path, chunks_out, n_out);
-    free(fb);
     return hit;
 }
 

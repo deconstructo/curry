@@ -13,13 +13,15 @@ set -uo pipefail
 CURRY="${1:?usage: test_global_shadowing_cache.sh <curry>}"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
+export HOME="$dir/home"
+mkdir -p "$HOME"
 cat > "$dir/s.scm" <<'SCM'
 (define (when x) (* x 2))
 (display (eval '(when 6) (interaction-environment)))
 (newline)
 SCM
 first="$("$CURRY" "$dir/s.scm" 2>&1)"
-[ -f "$dir/s.scc" ] || { echo "SKIP: no .scc was written next to the script"; exit 0; }
+[ -f "$HOME/.cache/curry$(cd "$dir" && pwd -P)/s.scc" ] || { echo "FAIL: no cache was written"; exit 1; }
 second="$("$CURRY" "$dir/s.scm" 2>&1)"
 if [ "$first" = "12" ] && [ "$second" = "12" ]; then
     echo "PASS: first run and cached run both print 12"

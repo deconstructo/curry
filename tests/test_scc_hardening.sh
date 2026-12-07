@@ -115,6 +115,30 @@ refused "a constant index past the constants is refused" "$dir/idx.scc"
 refused "a top-level chunk with an upvalue is refused" "$dir/upv.scc"
 refused "an opcode the VM runs unchecked is refused" "$dir/veclen.scc"
 
+# A .scc beside a source is not picked up, even with a matching source hash.
+export HOME="$dir/home"
+mkdir -p "$HOME"
+echo '(display "from-source")' > "$dir/p.scm"
+echo '(display "planted")'     > "$dir/q.scm"
+"$CURRY" -c "$dir/p.scm" 2>/dev/null
+"$CURRY" -c "$dir/q.scm" 2>/dev/null
+python3 -I - "$dir" <<'PY'
+import sys
+d = sys.argv[1]
+good = open(d + "/p.scc", "rb").read()
+evil = open(d + "/q.scc", "rb").read()
+h = 9 + good[8]                      # magic, format, version string
+open(d + "/p.scc", "wb").write(evil[:h] + good[h:h + 8] + evil[h + 8:])
+PY
+for run in first second; do
+    out="$("$CURRY" "$dir/p.scm" 2>&1)"
+    [ "$out" = "from-source" ] && ok "$run run ignores a .scc beside the source" \
+                               || bad "$run run ignores a .scc beside the source (got: $out)"
+done
+"$CURRY" --clear-cache "$dir/p.scm" >/dev/null 2>&1
+[ -f "$dir/p.scc" ] && ok "--clear-cache leaves the .scc beside the source" \
+                    || bad "--clear-cache leaves the .scc beside the source"
+
 crashes=0
 for ((n = 0; n < size; n++)); do
     ( ulimit -v 2000000 2>/dev/null; ${TMO[@]+"${TMO[@]}"} "$CURRY" "$dir/trunc.$n.scc" >/dev/null 2>&1 )
