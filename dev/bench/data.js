@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796714496245,
+  "lastUpdate": 1796715697097,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28114,6 +28114,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 82.587,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "635190178f4c62604f50354ad5a3d0ff0e4e2958",
+          "message": "Merge pull request #588 from deconstructo/fix/518-per-user-cache\n\nfix(#518): read automatic .scc caches only from ~/.cache/curry",
+          "timestamp": "2026-12-08T18:40:52+11:00",
+          "tree_id": "94ff0d83dea4e064b58add843a8e7d3aeb65699b",
+          "url": "https://github.com/deconstructo/curry/commit/635190178f4c62604f50354ad5a3d0ff0e4e2958"
+        },
+        "date": 1796715695386,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 19.734,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.528,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 169.477,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 350.961,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 89.925,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 114.358,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 79.766,
             "unit": "ms"
           }
         ]
