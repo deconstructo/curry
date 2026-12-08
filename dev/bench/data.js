@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796714026706,
+  "lastUpdate": 1796714496245,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28055,6 +28055,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 62.223,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b29d80d8c9c36abb9e8707229c6a72090ba9ee32",
+          "message": "Merge pull request #587 from deconstructo/fix/518-verify-slots\n\nfix(#518): check slots, stack depth and handler pairing in a loaded .scc",
+          "timestamp": "2026-12-08T18:20:52+11:00",
+          "tree_id": "b19552796a80ca7d414827a6655dbf462c1ea8a2",
+          "url": "https://github.com/deconstructo/curry/commit/b29d80d8c9c36abb9e8707229c6a72090ba9ee32"
+        },
+        "date": 1796714494779,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.228,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.538,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 180.981,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 355.711,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 83.728,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 114.07,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 82.587,
             "unit": "ms"
           }
         ]
