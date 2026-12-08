@@ -43,6 +43,7 @@ extern "C" {
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
 #include <llvm/ExecutionEngine/Orc/RTDyldObjectLinkingLayer.h>
+#include <llvm/ExecutionEngine/Orc/ObjectTransformLayer.h>
 #include <llvm/ExecutionEngine/JITSymbol.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -54,6 +55,8 @@ extern "C" {
 #include <llvm/Transforms/Scalar/Reassociate.h>
 #include <llvm/Transforms/Scalar/SimplifyCFG.h>
 #include <llvm/Passes/PassBuilder.h>
+
+#include "perf_map.h"
 
 #include <stdexcept>
 #include <cassert>
@@ -247,6 +250,11 @@ JITSession::JITSession() {
         [](orc::ThreadSafeModule TSM,
            const orc::MaterializationResponsibility &) -> Expected<orc::ThreadSafeModule> {
             TSM.withModuleDo([](llvm::Module &M) {
+                /* perf walks the stack by frame pointers. */
+                if (curry::perf_map_enabled())
+                    for (llvm::Function &F : M)
+                        if (!F.isDeclaration()) F.addFnAttr("frame-pointer", "all");
+
                 PassBuilder PB;
                 LoopAnalysisManager LAM;
                 FunctionAnalysisManager FAM;
@@ -263,6 +271,17 @@ JITSession::JITSession() {
             });
             return TSM;
         });
+
+    /* The object file is where function sizes can be read. */
+    if (curry::perf_map_enabled()) {
+        char prefix = lljit_->getDataLayout().getGlobalPrefix();
+        lljit_->getObjTransformLayer().setTransform(
+            [prefix](std::unique_ptr<MemoryBuffer> obj)
+                    -> Expected<std::unique_ptr<MemoryBuffer>> {
+                curry::perf_map_note_object(obj->getMemBufferRef(), prefix);
+                return std::move(obj);
+            });
+    }
 
     /* Add DynamicLibrarySearchGenerator so JIT'd code can call libc etc. */
     auto &main_jd = lljit_->getMainJITDylib();
@@ -365,6 +384,11 @@ void JITSession::add_module(std::unique_ptr<llvm::Module> M,
 uint64_t JITSession::lookup(const std::string &name) {
     auto sym = unwrap(lljit_->lookup(name));
     return sym.getValue();
+}
+
+void JITSession::name_for_profilers(const std::string &label) {
+    if (!perf_map_enabled()) return;
+    perf_map_write(label, [this](const std::string &sym) { return lookup(sym); });
 }
 
 std::unique_ptr<LLVMContext> JITSession::make_context() {

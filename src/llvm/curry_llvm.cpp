@@ -134,6 +134,7 @@ val_t curry_jit_call(val_t thunk) {
             s.flush();
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
+            curry::JITSession::instance().name_for_profilers("<thunk>");
         }
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
@@ -179,6 +180,7 @@ val_t curry_jit_eval_expr(val_t expr) {
             s.flush();
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
+            curry::JITSession::instance().name_for_profilers("<expr>");
         }
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
         return fn();
@@ -240,6 +242,7 @@ val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
             std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
+            curry::JITSession::instance().name_for_profilers("<source-compiled>");
         }
         /* Call the compiled thunk outside the lock: it may trigger more JIT. */
         auto *fn = reinterpret_cast<val_t (*)()>(addr);
@@ -254,6 +257,17 @@ val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
         jit_copy_error(errbuf, errlen, "unknown error in the code generator");
         return V_VOID;
     }
+}
+
+/* "name (file:line)", for the perf map. */
+static std::string chunk_label(const Chunk *c) {
+    std::string s = c->name ? c->name : "lambda";
+    if (c->source_name) {
+        s += std::string(" (") + c->source_name;
+        if (c->lines && c->code_len > 0) s += ":" + std::to_string(c->lines[0]);
+        s += ")";
+    }
+    return s;
 }
 
 val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
@@ -278,6 +292,7 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
             std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
+            curry::JITSession::instance().name_for_profilers(chunk_label(static_cast<const Chunk *>(chunk)));
         }
         /* The function takes its closure as an argument, so one
          * T_JITCLOSURE without captures serves every closure of the chunk. */

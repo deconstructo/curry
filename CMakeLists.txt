@@ -396,6 +396,7 @@ if(BUILD_LLVM)
   set(LLVM_BACKEND_SOURCES
     src/llvm/gc_strategy.cpp
     src/llvm/jit.cpp
+    src/llvm/perf_map.cpp
     src/llvm/bcjit.cpp
     src/llvm/curry_llvm.cpp
     src/llvm/codegen.cpp
@@ -416,7 +417,7 @@ if(BUILD_LLVM)
   else()
     llvm_map_components_to_libnames(LLVM_LIBS
       core support irreader orcjit executionengine runtimedyld
-      native nativecodegen passes bitwriter)
+      native nativecodegen passes bitwriter object)
     target_link_libraries(curry_core PUBLIC ${LLVM_LIBS})
     message(STATUS "LLVM JIT libs: ${LLVM_LIBS}")
   endif()
