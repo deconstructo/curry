@@ -71,7 +71,13 @@
     (check-pred "busy appears in report at level 2" entry pair?)
     (when entry
       (check "busy called 3 times" (cadr entry) 3)
-      (check-pred "busy has non-zero timing" (cddr entry) positive?))))
+      (check "busy has a timing field" (integer? (cddr entry)) #t)))
+  ;; busy tail-calls its loop at once, which ends busy's own time (only
+  ;; microseconds, sometimes 0 at the clock's resolution): the work is loop's.
+  (let ((entry (assq 'loop report)))
+    (check-pred "loop appears in report at level 2" entry pair?)
+    (when entry
+      (check-pred "loop has non-zero timing" (cddr entry) positive?))))
 
 ;;; ---- Level 3: primitives are counted ----
 
