@@ -100,6 +100,50 @@
                (guard (e (#t #f)) (tail-two))
                (guard (e (#t #f)) (apply two '()))))
 
+;; The procedures made for `do` and `letrec` are not reported (#595), and
+;; their time belongs to the procedure they are written in.
+(define (do-tail) (do ((i 0 (+ i 1))) ((= i 200000) i)))
+(define (do-inner) (do ((i 0 (+ i 1))) ((= i 200000))) 1)
+(define (with-defines n)
+  (define (helper x) x)
+  (if (= n 0) (helper n) (with-defines (- n 1))))
+
+(define (names level thunk)
+  (profiler-reset)
+  (profiler-start level)
+  (thunk)
+  (profiler-stop)
+  (map car (profiler-report)))
+
+(for-each
+  (lambda (level)
+    (for-each
+      (lambda (thunk)
+        (for-each
+          (lambda (internal)
+            (check (list "not reported" internal level)
+                   (memq internal (names level thunk))
+                   #f))
+          (list (string->symbol "<do>") (string->symbol "<letrec>"))))
+      (list do-tail do-inner (lambda () (with-defines 3)))))
+  '(1 2 3))
+
+(check-calls "do in tail position" 'do-tail 1 (lambda () (do-tail) #t))
+(check-calls "do not in tail position" 'do-inner 1 (lambda () (do-inner) #t))
+(check-calls "self tail call past internal defines" 'with-defines 1
+             (lambda () (with-defines 3) #t))
+
+;; Most of the elapsed time is the loop, so the procedure must be charged it.
+(for-each
+  (lambda (name proc)
+    (let* ((t0 (current-jiffy))
+           (ns (cdr (profile 2 name (lambda () (proc) #t))))
+           (wall (* (- (current-jiffy) t0)
+                    (/ 1000000000 (jiffies-per-second)))))
+      (check (list "loop time charged to" name) (> ns (/ wall 2)) #t)))
+  '(do-tail do-inner)
+  (list do-tail do-inner))
+
 (if (= failures 0)
     (begin (display "profiler tests passed") (newline))
     (exit 1))

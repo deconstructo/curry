@@ -66,6 +66,7 @@ typedef struct {
     val_t    *slots;      /* base of this frame's window into vm->stack  */
     int       slot_count; /* number of slots (locals + args)             */
     uint64_t  prof_start_ns; /* profiling: call entry time (level 2+)   */
+    const BcClosure *prof_cl; /* procedure that time is charged to   */
     /* Was a callee value pushed onto the stack directly below `slots`
      * when this frame was created (true: OP_CALL's convention -- callee,
      * then args) or not (false: OP_CALL_GLOBAL's convention -- the

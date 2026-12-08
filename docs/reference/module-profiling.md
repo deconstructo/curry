@@ -35,6 +35,8 @@ Calls are counted on entry, so the counts are the same at every level.
 
 - A tail call to another procedure counts as a call.
 - A procedure that tail-calls itself (a loop) counts once.
+- The loops made for `do` and `letrec` are not listed. Their time belongs to
+  the procedure they are written in.
 - Time is wall-clock and includes callees. A tail call to another bytecode
   procedure ends the caller's time. A frame left by `raise` or by a
   continuation is counted, but its time is not recorded.
