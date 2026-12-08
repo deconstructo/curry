@@ -42,7 +42,7 @@ static IRArenaBlock *ir_arena_block_new(size_t min_cap) {
      * parameter list built for a `let`), so the collector must scan the
      * block. In malloc memory such a list was collected and its cells reused
      * during the compile, which renamed a variable (#570). */
-    IRArenaBlock *b = (IRArenaBlock *)GC_MALLOC_UNCOLLECTABLE(sizeof(IRArenaBlock) + cap);
+    IRArenaBlock *b = (IRArenaBlock *)GC_MALLOC(sizeof(IRArenaBlock) + cap);
     if (!b) { fprintf(stderr, "ir: out of memory\n"); abort(); }
     b->next = NULL;
     b->used = 0;
@@ -51,7 +51,10 @@ static IRArenaBlock *ir_arena_block_new(size_t min_cap) {
 }
 
 IRArena *ir_arena_new(void) {
-    IRArena *a = (IRArena *)malloc(sizeof(IRArena));
+    /* Collected memory too: the root Compiler on the C stack keeps it alive,
+     * and an arena abandoned by a continuation escape out of a macro
+     * transformer is reclaimed. */
+    IRArena *a = (IRArena *)GC_MALLOC(sizeof(IRArena));
     if (!a) { fprintf(stderr, "ir: out of memory\n"); abort(); }
     a->head = ir_arena_block_new(IR_ARENA_INITIAL_BLOCK);
     a->inline_budget = IR_ARENA_DEFAULT_INLINE_BUDGET;
@@ -72,7 +75,7 @@ void ir_arena_free(IRArena *a) {
         GC_FREE(b);
         b = next;
     }
-    free(a);
+    GC_FREE(a);
 }
 
 /* Round up to 8-byte alignment -- every IRNode member (val_t, pointers,

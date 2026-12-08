@@ -26,8 +26,8 @@
  * every child Compiler inherits the same pointer -- see compiler.c's
  * init_compiler). Freed once that top-level form's Chunk is fully
  * emitted. IRNode trees are never reachable from Scheme code, but they hold
- * Scheme values, so the arena's blocks are scanned by the collector (and
- * freed explicitly; see ir.c).
+ * Scheme values, so the arena is collected memory (also freed explicitly
+ * when the compile ends; see ir.c).
  */
 
 typedef enum {
