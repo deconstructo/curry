@@ -668,7 +668,8 @@ static inline void prof_frame_end(const CallFrame *frame) {
 }
 
 /* A tail call to `cl` is about to reuse `frame`. An internal chunk is part of
-   the procedure that tail-calls it, so that procedure stays charged. */
+   the procedure that tail-calls it, so that procedure stays charged. Otherwise
+   the old procedure's time ends here; a self tail call is not counted. */
 static inline void prof_frame_tail(CallFrame *frame, const BcClosure *cl) {
     if (__builtin_expect(curry_profiling_level >= 1, 0) &&
             cl->chunk->name && is_internal_chunk(cl->chunk->name))
@@ -1638,8 +1639,6 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     NEXT;
                 }
                 vm_maybe_jit(cl);
-                /* Record timing for the outgoing frame before reuse */
-                /* Count cross-function tail calls (not self-tail-call loops) */
                 val_t *new_args = vm->sp - argc2;
                 vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, argc2 * sizeof(val_t));
@@ -1688,8 +1687,6 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 NEXT;
             }
             vm_maybe_jit(cl);
-            /* Not counted as a cross-function tail call -- matches
-             * OP_TAIL_CALL's own "not self-tail-call loops" comment. */
             val_t *new_args = vm->sp - argc2;
             vm_close_upvalues(frame->slots);
             memmove(frame->slots, new_args, argc2 * sizeof(val_t));

@@ -133,14 +133,16 @@
 (check-calls "self tail call past internal defines" 'with-defines 1
              (lambda () (with-defines 3) #t))
 
-;; Most of the elapsed time is the loop, so the procedure must be charged it.
+;; The loop is most of the elapsed time, so a procedure that is charged it has
+;; far more than a tenth; one that is not has almost none. The wide margin
+;; allows for a busy machine.
 (for-each
   (lambda (name proc)
     (let* ((t0 (current-jiffy))
            (ns (cdr (profile 2 name (lambda () (proc) #t))))
            (wall (* (- (current-jiffy) t0)
                     (/ 1000000000 (jiffies-per-second)))))
-      (check (list "loop time charged to" name) (> ns (/ wall 2)) #t)))
+      (check (list "loop time charged to" name) (> ns (/ wall 10)) #t)))
   '(do-tail do-inner)
   (list do-tail do-inner))
 
