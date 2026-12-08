@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796724450139,
+  "lastUpdate": 1796758049706,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28350,6 +28350,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 83.602,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4259db444e3dd80500bc3d9863e86c3747f179b6",
+          "message": "Merge pull request #603 from deconstructo/fix/595-profiler-synthetic-chunks\n\nfix(#595): do not report the procedures made for do and letrec",
+          "timestamp": "2026-12-09T06:26:41+11:00",
+          "tree_id": "34944272f0f23f832c29bf6ad94c49b64e6459a4",
+          "url": "https://github.com/deconstructo/curry/commit/4259db444e3dd80500bc3d9863e86c3747f179b6"
+        },
+        "date": 1796758048322,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.338,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.001,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 185.552,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 325.48,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 80.947,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 112.493,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 87.27,
             "unit": "ms"
           }
         ]
