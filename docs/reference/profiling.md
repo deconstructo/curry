@@ -55,7 +55,8 @@ Calls are counted on entry, so the counts are the same at every level.
 - A procedure that tail-calls itself (a loop) counts once.
 - Time is wall-clock and includes callees. A tail call to another bytecode
   procedure ends the caller's time. A frame left by `raise` or by a
-  continuation is counted, but its time is not recorded.
+  continuation is counted, but its time is not recorded. Re-entering a frame
+  through a continuation adds its time again, measured from the first entry.
 
 ---
 

@@ -655,17 +655,6 @@ val_t apply(val_t proc, val_t args) {
         val_t *saved_sp = vm->sp;
         vm_push(proc);
         for (int i = 0; i < n; i++) vm_push(arr[i]);
-        if (curry_profiling_level >= 1 && cl->chunk->name) {
-            val_t sym = sym_intern_cstr(cl->chunk->name);
-            profiling_record_call(sym);
-            if (curry_profiling_level >= 2) {
-                uint64_t t0 = profiling_now_ns();
-                val_t result = vm_run(cl, n);
-                vm->sp = saved_sp;
-                profiling_record_time(sym, t0);
-                return result;
-            }
-        }
         val_t result = vm_run(cl, n);
         vm->sp = saved_sp;
         return result;
@@ -1271,17 +1260,6 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
         val_t *saved_sp = vm->sp;
         vm_push(proc);
         for (int i = 0; i < argc; i++) vm_push(argv[i]);
-        if (curry_profiling_level >= 1 && cl->chunk->name) {
-            val_t sym = sym_intern_cstr(cl->chunk->name);
-            profiling_record_call(sym);
-            if (curry_profiling_level >= 2) {
-                uint64_t t0 = profiling_now_ns();
-                val_t result = vm_run(cl, argc);
-                vm->sp = saved_sp;
-                profiling_record_time(sym, t0);
-                return result;
-            }
-        }
         val_t result = vm_run(cl, argc);
         vm->sp = saved_sp;
         return result;

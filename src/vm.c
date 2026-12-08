@@ -633,6 +633,13 @@ static val_t call_foreign(val_t callee, int argc, val_t *args) {
     return apply_arr(callee, argc, args);
 }
 
+/* The compiler's names for chunks that hold a top-level form rather than a
+   procedure; the profiler does not report them. */
+static bool is_form_chunk(const char *name) {
+    return !strcmp(name, "<toplevel>") || !strcmp(name, "<script>") ||
+           !strcmp(name, "<jit>");
+}
+
 /* Add the time spent in `frame` to its procedure's total. Calls are counted
    on entry, so an exit that misses this loses time but never a call. */
 static inline void prof_frame_end(const CallFrame *frame) {
@@ -1064,7 +1071,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
     CallFrame *frame  = &vm->frames[vm->frame_count++];
     frame->closure    = top_closure;
-    frame->prof_start_ns = 0;     /* the caller (runtime.c) times this call */
+    frame->prof_start_ns = 0;
+    if (__builtin_expect(curry_profiling_level >= 1, 0) &&
+            top_closure->chunk->name && !is_form_chunk(top_closure->chunk->name)) {
+        profiling_record_call(sym_intern_cstr(top_closure->chunk->name));
+        if (curry_profiling_level >= 2)
+            frame->prof_start_ns = profiling_now_ns();
+    }
     frame->has_callee_slot = true;  /* irrelevant in practice: pop_frame's
                                         frame_count==0 path never reads it
                                         for the outermost frame, set for

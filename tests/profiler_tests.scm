@@ -4,6 +4,7 @@
 ;;; counted twice. A self tail call (a loop) is deliberately not counted.
 
 (import (scheme base) (scheme write) (scheme process-context)
+        (scheme time)
         (curry profiling))
 
 (define failures 0)
@@ -75,6 +76,20 @@
 (check "time recorded on a primitive tail exit"
        (> (cdr (profile 2 'spin (times 20 (lambda () (spin) #t)))) 0)
        #t)
+
+;; A loop entered from a primitive is timed once, not once by the primitive's
+;; caller and again by the VM: its time cannot exceed the time around it.
+(define (busy n) (if (> n 0) (busy (- n 1)) n))
+(let* ((t0 (current-jiffy))
+       (ns (cdr (profile 2 'busy (lambda () (for-each busy '(200000)) #t))))
+       (wall (* (- (current-jiffy) t0) (/ 1000000000 (jiffies-per-second)))))
+  (check "loop called from a primitive is timed once" (<= ns wall) #t))
+
+;; profiler-reset during a call leaves no entry with time but no calls.
+(define (resets) (profiler-reset) 1)
+(check "no entry after reset inside a call"
+       (profile 2 'resets (lambda () (resets) #t))
+       '(0 . 0))
 
 (if (= failures 0)
     (begin (display "profiler tests passed") (newline))

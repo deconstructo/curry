@@ -28,7 +28,7 @@ this module provides the controls and the report procedure.
 |-------|-----------------|
 | `0` | Off — single branch not taken; effectively zero overhead |
 | `1` | Call counts for named closures (both TCO and apply paths) |
-| `2` | Wall-clock timing for named closures; TCO sacrificed for non-self-tail calls |
+| `2` | Wall-clock timing for named closures |
 | `3` | Level 2, plus call counts for built-in primitives |
 
 Calls are counted on entry, so the counts are the same at every level.
@@ -37,7 +37,8 @@ Calls are counted on entry, so the counts are the same at every level.
 - A procedure that tail-calls itself (a loop) counts once.
 - Time is wall-clock and includes callees. A tail call to another bytecode
   procedure ends the caller's time. A frame left by `raise` or by a
-  continuation is counted, but its time is not recorded.
+  continuation is counted, but its time is not recorded. Re-entering a frame
+  through a continuation adds its time again, measured from the first entry.
 
 ## API
 

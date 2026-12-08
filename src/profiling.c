@@ -94,8 +94,9 @@ void profiling_record_call(val_t name_sym) {
 void profiling_record_time(val_t name_sym, uint64_t start_ns) {
     uint64_t elapsed = profiling_now_ns() - start_ns;
     pthread_mutex_lock(&prof_mutex);
-    ProfSlot *s = claim_locked(name_sym);
-    if (s) s->ns_total += elapsed;
+    /* No slot, or an empty one: profiler-reset ran during this call. */
+    ProfSlot *s = slot_for(name_sym);
+    if (s && s->key == name_sym) s->ns_total += elapsed;
     pthread_mutex_unlock(&prof_mutex);
 }
 
