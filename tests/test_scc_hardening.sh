@@ -133,6 +133,43 @@ refused "a constant index past the constants is refused" "$dir/idx.scc"
 refused "a top-level chunk with an upvalue is refused" "$dir/upv.scc"
 refused "an opcode the VM runs unchecked is refused" "$dir/veclen.scc"
 
+# A .scc beside a source is not picked up, even with a matching source hash.
+export HOME="$dir/home"
+mkdir -p "$HOME"
+echo '(display "from-source")' > "$dir/p.scm"
+echo '(display "planted")'     > "$dir/q.scm"
+"$CURRY" -c "$dir/p.scm" 2>/dev/null
+"$CURRY" -c "$dir/q.scm" 2>/dev/null
+python3 -I - "$dir" <<'PY'
+import sys
+d = sys.argv[1]
+good = open(d + "/p.scc", "rb").read()
+evil = open(d + "/q.scc", "rb").read()
+h = 9 + good[8]                      # magic, format, version string
+open(d + "/p.scc", "wb").write(evil[:h] + good[h:h + 8] + evil[h + 8:])
+PY
+# Control: the planted file is a working program when it is named.
+out="$("$CURRY" "$dir/p.scc" 2>&1)"
+[ "$out" = "planted" ] && ok "the planted .scc runs when named" \
+                       || bad "the planted .scc runs when named (got: $out)"
+cache="$HOME/.cache/curry$(cd "$dir" && pwd -P)/p.scc"
+for run in first second; do
+    out="$("$CURRY" "$dir/p.scm" 2>&1)"
+    [ "$out" = "from-source" ] && ok "$run run ignores a .scc beside the source" \
+                               || bad "$run run ignores a .scc beside the source (got: $out)"
+done
+mode="$(ls -l "$cache" 2>/dev/null | cut -c1-10)"
+[ "$mode" = "-rw-------" ] && ok "the cache is private to its owner" \
+                           || bad "the cache is private to its owner (got: $mode)"
+chmod 666 "$cache"
+out="$("$CURRY" --timings "$dir/p.scm" 2>&1)"
+case "$out" in
+    *MISS*) ok "a cache that others can write is not loaded" ;;
+    *) bad "a cache that others can write is not loaded (got: $out)" ;;
+esac
+"$CURRY" --clear-cache "$dir/p.scm" >/dev/null 2>&1
+[ -f "$dir/p.scc" ] && ok "--clear-cache leaves the .scc beside the source" \
+                    || bad "--clear-cache leaves the .scc beside the source"
 # These two also fail at run time without the check, so a nonzero status
 # proves nothing: require the loader's own message.
 rejected_by_loader() {   # rejected_by_loader <label> <file>
