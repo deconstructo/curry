@@ -20,7 +20,7 @@ ctest --test-dir build
 ./build/curry --clear-cache tests/r7rs_tests.scm   # one suite
 ```
 
-- **Stale `.scc` caches give false passes.** The cache is keyed on source content, not compiler version. After changing the compiler or VM, run `find tests -name '*.scc' -delete` before `ctest`, and use `--clear-cache` on direct runs. `--timings` shows HIT/MISS.
+- **Stale `.scc` caches give false passes.** The cache is keyed on source content, not compiler version. Caches live under `~/.cache/curry/`. After changing the compiler or VM, run `rm -rf ~/.cache/curry` before `ctest`, and use `--clear-cache` on direct runs. `--timings` shows HIT/MISS.
 - CI builds Debug on Linux and macOS. Check the type of an existing `build/` before trusting it for VM, runtime or thread changes.
 - Register new test files in `tests/CMakeLists.txt`.
 
