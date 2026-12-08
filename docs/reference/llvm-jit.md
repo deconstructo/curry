@@ -60,9 +60,11 @@ perf report
 ```
 
 Compiled procedures appear as `scheme:name (file:line) [symbol]`. The setting
-also keeps frame pointers in compiled code, which `-g` needs. The map file
+also keeps frame pointers in compiled code, which `-g` needs. The C runtime
+needs them too: a Release build with GCC drops them, so configure it with
+`-DCMAKE_C_FLAGS=-fno-omit-frame-pointer -DCMAKE_CXX_FLAGS=-fno-omit-frame-pointer`. The map file
 stays in `/tmp` after the program ends, because `perf report` reads it then.
-A child made by `fork` writes no map of its own. macOS has no `perf`, and
+A child made by `fork` writes no map. macOS has no `perf`, and
 Instruments does not read this file.
 
 With `CURRY_JIT_BACKEND=source` the names are only `<source-compiled>`.

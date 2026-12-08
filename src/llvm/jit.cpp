@@ -374,6 +374,8 @@ void JITSession::register_runtime_symbols() {
 
 void JITSession::add_module(std::unique_ptr<llvm::Module> M,
                              std::unique_ptr<LLVMContext> ctx) {
+    perf_map_discard();
+
     /* Stamp the data layout so codegen matches the JIT target. */
     M->setDataLayout(lljit_->getDataLayout());
 

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,9 +34,10 @@ std::vector<std::pair<std::string, uint64_t>> pending;
 
 FILE *map_file() {
     static FILE *f = nullptr;
-    static bool tried = false;
-    if (tried) return f;
-    tried = true;
+    static pid_t owner = 0;
+    /* A forked child must not write into its parent's map. */
+    if (owner) return owner == getpid() ? f : nullptr;
+    owner = getpid();
 
     char path[64];
     snprintf(path, sizeof path, "/tmp/perf-%ld.map", (long)getpid());
@@ -59,6 +61,10 @@ bool perf_map_enabled() {
         return v && strcmp(v, "1") == 0;
     }();
     return on;
+}
+
+void perf_map_discard() {
+    pending.clear();
 }
 
 void perf_map_note_object(MemoryBufferRef buf, char global_prefix) {
@@ -97,8 +103,12 @@ void perf_map_write(const std::string &label,
 
     for (const auto &fn : found) {
         /* The suffix tells apart procedures that share a name. */
+        uint64_t start;
+        /* Profiling must never make a compile fail. */
+        try { start = address(fn.first); }
+        catch (const std::exception &) { continue; }
         fprintf(f, "%" PRIx64 " %" PRIx64 " scheme:%s [%s]\n",
-                address(fn.first), fn.second, clean.c_str(), fn.first.c_str());
+                start, fn.second, clean.c_str(), fn.first.c_str());
     }
     fflush(f);
 }

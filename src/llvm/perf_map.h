@@ -16,6 +16,9 @@ bool perf_map_enabled();
 /* Remember the global functions of a freshly compiled object file. */
 void perf_map_note_object(llvm::MemoryBufferRef obj, char global_prefix);
 
+/* Forget functions remembered by a compile that did not finish. */
+void perf_map_discard();
+
 /* Write a line for each remembered function, named after `label`. `address`
  * returns a symbol's load address. The caller holds the JIT lock. */
 void perf_map_write(const std::string &label,
