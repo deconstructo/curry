@@ -188,6 +188,15 @@
        (with-mutex mx517 (lambda () 'locked-again)) 'locked-again)
 (check "raising after thunks in an actor"
        (in-actor (lambda () (raising-afters 3000))) 'stack-overflow)
+;; An after thunk that handles its own overflow and returns leaves the
+;; exception being unwound as it was (#597).
+(check "an overflow handled inside an after thunk does not replace the raise"
+       (in-actor (lambda ()
+                   (dynamic-wind (lambda () #f)
+                                 (lambda () (raise 'mine))
+                                 (lambda () (guard (x (#t #f)) (raising-afters 3000))))))
+       'mine)
+
 ;; parameterize and with-assumptions restore through a C cleanup, which runs
 ;; even where the Scheme after thunks are skipped.
 (define p517 (make-parameter 'outer))

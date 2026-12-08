@@ -27,7 +27,7 @@ pad=
 i=0
 bad=0
 while [ $i -lt 256 ]; do                        # 48 KB in all
-    got=$(STACK_PAD=$pad "$curry" "$dir/p.scm" 2>&1)
+    got=$(STACK_PAD=$pad "$curry" --clear-cache "$dir/p.scm" 2>&1)
     if [ "$got" != stack-overflow ]; then
         echo "FAIL: with $((i * 192)) bytes of padding got $got"
         bad=1

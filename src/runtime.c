@@ -142,8 +142,9 @@ void ctl_truncate(int depth) {
  * ctl_pop_to from a shallower position clears it. */
 static CURRY_THREAD_LOCAL size_t    c_stack_extra  = 0;
 
-/* Scheme after thunks ctl_pop_to has skipped for lack of C stack. */
-static CURRY_THREAD_LOCAL unsigned ctl_skipped_thunks = 0;
+/* ctl_pop_to skipped a Scheme after thunk for lack of C stack, and nobody has
+ * been told yet. Every caller that leaves by a longjmp consumes it. */
+static CURRY_THREAD_LOCAL bool ctl_thunk_skipped = false;
 
 static int ctl_find_catch(void) {
     CtlStack *s = &ctl_stack;
@@ -185,8 +186,14 @@ static void ctl_pop_to(int depth) {
              * handler a stack-overflow (#597). A C cleanup needs little stack
              * and always runs. Measured here, below ctl_relax_from, so the
              * margin counts. */
-            else if (!c_stack_exhausted()) apply(wf->after, V_NIL);
-            else ctl_skipped_thunks++;
+            else if (!c_stack_exhausted()) {
+                /* A thunk that returns has dealt with anything skipped inside
+                 * it, by handling the stack-overflow it got there. */
+                bool skipped = ctl_thunk_skipped;
+                apply(wf->after, V_NIL);
+                ctl_thunk_skipped = skipped;
+            }
+            else ctl_thunk_skipped = true;
             vm_relax_leave(vm_owner);
             ctl_relax_from = outer_relax;
             break;
@@ -224,7 +231,8 @@ void *ctl_handler_below(void *h) {
 
 void ctl_unwind_above(void *p) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
-        if (ctl_stack.recs[i].p == p) { ctl_pop_to(i + 1); return; }
+        if (ctl_stack.recs[i].p == p) { ctl_pop_to(i + 1); break; }
+    ctl_thunk_skipped = false;
 }
 
 #ifndef NDEBUG
@@ -266,6 +274,7 @@ void wind_unwind_to(WindFrame *target) {
         if (i < 0) { current_wind = wf->prev; continue; }   /* no record: nothing above it */
         ctl_pop_to(i);
     }
+    ctl_thunk_skipped = false;
 }
 
 /* A call/cc is live while its CTL_ESCAPE record is on the stack (#443): the
@@ -426,15 +435,18 @@ static void raise_unwind(val_t exn) {
     if (ti >= 0) {
         ExnHandler *h = ctl_stack.recs[ti].p;
         h->exn = exn;
-        unsigned skipped = ctl_skipped_thunks;
         ctl_pop_to(ti + 1);     /* leave what was entered after the handler; its own record stays for the frame that lands */
         /* An after thunk was left out: the handler must hear of that, not of
          * whatever was being raised. Which of the two it was used to depend on
          * where the stack limit fell among the thunks (#597). */
-        if (ctl_skipped_thunks != skipped && !is_stack_overflow(h->exn)) {
-            vm_note_overflow();
-            h->exn = make_error(V_FALSE, EC_STACK_OVERFLOW,
-                                "dynamic-wind: call stack overflow, after thunks skipped");
+        /* invoke-restart travels this way too; it is a jump, not an error. */
+        if (ctl_thunk_skipped) {
+            ctl_thunk_skipped = false;
+            if (!is_stack_overflow(h->exn) && !vis_restart(h->exn)) {
+                vm_note_overflow();
+                h->exn = make_error(V_FALSE, EC_STACK_OVERFLOW,
+                                    "dynamic-wind: call stack overflow, after thunks skipped");
+            }
         }
         longjmp(h->jmp, 1);
     }
