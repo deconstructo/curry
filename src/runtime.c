@@ -142,6 +142,9 @@ void ctl_truncate(int depth) {
  * ctl_pop_to from a shallower position clears it. */
 static CURRY_THREAD_LOCAL size_t    c_stack_extra  = 0;
 
+/* Scheme after thunks ctl_pop_to has skipped for lack of C stack. */
+static CURRY_THREAD_LOCAL unsigned ctl_skipped_thunks = 0;
+
 static int ctl_find_catch(void) {
     CtlStack *s = &ctl_stack;
     for (int i = s->n - 1; i >= 0; i--) {
@@ -178,11 +181,12 @@ static void ctl_pop_to(int depth) {
              * unwind inside the one before, so the stack grows once per wind
              * frame; when even the margin is used up, a thunk could only fail
              * the check again one level deeper, and so on until the process
-             * crashed. It is skipped instead, and the raise (a stack-overflow
-             * by then) reaches its handler. A C cleanup needs little stack
+             * crashed. It is skipped instead, and raise_unwind gives the
+             * handler a stack-overflow (#597). A C cleanup needs little stack
              * and always runs. Measured here, below ctl_relax_from, so the
              * margin counts. */
             else if (!c_stack_exhausted()) apply(wf->after, V_NIL);
+            else ctl_skipped_thunks++;
             vm_relax_leave(vm_owner);
             ctl_relax_from = outer_relax;
             break;
@@ -310,6 +314,11 @@ void wind_pop_cleanup(WindFrame *wf) {
 }
 
 static void raise_unwind(val_t exn) __attribute__((noreturn));
+static val_t make_error(val_t kind, val_t code, const char *msg);
+
+static bool is_stack_overflow(val_t exn) {
+    return vis_error(exn) && as_err(exn)->code == EC_STACK_OVERFLOW;
+}
 
 /* Walk the non-unwinding handler chain.  Each matching handler is called
  * with the chain below it active (prevents re-entrance on the same handler).
@@ -417,7 +426,16 @@ static void raise_unwind(val_t exn) {
     if (ti >= 0) {
         ExnHandler *h = ctl_stack.recs[ti].p;
         h->exn = exn;
+        unsigned skipped = ctl_skipped_thunks;
         ctl_pop_to(ti + 1);     /* leave what was entered after the handler; its own record stays for the frame that lands */
+        /* An after thunk was left out: the handler must hear of that, not of
+         * whatever was being raised. Which of the two it was used to depend on
+         * where the stack limit fell among the thunks (#597). */
+        if (ctl_skipped_thunks != skipped && !is_stack_overflow(h->exn)) {
+            vm_note_overflow();
+            h->exn = make_error(V_FALSE, EC_STACK_OVERFLOW,
+                                "dynamic-wind: call stack overflow, after thunks skipped");
+        }
         longjmp(h->jmp, 1);
     }
     /* Unhandled: print and abort. */
@@ -449,13 +467,7 @@ static void raise_unwind(val_t exn) {
     abort();
 }
 
-static void raise_formatted(val_t kind, val_t code, const char *fmt, va_list ap)
-    __attribute__((noreturn));
-
-static void raise_formatted(val_t kind, val_t code, const char *fmt, va_list ap) {
-    char msg[512];
-    vsnprintf(msg, sizeof(msg), fmt, ap);
-
+static val_t make_error(val_t kind, val_t code, const char *msg) {
     /* Prepend Akkadian preamble — as the scribes demanded */
     char preamble[256];
     akkadian_preamble(preamble, sizeof(preamble), msg);
@@ -476,7 +488,16 @@ static void raise_formatted(val_t kind, val_t code, const char *fmt, va_list ap)
     e->kind      = vis_symbol(kind) ? kind : S_ERROR;
     e->backtrace = vm_capture_backtrace();
     e->code      = code;
-    scm_raise_val(vptr(e));
+    return vptr(e);
+}
+
+static void raise_formatted(val_t kind, val_t code, const char *fmt, va_list ap)
+    __attribute__((noreturn));
+
+static void raise_formatted(val_t kind, val_t code, const char *fmt, va_list ap) {
+    char msg[512];
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    scm_raise_val(make_error(kind, code, msg));
 }
 
 void scm_raise(val_t kind, const char *fmt, ...) {
