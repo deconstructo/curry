@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796719223386,
+  "lastUpdate": 1796720927443,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28232,6 +28232,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 78.747,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7035be8280d778ed6462a3ec4a15b86a8425fc61",
+          "message": "Merge pull request #596 from deconstructo/fix/594-profiler-tail-prim\n\nfix(#594): profiler call counts no longer depend on level or exit path",
+          "timestamp": "2026-12-08T20:07:58+11:00",
+          "tree_id": "35d3ec4cb7ce2430c0333a9a16f3414c87b56e34",
+          "url": "https://github.com/deconstructo/curry/commit/7035be8280d778ed6462a3ec4a15b86a8425fc61"
+        },
+        "date": 1796720926091,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.476,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.691,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 180.424,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 345.461,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 84.627,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 112.143,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 79.552,
             "unit": "ms"
           }
         ]
