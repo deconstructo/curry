@@ -33,19 +33,13 @@ extern int curry_gc_profiling_level;
 void profiling_set_level(int level);
 void gc_profiling_set_level(int level);
 
-/* Hook: named closure entry, called from apply() and apply_arr().
- * At level 1, just increments the call count.
- * At level 2+, start_ns should be profiling_now_ns() captured before the
- * call; the function records elapsed time on exit. */
+/* Hook: count one call of a named closure or (level >= 3) primitive. Called
+ * on entry at every level, so counts do not depend on how the call ends. */
 void profiling_record_call(val_t name_sym);
-void profiling_record_timed(val_t name_sym, uint64_t start_ns);
 
-/* Hook: named closure call count from the TCO path in eval() — counts only,
- * no timing because goto tail has no natural exit point. */
-void profiling_record_call_tco(val_t name_sym);
-
-/* Hook: primitive call (level >= 3), keyed by interned name symbol */
-void profiling_record_prim(val_t name_sym);
+/* Hook: at level 2+, add the time since start_ns (profiling_now_ns() at
+ * entry) when the call ends. Does not count a call. */
+void profiling_record_time(val_t name_sym, uint64_t start_ns);
 
 /* Current monotonic timestamp in nanoseconds */
 uint64_t profiling_now_ns(void);

@@ -70,6 +70,7 @@ add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_
 add_test(NAME global_shadowing_cache
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_global_shadowing_cache.sh
             $<TARGET_FILE:curry>)
+add_test(NAME profiler COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/profiler_tests.scm)
 add_test(NAME let_star_malformed COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/let_star_malformed_tests.scm)
 add_test(NAME nested_lambda_compile COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nested_lambda_compile_tests.scm)
 # RUN_SERIAL: it compares compile times, which other tests running distort (#592).
