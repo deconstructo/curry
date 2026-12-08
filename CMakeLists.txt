@@ -17,6 +17,13 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_compile_options(-Wall -Wextra -Wpedantic)
+
+# Collect every few allocations, to expose values the collector cannot see.
+# For testing only (#601); see docs/reference/gc.md.
+option(CURRY_GC_STRESS "Collect very often, to find lost GC references" OFF)
+if(CURRY_GC_STRESS)
+  add_compile_definitions(CURRY_GC_STRESS)
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   add_compile_options(-g -O0)
 endif()

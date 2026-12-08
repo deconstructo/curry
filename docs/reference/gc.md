@@ -229,3 +229,24 @@ from the discussion that led to removing the generational backend (see
 Separately, the object header has an unused 8-byte `fwd` field
 (`src/object.h`). Removing it would make every object 8 bytes smaller (a
 pair would go from Boehm's 48-byte size class to 32).
+
+## Stress mode
+
+Boehm keeps only what it can reach from memory it scans. A value held only in
+`malloc` memory or a thread-local variable can be collected while in use, and
+normally that shows only when a collection happens at the wrong moment (#570).
+A stress build makes collections frequent:
+
+```bash
+cmake -B build-stress -DCMAKE_BUILD_TYPE=Debug -DCURRY_GC_STRESS=ON
+cmake --build build-stress -j$(nproc)
+CURRY_GC_STRESS=1000 ctest --test-dir build-stress
+```
+
+`CURRY_GC_STRESS=N` collects once every N allocations made through the
+`gc_alloc` functions (default 1000; 0 turns it off). Smaller numbers find more
+and run much slower, and different numbers move the collections to different
+places, so try several. It tests only code that runs, and direct `GC_MALLOC`
+calls are not counted. Expect timeouts and failures in tests that measure time
+or memory. Build in a directory inside the source tree, or the tests do not
+find the library modules.
