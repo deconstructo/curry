@@ -72,7 +72,8 @@ add_test(NAME global_shadowing_cache
             $<TARGET_FILE:curry>)
 add_test(NAME let_star_malformed COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/let_star_malformed_tests.scm)
 add_test(NAME nested_lambda_compile COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/nested_lambda_compile_tests.scm)
-set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 60)
+# RUN_SERIAL: it compares compile times, which other tests running distort (#592).
+set_tests_properties(nested_lambda_compile PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 add_test(NAME symbolic_nc_cache COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/symbolic_nc_cache_tests.scm)
 set_tests_properties(symbolic_nc_cache PROPERTIES TIMEOUT 60)   # #515: 18 s before the fix
 add_test(NAME internal_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/internal_names_tests.scm)
