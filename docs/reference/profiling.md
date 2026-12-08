@@ -45,14 +45,17 @@ The profiler has four levels, controlled by `**eval-profiler**` or
 | `3` | Named closures + primitives | Yes |
 
 Level 1 is very cheap — a hashtable increment per named call.  Level 2 adds
-a `clock_gettime(CLOCK_MONOTONIC)` pair around each non-TCO call.  Level 3
-also profiles primitive procedure calls (builtins like `+`, `cons`, `map`),
-which adds noticeable overhead and produces very large reports.
+two `clock_gettime(CLOCK_MONOTONIC)` reads per call.  Level 3 also counts
+calls to primitive procedures (builtins such as `map`; operations compiled to
+an opcode, such as a two-argument `+` outside tail position, are not calls).
 
-**TCO calls are counted but not timed** at all levels.  A tail call that
-jumps to `tail:` in the evaluator has no natural exit point, so timing is
-structurally impossible without CPS transformation.  The call count is still
-accurate.
+Calls are counted on entry, so the counts are the same at every level.
+
+- A tail call to another procedure counts as a call.
+- A procedure that tail-calls itself (a loop) counts once.
+- Time is wall-clock and includes callees. A tail call to another bytecode
+  procedure ends the caller's time. A frame left by `raise` or by a
+  continuation is counted, but its time is not recorded.
 
 ---
 
@@ -252,8 +255,7 @@ profile report to Grafana via MQTT after each torture phase.
 **Not profiled:**
 - Anonymous lambdas `(lambda (x) ...)` with no binding name
 - C-level primitives (unless level 3)
-- Tail calls via TCO — counted but not timed (see above)
-- VM-compiled bytecode paths follow the rules above
+- Iterations of a self tail call (see above)
 
 **Notes on ns-total accuracy:**
 - Includes time spent in callees (not exclusive time)

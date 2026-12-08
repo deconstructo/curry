@@ -53,12 +53,12 @@ typedef struct {
     val_t    key;       /* interned symbol val_t; 0 = empty slot */
     uint64_t calls;
     uint64_t ns_total;
-    int      tco_calls; /* counted separately — no timing available */
 } ProfSlot;
 
 static ProfSlot          prof_table[PROF_SLOTS];
 static int               prof_count = 0;
 static pthread_mutex_t   prof_mutex = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t          prof_reset_ns = 0;  /* when the table was cleared */
 
 static ProfSlot *slot_for(val_t key) {
     uint32_t h = (uint32_t)(key >> 3) & PROF_MASK;
@@ -70,19 +70,11 @@ static ProfSlot *slot_for(val_t key) {
     return NULL; /* table full — shouldn't happen at 75% load */
 }
 
-static void record_locked(val_t key, uint64_t ns) {
+/* The slot for `key`, claiming an empty one the first time. */
+static ProfSlot *claim_locked(val_t key) {
     ProfSlot *s = slot_for(key);
-    if (!s) return;
-    if (s->key == 0) { s->key = key; prof_count++; }
-    s->calls++;
-    s->ns_total += ns;
-}
-
-static void record_tco_locked(val_t key) {
-    ProfSlot *s = slot_for(key);
-    if (!s) return;
-    if (s->key == 0) { s->key = key; prof_count++; }
-    s->tco_calls++;
+    if (s && s->key == 0) { s->key = key; prof_count++; }
+    return s;
 }
 
 /* ---- Public hook functions ---- */
@@ -95,32 +87,24 @@ uint64_t profiling_now_ns(void) {
 
 void profiling_record_call(val_t name_sym) {
     pthread_mutex_lock(&prof_mutex);
-    record_locked(name_sym, 0);
+    ProfSlot *s = claim_locked(name_sym);
+    if (s) s->calls++;
     pthread_mutex_unlock(&prof_mutex);
 }
 
-void profiling_record_timed(val_t name_sym, uint64_t start_ns) {
+void profiling_record_time(val_t name_sym, uint64_t start_ns) {
     uint64_t elapsed = profiling_now_ns() - start_ns;
     pthread_mutex_lock(&prof_mutex);
-    record_locked(name_sym, elapsed);
-    pthread_mutex_unlock(&prof_mutex);
-}
-
-void profiling_record_call_tco(val_t name_sym) {
-    pthread_mutex_lock(&prof_mutex);
-    record_tco_locked(name_sym);
-    pthread_mutex_unlock(&prof_mutex);
-}
-
-void profiling_record_prim(val_t name_sym) {
-    pthread_mutex_lock(&prof_mutex);
-    record_locked(name_sym, 0);
+    /* A call that began before the last profiler-reset adds nothing. */
+    ProfSlot *s = slot_for(name_sym);
+    if (s && s->key == name_sym && start_ns >= prof_reset_ns) s->ns_total += elapsed;
     pthread_mutex_unlock(&prof_mutex);
 }
 
 void profiling_reset(void) {
     pthread_mutex_lock(&prof_mutex);
     memset(prof_table, 0, sizeof(prof_table));
+    prof_reset_ns = profiling_now_ns();
     prof_count = 0;
     pthread_mutex_unlock(&prof_mutex);
 }
@@ -135,13 +119,11 @@ void gc_profiling_set_level(int level) {
 
 /* ---- Report ---- */
 
-/* qsort comparator: descending by total calls (apply + tco) */
+/* qsort comparator: descending by calls */
 static int cmp_slots(const void *a, const void *b) {
     const ProfSlot *sa = (const ProfSlot *)a;
     const ProfSlot *sb = (const ProfSlot *)b;
-    uint64_t ta = sa->calls + (uint64_t)sa->tco_calls;
-    uint64_t tb = sb->calls + (uint64_t)sb->tco_calls;
-    return (tb > ta) ? 1 : (tb < ta) ? -1 : 0;
+    return (sb->calls > sa->calls) ? 1 : (sb->calls < sa->calls) ? -1 : 0;
 }
 
 static val_t make_pair_gc(val_t car, val_t cdr) {
@@ -169,8 +151,7 @@ val_t profiling_report(void) {
     val_t result = V_NIL;
     for (int i = n - 1; i >= 0; i--) {
         ProfSlot *s = &scratch[i];
-        uint64_t total = s->calls + (uint64_t)s->tco_calls;
-        val_t calls_val = vfix((intptr_t)total);
+        val_t calls_val = vfix((intptr_t)s->calls);
         val_t ns_val    = vfix((intptr_t)s->ns_total);
         val_t inner     = make_pair_gc(calls_val, ns_val);
         val_t entry     = make_pair_gc(s->key, inner);

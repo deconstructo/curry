@@ -28,29 +28,16 @@ this module provides the controls and the report procedure.
 |-------|-----------------|
 | `0` | Off — single branch not taken; effectively zero overhead |
 | `1` | Call counts for named closures (both TCO and apply paths) |
-| `2` | Wall-clock timing for named closures; TCO sacrificed for non-self-tail calls |
+| `2` | Wall-clock timing for named closures |
 | `3` | Level 2, plus call counts for built-in primitives |
 
-TCO calls (tail-recursive self-calls optimised via `goto tail`) are always
-counted at levels 1–3 but never timed — there is no natural exit point on the
-TCO path.
+Calls are counted on entry, so the counts are the same at every level.
 
-### Level 2 — TCO trade-off
-
-At level 2, the evaluator intercepts calls to named closures *before* the
-`goto tail` optimisation so that a return address exists and wall-clock time
-can be measured.  This is accurate but means those call frames stay on the C
-stack for the duration of the call.
-
-To prevent unbounded stack growth in recursive loops, the intercept is skipped
-when a closure is already executing itself (i.e. `proc == prof2_current` for
-the current thread).  Self-tail-recursive calls fall through to the normal TCO
-path and are counted but not individually timed.  Mutually recursive functions
-are fully timed because they involve different closure objects.
-
-In practice: level 2 is safe for typical workloads.  If you have a hot
-self-tail loop that reaches very deep recursion *and* calls other named
-functions in its body, those inner calls will still be timed correctly.
+- A tail call to another procedure counts as a call.
+- A procedure that tail-calls itself (a loop) counts once.
+- Time is wall-clock and includes callees. A tail call to another bytecode
+  procedure ends the caller's time. A frame left by `raise` or by a
+  continuation is counted, but its time is not recorded.
 
 ## API
 

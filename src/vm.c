@@ -633,12 +633,44 @@ static val_t call_foreign(val_t callee, int argc, val_t *args) {
     return apply_arr(callee, argc, args);
 }
 
+/* The compiler's names for chunks that hold a top-level form rather than a
+   procedure; the profiler does not report them. */
+static bool is_form_chunk(const char *name) {
+    return !strcmp(name, "<toplevel>") || !strcmp(name, "<script>") ||
+           !strcmp(name, "<jit>");
+}
+
+/* Add the time spent in `frame` to its procedure's total. Calls are counted
+   on entry, so an exit that misses this loses time but never a call. */
+/* Start profiling `frame`, which is about to run `cl`; `counted` is false for
+   a self tail call. Callers do this after vm_bind_args, so that a call with
+   the wrong number of arguments is not counted on any path. */
+static inline void prof_frame_begin(CallFrame *frame, const BcClosure *cl,
+                                    bool counted) {
+    frame->prof_start_ns = 0;
+    if (__builtin_expect(curry_profiling_level >= 1, 0) &&
+            cl->chunk->name && !is_form_chunk(cl->chunk->name)) {
+        if (counted)
+            profiling_record_call(sym_intern_cstr(cl->chunk->name));
+        if (curry_profiling_level >= 2)
+            frame->prof_start_ns = profiling_now_ns();
+    }
+}
+
+static inline void prof_frame_end(const CallFrame *frame) {
+    if (__builtin_expect(curry_profiling_level >= 2, 0) && frame->prof_start_ns &&
+            frame->closure->chunk->name)
+        profiling_record_time(sym_intern_cstr(frame->closure->chunk->name),
+                              frame->prof_start_ns);
+}
+
 /* ── Return helper (shared by RETURN and non-BcClosure TAIL_CALL) ───── */
 
 /* Pop the current frame and push `result` onto the caller's stack.
    Returns true if this was the outermost frame (caller should return). */
 static bool pop_frame(CallFrame **frame_ptr, val_t result) {
     CallFrame *frame = *frame_ptr;
+    prof_frame_end(frame);
     vm_close_upvalues(frame->slots);
     vm->frame_count--;
     if (vm->frame_count == 0) {
@@ -1061,6 +1093,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
     frame->ip         = top_closure->chunk->code;
     frame->slots      = vm->sp - argc;
     frame->slot_count = vm_bind_args(top_closure, frame->slots, argc);
+    prof_frame_begin(frame, top_closure, true);
 
 #define READ_U8()    (*frame->ip++)
 #define READ_U16()   (frame->ip += 2, \
@@ -1563,14 +1596,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 nf->ip         = cl->chunk->code;
                 nf->slots      = vm->sp - argc2;
                 nf->slot_count = vm_bind_args(cl, nf->slots, argc2);
-                nf->prof_start_ns = 0;
-                if (curry_profiling_level >= 1 && cl->chunk->name) {
-                    val_t sym = sym_intern_cstr(cl->chunk->name);
-                    if (curry_profiling_level >= 2)
-                        nf->prof_start_ns = profiling_now_ns();
-                    else
-                        profiling_record_call(sym);
-                }
+                prof_frame_begin(nf, cl, true);
                 frame = nf;
             } else {
                 val_t *call_args = vm->sp - argc2;
@@ -1599,16 +1625,9 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 }
                 vm_maybe_jit(cl);
                 /* Record timing for the outgoing frame before reuse */
-                if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                        frame->closure->chunk->name) {
-                    val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                    profiling_record_timed(sym, frame->prof_start_ns);
-                }
+                prof_frame_end(frame);
                 /* Count cross-function tail calls (not self-tail-call loops) */
-                if (curry_profiling_level >= 1 && cl != frame->closure &&
-                        cl->chunk->name) {
-                    profiling_record_call_tco(sym_intern_cstr(cl->chunk->name));
-                }
+                bool counted = cl != frame->closure;
                 val_t *new_args = vm->sp - argc2;
                 vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, argc2 * sizeof(val_t));
@@ -1616,9 +1635,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->closure    = cl;
                 frame->ip         = cl->chunk->code;
                 frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
-                frame->prof_start_ns = 0;
-                if (curry_profiling_level >= 2 && cl->chunk->name)
-                    frame->prof_start_ns = profiling_now_ns();
+                prof_frame_begin(frame, cl, counted);
             } else {
                 /* Non-BcClosure in tail position: call then return. */
                 val_t *call_args = vm->sp - argc2;
@@ -1659,11 +1676,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 NEXT;
             }
             vm_maybe_jit(cl);
-            if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                    frame->closure->chunk->name) {
-                val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                profiling_record_timed(sym, frame->prof_start_ns);
-            }
+            prof_frame_end(frame);
             /* Not counted as a cross-function tail call -- matches
              * OP_TAIL_CALL's own "not self-tail-call loops" comment. */
             val_t *new_args = vm->sp - argc2;
@@ -1672,9 +1685,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             vm->sp            = frame->slots + argc2;
             frame->ip         = cl->chunk->code;
             frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
-            frame->prof_start_ns = 0;
-            if (curry_profiling_level >= 2 && cl->chunk->name)
-                frame->prof_start_ns = profiling_now_ns();
+            prof_frame_begin(frame, cl, false);
             NEXT;
         }
 
@@ -1723,14 +1734,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 nf->ip         = cl->chunk->code;
                 nf->slots      = vm->sp - argc2;
                 nf->slot_count = vm_bind_args(cl, nf->slots, argc2);
-                nf->prof_start_ns = 0;
-                if (curry_profiling_level >= 1 && cl->chunk->name) {
-                    val_t sym = sym_intern_cstr(cl->chunk->name);
-                    if (curry_profiling_level >= 2)
-                        nf->prof_start_ns = profiling_now_ns();
-                    else
-                        profiling_record_call(sym);
-                }
+                prof_frame_begin(nf, cl, true);
                 frame = nf;
             } else {
                 val_t *call_args = vm->sp - argc2;
@@ -1767,15 +1771,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     NEXT;
                 }
                 vm_maybe_jit(cl);
-                if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                        frame->closure->chunk->name) {
-                    val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                    profiling_record_timed(sym, frame->prof_start_ns);
-                }
-                if (curry_profiling_level >= 1 && cl != frame->closure &&
-                        cl->chunk->name) {
-                    profiling_record_call_tco(sym_intern_cstr(cl->chunk->name));
-                }
+                prof_frame_end(frame);
+                bool counted = cl != frame->closure;
                 val_t *new_args = vm->sp - argc2;
                 vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, argc2 * sizeof(val_t));
@@ -1783,9 +1780,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->closure    = cl;
                 frame->ip         = cl->chunk->code;
                 frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
-                frame->prof_start_ns = 0;
-                if (curry_profiling_level >= 2 && cl->chunk->name)
-                    frame->prof_start_ns = profiling_now_ns();
+                prof_frame_begin(frame, cl, counted);
             } else {
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(callee, (int)argc2, call_args);
@@ -1845,12 +1840,6 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
         CASE(OP_RETURN) {
             val_t result = POP();
-            if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                    frame->closure->chunk->name) {
-                val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                profiling_record_timed(sym, frame->prof_start_ns);
-                frame->prof_start_ns = 0;
-            }
             if (pop_frame(&frame, result)) return *--vm->sp;
             /* Nested vm_run: all our frames are done — return the result. */
             if (vm->frame_count == entry_depth) return *--vm->sp;
@@ -2034,13 +2023,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 if (total_args < 0 || frame->slots + total_args > vm->stack + vm->stack_max)
                     { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "value stack overflow (max %d slots)", vm->stack_max); }
                 vm_maybe_jit(cl);
-                if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                        frame->closure->chunk->name) {
-                    val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                    profiling_record_timed(sym, frame->prof_start_ns);
-                }
-                if (curry_profiling_level >= 1 && cl != frame->closure && cl->chunk->name)
-                    profiling_record_call_tco(sym_intern_cstr(cl->chunk->name));
+                prof_frame_end(frame);
+                bool counted = cl != frame->closure;
                 /* frame->slots <= base < (old) vm->sp always holds -- this
                  * frame's own slot region sits below wherever OP_APPLY's
                  * operands were pushed, so overwriting it in place and
@@ -2054,9 +2038,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->closure    = cl;
                 frame->ip         = cl->chunk->code;
                 frame->slot_count = vm_bind_args(cl, frame->slots, total_args);
-                frame->prof_start_ns = 0;
-                if (curry_profiling_level >= 2 && cl->chunk->name)
-                    frame->prof_start_ns = profiling_now_ns();
+                prof_frame_begin(frame, cl, counted);
             } else {
                 val_t result = call_foreign(fn, total_args, call_args);
                 if (pop_frame(&frame, result)) return *--vm->sp;
@@ -2155,13 +2137,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             if (vis_bcclosure(consumer)) {
                 BcClosure *cl = as_bcclosure(consumer);
                 vm_maybe_jit(cl);
-                if (curry_profiling_level >= 2 && frame->prof_start_ns &&
-                        frame->closure->chunk->name) {
-                    val_t sym = sym_intern_cstr(frame->closure->chunk->name);
-                    profiling_record_timed(sym, frame->prof_start_ns);
-                }
-                if (curry_profiling_level >= 1 && cl != frame->closure && cl->chunk->name)
-                    profiling_record_call_tco(sym_intern_cstr(cl->chunk->name));
+                prof_frame_end(frame);
+                bool counted = cl != frame->closure;
                 val_t *new_args = vm->sp - argc2;
                 vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, (size_t)argc2 * sizeof(val_t));
@@ -2169,9 +2146,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->closure    = cl;
                 frame->ip         = cl->chunk->code;
                 frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
-                frame->prof_start_ns = 0;
-                if (curry_profiling_level >= 2 && cl->chunk->name)
-                    frame->prof_start_ns = profiling_now_ns();
+                prof_frame_begin(frame, cl, counted);
             } else {
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(consumer, argc2, call_args);
