@@ -134,14 +134,3 @@ jobs:
           CURRY_JIT: force
           CURRY_JIT_BACKEND: bytecode
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
-
-      # Issue #570: toml sometimes fails with the JIT forced, only on CI so far.
-      # After a failed job, repeat it until it fails again and keep the JIT's
-      # per-chunk log. Remove this step when #570 is closed.
-      - name: Collect diagnostics for the flaky toml test (#570)
-        if: failure()
-        working-directory: build
-        env:
-          CURRY_JIT: force
-          CURRY_JIT_LOG: "2"
-        run: ctest -R '^toml$' --repeat until-fail:200 --output-on-failure

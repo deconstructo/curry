@@ -84,7 +84,7 @@ check "define-syntax via p does not corrupt paused frame: continue" "$out" "63"
 
 # ── Cache-hit run must behave identically (.scc round-trips debug info) ────
 out=$(printf 'locals\nc\n' | "$CURRY" "$TMP/bp.scm" 2>&1)
-[ -f "$TMP/bp.scc" ] || echo "note: no .scc cache written; cache-hit test degenerates to recompile"
+[ -f "${HOME:-}/.cache/curry$(cd "$TMP" && pwd -P)/bp.scc" ] || echo "note: no .scc cache written; cache-hit test degenerates to recompile"
 check "cache-hit: named locals preserved"  "$out" "y = 42"
 check "cache-hit: upvalue names preserved" "$out" "x = 21"
 check "cache-hit: completes"               "$out" "63"

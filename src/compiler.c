@@ -1746,8 +1746,8 @@ static val_t compile_one_pass(void *arg) {
 
     /* SCM_PROTECT'd since compile() genuinely raises on malformed input
      * and, now that init_compiler allocates c.ir_arena eagerly for every
-     * root Compiler (see its own comment), that's real malloc'd memory
-     * that would otherwise leak on every ordinary compile-time error --
+     * root Compiler (see its own comment), that's memory
+     * that would otherwise wait for a collection on every ordinary compile-time error --
      * matches compiler_ir_self_check's own reasoning for the identical
      * pattern. */
     ExnHandler h;

@@ -106,6 +106,11 @@ check_has_shebang() {
 }
 
 TMPDIR_CLI=$(mktemp -d /tmp/curry_cli_test_XXXXXX)
+# Automatic caches go under $HOME/.cache/curry; keep them in the temp dir.
+export HOME="$TMPDIR_CLI/home"
+mkdir -p "$HOME"
+# cache_of NAME: the cache file of $TMPDIR_CLI/NAME.scm
+cache_of() { echo "$HOME/.cache/curry$(cd "$TMPDIR_CLI" && pwd -P)/$1.scc"; }
 trap 'rm -rf "$TMPDIR_CLI"' EXIT
 
 # ─── helpers ──────────────────────────────────────────────────────────────────
@@ -367,10 +372,10 @@ cat > "$MACRO_SCM" << 'SCHEME'
 (display (my-double 5))
 (newline)
 SCHEME
-rm -f "$TMPDIR_CLI/macro_cache.scc"
+rm -f "$(cache_of macro_cache)"
 out=$(printf '(display (my-double 21))\n(newline)\n' | "$CURRY" -i "$MACRO_SCM")
 check_contains "define-syntax usable from -i REPL on cache-miss run" "$out" "42"
-check_file_exists "cache-miss run wrote .scc" "$TMPDIR_CLI/macro_cache.scc"
+check_file_exists "cache-miss run wrote .scc" "$(cache_of macro_cache)"
 out=$(printf '(display (my-double 21))\n(newline)\n' | "$CURRY" -i "$MACRO_SCM")
 check_contains "define-syntax usable from -i REPL on cache-hit run" "$out" "42"
 
@@ -394,7 +399,7 @@ cat > "$EXPFAIL_SCM" << 'SCHEME'
 (display (guard (e ((string? (error-object-message e)) 'has-message)) (no-rules x y)))
 (newline)
 SCHEME
-rm -f "$TMPDIR_CLI/expand_fail.scc"
+rm -f "$(cache_of expand_fail)"
 EXPFAIL_ERR="$TMPDIR_CLI/expand_fail.err"
 out=$("$CURRY" "$EXPFAIL_SCM" 2>"$EXPFAIL_ERR")
 check "a failed macro expansion is still a catchable error (cache-miss run)" "$out" "(caught #t)
@@ -402,7 +407,7 @@ check "a failed macro expansion is still a catchable error (cache-miss run)" "$o
 rebuilt
 has-message"
 check "... and prints nothing to stderr" "$(cat "$EXPFAIL_ERR")" ""
-check_file_exists "... and the run wrote the .scc cache" "$TMPDIR_CLI/expand_fail.scc"
+check_file_exists "... and the run wrote the .scc cache" "$(cache_of expand_fail)"
 out=$("$CURRY" "$EXPFAIL_SCM" 2>"$EXPFAIL_ERR")
 check "the cache-hit run gives the same output" "$out" "(caught #t)
 (boom (a b 3 (1 2 x) #<primitive car>))
@@ -423,10 +428,10 @@ cat > "$SYMBOLIC_SCM" << 'SCHEME'
 (display (symbolic? x))
 (newline)
 SCHEME
-rm -f "$TMPDIR_CLI/symbolic_cache.scc"
+rm -f "$(cache_of symbolic_cache)"
 out=$("$CURRY" "$SYMBOLIC_SCM")
 check "symbolic works on cache-miss run" "$out" "#t"
-check_file_exists "symbolic cache-miss run wrote .scc" "$TMPDIR_CLI/symbolic_cache.scc"
+check_file_exists "symbolic cache-miss run wrote .scc" "$(cache_of symbolic_cache)"
 out=$("$CURRY" "$SYMBOLIC_SCM")
 check "symbolic works on cache-hit run" "$out" "#t"
 
@@ -453,10 +458,10 @@ cat > "$RECORD_SCM" << 'SCHEME'
 (display (point-x p))
 (newline)
 SCHEME
-rm -f "$TMPDIR_CLI/record_cache.scc"
+rm -f "$(cache_of record_cache)"
 out=$("$CURRY" "$RECORD_SCM")
 check "define-record-type works on cache-miss run" "$out" "#t 3"
-check_file_exists "record cache-miss run wrote .scc" "$TMPDIR_CLI/record_cache.scc"
+check_file_exists "record cache-miss run wrote .scc" "$(cache_of record_cache)"
 out=$("$CURRY" "$RECORD_SCM")
 check "define-record-type predicate survives cache-hit run" "$out" "#t 3"
 
@@ -473,10 +478,10 @@ cat > "$EXIT_SCM" << 'SCHEME'
 (newline)
 (exit 0)
 SCHEME
-rm -f "$TMPDIR_CLI/exit_cache.scc"
+rm -f "$(cache_of exit_cache)"
 out=$("$CURRY" "$EXIT_SCM")
 check "(exit)-ending script still runs correctly" "$out" "before-exit"
-check_file_exists "(exit)-ending script's .scc gets written despite never reaching the loop's own scc_write" "$TMPDIR_CLI/exit_cache.scc"
+check_file_exists "(exit)-ending script's .scc gets written despite never reaching the loop's own scc_write" "$(cache_of exit_cache)"
 out=$("$CURRY" --timings "$EXIT_SCM" 2>&1 >/dev/null)
 check_contains "(exit)-ending script: second run is a cache HIT" "$out" "HIT"
 
@@ -490,9 +495,9 @@ cat > "$ERR_SCM" << 'SCHEME'
 (car '())
 (display "never-reached")
 SCHEME
-rm -f "$TMPDIR_CLI/err_cache.scc"
+rm -f "$(cache_of err_cache)"
 "$CURRY" "$ERR_SCM" > /dev/null 2>&1 || true
-if [ -f "$TMPDIR_CLI/err_cache.scc" ]; then
+if [ -f "$(cache_of err_cache)" ]; then
     echo "FAIL: a script that errors mid-compile does not write a partial .scc"
     (( fail++ )) || true
 else
@@ -509,7 +514,7 @@ cat > "$TIMINGS_SCM" << 'SCHEME'
 (display (my-macro 21))
 (newline)
 SCHEME
-rm -f "$TMPDIR_CLI/timings_test.scc"
+rm -f "$(cache_of timings_test)"
 
 # Disabled by default: no report, stdout unaffected.
 out=$("$CURRY" "$TIMINGS_SCM")
@@ -534,7 +539,7 @@ check_contains "--timings: compile stage near-zero on .scc cache hit" "$out" "0.
 # ─── .scc cache: content-hash keyed, with HIT/MISS visibility ─────────────────
 CACHEHASH_SCM="$TMPDIR_CLI/cachehash_test.scm"
 echo '(display (+ 1 2)) (newline)' > "$CACHEHASH_SCM"
-rm -f "$TMPDIR_CLI/cachehash_test.scc"
+rm -f "$(cache_of cachehash_test)"
 
 out=$("$CURRY" --timings "$CACHEHASH_SCM" 2>&1 >/dev/null)
 check_contains "cache: MISS reported on first (cache-miss) run" "$out" "MISS"
@@ -586,7 +591,8 @@ check "cache: process-substitution source is not drained by hashing" "$out" "42"
 # version check is the very next byte compared).
 CACHEVER_SCM="$TMPDIR_CLI/cachever_test.scm"
 echo '(display (* 6 7)) (newline)' > "$CACHEVER_SCM"
-CACHEVER_SCC="$TMPDIR_CLI/cachever_test.scc"
+CACHEVER_SCC="$(cache_of cachever_test)"
+mkdir -p "$(dirname "$CACHEVER_SCC")"
 printf 'CURRYBC\x03garbage-not-a-real-v3-body' > "$CACHEVER_SCC"
 out=$("$CURRY" "$CACHEVER_SCM")
 check "cache: stale/wrong-version .scc rejected cleanly, recompiles" "$out" "42"
@@ -607,7 +613,7 @@ cat > "$SRCLAMBDA_SCM" <<'EOF'
 (display (procedure-arglist add))
 (newline)
 EOF
-rm -f "$TMPDIR_CLI/srclambda_test.scc"
+rm -f "$(cache_of srclambda_test)"
 out1=$("$CURRY" "$SRCLAMBDA_SCM")
 out2=$("$CURRY" "$SRCLAMBDA_SCM")
 expected=$'(lambda (x y) (+ x y))\n(x y)'
@@ -628,7 +634,7 @@ cat > "$RTD_MAIN" <<'RTDEOF'
 (load "rtd_other.scm")
 (display (list (point? p) (point-x p) (point? (make-point 2))))
 RTDEOF
-rm -f "$TMPDIR_CLI/rtd_main.scc"
+rm -f "$(cache_of rtd_main)"
 out1=$("$CURRY" "$RTD_MAIN" 2>&1)
 out2=$("$CURRY" "$RTD_MAIN" 2>&1)
 check "record type: first run (cache MISS)" "$out1" "(#t 1 #t)"

@@ -800,17 +800,160 @@ static bool read_chunk(FILE *f, Chunk *c) {
  * does not fall off the end. The operand layouts below are the ones
  * chunk.c's disasm_one decodes: keep the two in step.
  *
- * Not checked: local-slot indexes (a chunk's local_count is not recorded
- * by the compiler, so there is no bound to check against) and stack depth.
- * A forged .scc can still misuse those; this removes the arbitrary-pointer
- * and out-of-bounds-constant routes. */
+ * Local slots, stack depth and the pairing of OP_PUSH_HANDLER with
+ * OP_POP_HANDLER are checked by verify_stack below. */
+
+/* A local is a stack position counted from the frame base, and the VM never
+ * compares a slot index or a pop with the stack pointer. Find the lowest
+ * stack height (above the frame base) at which each reachable instruction
+ * can start: no instruction may pop more than that, or name a slot at or
+ * above it. The lowest height rather than one exact height, so that paths
+ * which meet at different heights are still accepted. Heights only go down,
+ * so the loop ends. next[pc] is the offset of the following instruction.
+ * bcjit.cpp's analyse() does the same for the JIT: keep the effects in step.
+ *
+ * The number of handlers pushed must be the same on every path to an
+ * instruction, and zero where the frame is left: a handler that outlives its
+ * frame makes a later raise longjmp into a returned C function. */
+static bool verify_stack(const Chunk *c, const int *next) {
+    /* The compiler allows 256 locals, parameters included. */
+    if (c->arity > 256 || c->arity < -257) return false;
+    int entry = c->arity >= 0 ? c->arity : -c->arity;
+    const uint8_t *code = c->code;
+    int len = c->code_len;
+    int *height = (int *)malloc((size_t)len * sizeof(int));
+    int *work   = (int *)malloc((size_t)len * sizeof(int));
+    uint8_t *queued = (uint8_t *)calloc((size_t)len, 1);
+    int *handlers = (int *)malloc((size_t)len * sizeof(int));
+    bool ok = false;
+    int n_work = 0;
+    if (!height || !work || !queued || !handlers) goto done;
+    for (int i = 0; i < len; i++) height[i] = INT_MAX;
+
+#define REACH(target, h_, n_) do {                                  \
+        int t_ = (target), v_ = (h_), d_ = (n_);                    \
+        if (t_ >= len) goto done;                                   \
+        if (height[t_] == INT_MAX) handlers[t_] = d_;               \
+        else if (handlers[t_] != d_) goto done;                     \
+        if (v_ < height[t_]) {                                      \
+            height[t_] = v_;                                        \
+            if (!queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
+        }                                                           \
+    } while (0)
+
+    REACH(0, entry, 0);
+    while (n_work > 0) {
+        int pc = work[--n_work];
+        queued[pc] = 0;
+        int h = height[pc];
+        int a = next[pc] > pc + 1 ? code[pc + 1] : 0;
+        int pops = 0, pushes = 0;
+        bool falls = true;
+        switch ((OpCode)code[pc]) {
+        case OP_CONST: case OP_CONST_W: case OP_TRUE: case OP_FALSE:
+        case OP_NIL: case OP_VOID: case OP_LOAD_GLOBAL: case OP_DEFINED_GLOBAL:
+        case OP_LOAD_UP: case OP_MODULE_FORM: case OP_NEWLINE:
+            pushes = 1; break;
+        case OP_LOAD_LOCAL:
+            if (a >= h) goto done;
+            pushes = 1; break;
+        case OP_STORE_LOCAL:
+            if (a >= h) goto done;
+            pops = 1; break;
+        case OP_BOX_LOCAL: case OP_CLOSE_UP:
+            if (a >= h) goto done;
+            break;
+        case OP_CLOSURE: {
+            int n = vunptr(Chunk, c->constants[a])->upval_count;
+            for (int i = 0; i < n; i++)
+                if (code[pc + 2 + 2 * i] && code[pc + 3 + 2 * i] >= h) goto done;
+            pushes = 1; break;
+        }
+        case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_STORE_UP: case OP_POP:
+            pops = 1; break;
+        case OP_DUP:      pops = 1; pushes = 2; break;
+        case OP_SWAP:     pops = 2; pushes = 2; break;
+        case OP_BOX_SET:  pops = 2; break;
+        case OP_SLIDE:    pops = a + 1; pushes = 1; break;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_EXPT:
+        case OP_EQ: case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+        case OP_NUMEQ: case OP_EQV: case OP_EQUAL: case OP_CONS:
+        case OP_STRINGREF: case OP_CALL_WITH_VALUES: case OP_RAISE:
+            pops = 2; pushes = 1; break;
+        case OP_NEG: case OP_ABS: case OP_NOT: case OP_CAR: case OP_CDR:
+        case OP_NULLP: case OP_PAIRP: case OP_STRINGLEN: case OP_CHARTOFIX:
+        case OP_FIXTOCHAR: case OP_NUMBERP: case OP_STRINGP: case OP_SYMBOLP:
+        case OP_CHARP: case OP_BOOLP: case OP_PROCP: case OP_VECTORP:
+        case OP_UNBOX: case OP_VALUES_REF: case OP_CALL_CC:
+        case OP_DISPLAY: case OP_WRITE:
+            pops = 1; pushes = 1; break;
+        case OP_MAKEVEC: case OP_APPLY:
+            pops = a; pushes = 1; break;
+        case OP_VALUES:
+            pops = a; pushes = 1; break;
+        case OP_CALL:             pops = a + 1; pushes = 1; break;
+        case OP_CALL_GLOBAL:      pops = code[pc + 2]; pushes = 1; break;
+        case OP_TAIL_CALL:        pops = a + 1; falls = false; break;
+        case OP_TAIL_CALL_GLOBAL: pops = code[pc + 2]; falls = false; break;
+        case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY:
+            pops = a; falls = false; break;
+        case OP_TAIL_CALL_WITH_VALUES: pops = 2; falls = false; break;
+        case OP_RETURN: case OP_HANDLER_RETURNED: pops = 1; falls = false; break;
+        case OP_JUMP:       falls = false; break;
+        case OP_JUMP_FALSE: case OP_JUMP_TRUE: pops = 1; break;
+        case OP_PUSH_HANDLER:
+            if (h < 1) goto done;   /* the VM reads the handler at sp[-1] */
+            break;
+        case OP_POP_HANDLER: case OP_NOP: break;
+        /* refused by verify_chunk */
+        case OP_SETCAR: case OP_SETCDR: case OP_VECREF: case OP_VECSET:
+        case OP_VECLEN: case OP_COUNT:
+            goto done;
+        }
+        if (h < pops) goto done;
+        int after = h - pops + pushes;
+        int depth = handlers[pc], depth_after = depth;
+        switch ((OpCode)code[pc]) {
+        case OP_PUSH_HANDLER: depth_after++; break;
+        case OP_POP_HANDLER:
+            if (depth == 0) goto done;
+            depth_after--;
+            break;
+        case OP_RETURN: case OP_TAIL_CALL: case OP_TAIL_CALL_GLOBAL:
+        case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY: case OP_TAIL_CALL_WITH_VALUES:
+            if (depth != 0) goto done;
+            break;
+        default: break;
+        }
+        if (falls) REACH(next[pc], after, depth_after);
+        switch ((OpCode)code[pc]) {
+        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
+            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after);
+            break;
+        case OP_PUSH_HANDLER:   /* entered with the saved stack plus the exception */
+            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth);
+            break;
+        default: break;
+        }
+    }
+#undef REACH
+    ok = true;
+done:
+    free(height);
+    free(work);
+    free(queued);
+    free(handlers);
+    return ok;
+}
+
 static bool verify_chunk(const Chunk *c) {
     if (c->code_len <= 0 || c->const_len < 0) return false;
     const uint8_t *code = c->code;
     int len = c->code_len;
     uint8_t *starts = (uint8_t *)calloc((size_t)len + 1, 1);
-    if (!starts) return false;
+    int *next = (int *)malloc((size_t)len * sizeof(int));
     bool ok = false;
+    if (!starts || !next) goto out;
     int pc = 0, last_op = -1;
 
     while (pc < len) {
@@ -896,6 +1039,7 @@ static bool verify_chunk(const Chunk *c) {
         default:
             break;   /* no operands */
         }
+        next[pc] = pc + 1 + operands;
         pc += 1 + operands;
     }
     if (pc != len) goto out;
@@ -938,8 +1082,9 @@ static bool verify_chunk(const Chunk *c) {
         }
         pc += 1 + operands;
     }
-    ok = true;
+    ok = verify_stack(c, next);
 out:
+    free(next);
     free(starts);
     return ok;
 }
@@ -1019,15 +1164,6 @@ static void set_scc_ext(char *out, const char *path) {
         strcpy(out + len, ".scc");
 }
 
-/* Primary cache path: source-adjacent <name>.scc.
-   Returns malloc'd string; caller frees.  Never NULL unless OOM. */
-static char *primary_path(const char *src_path) {
-    size_t len = strlen(src_path);
-    char *out = malloc(len + 5);
-    if (out) set_scc_ext(out, src_path);
-    return out;
-}
-
 /* Recursively create directories for the given file path (mkdir -p on parent). */
 static void mkdirs_for(const char *file_path) {
     char tmp[4096];
@@ -1040,19 +1176,24 @@ static void mkdirs_for(const char *file_path) {
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            mkdir(tmp, 0755);
+            mkdir(tmp, 0700);
             *p = '/';
         }
     }
-    mkdir(tmp, 0755);
+    mkdir(tmp, 0700);
 }
 
-/* Fallback cache path: ~/.cache/curry/<abs-path-mirrored>.scc
+/* Cache path: ~/.cache/curry/<abs-path-mirrored>.scc
+   The only place a cache is read from or written to automatically (#518): a
+   .scc beside a source file may have come with the source from somewhere
+   else, and it, not the source, would be what runs.
    Uses realpath to resolve symlinks / relative paths.
-   Returns malloc'd string, or NULL if HOME is unset or realpath fails. */
-static char *fallback_path(const char *src_path) {
+   Returns malloc'd string, or NULL if realpath fails or HOME is unset or not
+   absolute (a relative HOME would put the cache under the current
+   directory). */
+static char *cache_path(const char *src_path) {
     const char *home = getenv("HOME");
-    if (!home) return NULL;
+    if (!home || home[0] != '/') return NULL;
 
     char abs[4096];
     if (!realpath(src_path, abs)) return NULL;
@@ -1074,13 +1215,21 @@ static char *fallback_path(const char *src_path) {
 
 /* ── Low-level write / read a single .scc file ──────────────────────────── */
 
+/* private_file: an automatic cache, readable and writable by its owner only.
+ * It holds the source's constants and lambda forms, and whoever can write it
+ * decides what runs. */
 static int write_scc(const char *scc_path, const char *src_path,
-                     Chunk **chunks, int n_chunks, bool executable) {
+                     Chunk **chunks, int n_chunks, bool executable,
+                     bool private_file) {
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return -1;
 
-    FILE *f = fopen(scc_path, "wb");
-    if (!f) return -1;
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC, private_file ? 0600 : 0666);
+    if (fd < 0) return -1;
+    /* an existing file keeps its mode through open() */
+    if (private_file && fchmod(fd, 0600) != 0) { close(fd); return -1; }
+    FILE *f = fdopen(fd, "wb");
+    if (!f) { close(fd); return -1; }
 
     bool ok = true;
     if (executable)
@@ -1185,6 +1334,14 @@ static bool read_scc(const char *scc_path, const char *src_path,
                      Chunk ***chunks_out, int *n_out) {
     FILE *f = fopen(scc_path, "rb");
     if (!f) return false;
+    /* Only the user's own cache: not another user's file (a shared HOME), nor
+     * one that others can write. */
+    struct stat st;
+    if (fstat(fileno(f), &st) != 0 || st.st_uid != geteuid() ||
+        (st.st_mode & (S_IWGRP | S_IWOTH))) {
+        fclose(f);
+        return false;
+    }
     bool ok = load_chunks_from_file(f, src_path, chunks_out, n_out);
     fclose(f);
     return ok;
@@ -1193,45 +1350,37 @@ static bool read_scc(const char *scc_path, const char *src_path,
 /* ── Public API ─────────────────────────────────────────────────────────── */
 
 void scc_write(const char *src_path, Chunk **chunks, int n_chunks) {
-    char *p = primary_path(src_path);
-    if (p && write_scc(p, src_path, chunks, n_chunks, false) == 0) {
-        free(p);
-        return;
-    }
+    char *p = cache_path(src_path);
+    if (!p) return;
+    mkdirs_for(p);
+    write_scc(p, src_path, chunks, n_chunks, false, true);
     free(p);
-    /* Primary failed (e.g. read-only directory) — try user cache */
-    char *fb = fallback_path(src_path);
-    if (fb) {
-        mkdirs_for(fb);
-        write_scc(fb, src_path, chunks, n_chunks, false);
-        free(fb);
-    }
+}
+
+bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
+    char *p = malloc(strlen(src_path) + 5);
+    if (!p) return false;
+    set_scc_ext(p, src_path);
+    bool ok = write_scc(p, src_path, chunks, n_chunks, false, false) == 0;
+    free(p);
+    return ok;
 }
 
 void scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
-    write_scc(out_path, src_path, chunks, n_chunks, executable);
+    write_scc(out_path, src_path, chunks, n_chunks, executable, false);
 }
 
 void scc_clear(const char *src_path) {
-    char *p = primary_path(src_path);
+    char *p = cache_path(src_path);
     if (p) { remove(p); free(p); }
-    char *fb = fallback_path(src_path);
-    if (fb) { remove(fb); free(fb); }
 }
 
 bool scc_load(const char *src_path, Chunk ***chunks_out, int *n_out) {
-    char *p = primary_path(src_path);
-    if (p && read_scc(p, src_path, chunks_out, n_out)) {
-        free(p);
-        return true;
-    }
+    char *p = cache_path(src_path);
+    if (!p) return false;
+    bool hit = read_scc(p, src_path, chunks_out, n_out);
     free(p);
-    /* Try user cache */
-    char *fb = fallback_path(src_path);
-    if (!fb) { return false; }
-    bool hit = read_scc(fb, src_path, chunks_out, n_out);
-    free(fb);
     return hit;
 }
 

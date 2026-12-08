@@ -593,7 +593,7 @@ static void usage(const char *argv0) {
         "  --timings         Print a read/expand/compile/execute pipeline timing\n"
         "                    report to stderr on exit\n"
         "  --clear-cache     Delete any existing .scc cache for the script being\n"
-        "                    run (both cache-location tiers) before compiling,\n"
+        "                    run (in ~/.cache/curry) before compiling,\n"
         "                    forcing a fresh compile instead of a stale cache hit\n",
         argv0);
 }
@@ -840,7 +840,10 @@ static int curry_main(int argc, char **argv) {
             fprintf(stderr, "Compiled %s -> %s (%d chunk%s)\n",
                     compile_file, compile_out, n_chunks, n_chunks == 1 ? "" : "s");
         } else {
-            scc_write(compile_file, chunks, n_chunks);
+            if (!scc_write_beside(compile_file, chunks, n_chunks)) {
+                fprintf(stderr, "Error: cannot write the bytecode file beside %s\n", compile_file);
+                return 1;
+            }
             fprintf(stderr, "Compiled %s (%d chunk%s)\n",
                     compile_file, n_chunks, n_chunks == 1 ? "" : "s");
         }

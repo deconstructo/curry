@@ -9,7 +9,7 @@
 ;;;
 ;;; Compile each file to bytecode:
 ;;;   make -C examples/naturalmaze
-;;;   ./build/curry examples/naturalmaze/main.scm   (auto-picks .scc)
+;;;   ./build/curry examples/naturalmaze/main.scm   (cached under ~/.cache/curry)
 
 (import (curry qt6))
 
