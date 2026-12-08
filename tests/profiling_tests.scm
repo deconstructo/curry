@@ -47,7 +47,7 @@
     (when entry
       ;; fib(10) call tree has 177 nodes
       (check "fib(10) call count" (cadr entry) 177)
-      (check "ns is 0 on TCO path" (cddr entry) 0))))
+      (check "ns is 0 at level 1" (cddr entry) 0))))
 
 ;;; ---- Reset clears data ----
 

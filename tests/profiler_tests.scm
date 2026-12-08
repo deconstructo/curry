@@ -91,6 +91,15 @@
        (profile 2 'resets (lambda () (resets) #t))
        '(0 . 0))
 
+;; A call with the wrong number of arguments is not counted on any path.
+(define (two a b) a)
+(define (tail-two) (two))
+(check-calls "arity error" 'two 0
+             (lambda ()
+               (guard (e (#t #f)) (two))
+               (guard (e (#t #f)) (tail-two))
+               (guard (e (#t #f)) (apply two '()))))
+
 (if (= failures 0)
     (begin (display "profiler tests passed") (newline))
     (exit 1))

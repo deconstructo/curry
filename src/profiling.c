@@ -58,6 +58,7 @@ typedef struct {
 static ProfSlot          prof_table[PROF_SLOTS];
 static int               prof_count = 0;
 static pthread_mutex_t   prof_mutex = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t          prof_reset_ns = 0;  /* when the table was cleared */
 
 static ProfSlot *slot_for(val_t key) {
     uint32_t h = (uint32_t)(key >> 3) & PROF_MASK;
@@ -94,15 +95,16 @@ void profiling_record_call(val_t name_sym) {
 void profiling_record_time(val_t name_sym, uint64_t start_ns) {
     uint64_t elapsed = profiling_now_ns() - start_ns;
     pthread_mutex_lock(&prof_mutex);
-    /* No slot, or an empty one: profiler-reset ran during this call. */
+    /* A call that began before the last profiler-reset adds nothing. */
     ProfSlot *s = slot_for(name_sym);
-    if (s && s->key == name_sym) s->ns_total += elapsed;
+    if (s && s->key == name_sym && start_ns >= prof_reset_ns) s->ns_total += elapsed;
     pthread_mutex_unlock(&prof_mutex);
 }
 
 void profiling_reset(void) {
     pthread_mutex_lock(&prof_mutex);
     memset(prof_table, 0, sizeof(prof_table));
+    prof_reset_ns = profiling_now_ns();
     prof_count = 0;
     pthread_mutex_unlock(&prof_mutex);
 }
