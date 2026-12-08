@@ -25,8 +25,9 @@
  * nested Compiler in that form's compile tree (root Compiler creates it;
  * every child Compiler inherits the same pointer -- see compiler.c's
  * init_compiler). Freed once that top-level form's Chunk is fully
- * emitted. IRNode trees are never reachable from Scheme code and are
- * never GC-traced -- purely compiler-transient scratch memory.
+ * emitted. IRNode trees are never reachable from Scheme code, but they hold
+ * Scheme values, so the arena's blocks are scanned by the collector (and
+ * freed explicitly; see ir.c).
  */
 
 typedef enum {

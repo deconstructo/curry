@@ -1,4 +1,5 @@
 #include "ir.h"
+#include "gc.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -37,7 +38,11 @@ struct IRArena {
 static IRArenaBlock *ir_arena_block_new(size_t min_cap) {
     size_t cap = IR_ARENA_INITIAL_BLOCK;
     while (cap < min_cap) cap *= 2;
-    IRArenaBlock *b = (IRArenaBlock *)malloc(sizeof(IRArenaBlock) + cap);
+    /* The nodes hold Scheme values, some of them the only reference (the
+     * parameter list built for a `let`), so the collector must scan the
+     * block. In malloc memory such a list was collected and its cells reused
+     * during the compile, which renamed a variable (#570). */
+    IRArenaBlock *b = (IRArenaBlock *)GC_MALLOC_UNCOLLECTABLE(sizeof(IRArenaBlock) + cap);
     if (!b) { fprintf(stderr, "ir: out of memory\n"); abort(); }
     b->next = NULL;
     b->used = 0;
@@ -64,7 +69,7 @@ void ir_arena_free(IRArena *a) {
     IRArenaBlock *b = a->head;
     while (b) {
         IRArenaBlock *next = b->next;
-        free(b);
+        GC_FREE(b);
         b = next;
     }
     free(a);
