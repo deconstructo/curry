@@ -446,6 +446,27 @@
                (else (loop (+ id 1)))))
        #t)
 
+;;; #552: the main thread is not an actor, so send!/receive there raise
+;;; instead of dropping the message or returning #f at once.
+(check "send! to #f raises"
+       (guard (e (#t 'raised)) (send! #f 1) 'no-error) 'raised)
+(check "send! to a non-actor raises"
+       (guard (e (#t 'raised)) (send! 42 1) 'no-error) 'raised)
+(check "receive on the main thread raises"
+       (guard (e (#t 'raised)) (receive) 'no-error) 'raised)
+(check "receive with a timeout on the main thread raises"
+       (guard (e (#t 'raised)) (receive 10) 'no-error) 'raised)
+;;; An actor can still reply to another actor's (self).
+(define r552 (make-semaphore 0))
+(define got552 #f)
+(define echo552 (spawn (lambda () (let ((from (receive))) (send! from 42)))))
+(spawn (lambda ()
+         (send! echo552 (self))
+         (set! got552 (receive))
+         (sem-post! r552)))
+(sem-wait! r552)
+(check "actor-to-actor reply still works" got552 42)
+
 ;;; Summary
 (newline)
 (display pass) (display " passed, ")

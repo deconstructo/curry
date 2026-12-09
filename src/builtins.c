@@ -3234,8 +3234,17 @@ static val_t prim_spawn(int ac, val_t *av, void *ud) {
     for(int i=ac-1;i>=1;i--) args=scm_cons(av[i],args);
     return actor_spawn(closure, args);
 }
-static val_t prim_send(int ac, val_t *av, void *ud) {(void)ac;(void)ud; actor_send(av[0],av[1]); return V_VOID;}
+/* #552: the main thread is not an actor. A send! to #f (what (self) returns
+ * there) used to vanish and receive used to return #f at once; both now
+ * raise, so an actor replying to (self) from top-level code fails loudly. */
+static val_t prim_send(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
+    if (!vis_actor(av[0]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "send!: not an actor");
+    actor_send(av[0],av[1]); return V_VOID;}
 static val_t prim_receive(int ac, val_t *av, void *ud) {(void)ud;
+    if (vis_false(actor_self()))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                       "receive: not running in an actor (the main thread has no mailbox)");
     long timeout = ac>0 ? (long)vunfix(av[0]) : -1;
     return actor_receive(actor_self(), timeout);
 }
