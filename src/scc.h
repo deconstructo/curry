@@ -25,10 +25,19 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "chunk.h"
 
-/* Write chunks to the user's cache.  Silent on any error. */
-void scc_write(const char *src_path, Chunk **chunks, int n_chunks);
+/* #589: where a script's cache goes and what its source hashes to, taken
+   BEFORE the script runs.  A script can change directory or edit its own
+   source, so computing either one at exit gives the wrong file or the wrong
+   hash.  ok is false when there is no cache to use (no HOME, a pipe, ...). */
+typedef struct { char *path; uint64_t hash; bool ok; } SccKey;
+SccKey scc_key(const char *src_path);
+
+/* Write chunks to the cache named by key.  Silent on any error. */
+void scc_write_key(SccKey *key, Chunk **chunks, int n_chunks);
+void scc_key_free(SccKey *key);
 
 /* Load the cached chunks for src_path from the user's cache.
    On success: populates *chunks_out (malloc'd array, caller frees) and *n_out,
@@ -38,9 +47,10 @@ bool scc_load(const char *src_path, Chunk ***chunks_out, int *n_out);
 /* Write <name>.scc beside the source (-c without -o). False if it failed. */
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks);
 
-/* Write chunks to an explicit output path (used by -c -o).
+/* Write chunks to an explicit output path (used by -c -o).  False if it failed;
+   a symlink at out_path is not followed (#590).
    If executable, prepends a shebang line and sets +x on the file. */
-void scc_write_to(const char *out_path, const char *src_path,
+bool scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable);
 
 /* Load a .scc file directly by path, skipping source mtime/size validation.

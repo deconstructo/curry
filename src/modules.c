@@ -343,8 +343,6 @@ void modules_init(void) {
         }
     }
 #endif
-    add_search_dir("lib/curry/modules");
-
     const char *env_path = getenv("CURRY_MODULE_PATH");
     if (env_path) {
         char *copy = strdup(env_path);
