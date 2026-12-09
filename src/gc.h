@@ -78,13 +78,26 @@ size_t gc_total_bytes(void);
  * The scanned variants return zeroed memory; the _atomic variants do NOT
  * (GC_MALLOC_ATOMIC leaves old contents), so initialize every byte.
  */
-static inline void *gc_alloc(size_t n)                   { return GC_MALLOC(n); }
-static inline void *gc_alloc_atomic(size_t n)            { return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_pinned(size_t n)            { return GC_MALLOC(n); }
-static inline void *gc_alloc_pinned_atomic(size_t n)     { return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_raw_pinned(size_t n)        { return GC_MALLOC(n); }
-static inline void *gc_alloc_raw_pinned_atomic(size_t n) { return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_obj(size_t n)               { return GC_MALLOC(n); }
+/* A build with -DCURRY_GC_STRESS=ON collects every few allocations, so that a
+ * value held where the collector does not look is lost at once instead of
+ * once in many runs (#601). gc.c reads the interval from the environment. */
+#ifdef CURRY_GC_STRESS
+#ifdef __cplusplus
+extern "C"
+#endif
+void gc_stress_tick(void);
+#define GC_STRESS_POINT() gc_stress_tick()
+#else
+#define GC_STRESS_POINT() ((void)0)
+#endif
+
+static inline void *gc_alloc(size_t n)                   { GC_STRESS_POINT(); return GC_MALLOC(n); }
+static inline void *gc_alloc_atomic(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
+static inline void *gc_alloc_pinned(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC(n); }
+static inline void *gc_alloc_pinned_atomic(size_t n)     { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
+static inline void *gc_alloc_raw_pinned(size_t n)        { GC_STRESS_POINT(); return GC_MALLOC(n); }
+static inline void *gc_alloc_raw_pinned_atomic(size_t n) { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
+static inline void *gc_alloc_obj(size_t n)               { GC_STRESS_POINT(); return GC_MALLOC(n); }
 static inline void  gc_collect(void)                     { GC_gcollect(); }
 
 #define CURRY_NEW(T)              ((T *)gc_alloc_obj(sizeof(T)))

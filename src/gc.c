@@ -111,6 +111,26 @@ void gc_reset_boehm_stats(void) {
     atomic_store_explicit(&gc_stw_ring_head,       0, memory_order_relaxed);
 }
 
+/* ── Stress mode (see gc.h) ───────────────────────────────────────────────── */
+
+#ifdef CURRY_GC_STRESS
+#define GC_STRESS_DEFAULT 1000
+
+void gc_stress_tick(void) {
+    static _Atomic long interval = -1;          /* -1: not read yet; 0: off */
+    static _Atomic unsigned long count = 0;
+    long n = atomic_load_explicit(&interval, memory_order_relaxed);
+    if (n < 0) {
+        const char *s = getenv("CURRY_GC_STRESS");
+        n = s ? atol(s) : GC_STRESS_DEFAULT;
+        if (n < 0) n = GC_STRESS_DEFAULT;
+        atomic_store_explicit(&interval, n, memory_order_relaxed);
+    }
+    if (n && atomic_fetch_add_explicit(&count, 1, memory_order_relaxed) % (unsigned long)n == 0)
+        GC_gcollect();
+}
+#endif
+
 /* ── Registered roots ─────────────────────────────────────────────────────── */
 
 #define GC_ROOTS_INIT_CAP 32
