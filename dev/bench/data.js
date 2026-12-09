@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796813403434,
+  "lastUpdate": 1796814949427,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28527,6 +28527,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 87.802,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5e55703f1e816d93eaad89571df7163cec160de1",
+          "message": "Merge pull request #608 from deconstructo/fix/552-actor-primitives-off-actor\n\nfix(#552): send! to a non-actor and receive outside an actor raise",
+          "timestamp": "2026-12-09T22:15:03+11:00",
+          "tree_id": "84feecab66a184bf9d5980cbcfd6bba0705ed1a2",
+          "url": "https://github.com/deconstructo/curry/commit/5e55703f1e816d93eaad89571df7163cec160de1"
+        },
+        "date": 1796814947717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.925,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.347,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 135.498,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 273.202,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 69.634,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 84.636,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 63.886,
             "unit": "ms"
           }
         ]
