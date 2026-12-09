@@ -276,6 +276,10 @@ add_test(NAME mpfr COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/mpfr_
 add_test(NAME cli
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_cli.sh
             $<TARGET_FILE:curry>)
+# #589, #590, #591: where curry reads and writes files.
+add_test(NAME cli_paths
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_paths.sh
+            $<TARGET_FILE:curry>)
 # #518: a damaged or forged .scc is refused, never run.
 add_test(NAME scc_hardening
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_hardening.sh

@@ -542,9 +542,10 @@ static val_t timed_scm_read(val_t port) {
 }
 
 /* Pending .scc write, flushed via atexit — see write_pending_scc_atexit.
- * g_pending_scc_src armed (non-NULL) means "everything compiled into
+ * g_pending_scc_armed (true) means "everything compiled into
  * g_pending_scc_chunks[0..g_pending_scc_n) so far is safe to cache". */
-static const char *g_pending_scc_src     = NULL;
+static SccKey       g_pending_scc_key    = { NULL, 0, false };  /* #589 */
+static bool         g_pending_scc_armed  = false;
 static Chunk      **g_pending_scc_chunks = NULL;
 static int          g_pending_scc_n      = 0;
 
@@ -563,7 +564,7 @@ static int          g_pending_scc_n      = 0;
  * that chunk's vm_run() — see the loop below — so by the time a
  * never-returning vm_run() runs, the chunks compiled so far, including the
  * current one, are already recorded here and safe to cache exactly as they
- * are). The loop clears g_pending_scc_src after its own explicit
+ * are). The loop clears g_pending_scc_armed after its own explicit
  * end-of-loop scc_write() to avoid writing the file twice on a normal
  * exit; the error handler for this whole block also clears it, so a
  * genuine compile/runtime error never leaves behind a partial cache that a
@@ -571,8 +572,8 @@ static int          g_pending_scc_n      = 0;
  * HIT (silently truncating execution to whatever compiled before the
  * error). */
 static void write_pending_scc_atexit(void) {
-    if (g_pending_scc_src)
-        scc_write(g_pending_scc_src, g_pending_scc_chunks, g_pending_scc_n);
+    if (g_pending_scc_armed)
+        scc_write_key(&g_pending_scc_key, g_pending_scc_chunks, g_pending_scc_n);
 }
 
 static void usage(const char *argv0) {
@@ -836,7 +837,10 @@ static int curry_main(int argc, char **argv) {
         }
         port_close(port);
         if (compile_out) {
-            scc_write_to(compile_out, compile_file, chunks, n_chunks, compile_executable);
+            if (!scc_write_to(compile_out, compile_file, chunks, n_chunks, compile_executable)) {
+                fprintf(stderr, "Error: cannot write %s\n", compile_out);
+                return 1;
+            }
             fprintf(stderr, "Compiled %s -> %s (%d chunk%s)\n",
                     compile_file, compile_out, n_chunks, n_chunks == 1 ? "" : "s");
         } else {
@@ -946,6 +950,9 @@ static int curry_main(int argc, char **argv) {
                 curry_timings_cache_checked = true;
                 curry_timings_cache_hit     = false;
                 compiler_set_source_name(argv[i]);
+                /* #589: the cache path and source hash are fixed now, before
+                 * the script can change directory or edit itself. */
+                g_pending_scc_key = scc_key(argv[i]);
                 val_t port = port_open_file(argv[i], PORT_INPUT);
                 if (vis_false(port)) {
                     fprintf(stderr, "Error: cannot open file: %s\n", argv[i]);
@@ -971,7 +978,7 @@ static int curry_main(int argc, char **argv) {
                     /* Arm the atexit fallback with everything compiled so
                      * far, INCLUDING this chunk, before running it — see
                      * write_pending_scc_atexit: vm_run may never return. */
-                    g_pending_scc_src    = argv[i];
+                    g_pending_scc_armed  = true;
                     g_pending_scc_chunks = chunks;
                     g_pending_scc_n      = n_chunks;
                     vm_run(bc, 0);
@@ -979,8 +986,8 @@ static int curry_main(int argc, char **argv) {
                         curry_timing_execute_ns += profiling_now_ns() - _t0;
                 }
                 port_close(port);
-                scc_write(argv[i], chunks, n_chunks);
-                g_pending_scc_src = NULL;   /* already written — don't also write at exit */
+                scc_write_key(&g_pending_scc_key, chunks, n_chunks);
+                g_pending_scc_armed = false;   /* already written — don't also write at exit */
             }
             load_dir_release(load_dir_script_mark);
             CTL_UNLINK_HANDLER(h);
@@ -993,7 +1000,7 @@ static int curry_main(int argc, char **argv) {
              * partial cache: a later unchanged-content run would treat it
              * as a complete, valid HIT and silently truncate execution to
              * whatever compiled before the error. */
-            g_pending_scc_src = NULL;
+            g_pending_scc_armed = false;
             return 1;
         }
         ran_something = true;

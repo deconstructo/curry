@@ -1218,13 +1218,13 @@ static char *cache_path(const char *src_path) {
 /* private_file: an automatic cache, readable and writable by its owner only.
  * It holds the source's constants and lambda forms, and whoever can write it
  * decides what runs. */
-static int write_scc(const char *scc_path, const char *src_path,
+static int write_scc(const char *scc_path, uint64_t hash,
                      Chunk **chunks, int n_chunks, bool executable,
                      bool private_file) {
-    uint64_t hash;
-    if (!src_hash(src_path, &hash)) return -1;
-
-    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC, private_file ? 0600 : 0666);
+    /* #590: O_NOFOLLOW so a symlink at the output path is not written
+     * through to whatever it points at (it fails with ELOOP instead). */
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+                  private_file ? 0600 : 0666);
     if (fd < 0) return -1;
     /* an existing file keeps its mode through open() */
     if (private_file && fchmod(fd, 0600) != 0) { close(fd); return -1; }
@@ -1349,26 +1349,44 @@ static bool read_scc(const char *scc_path, const char *src_path,
 
 /* ── Public API ─────────────────────────────────────────────────────────── */
 
-void scc_write(const char *src_path, Chunk **chunks, int n_chunks) {
+SccKey scc_key(const char *src_path) {
+    SccKey k = { NULL, 0, false };
     char *p = cache_path(src_path);
-    if (!p) return;
-    mkdirs_for(p);
-    write_scc(p, src_path, chunks, n_chunks, false, true);
-    free(p);
+    if (!p) return k;
+    if (!src_hash(src_path, &k.hash)) { free(p); return k; }
+    k.path = p;
+    k.ok = true;
+    return k;
+}
+
+void scc_write_key(SccKey *key, Chunk **chunks, int n_chunks) {
+    if (!key->ok) return;
+    mkdirs_for(key->path);
+    write_scc(key->path, key->hash, chunks, n_chunks, false, true);
+}
+
+void scc_key_free(SccKey *key) {
+    free(key->path);
+    key->path = NULL;
+    key->ok = false;
 }
 
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
+    uint64_t hash;
+    if (!src_hash(src_path, &hash)) return false;
     char *p = malloc(strlen(src_path) + 5);
     if (!p) return false;
     set_scc_ext(p, src_path);
-    bool ok = write_scc(p, src_path, chunks, n_chunks, false, false) == 0;
+    bool ok = write_scc(p, hash, chunks, n_chunks, false, false) == 0;
     free(p);
     return ok;
 }
 
-void scc_write_to(const char *out_path, const char *src_path,
+bool scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
-    write_scc(out_path, src_path, chunks, n_chunks, executable, false);
+    uint64_t hash;
+    if (!src_hash(src_path, &hash)) return false;
+    return write_scc(out_path, hash, chunks, n_chunks, executable, false) == 0;
 }
 
 void scc_clear(const char *src_path) {
