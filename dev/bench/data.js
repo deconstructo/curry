@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796815267714,
+  "lastUpdate": 1796817420582,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28645,6 +28645,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 86.395,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c29b6e9e8324f8d8560e1861fd80a3083ee77ad8",
+          "message": "Merge pull request #610 from deconstructo/fix/600-sr-local-lists-gc\n\nfix(#600): keep the local macro and variable name lists where the collector looks",
+          "timestamp": "2026-12-09T22:56:18+11:00",
+          "tree_id": "356cf76795292884d622cf09d05a3a8a98dec9c0",
+          "url": "https://github.com/deconstructo/curry/commit/c29b6e9e8324f8d8560e1861fd80a3083ee77ad8"
+        },
+        "date": 1796817419182,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.283,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.179,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 184.032,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 322.07,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 79.857,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 114.199,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 84.753,
             "unit": "ms"
           }
         ]
