@@ -286,7 +286,7 @@ static const char *desugar_names[] = {
     "%sc\x01" "env",   /* syntax_case.c's SC_ENV, read by every syntax-case expansion */
     "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",
     "%rtd-set-accessor!", "%rtd-set-mutator!",
-    "%record-ctor", "%record-pred?", "%record-ref", "%record-set!",   /* record_type.c */
+    "%record-ctor", "%record-ctor-apply", "%record-pred?", "%record-ref", "%record-set!",   /* record_type.c */
     "%define-algebra!", "%define-rule!", "%raise-deferred-error",
     "%sc-match", "%sc-extend", "%sc-instantiate", "%sc-no-match", "%sc-cons", "%sc-list",
     NULL

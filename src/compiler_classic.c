@@ -390,9 +390,12 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
     val_t field_names = V_NIL;
     for (int i = (int)rtd->nfields - 1; i >= 0; i--)
         field_names = scm_cons(rtd->field_names[i], field_names);
+    /* #542: a child type passes its parent's descriptor, which is the
+     * variable the parent's own define-record-type bound to its name. */
+    val_t make_rtd_args = vis_false(spec.parent) ? V_NIL : scm_cons(spec.parent, V_NIL);
     val_t make_rtd_call = kw_cons(sym_intern_cstr("%make-record-type"),
         scm_cons(kw_cons(S_QUOTE, scm_cons(rtd->name, V_NIL)),
-         scm_cons(kw_cons(S_QUOTE, scm_cons(field_names, V_NIL)), V_NIL)));
+         scm_cons(kw_cons(S_QUOTE, scm_cons(field_names, V_NIL)), make_rtd_args)));
 
     if (c->scope_depth > 0) {
         add_local(c, rtd_ref);
@@ -403,6 +406,12 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
 
     for (int i = 0; i < spec.count; i++) {
         emit(c, OP_POP, line); /* discard the previous binding's OP_VOID */
+        if (spec.bindings[i].role == RTD_ROLE_TYPENAME) {
+            /* (define <name> <rtd>): nothing to stash on the descriptor */
+            compile_define(c, scm_cons(spec.bindings[i].name,
+                                       scm_cons(rtd_ref, V_NIL)), line);
+            continue;
+        }
         val_t lam = kw_cons(S_LAMBDA,
                      scm_cons(spec.bindings[i].params, spec.bindings[i].body));
         val_t def_args = scm_cons(spec.bindings[i].name, scm_cons(lam, V_NIL));

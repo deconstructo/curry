@@ -146,6 +146,50 @@
 (let ((r (random-real)))
   (check "random-real after seed: in range" (and (>= r 0.0) (< r 1.0)) #t))
 
+;;; ---- R6RS define-record-type with (parent ...) (#542) ----
+;;; The constructor takes the parent's fields, then its own; a child record
+;;; satisfies the parent's predicate and accessors.
+
+(define-record-type par542 (fields x (mutable z)))
+(define-record-type kid542 (parent par542) (fields y))
+(define-record-type grand542 (parent kid542) (fields x))   ; same name as par542's x
+(define-record-type other542 (fields q))
+(define (raises542 thunk) (guard (e (#t 'raised)) (thunk) 'no-error))
+
+(define kid542-v (make-kid542 1 2 3))
+(check "parent: child satisfies the parent predicate" (par542? kid542-v) #t)
+(check "parent: child satisfies its own predicate" (kid542? kid542-v) #t)
+(check "parent: a parent record is not a child" (kid542? (make-par542 1 2)) #f)
+(check "parent: an unrelated record is not a parent" (par542? (make-other542 1)) #f)
+(check "parent: constructor order is parent fields then own"
+       (list (par542-x kid542-v) (par542-z kid542-v) (kid542-y kid542-v)) '(1 2 3))
+(par542-z-set! kid542-v 20)
+(check "parent: parent mutator works on a child" (par542-z kid542-v) 20)
+(check "parent: constructor with too few arguments raises"
+       (raises542 (lambda () (make-kid542 1 2))) 'raised)
+(check "parent: constructor with too many arguments raises"
+       (raises542 (lambda () (make-kid542 1 2 3 4))) 'raised)
+(check "parent: child accessor rejects a parent record"
+       (raises542 (lambda () (kid542-y (make-par542 1 2)))) 'raised)
+(let ((g (make-grand542 1 2 3 4)))
+  (check "parent: three levels, predicates"
+         (list (par542? g) (kid542? g) (grand542? g)) '(#t #t #t))
+  (check "parent: three levels, a field name repeated down the chain"
+         (list (par542-x g) (kid542-y g) (grand542-x g)) '(1 3 4))
+  (check "parent: a grandchild is not accepted by a sibling's accessor"
+         (raises542 (lambda () (grand542-x kid542-v))) 'raised))
+(check "parent: record type inside a body"
+       (let ()
+         (define-record-type lp542 (fields m))
+         (define-record-type lq542 (parent lp542) (fields n))
+         (let ((r (make-lq542 1 2))) (list (lp542? r) (lp542-m r) (lq542-n r))))
+       '(#t 1 2))
+(check "parent: an unbound parent name raises"
+       (raises542 (lambda ()
+                    (eval '(define-record-type orphan542 (parent no-such-record) (fields a))
+                          (interaction-environment))))
+       'raised)
+
 ;;; ---- Summary ----
 
 (newline)

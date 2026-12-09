@@ -631,6 +631,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!rtd) return false;
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
         rtd->name = name; rtd->nfields = nfields;
+        rtd->parent = V_FALSE; rtd->nparent = 0;   /* a quoted type never has a parent (#542) */
         /* #518: set up as record_type.c does, so a forged type has no NULL
          * accessor or mutator table for %rtd-set-accessor! to write through. */
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;

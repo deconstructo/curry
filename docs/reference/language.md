@@ -631,6 +631,20 @@ R6RS `define-record-type` with `(fields ...)` syntax is also supported, with aut
 (point-x-set! p 10)
 ```
 
+The R6RS form also binds the type name itself (`point` above) to the record type, so a later record can name it as its parent. `(parent <name>)` makes a child type:
+
+```scheme
+(define-record-type shape (fields x y))
+(define-record-type circle (parent shape) (fields radius))
+
+(define c (make-circle 1 2 5))   ; the parent's fields, then its own
+(shape? c)                       ; => #t
+(shape-x c)                      ; => 1
+(circle-radius c)                ; => 5
+```
+
+A child may repeat a parent field name. Not supported: the `protocol`, `sealed`, `opaque` and `nongenerative` clauses are accepted and ignored, and the parent must be a type defined by an R6RS `define-record-type` form that is in scope.
+
 R7RS `define-record-type` (with explicit constructor, predicate, and field specs) continues to work unchanged.
 
 ---

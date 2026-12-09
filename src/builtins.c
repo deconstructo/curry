@@ -3314,11 +3314,36 @@ static val_t prim_record_ctor(int ac, val_t *av, void *ud) {
     for (uint32_t i=0; i<n && (int)(i+1)<ac; i++) r->fields[i] = av[i+1];
     return vptr(r);
 }
+/* #542: a record of a child type is also a record of each ancestor type. */
+static bool rtd_isa(RecordType *t, RecordType *ancestor) {
+    for (int depth = 0; t && depth < 4096; depth++) {
+        if (t == ancestor) return true;
+        t = vis_rtd(t->parent) ? vunptr(RecordType, t->parent) : NULL;
+    }
+    return false;
+}
+/* (%record-ctor-apply rtd args): %record-ctor for a type with a parent. */
+static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor-apply: not a record type");
+    RecordType *rtd = vunptr(RecordType, av[0]);
+    int given = scm_list_length(av[1]);
+    if (given != (int)rtd->nfields)
+        scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
+                       "make-%s: expected %u arguments (the parent's fields, then its own), got %d",
+                       vis_symbol(rtd->name) ? sym_cstr(rtd->name) : "?", rtd->nfields, given);
+    Record *r = (Record *)gc_alloc_obj(sizeof(Record) + rtd->nfields * sizeof(val_t));
+    r->hdr.type = T_RECORD; r->hdr.flags = 0;
+    r->rtd = rtd;
+    val_t l = av[1];
+    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = vcar(l); l = vcdr(l); }
+    return vptr(r);
+}
 static val_t prim_record_pred(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-pred?: not a record type");
     RecordType *rtd=vunptr(RecordType,av[0]);
-    return vbool(vis_record(av[1]) && as_rec(av[1])->rtd == rtd);
+    return vbool(vis_record(av[1]) && rtd_isa(as_rec(av[1])->rtd, rtd));
 }
 static val_t prim_record_ref(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
@@ -3326,10 +3351,13 @@ static val_t prim_record_ref(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ref: not an exact integer");
     Record *r = as_rec(av[0]);
     /* #544: an accessor passes its record type; the record must be of it. */
-    if (ac >= 3 && (!vis_rtd(av[2]) || r->rtd != vunptr(RecordType, av[2])))
+    if (ac >= 3 && (!vis_rtd(av[2]) || !rtd_isa(r->rtd, vunptr(RecordType, av[2]))))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record accessor: not a record of type %s",
                        (vis_rtd(av[2]) && vis_symbol(vunptr(RecordType, av[2])->name)) ? sym_cstr(vunptr(RecordType, av[2])->name) : "?");
     intptr_t i = vunfix(av[1]);
+    /* #542: with a record type given, the index counts that type's own
+     * fields; the parent's come first in the record. */
+    if (i >= 0 && ac >= 3) i += vunptr(RecordType, av[2])->nparent;
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-ref: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
     return r->fields[i];
@@ -3340,10 +3368,11 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-set!: not an exact integer");
     Record *r = as_rec(av[0]);
     /* #544: a mutator passes its record type; the record must be of it. */
-    if (ac >= 4 && (!vis_rtd(av[3]) || r->rtd != vunptr(RecordType, av[3])))
+    if (ac >= 4 && (!vis_rtd(av[3]) || !rtd_isa(r->rtd, vunptr(RecordType, av[3]))))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record mutator: not a record of type %s",
                        (vis_rtd(av[3]) && vis_symbol(vunptr(RecordType, av[3])->name)) ? sym_cstr(vunptr(RecordType, av[3])->name) : "?");
     intptr_t i = vunfix(av[1]);
+    if (i >= 0 && ac >= 4) i += vunptr(RecordType, av[3])->nparent;   /* #542, as in %record-ref */
     if (i < 0 || (uint32_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
     r->fields[i] = av[2];
@@ -3458,6 +3487,7 @@ static val_t prim_rtd_set_accessor(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%rtd-set-accessor!: field index must be a fixnum");
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
+    if (idx >= 0) idx += rtd->nparent;   /* #542: counts the type's own fields */
     if (idx >= 0 && (uint32_t)idx < rtd->nfields) rtd->accessors[idx] = av[2];
     return V_VOID;
 }
@@ -3467,6 +3497,7 @@ static val_t prim_rtd_set_mutator(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%rtd-set-mutator!: field index must be a fixnum");
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
+    if (idx >= 0) idx += rtd->nparent;   /* #542 */
     if (idx >= 0 && (uint32_t)idx < rtd->nfields) rtd->mutators[idx] = av[2];
     return V_VOID;
 }
@@ -3552,17 +3583,30 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
      * allocation) instead of raising a normal Scheme error. */
     if (len < 0)
         scm_raise(V_FALSE, "%%make-record-type: field names must be a proper list");
-    uint32_t nfields = (uint32_t)len;
+    /* #542: an optional parent type. Its fields come first in this one. */
+    RecordType *parent = NULL;
+    if (ac >= 3) {
+        if (!vis_rtd(av[2]))
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "define-record-type: the parent is not a record type");
+        parent = vunptr(RecordType, av[2]);
+    }
+    uint32_t nparent = parent ? parent->nfields : 0;
+    if ((uint64_t)len + nparent > UINT32_MAX)
+        scm_raise(V_FALSE, "%%make-record-type: too many fields");
+    uint32_t nfields = (uint32_t)len + nparent;
     RecordType *rtd = (RecordType *)gc_alloc_pinned(
         sizeof(RecordType) + nfields * sizeof(val_t));
     rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
     rtd->name = name; rtd->nfields = nfields;
+    rtd->parent = parent ? av[2] : V_FALSE; rtd->nparent = nparent;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
     rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
     rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
     for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
+    for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
     val_t f = av[1];
-    for (uint32_t i = 0; i < nfields; i++) { rtd->field_names[i] = vcar(f); f = vcdr(f); }
+    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = vcar(f); f = vcdr(f); }
     return vptr(rtd);
 }
 
@@ -4398,10 +4442,11 @@ void builtins_register(val_t env) {
 
     /* Internal record helpers */
     DEF("%record-ctor",   prim_record_ctor, 1,-1);
+    DEF("%record-ctor-apply", prim_record_ctor_apply, 2,2);
     DEF("%record-pred?",  prim_record_pred, 2,2);
     DEF("%record-ref",    prim_record_ref,  2,3);
     DEF("%record-set!",   prim_record_set,  3,4);
-    DEF("%make-record-type", prim_make_record_type, 2,2);
+    DEF("%make-record-type", prim_make_record_type, 2,3);
     DEF("record?",              prim_record_p,               1,1);
     DEF("record-type?",         prim_record_type_p,          1,1);
     DEF("record-rtd",           prim_record_rtd,             1,1);
