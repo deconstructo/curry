@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796758049706,
+  "lastUpdate": 1796813135376,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28409,6 +28409,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 87.27,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5a4bc6b10bbb6cb4e150e25852e799129189984c",
+          "message": "Merge pull request #606 from deconstructo/feat/jit-perf-map\n\nfeat(jit): CURRY_JIT_PERF_MAP names compiled code for Linux perf",
+          "timestamp": "2026-12-09T21:45:06+11:00",
+          "tree_id": "2ff09aec3d738e19e936cfe3fae56bf51389bf33",
+          "url": "https://github.com/deconstructo/curry/commit/5a4bc6b10bbb6cb4e150e25852e799129189984c"
+        },
+        "date": 1796813134301,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.32,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.212,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.075,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 173.455,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 48.413,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 58.636,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 47.116,
             "unit": "ms"
           }
         ]
