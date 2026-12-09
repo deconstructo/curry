@@ -43,6 +43,27 @@
 (check "named let" (in-named-let #f) '(2 1 0))
 (check "nested lets" (in-nested #f) '(k (r)))
 
+;;; #600: while a body-local macro's transformer expression runs, the compiler
+;;; keeps the names of the enclosing locals and local macros in lists that only
+;;; thread-local storage referred to. A collection there freed them, so a
+;;; template's reference to an enclosing local was renamed and came out unbound.
+(define (local-macro-sees-local y)
+  (define-syntax addy
+    (begin (churn) (syntax-rules () ((_ a) (+ a y)))))
+  (addy 1))
+(define (local-macro-sees-macro y)
+  (define-syntax twice
+    (begin (churn) (syntax-rules () ((_ e) (begin e e)))))
+  (define-syntax add-twice
+    (begin (churn) (syntax-rules () ((_ a) (twice (+ a y))))))
+  (add-twice 1))
+(define (let-syntax-sees-local y)
+  (let-syntax ((addy (begin (churn) (syntax-rules () ((_ a) (+ a y))))))
+    (addy 1)))
+(check "local macro refers to an enclosing local" (local-macro-sees-local 5) 6)
+(check "local macro refers to another local macro" (local-macro-sees-macro 5) 6)
+(check "let-syntax refers to an enclosing local" (let-syntax-sees-local 5) 6)
+
 (if (= failures 0)
     (begin (display "compiler gc tests passed") (newline))
     (exit 1))

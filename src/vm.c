@@ -387,6 +387,8 @@ void vm_init(void) {
     vm->frame_count = 0;
     vm->open_upvalues = NULL;
     vm->handler_count = 0;
+    vm->sr_local_macros = V_NIL;   /* #600 */
+    vm->sr_local_vars   = V_NIL;
     GC_call_with_alloc_lock(vm_list_add, vm);
 }
 

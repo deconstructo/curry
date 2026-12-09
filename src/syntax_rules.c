@@ -7,6 +7,7 @@
 #include "builtins.h"
 #include "set.h"
 #include "lang_registry.h"
+#include "vm.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,10 +88,17 @@ void  sr_set_current_env(val_t env) { sr_current_env = env; }
  * relevant local macro name(s) (unioned with whatever was already set,
  * so nested let-syntax blocks see outer local macros too) around each
  * compile_time_eval call, save/restore-style. */
+/* #600: kept in the thread's VM, which the collector scans; thread-local
+ * storage it does not. The thread-local copy is only for a thread with no
+ * VM, which never runs a transformer expression. */
 static CURRY_THREAD_LOCAL val_t sr_current_local_macros = V_NIL;
 
-val_t sr_get_current_local_macros(void) { return sr_current_local_macros; }
-void  sr_set_current_local_macros(val_t names) { sr_current_local_macros = names; }
+val_t sr_get_current_local_macros(void) {
+    return vm ? vm->sr_local_macros : sr_current_local_macros;
+}
+void sr_set_current_local_macros(val_t names) {
+    if (vm) vm->sr_local_macros = names; else sr_current_local_macros = names;
+}
 
 /* Companion to sr_current_local_macros: the local VARIABLES of the
  * enclosing function(s). Without it a macro defined inside a function and
@@ -100,10 +108,14 @@ void  sr_set_current_local_macros(val_t names) { sr_current_local_macros = names
  * GLOBAL_ENV, which holds no locals, so `y` looked like an introduced
  * binder (issue #361). compile_define_syntax/compile_let_syntax set it
  * around each compile_time_eval call, save/restore-style. */
-static CURRY_THREAD_LOCAL val_t sr_current_local_vars = V_NIL;
+static CURRY_THREAD_LOCAL val_t sr_current_local_vars = V_NIL;   /* #600: see above */
 
-val_t sr_get_current_local_vars(void) { return sr_current_local_vars; }
-void  sr_set_current_local_vars(val_t names) { sr_current_local_vars = names; }
+val_t sr_get_current_local_vars(void) {
+    return vm ? vm->sr_local_vars : sr_current_local_vars;
+}
+void sr_set_current_local_vars(val_t names) {
+    if (vm) vm->sr_local_vars = names; else sr_current_local_vars = names;
+}
 
 /* ---- Vector <-> list helpers, so patterns/templates need only be taught
  * about pairs; a vector pattern/template is handled by converting to/from
