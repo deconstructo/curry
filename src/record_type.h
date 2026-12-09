@@ -23,6 +23,8 @@ typedef enum {
     RTD_ROLE_PREDICATE,
     RTD_ROLE_ACCESSOR,
     RTD_ROLE_MUTATOR,
+    RTD_ROLE_TYPENAME,   /* R6RS: the type's name, bound to its descriptor so a
+                            child's (parent <name>) can find it (#542) */
 } RtdRole;
 
 /* One binding a define-record-type form introduces: the constructor, the
@@ -43,6 +45,7 @@ typedef struct {
     val_t          rtd_val;   /* the built RecordType*, wrapped as val_t */
     RecordBinding *bindings;  /* gc_alloc_raw_pinned'd array, length = count */
     int            count;
+    val_t          parent;    /* R6RS (parent <name>): the symbol, else V_FALSE */
 } RecordTypeSpec;
 
 /* Parse `rest` — everything after the define-record-type keyword, i.e.

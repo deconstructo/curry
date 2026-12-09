@@ -37,6 +37,16 @@ static int rp_list_length(val_t lst) {
     return n;
 }
 
+/* (%record-ctor-apply <rtd-ref-expr> args): the constructor of a record type
+ * with a parent. The parent's fields are only known when the program runs,
+ * so the constructor takes a rest list and the primitive checks the count. */
+static val_t rp_ctor_apply_body(val_t rtd_ref_expr, val_t args_sym) {
+    return rp_cons(
+        rp_gen(sym_intern_cstr("%record-ctor-apply"),
+            rp_cons(rtd_ref_expr, rp_cons(args_sym, V_NIL))),
+        V_NIL);
+}
+
 /* (%record-ctor <rtd-ref-expr> field0 field1 ...) */
 static val_t rp_ctor_body(val_t rtd_ref_expr, val_t ctor_fields) {
     return rp_cons(
@@ -118,12 +128,21 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         char buf[256];
 
         val_t field_list = V_NIL;
+        val_t parent_name = V_FALSE;
         val_t c = vcdr(rest);
         while (vis_pair(c)) {
             val_t cl = vcar(c);
-            if (vis_pair(cl) && vcar(cl) == S_FIELDS) { field_list = vcdr(cl); break; }
+            if (vis_pair(cl) && vcar(cl) == S_FIELDS) field_list = vcdr(cl);
+            else if (vis_pair(cl) && vcar(cl) == sym_intern_cstr("parent")) {
+                /* #542: (parent <record-name>) */
+                if (!vis_pair(vcdr(cl)) || !vis_symbol(vcadr(cl)))
+                    scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                                    "define-record-type: ill-formed parent clause");
+                parent_name = vcadr(cl);
+            }
             c = vcdr(c);
         }
+        spec->parent = parent_name;
 
         /* Issue #135 (second round): a field-spec that's a pair but
          * too short -- `(fields (mutable))`, missing the field name --
@@ -155,6 +174,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
         rtd->name = name_sym; rtd->nfields = nfields;
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
+        rtd->parent = V_FALSE; rtd->nparent = 0;
         rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
         rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
         for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
@@ -185,14 +205,29 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
           ctor_fields = rev; }
 
         spec->bindings = (RecordBinding *)gc_alloc_raw_pinned(
-            (size_t)(2 + 2 * (int)nfields) * sizeof(RecordBinding));
+            (size_t)(3 + 2 * (int)nfields) * sizeof(RecordBinding));
         int n = 0;
 
-        /* Constructor: make-<name> */
+        /* The type's name, bound to its descriptor, so that a later
+         * (parent <name>) can name it (#542). */
+        spec->bindings[n].name   = name_sym;
+        spec->bindings[n].params = V_NIL;
+        spec->bindings[n].body   = V_NIL;
+        spec->bindings[n].role   = RTD_ROLE_TYPENAME;
+        n++;
+
+        /* Constructor: make-<name>.  With a parent it takes the parent's
+         * fields, then its own; the count is checked when it is called. */
         snprintf(buf, sizeof(buf), "make-%s", ns);
         spec->bindings[n].name   = sym_intern_cstr(buf);
-        spec->bindings[n].params = ctor_fields;
-        spec->bindings[n].body   = rp_ctor_body(rtd_ref_expr, ctor_fields);
+        if (!vis_false(parent_name)) {
+            val_t args_sym = sym_intern_cstr("%args");
+            spec->bindings[n].params = args_sym;
+            spec->bindings[n].body   = rp_ctor_apply_body(rtd_ref_expr, args_sym);
+        } else {
+            spec->bindings[n].params = ctor_fields;
+            spec->bindings[n].body   = rp_ctor_body(rtd_ref_expr, ctor_fields);
+        }
         spec->bindings[n].role   = RTD_ROLE_CONSTRUCTOR;
         n++;
 
@@ -274,6 +309,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
     rtd->name = name_sym; rtd->nfields = nfields;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
+    rtd->parent = V_FALSE; rtd->nparent = 0;
     rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
     rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
     for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
@@ -288,6 +324,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     val_t ctor_name   = vcar(ctor_form);
     val_t ctor_fields = vcdr(ctor_form);
 
+    spec->parent = V_FALSE;
     spec->bindings = (RecordBinding *)gc_alloc_raw_pinned(
         (size_t)(2 + 2 * (int)nfields) * sizeof(RecordBinding));
     int n = 0;

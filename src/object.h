@@ -578,7 +578,9 @@ typedef struct {
     val_t    predicate;   /* procedure, or V_FALSE if not yet/never set */
     val_t   *accessors;   /* val_t[nfields], GC-visible heap array; NULL until allocated */
     val_t   *mutators;    /* val_t[nfields], V_FALSE per immutable field; NULL until allocated */
-    val_t    field_names[]; /* flexible array of symbols -- must stay last */
+    val_t    parent;      /* parent RecordType (R6RS), or V_FALSE (#542) */
+    uint32_t nparent;     /* the parent's nfields: this type's own fields start here */
+    val_t    field_names[]; /* the parent's fields, then this type's own -- must stay last */
 } RecordType;
 
 /* Record instance */
