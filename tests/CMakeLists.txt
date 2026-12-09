@@ -472,6 +472,9 @@ if(BUILD_LLVM)
     # #421: the source backend's per-call scratch arrays were dynamic
     # allocas, so a loop making a call per iteration overflowed the C
     # stack. The test compiles by hand, pinned to the source backend.
+    add_test(NAME jit_perf_map
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/jit_perf_map_test.sh $<TARGET_FILE:curry>)
+    set_tests_properties(jit_perf_map PROPERTIES ENVIRONMENT "CURRY_JIT=on;CURRY_JIT_BACKEND=bytecode")
     add_test(NAME jit_loop_stack COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_loop_stack_tests.scm)
     set_tests_properties(jit_loop_stack PROPERTIES TIMEOUT 120
                          ENVIRONMENT "CURRY_JIT_BACKEND=source")

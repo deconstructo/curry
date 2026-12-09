@@ -50,6 +50,10 @@ public:
     /* Look up a symbol by name.  Returns the address or throws. */
     uint64_t lookup(const std::string &name);
 
+    /* With CURRY_JIT_PERF_MAP=1, list the functions compiled since the last
+     * call under `label` in the perf map. The caller holds the JIT lock. */
+    void name_for_profilers(const std::string &label);
+
     /* Shared LLVMContext.  One context per module is safer for MT; use
      * make_context() to get a fresh one per compilation unit. */
     static std::unique_ptr<llvm::LLVMContext> make_context();

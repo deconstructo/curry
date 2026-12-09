@@ -40,6 +40,7 @@ that is called once is not compiled either.
 | `CURRY_JIT_BACKEND=source` | Compile from the saved source form of the procedure (the old default; refuses closures that capture variables and library code) |
 | `CURRY_JIT_LOG=1` | At exit, print to stderr how many chunks were compiled and how many were refused, by reason |
 | `CURRY_JIT_LOG=2` | Also print one line for each chunk when it is compiled or refused |
+| `CURRY_JIT_PERF_MAP=1` | Write `/tmp/perf-<pid>.map` so Linux `perf` can name compiled procedures (see below) |
 | `CURRY_DEBUG_UNBOUND=1` | Not JIT-specific. When a global lookup fails, print to stderr the symbol, the chunk and its environment, and the chunk's bytecode before raising the error (#570). Used by the `toml` test |
 | `CURRY_DEBUG_COMPILE_SYM=name` | Not JIT-specific. The compiler logs to stderr each place it binds, drops or loads a variable called `name`, with its local list, and every inlined parameter binding (#570). Used by the `toml` test |
 
@@ -47,6 +48,26 @@ To check a program for JIT bugs, run it with `CURRY_JIT=off` and with
 `CURRY_JIT=force` and compare the output. `ctest` does this for a set of
 core suites (`jit_force_*`); `CURRY_JIT=force ctest --test-dir build` does it
 for all of them.
+
+## Profiling native code with perf
+
+The built-in profiler runs procedures as bytecode, so it does not measure
+native code. On Linux, use `perf`:
+
+```bash
+CURRY_JIT_PERF_MAP=1 perf record -g ./build/curry program.scm
+perf report
+```
+
+Compiled procedures appear as `scheme:name (file:line) [symbol]`. The setting
+also keeps frame pointers in compiled code, which `-g` needs. The C runtime
+needs them too: a Release build with GCC drops them, so configure it with
+`-DCMAKE_C_FLAGS=-fno-omit-frame-pointer -DCMAKE_CXX_FLAGS=-fno-omit-frame-pointer`. The map file
+stays in `/tmp` after the program ends, because `perf report` reads it then.
+A child made by `fork` writes no map. macOS has no `perf`, and
+Instruments does not read this file.
+
+With `CURRY_JIT_BACKEND=source` the names are only `<source-compiled>`.
 
 ## The bytecode backend (the default since B2b)
 
