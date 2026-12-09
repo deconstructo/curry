@@ -136,6 +136,14 @@ typedef struct VM {
      * unwinding (vm_release_overflow_pages) gives the pages the deep
      * recursion touched back to the OS. */
     bool          overflowed;
+
+    /* #600: the names of the enclosing local macros and local variables,
+     * which the syntax-rules code reads while a transformer expression runs
+     * (sr_get_current_local_macros and sr_get_current_local_vars). They are
+     * here, not in thread-local variables, because the collector scans this
+     * struct but not thread-local storage. */
+    val_t         sr_local_macros;
+    val_t         sr_local_vars;
 } VM;
 
 /* Per-thread VM instance — each thread must call vm_init() before use */
