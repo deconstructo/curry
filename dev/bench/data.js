@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796813135376,
+  "lastUpdate": 1796813403434,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28468,6 +28468,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 47.116,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35d522ea228a9950df96632ba20a92a0c145f399",
+          "message": "Merge pull request #605 from deconstructo/feat/601-gc-stress\n\nfeat(#601): CURRY_GC_STRESS build that collects every few allocations",
+          "timestamp": "2026-12-09T21:49:20+11:00",
+          "tree_id": "6a1969b69e5311735f13c7fc92a19c764ad633f0",
+          "url": "https://github.com/deconstructo/curry/commit/35d522ea228a9950df96632ba20a92a0c145f399"
+        },
+        "date": 1796813401623,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.232,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.014,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 190.503,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 321.065,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 79.155,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 111.504,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 87.802,
             "unit": "ms"
           }
         ]
