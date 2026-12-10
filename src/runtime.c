@@ -229,10 +229,14 @@ void *ctl_handler_below(void *h) {
     return NULL;
 }
 
-void ctl_unwind_above(void *p) {
+/* True when an after thunk was skipped for lack of C stack (#598): the caller
+ * must tell the program instead of delivering the continuation's value. */
+bool ctl_unwind_above(void *p) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].p == p) { ctl_pop_to(i + 1); break; }
+    bool skipped = ctl_thunk_skipped;
     ctl_thunk_skipped = false;
+    return skipped;
 }
 
 #ifndef NDEBUG
@@ -265,8 +269,8 @@ void ctl_check(const char *where) {
 
 /* Leave the wind frames above `target` (NULL: all of them). Used by the
  * retry paths of atomically; a raise and a continuation call unwind through
- * ctl_pop_to. */
-void wind_unwind_to(WindFrame *target) {
+ * ctl_pop_to. True when an after thunk was skipped for lack of C stack (#598). */
+bool wind_unwind_to(WindFrame *target) {
     while (current_wind != target) {
         WindFrame *wf = current_wind;
         int i = ctl_stack.n - 1;
@@ -274,7 +278,9 @@ void wind_unwind_to(WindFrame *target) {
         if (i < 0) { current_wind = wf->prev; continue; }   /* no record: nothing above it */
         ctl_pop_to(i);
     }
+    bool skipped = ctl_thunk_skipped;
     ctl_thunk_skipped = false;
+    return skipped;
 }
 
 /* A call/cc is live while its CTL_ESCAPE record is on the stack (#443): the
@@ -721,7 +727,14 @@ val_t apply(val_t proc, val_t args) {
         cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
         __asm__ volatile("" ::: "memory");
         ctl_check("continuation call");
-        ctl_unwind_above(cont);
+        if (ctl_unwind_above(cont)) {
+            /* An after thunk was left out, so the jump would deliver the value
+             * as if every one had run. The handler hears of that instead,
+             * the way a raise does (#597, #598). */
+            vm_note_overflow();
+            raise_unwind(make_error(V_FALSE, EC_STACK_OVERFLOW,
+                                    "continuation: call stack overflow, after thunks skipped"));
+        }
         longjmp(*(jmp_buf *)cont->jmpbuf, 1);
     }
     if (vis_param(proc)) {

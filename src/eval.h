@@ -275,7 +275,8 @@ typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3, CTL_SKIP = 4 } Ctl
 void ctl_push(CtlKind kind, void *p);
 void ctl_remove(void *p);
 int  ctl_depth(void);
-void ctl_unwind_above(void *p); /* pop what was entered after p's record, running wind cleanups; p's record stays */
+bool ctl_unwind_above(void *p); /* pop what was entered after p's record, running wind cleanups; p's record stays.
+                                 * True when an after thunk was skipped for lack of C stack (#598). */
 void ctl_drop_dead(int depth);  /* a retry's landing: drop the records of frames the jump left, keep the wind ones */
 void ctl_truncate(int depth);   /* drop records until `depth` remain (a retry that jumped past frames) */
 void ctl_check(const char *where);
