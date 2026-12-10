@@ -68,7 +68,7 @@ typedef struct {
  * locals/upvalues) -- V_FALSE here means exactly that "not currently
  * tracked, must be the compiled path" case, and sr_compile_fn maps it to
  * GLOBAL_ENV directly, so no separate handling is needed on that path. */
-static CURRY_THREAD_LOCAL val_t sr_current_env = V_FALSE;
+static CURRY_THREAD_LOCAL val_t sr_current_env = V_FALSE;  /* gc-ok: also in chunk->target_env or GLOBAL_ENV */
 
 val_t sr_get_current_env(void) { return sr_current_env; }
 void  sr_set_current_env(val_t env) { sr_current_env = env; }
@@ -91,7 +91,7 @@ void  sr_set_current_env(val_t env) { sr_current_env = env; }
 /* #600: kept in the thread's VM, which the collector scans; thread-local
  * storage it does not. The thread-local copy is only for a thread with no
  * VM, which never runs a transformer expression. */
-static CURRY_THREAD_LOCAL val_t sr_current_local_macros = V_NIL;
+static CURRY_THREAD_LOCAL val_t sr_current_local_macros = V_NIL;  /* gc-ok: fallback for a thread with no VM only (#600) */
 
 val_t sr_get_current_local_macros(void) {
     return vm ? vm->sr_local_macros : sr_current_local_macros;
@@ -108,7 +108,7 @@ void sr_set_current_local_macros(val_t names) {
  * GLOBAL_ENV, which holds no locals, so `y` looked like an introduced
  * binder (issue #361). compile_define_syntax/compile_let_syntax set it
  * around each compile_time_eval call, save/restore-style. */
-static CURRY_THREAD_LOCAL val_t sr_current_local_vars = V_NIL;   /* #600: see above */
+static CURRY_THREAD_LOCAL val_t sr_current_local_vars = V_NIL;  /* gc-ok: fallback for a thread with no VM only (#600) */
 
 val_t sr_get_current_local_vars(void) {
     return vm ? vm->sr_local_vars : sr_current_local_vars;
