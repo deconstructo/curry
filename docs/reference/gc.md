@@ -250,3 +250,13 @@ places, so try several. It tests only code that runs, and direct `GC_MALLOC`
 calls are not counted. Expect timeouts and failures in tests that measure time
 or memory. Build in a directory inside the source tree, or the tests do not
 find the library modules.
+
+### Thread-local Scheme values
+
+Boehm does not scan thread-local storage. A `CURRY_THREAD_LOCAL val_t` is safe
+only when something it scans also holds the value: a C-stack local, a VM field
+(`vm->sr_local_macros` is one, #600) or an uncollectable object. Each such
+variable needs a `gc-ok:` comment saying which, on its line or the line above.
+`tests/check_tls_values.sh` (the `tls_values` test) fails when one lacks it. The
+audit in #601 found no other case: `malloc` memory in `src/` holds no `val_t`,
+and wind frames, STM state and FFI callbacks are pinned or registered roots.

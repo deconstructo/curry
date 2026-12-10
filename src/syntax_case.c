@@ -37,7 +37,7 @@ static CURRY_THREAD_LOCAL long sc_cur_mark = 0;
  * real (`list`, a helper) from a binder to rename. A tree-walked closure
  * knows its own; for compiled code the compiler has set the current
  * environment to the chunk's target (never a use-site local). */
-static CURRY_THREAD_LOCAL val_t sc_cur_def_env = V_FALSE;
+static CURRY_THREAD_LOCAL val_t sc_cur_def_env = V_FALSE;  /* gc-ok: also held by the macro (s->def_env) being expanded */
 
 /* ---- Syntax objects ---- */
 
