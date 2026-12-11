@@ -73,6 +73,7 @@ static long count_occ(val_t e, val_t var) {
 
 /* r^k for a nonnegative m and k >= 1, or false if it does not fit. */
 static bool ipow(long long m, long k, long long *out) {
+    if (m <= 1) { *out = m; return true; }     /* 0^k, 1^k: do not loop k times */
     long long acc = 1;
     for (long i = 0; i < k; i++)
         if (__builtin_mul_overflow(acc, m, &acc)) return false;
@@ -118,10 +119,14 @@ static bool exact_int_log(val_t base, val_t r, val_t *out) {
  * holds the only occurrence of var. Each operator on the path from the root of
  * lhs down to var is undone on the other side. An even integer power gives two
  * values, so one call can add more than one. */
-static void peel(val_t lhs, val_t rhs, val_t var, val_t *out) {
+static void peel(val_t lhs, val_t rhs, val_t var, val_t *out, long *budget) {
     check_c_stack_depth("symbolic");
+    if (--*budget < 0)
+        scm_raise(V_FALSE, "isolate: too many cases for %s (nested even powers)", var_name(var));
 
     if (vis_symvar(lhs)) {                 /* the only occurrence: lhs is var */
+        if (vis_number(rhs) && !num_is_finite(rhs))
+            scm_raise(V_FALSE, "isolate: %s has no finite real value here", var_name(var));
         *out = scm_cons(sx_simplify(rhs), *out);
         return;
     }
@@ -143,7 +148,7 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out) {
     if (op == SX_ADD) {
         val_t others = vfix(0);
         for (int i = 0; i < n; i++) if (i != at) others = sx_add(others, a[i]);
-        peel(a[at], sx_sub(rhs, others), var, out);
+        peel(a[at], sx_sub(rhs, others), var, out, budget);
         return;
     }
     if (op == SX_MUL) {
@@ -154,25 +159,25 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out) {
                       var_name(var));
         /* A symbolic factor is taken to be nonzero, as solve does for a
          * leading coefficient. */
-        peel(a[at], sx_div(rhs, others), var, out);
+        peel(a[at], sx_div(rhs, others), var, out, budget);
         return;
     }
     if (op == SX_SUB && n == 2) {
-        if (at == 0) peel(a[0], sx_add(rhs, a[1]), var, out);
-        else         peel(a[1], sx_sub(a[0], rhs), var, out);      /* a - x = r */
+        if (at == 0) peel(a[0], sx_add(rhs, a[1]), var, out, budget);
+        else         peel(a[1], sx_sub(a[0], rhs), var, out, budget);      /* a - x = r */
         return;
     }
     if (op == SX_NEG && n == 1) {
-        peel(a[0], sx_neg(rhs), var, out);
+        peel(a[0], sx_neg(rhs), var, out, budget);
         return;
     }
     if (op == SX_DIV && n == 2) {
         if (at == 0) {
-            peel(a[0], sx_mul(rhs, a[1]), var, out);               /* x / b = r */
+            peel(a[0], sx_mul(rhs, a[1]), var, out, budget);               /* x / b = r */
         } else {
             if (vis_number(rhs) && num_is_zero(rhs))               /* a / x = 0 */
                 scm_raise(V_FALSE, "isolate: %s would have to be infinite", var_name(var));
-            peel(a[1], sx_div(a[0], rhs), var, out);               /* a / x = r */
+            peel(a[1], sx_div(a[0], rhs), var, out, budget);               /* a / x = r */
         }
         return;
     }
@@ -184,13 +189,11 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out) {
             val_t root;
             if (!(vis_fixnum(e) && vunfix(e) > 0 && exact_int_root(rhs, vunfix(e), &root)))
                 root = sx_expt(rhs, sx_div(vfix(1), e));
-            peel(a[0], root, var, out);
+            peel(a[0], root, var, out, budget);
             /* An even integer power has the negative root too. Each nested
              * even power doubles the values, so a deep nest is capped. */
             if (vis_fixnum(e) && (vunfix(e) % 2 == 0) && !(vis_number(root) && num_is_zero(root))) {
-                if (scm_list_length(*out) > MAX_VALUES)
-                    scm_raise(V_FALSE, "isolate: more than %d values for %s", MAX_VALUES, var_name(var));
-                peel(a[0], sx_neg(root), var, out);
+                peel(a[0], sx_neg(root), var, out, budget);
             }
         } else {                                                   /* b ^ x = r */
             val_t b = a[0];
@@ -198,23 +201,47 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out) {
                 scm_raise(V_FALSE, "isolate: the base %s does not determine %s",
                           num_is_zero(b) ? "0" : "1", var_name(var));
             val_t k;
-            if (exact_int_log(b, rhs, &k)) peel(a[1], k, var, out);
-            else peel(a[1], sx_div(sx_log(rhs), sx_log(b)), var, out);   /* principal log */
+            if (exact_int_log(b, rhs, &k)) peel(a[1], k, var, out, budget);
+            else peel(a[1], sx_div(sx_log(rhs), sx_log(b)), var, out, budget);   /* principal log */
         }
         return;
     }
     if (op == SX_SQRT && n == 1) {                                 /* can add a root */
-        peel(a[0], sx_expt(rhs, vfix(2)), var, out);
+        if (vis_number(rhs) && num_is_negative(rhs)) return;       /* sqrt is never negative */
+        peel(a[0], sx_expt(rhs, vfix(2)), var, out, budget);
         return;
     }
-    if (op == SX_EXP && n == 1) { peel(a[0], sx_log(rhs), var, out); return; }
-    if (op == SX_LOG && n == 1) { peel(a[0], sx_exp(rhs), var, out); return; }
-    if (op == SX_ASIN && n == 1) { peel(a[0], sx_sin(rhs), var, out); return; }
-    if (op == SX_ACOS && n == 1) { peel(a[0], sx_cos(rhs), var, out); return; }
-    if (op == SX_ATAN && n == 1) { peel(a[0], sx_tan(rhs), var, out); return; }
+    if (op == SX_EXP && n == 1) { peel(a[0], sx_log(rhs), var, out, budget); return; }
+    if (op == SX_LOG && n == 1) { peel(a[0], sx_exp(rhs), var, out, budget); return; }
+    if ((op == SX_ASIN || op == SX_ACOS || op == SX_ATAN) && n == 1 && vis_number(rhs)) {
+        /* Outside the range of the function there is no value. */
+        double r = num_to_double(rhs), h = M_PI / 2;
+        if (op == SX_ASIN && (r < -h || r > h)) return;
+        if (op == SX_ACOS && (r < 0 || r > M_PI)) return;
+        if (op == SX_ATAN && (r <= -h || r >= h)) return;
+    }
+    if (op == SX_ASIN && n == 1) { peel(a[0], sx_sin(rhs), var, out, budget); return; }
+    if (op == SX_ACOS && n == 1) { peel(a[0], sx_cos(rhs), var, out, budget); return; }
+    if (op == SX_ATAN && n == 1) { peel(a[0], sx_tan(rhs), var, out, budget); return; }
 
     scm_raise(V_FALSE, "isolate: no inverse for %s (it has no single inverse, or is not supported)",
               vis_symbol(op) ? sym_cstr(op) : "this operator");
+}
+
+/* Whether every operator between the root of e and var can be undone. */
+static bool can_peel(val_t e, val_t var) {
+    check_c_stack_depth("symbolic");
+    if (vis_symvar(e)) return true;
+    if (!vis_symexpr(e)) return false;
+    SymExpr *se = as_symexpr(e);
+    val_t op = se->op;
+    bool ok = op == SX_ADD || op == SX_MUL || op == SX_SUB || op == SX_NEG || op == SX_DIV ||
+              op == SX_EXPT || op == SX_SQRT || op == SX_EXP || op == SX_LOG ||
+              op == SX_ASIN || op == SX_ACOS || op == SX_ATAN;
+    if (!ok) return false;
+    for (uint32_t i = 0; i < se->nargs; i++)
+        if (count_occ(se->args[i], var) > 0) return can_peel(se->args[i], var);
+    return false;
 }
 
 /* A value that a sign assumption on var rules out, when it is a number. */
@@ -246,7 +273,8 @@ val_t sx_isolate(val_t eq, val_t var) {
     if (nr == 1) { val_t t = lhs; lhs = rhs; rhs = t; }   /* put var on the left */
 
     val_t vals = V_NIL;                                   /* built in reverse */
-    peel(lhs, rhs, var, &vals);
+    long budget = 4 * MAX_VALUES;
+    peel(lhs, rhs, var, &vals, &budget);
 
     /* Reverse into the order the values were found, keeping those that a sign
      * assumption on var allows. */
@@ -273,11 +301,14 @@ val_t sx_eliminate(val_t eqs, val_t var) {
         list[i] = vcar(p);
         if (!sx_is_equation(list[i]))
             scm_raise(V_FALSE, "eliminate: item %d is not an equation, made with (equation lhs rhs)", i + 1);
-        if (k < 0 && count_occ(list[i], var) == 1) k = i;
+        if (k < 0 && count_occ(list[i], var) == 1) {
+            SymExpr *q = as_symexpr(list[i]);
+            if (can_peel(count_occ(q->args[0], var) ? q->args[0] : q->args[1], var)) k = i;
+        }
     }
     if (k < 0)
         scm_raise(V_FALSE,
-                  "eliminate: %s does not appear exactly once in any equation, so none can be isolated for it",
+                  "eliminate: %s does not appear exactly once, under invertible operators, in any equation",
                   var_name(var));
 
     val_t isolated = sx_isolate(list[k], var);

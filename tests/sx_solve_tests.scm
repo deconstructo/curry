@@ -111,9 +111,23 @@
 ;; Each nested even power doubles the values. 12 levels gives 4096, past the cap.
 (define (nest-squares n e) (if (= n 0) e (nest-squares (- n 1) (expt e 2))))
 (assert-true "a deep nest of even powers is refused"
-  (raises-with? (lambda () (isolate (equation (nest-squares 12 x) y) x)) "more than"))
+  (raises-with? (lambda () (isolate (equation (nest-squares 12 x) y) x)) "too many cases"))
 (assert-equal "a shallow nest still gives every root"
   (length (isolate (equation (nest-squares 3 x) y) x)) 8)
+
+;; Review findings: a huge exponent with a right side above 1 must not loop.
+(assert-equal "x^1000000000000 = 5 has no exact root and answers at once"
+  (length (isolate (equation (expt x 1000000000000) 5) x)) 2)
+;; No real value: no NaN or infinity as an answer.
+(assert-true "x^2 = -4 is refused, not NaN"
+  (raises-with? (lambda () (isolate (equation (expt x 2) -4) x)) "no finite real value"))
+(assert-true "exp(x) = 0 is refused, not -inf"
+  (raises-with? (lambda () (isolate (equation (exp x) 0) x)) "no finite real value"))
+;; Outside the range of the function being undone there is no value.
+(assert-equal "sqrt(x) = -2 has no value" (isolate (equation (sqrt x) -2) x) '())
+(assert-equal "asin(x) = 5 has no value" (isolate (equation (asin x) 5) x) '())
+(assert-equal "acos(x) = -1 has no value" (isolate (equation (acos x) -1) x) '())
+(assert-equal "sqrt(x) = 2 still gives 4" (values-of (isolate (equation (sqrt x) 2) x)) '(4))
 
 ;;; ---- isolate: refusals ----
 
@@ -165,6 +179,10 @@
   (raises-with? (lambda () (eliminate (list (+ x 1)) x)) "not an equation"))
 (assert-true "eliminate wants a non-empty list"
   (raises-with? (lambda () (eliminate '() x)) "non-empty"))
+
+;; eliminate skips an equation whose operator cannot be undone.
+(assert-equal "eliminate uses the isolatable equation"
+  (length (eliminate (list (equation (sin x) y) (equation (+ x 1) 5)) x)) 1)
 
 ;;; ---- report ----
 

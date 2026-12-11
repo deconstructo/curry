@@ -572,7 +572,8 @@ The inverses it knows: `+`, `-`, unary `-`, `*`, `/`, `expt` (variable in the ba
 - The result is always a list. An even integer power gives two values, the positive and the negative root.
 - If `x` carries a `'positive` or `'negative` assumption, a numeric value that the assumption rules out is dropped. With `(sym-var 'x 'positive)`, `x² = 4` gives `((= x 2))`, and `x = -1` gives `()`.
 - A symbolic factor or divisor is taken to be nonzero, as `solve` does for a leading coefficient. A divisor that is exactly zero raises an error.
-- `sqrt` is undone by squaring, which can add a value that does not satisfy the original equation. A logarithm uses the principal value.
+- When the other side is a number outside the range of `sqrt`, `asin`, `acos` or `atan`, there is no value and the result is `()`. A symbolic other side is not checked, so `sqrt` undone by squaring can still add a value that does not satisfy the original equation. A logarithm uses the principal value.
+- A result that is not a finite real number (`x² = -4`, `exp(x) = 0`) raises an error, never NaN or infinity. If several equations are given to `eliminate`, it uses the first one where `x` appears once under operators that can be undone.
 - Operators with no single inverse (`sin`, `cos`, `tan`, `abs` and the like) raise an error, as does an equation where `x` appears more than once or not at all. For a polynomial in `x`, use `solve`.
 
 ### `eliminate`
