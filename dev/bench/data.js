@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796976768855,
+  "lastUpdate": 1796978034609,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28881,6 +28881,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 72.672,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "036d49db8ac68f10dbec2eb85ffc6b354aa2e1a6",
+          "message": "Merge pull request #616 from deconstructo/fix/615-solve-irreducible\n\nfix(#615): solve raises on an irreducible polynomial and solves symbolic quadratics; correct the solve design doc",
+          "timestamp": "2026-12-11T19:32:56+11:00",
+          "tree_id": "a798b254716766a41ae501bd5d9329461ded85b0",
+          "url": "https://github.com/deconstructo/curry/commit/036d49db8ac68f10dbec2eb85ffc6b354aa2e1a6"
+        },
+        "date": 1796978032706,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.226,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.721,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 184.495,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 315.336,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 78.28,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 113.142,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 85.854,
             "unit": "ms"
           }
         ]
