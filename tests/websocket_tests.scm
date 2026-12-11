@@ -127,7 +127,10 @@
 ;; accept, which had its own narrow TOCTOU race -- #238 closed that at
 ;; the C level with a real non-blocking-accept retry loop, so this can
 ;; just pass the timeout straight through).
-(define %accept-timeout-ms 10000)
+;; Issue #604: 10 s was too tight on an oversubscribed runner (the client
+;; stalled in connect() past the deadline). 30 s still ends before ctest's
+;; 60 s TIMEOUT, so a real hang is still reported by the server actor.
+(define %accept-timeout-ms 30000)
 
 ;; Issue #604: when a mock server actor raised (e.g. its tcp-accept timed out
 ;; on an overloaded CI runner), the actor died without a word and the main

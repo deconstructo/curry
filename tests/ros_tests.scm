@@ -123,7 +123,10 @@
 ;; loop against a deadline (#238 -- #237's first cut used a separate
 ;; socket-ready? poll before a blocking accept, which had its own
 ;; narrow TOCTOU race).
-(define %accept-timeout-ms 10000)
+;; Issue #604: 10 s was too tight on an oversubscribed runner (the client
+;; stalled in connect() past the deadline). 30 s still ends before ctest's
+;; 60 s TIMEOUT, so a real hang is still reported by the server actor.
+(define %accept-timeout-ms 30000)
 
 (define server-thread
   (spawn (lambda ()
