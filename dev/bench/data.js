@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797003778803,
+  "lastUpdate": 1797004638346,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29058,6 +29058,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 73.36,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dede02e1afb5d9f95f50d50b72b19c66acfe36a4",
+          "message": "Merge pull request #620 from deconstructo/feat/10-equation-names\n\nfeat(#10): Akkadian and cuneiform names for the equation procedures",
+          "timestamp": "2026-12-12T02:56:26+11:00",
+          "tree_id": "7c2316ca1197c53865939575b4f9c5bcd4559f39",
+          "url": "https://github.com/deconstructo/curry/commit/dede02e1afb5d9f95f50d50b72b19c66acfe36a4"
+        },
+        "date": 1797004636620,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.041,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.961,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 100.451,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 217.432,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.317,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 67.109,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 50.076,
             "unit": "ms"
           }
         ]
