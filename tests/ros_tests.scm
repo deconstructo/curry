@@ -90,6 +90,21 @@
 
 ;;; ---- the mock rosbridge server: a fixed scripted exchange ----
 
+;; Issue #604: when a mock server actor raised (e.g. its tcp-accept timed out
+;; on an overloaded CI runner), the actor died without a word and the main
+;; thread waited on a semaphore until ctest's 60 s TIMEOUT, with nothing in the
+;; log naming the cause. A server body run through this reports the error and
+;; fails the whole test at once.
+(define (run-server-actor! label thunk)
+  (guard (e (#t (let ((err (current-error-port)))
+                  (display "FAIL: mock server actor " err) (display label err)
+                  (display " died: " err)
+                  (display (if (error-object? e) (error-object-message e) e) err)
+                  (newline err)
+                  (flush-output-port err)
+                  (exit 1))))
+    (thunk)))
+
 ;; Issue #110: a hardcoded port collides under CI parallel load. 0 asks
 ;; the OS for an arbitrary free ephemeral port; socket-local-port reads
 ;; back which one it actually picked.
@@ -112,6 +127,7 @@
 
 (define server-thread
   (spawn (lambda ()
+   (run-server-actor! "server-thread" (lambda ()
            (let* ((conn (tcp-accept listener %accept-timeout-ms)) (in (car conn)) (out (cdr conn)))
              (server-accept! in out)
 
@@ -146,7 +162,7 @@
              (hash-table-set! seen "service_response_from_client" (json-parse (server-recv-text! in)))
              (sem-post! server-done)
 
-             (close-port in) (close-port out)))))
+             (close-port in) (close-port out)))))))
 
 ;;; ---- drive the real client module against it ----
 
@@ -210,9 +226,10 @@
 ;; answering the call_service the client is about to send.
 (define close-test-server
   (spawn (lambda ()
+   (run-server-actor! "close-test-server" (lambda ()
            (let* ((c (tcp-accept close-test-listener %accept-timeout-ms)) (in (car c)) (out (cdr c)))
              (server-accept! in out)
-             (close-port in) (close-port out)))))
+             (close-port in) (close-port out)))))))
 
 (define close-test-conn
   (ros-connect (string-append "ws://127.0.0.1:" (number->string close-test-port) "/")))
