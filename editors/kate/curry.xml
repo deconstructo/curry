@@ -7,6 +7,10 @@
           author="curry" license="MIT">
   <highlighting>
     <list name="forms">
+      <item>%guard-call/cc</item>
+      <item>%guard-eq</item>
+      <item>%guard-reraise</item>
+      <item>%guard-with-exception-handler</item>
       <item>...</item>
       <item>=&gt;</item>
       <item>and</item>
@@ -55,15 +59,19 @@
       <item>parameterize</item>
       <item>prefix</item>
       <item>quasiquote</item>
+      <item>quasisyntax</item>
       <item>quote</item>
       <item>read-error</item>
       <item>rename</item>
       <item>set!</item>
       <item>symbolic</item>
+      <item>syntax</item>
       <item>syntax-rules</item>
       <item>unless</item>
       <item>unquote</item>
       <item>unquote-splicing</item>
+      <item>unsyntax</item>
+      <item>unsyntax-splicing</item>
       <item>when</item>
       <item>with-assumptions</item>
       <item>→</item>
@@ -145,21 +153,47 @@
       <item>𒌝𒌋</item>
     </list>
     <list name="builtins">
+      <item>%assumption-flags</item>
+      <item>%assumption-restore!</item>
+      <item>%assumption-set!</item>
       <item>%channel-blocked?</item>
       <item>%channel-try-recv</item>
       <item>%channel-try-send</item>
       <item>%condition-type-register!</item>
+      <item>%control-depth</item>
+      <item>%define-algebra!</item>
+      <item>%define-global!</item>
+      <item>%define-rule!</item>
+      <item>%define-syntax!</item>
+      <item>%define-syntax-in!</item>
+      <item>%delay-force-promise</item>
+      <item>%delay-promise</item>
       <item>%find-restart</item>
+      <item>%flonum-raw-bits</item>
       <item>%handler-bind-1</item>
+      <item>%indexed-pairs</item>
       <item>%invoke-restart</item>
       <item>%make-condition</item>
+      <item>%make-record-type</item>
       <item>%make-restart</item>
+      <item>%object-id</item>
+      <item>%object-size</item>
       <item>%or-else</item>
+      <item>%parameterize</item>
+      <item>%raise-deferred-error</item>
+      <item>%raw-bits-&gt;flonum</item>
       <item>%record-ctor</item>
+      <item>%record-ctor-apply</item>
       <item>%record-pred?</item>
       <item>%record-ref</item>
       <item>%record-set!</item>
+      <item>%rtd-set-accessor!</item>
+      <item>%rtd-set-constructor!</item>
+      <item>%rtd-set-mutator!</item>
+      <item>%rtd-set-predicate!</item>
       <item>%signal</item>
+      <item>%sym-expr-list</item>
+      <item>%with-assumptions</item>
       <item>%with-restarts</item>
       <item>*</item>
       <item>+</item>
@@ -205,6 +239,8 @@
       <item>best-rational-approx</item>
       <item>beta</item>
       <item>big-omega</item>
+      <item>bignum?</item>
+      <item>binary-port?</item>
       <item>binomial</item>
       <item>bitwise-and</item>
       <item>bitwise-not</item>
@@ -221,10 +257,18 @@
       <item>bytevector-u8-ref</item>
       <item>bytevector-u8-set!</item>
       <item>bytevector?</item>
+      <item>caaaar</item>
+      <item>caaadr</item>
       <item>caaar</item>
+      <item>caadar</item>
+      <item>caaddr</item>
       <item>caadr</item>
       <item>caar</item>
+      <item>cadaar</item>
+      <item>cadadr</item>
       <item>cadar</item>
+      <item>caddar</item>
+      <item>cadddr</item>
       <item>caddr</item>
       <item>cadr</item>
       <item>call-with-current-continuation</item>
@@ -238,10 +282,18 @@
       <item>car</item>
       <item>carmichael</item>
       <item>catalan</item>
+      <item>cdaaar</item>
+      <item>cdaadr</item>
       <item>cdaar</item>
+      <item>cdadar</item>
+      <item>cdaddr</item>
       <item>cdadr</item>
       <item>cdar</item>
+      <item>cddaar</item>
+      <item>cddadr</item>
       <item>cddar</item>
+      <item>cdddar</item>
+      <item>cddddr</item>
       <item>cdddr</item>
       <item>cddr</item>
       <item>cdr</item>
@@ -311,6 +363,8 @@
       <item>curry-jit-eval</item>
       <item>curry-llvm-available?</item>
       <item>curry-llvm-dump-last</item>
+      <item>curry-version</item>
+      <item>curry-version-alist</item>
       <item>deficient?</item>
       <item>degree</item>
       <item>delete-file</item>
@@ -318,6 +372,7 @@
       <item>digamma</item>
       <item>digit-value</item>
       <item>dimension</item>
+      <item>disassemble</item>
       <item>display</item>
       <item>divergence</item>
       <item>divisor-count</item>
@@ -328,15 +383,21 @@
       <item>down?</item>
       <item>drop-assumption!</item>
       <item>dynamic-wind</item>
+      <item>eliminate</item>
       <item>elliptic-e</item>
       <item>elliptic-f</item>
       <item>elliptic-k</item>
       <item>elliptic-pi</item>
       <item>emergency-exit</item>
+      <item>environment</item>
       <item>eof-object</item>
       <item>eof-object?</item>
       <item>eq?</item>
       <item>equal?</item>
+      <item>equation</item>
+      <item>equation-lhs</item>
+      <item>equation-rhs</item>
+      <item>equation?</item>
       <item>eqv?</item>
       <item>erf</item>
       <item>erfc</item>
@@ -361,6 +422,7 @@
       <item>expt</item>
       <item>extended-gcd</item>
       <item>factor</item>
+      <item>features</item>
       <item>fibonacci</item>
       <item>file-error?</item>
       <item>file-exists?</item>
@@ -434,12 +496,17 @@
       <item>interval-midpoint</item>
       <item>interval-width</item>
       <item>interval?</item>
+      <item>isolate</item>
       <item>jacobi-symbol</item>
       <item>jiffies-per-second</item>
+      <item>jit-backend</item>
       <item>jit-call-depth</item>
       <item>jit-compile!</item>
+      <item>jit-compiled?</item>
+      <item>jit-refusal-reason</item>
       <item>kronecker-symbol</item>
       <item>laguerre</item>
+      <item>lang-translate</item>
       <item>laplace</item>
       <item>laplacian</item>
       <item>laurent</item>
@@ -456,6 +523,7 @@
       <item>list-&gt;string</item>
       <item>list-&gt;up</item>
       <item>list-&gt;vector</item>
+      <item>list-actors</item>
       <item>list-copy</item>
       <item>list-head</item>
       <item>list-ref</item>
@@ -466,6 +534,9 @@
       <item>log</item>
       <item>log-gamma</item>
       <item>lucas</item>
+      <item>macro?</item>
+      <item>macroexpand</item>
+      <item>macroexpand-1</item>
       <item>magnitude</item>
       <item>make-bytevector</item>
       <item>make-channel</item>
@@ -523,6 +594,7 @@
       <item>mpfr-zeta</item>
       <item>mpfr?</item>
       <item>multinomial</item>
+      <item>multivector?</item>
       <item>nan?</item>
       <item>negative?</item>
       <item>newline</item>
@@ -538,6 +610,8 @@
       <item>octonion?</item>
       <item>odd?</item>
       <item>omega</item>
+      <item>open-binary-input-file</item>
+      <item>open-binary-output-file</item>
       <item>open-input-bytevector</item>
       <item>open-input-file</item>
       <item>open-input-string</item>
@@ -558,11 +632,21 @@
       <item>poly-gcd</item>
       <item>poly-resultant</item>
       <item>poly-squarefree</item>
+      <item>port-file-descriptor</item>
+      <item>port-line</item>
+      <item>port-position</item>
       <item>port?</item>
       <item>positive?</item>
       <item>prev-prime</item>
       <item>prime-factors</item>
       <item>prime?</item>
+      <item>procedure-arglist</item>
+      <item>procedure-arity</item>
+      <item>procedure-closure</item>
+      <item>procedure-file</item>
+      <item>procedure-lambda</item>
+      <item>procedure-line</item>
+      <item>procedure-name</item>
       <item>procedure?</item>
       <item>profiling-report</item>
       <item>profiling-reset</item>
@@ -597,8 +681,11 @@
       <item>random-source-&gt;random-real</item>
       <item>random-source-pseudo-randomize!</item>
       <item>random-source-randomize!</item>
+      <item>random-source-state-ref</item>
+      <item>random-source-state-set!</item>
       <item>random-source?</item>
       <item>rational?</item>
+      <item>rationalize</item>
       <item>read</item>
       <item>read-bytevector</item>
       <item>read-bytevector!</item>
@@ -610,6 +697,15 @@
       <item>real-part</item>
       <item>real?</item>
       <item>receive</item>
+      <item>record-rtd</item>
+      <item>record-type-accessors</item>
+      <item>record-type-constructor</item>
+      <item>record-type-field-names</item>
+      <item>record-type-mutators</item>
+      <item>record-type-name</item>
+      <item>record-type-predicate</item>
+      <item>record-type?</item>
+      <item>record?</item>
       <item>reduce</item>
       <item>reduce/seq</item>
       <item>ref</item>
@@ -672,6 +768,7 @@
       <item>string-&gt;number</item>
       <item>string-&gt;symbol</item>
       <item>string-&gt;utf8</item>
+      <item>string-&gt;vector</item>
       <item>string-append</item>
       <item>string-ci&lt;=?</item>
       <item>string-ci&lt;?</item>
@@ -686,6 +783,7 @@
       <item>string-foldcase</item>
       <item>string-for-each</item>
       <item>string-length</item>
+      <item>string-map</item>
       <item>string-ref</item>
       <item>string-set!</item>
       <item>string-upcase</item>
@@ -712,6 +810,7 @@
       <item>surreal?</item>
       <item>sym-&gt;infix</item>
       <item>sym-&gt;latex</item>
+      <item>sym-&gt;markdown</item>
       <item>sym-&gt;string</item>
       <item>sym-assumption?</item>
       <item>sym-diff</item>
@@ -726,16 +825,20 @@
       <item>sym-var</item>
       <item>sym-var-name</item>
       <item>sym-var?</item>
+      <item>sym&lt;</item>
+      <item>sym&lt;=</item>
+      <item>sym&gt;</item>
+      <item>sym&gt;=</item>
       <item>symbol-&gt;string</item>
       <item>symbol?</item>
       <item>symbolic?</item>
       <item>system</item>
       <item>tan</item>
       <item>tanh</item>
+      <item>textual-port?</item>
       <item>totient</item>
       <item>trace</item>
       <item>traced?</item>
-      <item>tree-eval</item>
       <item>trigsimp</item>
       <item>truncate</item>
       <item>truncate-quotient</item>
@@ -746,7 +849,9 @@
       <item>tvar-read</item>
       <item>tvar-write!</item>
       <item>tvar?</item>
+      <item>type-of</item>
       <item>u8-ready?</item>
+      <item>unicode-property-ranges</item>
       <item>unspecified?</item>
       <item>untrace</item>
       <item>up</item>
@@ -757,6 +862,7 @@
       <item>vec3-project-batch</item>
       <item>vector</item>
       <item>vector-&gt;list</item>
+      <item>vector-&gt;string</item>
       <item>vector-append</item>
       <item>vector-copy</item>
       <item>vector-copy!</item>
@@ -787,8 +893,10 @@
     </list>
     <list name="akkbuiltins">
       <item>adan-kanīki</item>
+      <item>adan-kayyamānum</item>
       <item>adan-maškanim</item>
       <item>adan-maṣṣartim</item>
+      <item>adan-šutēšurum</item>
       <item>adan-ṭuppi-ḫamṭi</item>
       <item>alāk-nikkassim</item>
       <item>alāk-uṣurtim</item>
@@ -797,6 +905,10 @@
       <item>amār-egertim</item>
       <item>amār-šiṭir-egertim</item>
       <item>amārum</item>
+      <item>amēl-epšētim</item>
+      <item>amēl-kimti-epšētim</item>
+      <item>amēl-kimtim</item>
+      <item>amēl-kīnim</item>
       <item>ana-ištēniš</item>
       <item>ana-kālāma</item>
       <item>ana-kālāma-gabbiš</item>
@@ -811,6 +923,7 @@
       <item>atapp-šipri?</item>
       <item>atappum?</item>
       <item>atmû-terṣītim</item>
+      <item>atmû-zikrim</item>
       <item>atmû-ḫiṭītim</item>
       <item>awât-la-idûm?</item>
       <item>awât-šipri</item>
@@ -837,9 +950,12 @@
       <item>aṣûm-dannum</item>
       <item>balāṭum?</item>
       <item>banû-aḫim</item>
+      <item>banû-bītim</item>
       <item>banû-išāri-idātim</item>
       <item>banû-išārim</item>
       <item>banû-la-idûm</item>
+      <item>banû-mašlim</item>
+      <item>banû-riksim</item>
       <item>banû-šumi-la-idîm</item>
       <item>banû-šumim</item>
       <item>banû-ḫamṭim</item>
@@ -851,6 +967,7 @@
       <item>bašû-ḫamṭim?</item>
       <item>bašû-ṭuppi-ḫamṭi?</item>
       <item>bāb-amārim</item>
+      <item>bāb-qabîm?</item>
       <item>bāb-šaṭārim</item>
       <item>bāb-šaṭārim?</item>
       <item>bāb-šemîm</item>
@@ -859,6 +976,7 @@
       <item>bāb-ḫiṭītim</item>
       <item>bābum-lā-kalûm</item>
       <item>bābum?</item>
+      <item>bītu-inanna</item>
       <item>dagāl-adannim</item>
       <item>dagāl-bābim</item>
       <item>dagālum</item>
@@ -890,7 +1008,6 @@
       <item>epēš-dāgilim</item>
       <item>epēš-ina-bābim</item>
       <item>epēš-ina-nasqim</item>
-      <item>epēš-iṣim</item>
       <item>epēš-kalāma-minâti-kilallān</item>
       <item>epēš-kalāma-minâtim</item>
       <item>epēš-kalāma-napḫarim</item>
@@ -926,11 +1043,11 @@
       <item>eqlum</item>
       <item>eqlum-ḫepûm</item>
       <item>erištum</item>
+      <item>erištum-ša-qaqqadātim</item>
       <item>erēb-bīt-šipri</item>
       <item>erēb-bīt-šipri-puzri</item>
       <item>erēb-bīt-šipri-šanûm</item>
       <item>erēb-bīt-šipri?</item>
-      <item>erēb-maškanim</item>
       <item>erēb-maškanim-šalšum</item>
       <item>erēb-maškanim-šanûm</item>
       <item>erēb-puzri</item>
@@ -943,6 +1060,7 @@
       <item>gamār-manāḫtim</item>
       <item>gamār-nikkassim</item>
       <item>gamār-uṣurtim</item>
+      <item>gattu-epēšim</item>
       <item>gerru-kibrātim</item>
       <item>gerru-maḫrî-itâtim</item>
       <item>gerru-maḫrûm</item>
@@ -968,6 +1086,7 @@
       <item>igi-rebîm</item>
       <item>igi-šapaltim</item>
       <item>igûm</item>
+      <item>imitti-šitqultim</item>
       <item>ina-kanākim</item>
       <item>ina-ṭuppi-šemûm</item>
       <item>ippeš-minâtim</item>
@@ -1005,6 +1124,7 @@
       <item>kilīl-uṣurti-kibrātim</item>
       <item>kilīl-uṣurtim</item>
       <item>kilīlū-mināti</item>
+      <item>kimtū-redîm</item>
       <item>kinattu</item>
       <item>kinattu-ana-lā-kinattim</item>
       <item>kinattu-nikkassum?</item>
@@ -1026,6 +1146,7 @@
       <item>kunukku-maḫrûm-ṭuppam</item>
       <item>kânum</item>
       <item>kēnum?</item>
+      <item>kīn-urḫim</item>
       <item>kīttu-minâtim</item>
       <item>kīttum</item>
       <item>la-dāriš?</item>
@@ -1042,7 +1163,6 @@
       <item>leqû-la-idûm</item>
       <item>leqû-libbi</item>
       <item>leqû-libbi-kalāma</item>
-      <item>leqû-maškanim</item>
       <item>leqû-maškanim-šalšum</item>
       <item>leqû-maškanim-šanûm</item>
       <item>leqû-maškatti</item>
@@ -1112,10 +1232,13 @@
       <item>maṣûm</item>
       <item>maṣûm?</item>
       <item>maṣṣar-bābim</item>
+      <item>maṣṣartu-ṭuppim</item>
       <item>maṣṣartum?</item>
       <item>melam-kutalli-uṣurtim</item>
       <item>melam-uṣurti-šalšim</item>
       <item>melam-uṣurtim</item>
+      <item>minât-bītim</item>
+      <item>minât-epēšim</item>
       <item>minât-mala</item>
       <item>minât-mīšarim</item>
       <item>minât-uṣurtim</item>
@@ -1234,13 +1357,14 @@
       <item>nasqu-šutakūl-matāḫim</item>
       <item>nasqum</item>
       <item>nasqum?</item>
+      <item>nasāqum</item>
       <item>nasāḫ-libbi</item>
-      <item>nasāḫ-maškanim</item>
       <item>nasāḫ-maškanim-šalšum</item>
       <item>nasāḫ-napḫari-šanûm</item>
       <item>nasāḫ-napḫarim</item>
       <item>nasāḫ-puḫri</item>
       <item>nasāḫ-puḫur-šumim</item>
+      <item>nasāḫ-simti-maškanim</item>
       <item>nasāḫ-ṭuppi-ḫamṭi</item>
       <item>našû-turrum</item>
       <item>našûm</item>
@@ -1254,6 +1378,7 @@
       <item>naṭālum-ṣibtum-riqqi</item>
       <item>naṭālum-ṣīrum</item>
       <item>nikkassu-ṣibtim?</item>
+      <item>nikkassum-ana-zikrim</item>
       <item>nikkassum-ana-ṣibtim</item>
       <item>nikkassum-ana-ṭuppi</item>
       <item>nikkassum-ša-ṣibtim</item>
@@ -1279,6 +1404,7 @@
       <item>paqād-nikkassī</item>
       <item>paqād-pārisim</item>
       <item>paqādum</item>
+      <item>pasāsum</item>
       <item>pattu-kanīki</item>
       <item>pattu-kanīki-ṭuppam</item>
       <item>pašār-šipri</item>
@@ -1296,6 +1422,7 @@
       <item>petû-bāb-ṣibtātim</item>
       <item>petû-bāb-ṭuppim</item>
       <item>petû-bābim</item>
+      <item>petû-bītim</item>
       <item>petû-egertim</item>
       <item>petû-kanākim</item>
       <item>petû-maṣṣartim</item>
@@ -1307,6 +1434,8 @@
       <item>petû-ṣalmi-nāṣirim</item>
       <item>petûm-ṭuppi-erēbim</item>
       <item>petûm-ṭuppi-waṣîm</item>
+      <item>petûm-ṭuppi-ṣibtātim-erēbim</item>
+      <item>petûm-ṭuppi-ṣibtātim-waṣîm</item>
       <item>peṣû-ṣalmim</item>
       <item>pirišti-kanīki</item>
       <item>pirištu</item>
@@ -1401,6 +1530,7 @@
       <item>sakār-bāb-šaṭārim</item>
       <item>sakār-bāb-šemîm</item>
       <item>sakār-bābim</item>
+      <item>sakār-bītim</item>
       <item>sakār-egertim</item>
       <item>sakār-maṣṣartim</item>
       <item>sakār-nikkassim</item>
@@ -1453,10 +1583,13 @@
       <item>zibbat-zibbatim</item>
       <item>zibbatum</item>
       <item>zikru-awāt-ḫiṭītim</item>
+      <item>zikru-bītim</item>
       <item>zikru-ebēbim</item>
+      <item>zikru-epēšim</item>
       <item>zikru-la-idûm</item>
       <item>zikru-lē'im</item>
       <item>zikru-mitḫārum?</item>
+      <item>zikru-napištim</item>
       <item>zikru-nasqi-turrim</item>
       <item>zikru-nikkassi-inanna</item>
       <item>zikru-pārisim</item>
@@ -1464,6 +1597,9 @@
       <item>zikru-ḫiṭītim</item>
       <item>zikru-ṣalmi-nāṣirim</item>
       <item>zikru-ṣalmim</item>
+      <item>zikrum-ana-nikkassim</item>
+      <item>zikrū-kalāma</item>
+      <item>zikrūtum?</item>
       <item>zittu-manî-kalāma</item>
       <item>zittu-manîm</item>
       <item>zittu-minâtim</item>
@@ -1498,15 +1634,19 @@
       <item>šadādu-šanî-kibrātim</item>
       <item>šadādu-šanûm</item>
       <item>šadādum</item>
+      <item>šakān-adan-ṭuppim</item>
       <item>šakān-atappim</item>
       <item>šakān-bābim</item>
+      <item>šakān-bēl-ṭuppim</item>
+      <item>šakān-bīti-inanna</item>
+      <item>šakān-gatti-ṭuppim</item>
       <item>šakān-kanāki</item>
       <item>šakān-libbi</item>
       <item>šakān-manîm</item>
-      <item>šakān-maškanim</item>
       <item>šakān-maškanim-šalšum</item>
       <item>šakān-maškanim-šanûm</item>
       <item>šakān-maškatti</item>
+      <item>šakān-maṣṣarti-ṭuppim</item>
       <item>šakān-minâtim</item>
       <item>šakān-mīni-nasqim</item>
       <item>šakān-napḫari-šalšum</item>
@@ -1521,6 +1661,7 @@
       <item>šakān-rabûti-nagbim</item>
       <item>šakān-rēš-nindabîm</item>
       <item>šakān-rēšim</item>
+      <item>šakān-simti-maškanim</item>
       <item>šakān-zibbat-nindabîm</item>
       <item>šakān-zibbatim</item>
       <item>šakān-zīqim</item>
@@ -1535,6 +1676,7 @@
       <item>šakānum-ṭuppim</item>
       <item>šalmu-napḫarim?</item>
       <item>šalmum?</item>
+      <item>šanî-šum-ṭuppim</item>
       <item>šanûm-kibrātim</item>
       <item>šanûm-šâlim</item>
       <item>šanā-epēšim</item>
@@ -1576,6 +1718,8 @@
       <item>šaṭārum-ṣīrum</item>
       <item>šaṭārum-ṭuppam</item>
       <item>šaṭārum-ṭuppi-ṣibtātim</item>
+      <item>šemû-bītim</item>
+      <item>šemû-mašlim</item>
       <item>šemû-ṭuppim</item>
       <item>šemûm</item>
       <item>šemûm-ašrum</item>
@@ -1595,6 +1739,8 @@
       <item>šitkun-nikkassim</item>
       <item>šitkun-uṣurti-elîš</item>
       <item>šitkun-uṣurtim</item>
+      <item>šitqultum</item>
+      <item>šitqultum?</item>
       <item>šiṭir-lā-kīnim</item>
       <item>šiṭir-mala</item>
       <item>šiṭir-puḫur-ṭuppi</item>
@@ -1602,6 +1748,7 @@
       <item>šiṭir-ṣibtim?</item>
       <item>šuklul-šapaltim</item>
       <item>šuklulum</item>
+      <item>šum-epēšim</item>
       <item>šum-la-idûm</item>
       <item>šumu-lē'im</item>
       <item>šumu-pārisim</item>
@@ -1611,6 +1758,7 @@
       <item>šumu-ḫiṭītim</item>
       <item>šumum-ana-ṭuppi</item>
       <item>šumum?</item>
+      <item>šumēl-šitqultim</item>
       <item>šumū-libbi</item>
       <item>šumū-parṣim</item>
       <item>šumū-puḫur-šumim</item>
@@ -1644,6 +1792,7 @@
       <item>šutur-ṭuppi-ṣibtātim-ina</item>
       <item>šutur-ṭuppim</item>
       <item>šutēšur-minâtim</item>
+      <item>šutēšur-napištim</item>
       <item>šâlum</item>
       <item>šāʾilum</item>
       <item>šērum</item>
@@ -1664,10 +1813,12 @@
       <item>ḫarāṣ-minâti-kilallān</item>
       <item>ḫarāṣ-napḫarim</item>
       <item>ḫarāṣ-ṣalmim</item>
+      <item>ḫarāṣ-ṭuppim</item>
       <item>ḫarāṣum</item>
       <item>ḫarāṣum-kala</item>
       <item>ḫarāṣum-kibrātim</item>
       <item>ḫarāṣum-warkûm</item>
+      <item>ḫepû-bītim</item>
       <item>ḫepû-dāgilim</item>
       <item>ḫepû-kanākim</item>
       <item>ḫepû-maṣîm</item>
@@ -1747,20 +1898,58 @@
       <item>ṭuppum-mithāriš</item>
       <item>ṭuppum-ṣibtātim</item>
       <item>ṭuppum-ṣibtātim?</item>
+      <item>ṭuppū-bītim</item>
       <item>ṭuppū-libbi</item>
       <item>ṭuppū-puḫur-šumim</item>
       <item>ṭupšarrum?</item>
+      <item>ṭēm-amēli-bītim</item>
+      <item>ṭēm-amēli-kimtim</item>
+      <item>ṭēm-amēli-kīnim</item>
+      <item>ṭēm-amēli-qabîm</item>
+      <item>ṭēm-amēli-šumi-gabbim</item>
+      <item>ṭēm-amēli-šumim</item>
+      <item>ṭēm-amēlim</item>
+      <item>ṭēm-amēlim?</item>
       <item>ṭēm-ebēbim</item>
+      <item>ṭēm-kimti-kīnim</item>
+      <item>ṭēm-kimti-šumim</item>
+      <item>ṭēm-kimtim</item>
+      <item>ṭēm-kimtim?</item>
       <item>ṭēm-lē'im</item>
       <item>ṭēm-manāḫti-labīrtim</item>
       <item>ṭēm-manāḫtim</item>
       <item>ṭēm-manāḫtim-elûm</item>
       <item>ṭēm-wālidim</item>
+      <item>ṭēm-ṭuppi-adan-amārim</item>
+      <item>ṭēm-ṭuppi-adan-banîm</item>
+      <item>ṭēm-ṭuppi-adan-šanêm</item>
+      <item>ṭēm-ṭuppi-amēlim</item>
+      <item>ṭēm-ṭuppi-bābim?</item>
+      <item>ṭēm-ṭuppi-bītum?</item>
+      <item>ṭēm-ṭuppi-gattim</item>
+      <item>ṭēm-ṭuppi-kayyamānum?</item>
+      <item>ṭēm-ṭuppi-kimtim</item>
+      <item>ṭēm-ṭuppi-kīlī</item>
+      <item>ṭēm-ṭuppi-maškani-šanîm</item>
+      <item>ṭēm-ṭuppi-maškanim</item>
+      <item>ṭēm-ṭuppi-mašli?</item>
+      <item>ṭēm-ṭuppi-mīni-kīlim</item>
+      <item>ṭēm-ṭuppi-mīnim</item>
+      <item>ṭēm-ṭuppi-nērebim?</item>
+      <item>ṭēm-ṭuppi-riksī</item>
+      <item>ṭēm-ṭuppi-unūt-ṣibtim?</item>
+      <item>ṭēm-ṭuppi-unūtim?</item>
+      <item>ṭēm-ṭuppi-zikrim</item>
       <item>ṭēm-ṭuppi-ḫamṭi</item>
+      <item>ṭēm-ṭuppim</item>
+      <item>ṭēm-ṭuppim?</item>
       <item>𒀀𒀸</item>
       <item>𒀀𒀸𒌋𒉡</item>
+      <item>𒀀𒁀𒀭</item>
       <item>𒀀𒁀𒌑</item>
       <item>𒀀𒃲𒈠𒉡</item>
+      <item>𒀀𒄀𒁹</item>
+      <item>𒀀𒈠𒈧</item>
       <item>𒀀𒈠𒉌</item>
       <item>𒀀𒈾𒆠</item>
       <item>𒀀𒉌?</item>
@@ -1771,6 +1960,7 @@
       <item>𒀀𒌋𒈷𒈷</item>
       <item>𒀀𒌋𒉡𒃲</item>
       <item>𒀀𒌝</item>
+      <item>𒀀𒌝𒁹</item>
       <item>𒀀𒌝𒉡</item>
       <item>𒀭𒀭?</item>
       <item>𒀭𒀭𒁹</item>
@@ -1792,6 +1982,7 @@
       <item>𒀭𒇽</item>
       <item>𒀭𒈠</item>
       <item>𒀭𒈷</item>
+      <item>𒀭𒈷𒊕</item>
       <item>𒀭𒉡𒉌</item>
       <item>𒀭𒉡𒉌?</item>
       <item>𒀭𒌑</item>
@@ -1816,8 +2007,10 @@
       <item>𒀸𒉌𒌋</item>
       <item>𒀸𒉌𒌋?</item>
       <item>𒀸𒉡𒂗?</item>
+      <item>𒀸𒉡𒅆</item>
       <item>𒀸𒉡𒉡?</item>
       <item>𒀸𒊕</item>
+      <item>𒀸𒊻</item>
       <item>𒀸𒋻</item>
       <item>𒀸𒋻𒁹</item>
       <item>𒀸𒋻𒌋</item>
@@ -1840,6 +2033,7 @@
       <item>𒁀𒃲𒆠𒌝</item>
       <item>𒁀𒅁𒌋</item>
       <item>𒁀𒅁𒌋𒌝</item>
+      <item>𒁀𒆜𒀭</item>
       <item>𒁀𒇽𒉌</item>
       <item>𒁀𒈠</item>
       <item>𒁀𒈠?</item>
@@ -1885,6 +2079,8 @@
       <item>𒁀𒌑𒁀𒌋𒌝𒆠</item>
       <item>𒁀𒌑𒅁𒌋𒌝</item>
       <item>𒁀𒌑𒉌</item>
+      <item>𒁀𒌝𒈷</item>
+      <item>𒁀𒍪</item>
       <item>𒁹?</item>
       <item>𒁹𒀀𒉌</item>
       <item>𒁹𒀸𒀸</item>
@@ -1908,13 +2104,14 @@
       <item>𒁹𒁹𒈠𒉡</item>
       <item>𒁹𒁹𒈷𒈷</item>
       <item>𒁹𒁹𒍪</item>
-      <item>𒁹𒂍</item>
       <item>𒁹𒂍𒁀</item>
+      <item>𒁹𒂍𒇽</item>
       <item>𒁹𒂍𒋻</item>
       <item>𒁹𒃲𒉡𒃲𒉡</item>
       <item>𒁹𒅁𒌋</item>
       <item>𒁹𒅁𒌋𒌝</item>
       <item>𒁹𒅁𒌋𒌝𒉡</item>
+      <item>𒁹𒅆𒄿</item>
       <item>𒁹𒆜</item>
       <item>𒁹𒆜𒇽</item>
       <item>𒁹𒆠𒁹</item>
@@ -1971,6 +2168,7 @@
       <item>𒂍𒁀𒉌</item>
       <item>𒂍𒁀𒉌𒉡</item>
       <item>𒂍𒁀𒌑</item>
+      <item>𒂍𒁹</item>
       <item>𒂍𒂍𒁀</item>
       <item>𒂍𒂍𒅆𒌝</item>
       <item>𒂍𒂍𒅆𒌝?</item>
@@ -1980,6 +2178,7 @@
       <item>𒂍𒂍𒌝𒁹?</item>
       <item>𒂍𒂍𒌝𒁹𒁹</item>
       <item>𒂍𒂗</item>
+      <item>𒂍𒂗𒁀</item>
       <item>𒂍𒂗𒁹</item>
       <item>𒂍𒂗𒁹𒉡</item>
       <item>𒂍𒃲𒉌?</item>
@@ -2002,7 +2201,9 @@
       <item>𒂍𒉌</item>
       <item>𒂍𒉌?</item>
       <item>𒂍𒉡</item>
+      <item>𒂍𒉡𒁀</item>
       <item>𒂍𒉡𒁹</item>
+      <item>𒂍𒉡𒁹𒊕</item>
       <item>𒂍𒉡𒂗𒉡</item>
       <item>𒂍𒉡𒉌</item>
       <item>𒂍𒉡𒉌𒉡</item>
@@ -2017,7 +2218,6 @@
       <item>𒂍𒍪𒉡</item>
       <item>𒂍𒍪𒉡𒉡</item>
       <item>𒂗𒁹?</item>
-      <item>𒂗𒂍</item>
       <item>𒂗𒂍𒁀</item>
       <item>𒂗𒂍𒉌𒌋</item>
       <item>𒂗𒂍𒉌𒌋?</item>
@@ -2026,7 +2226,10 @@
       <item>𒂗𒂍𒋻</item>
       <item>𒂗𒂗?</item>
       <item>𒂗𒅁𒌋</item>
+      <item>𒂗𒆠</item>
       <item>𒂗𒇲𒁹</item>
+      <item>𒂗𒇲𒉡</item>
+      <item>𒂗𒇽𒀀</item>
       <item>𒂗𒈷𒈷?</item>
       <item>𒂗𒉡𒁀</item>
       <item>𒂗𒉡𒁀𒌋</item>
@@ -2042,14 +2245,19 @@
       <item>𒃲𒀀</item>
       <item>𒃲𒁀𒋻</item>
       <item>𒃲𒁀𒋻𒌋</item>
+      <item>𒃲𒁀𒌝</item>
       <item>𒃲𒁹</item>
       <item>𒃲𒁹𒁹</item>
       <item>𒃲𒁹𒁹𒌋</item>
       <item>𒃲𒁹𒁹𒌝𒁹</item>
+      <item>𒃲𒁹𒂍</item>
       <item>𒃲𒁹𒉡𒌋</item>
       <item>𒃲𒁹𒌋</item>
       <item>𒃲𒁹𒌋𒄀</item>
       <item>𒃲𒃲</item>
+      <item>𒃲𒄀</item>
+      <item>𒃲𒅆𒋻</item>
+      <item>𒃲𒇲𒀭</item>
       <item>𒃲𒇽</item>
       <item>𒃲𒇽𒀸𒉡</item>
       <item>𒃲𒈠𒉡</item>
@@ -2065,9 +2273,13 @@
       <item>𒃲𒉡𒌝𒌋</item>
       <item>𒃲𒌋?</item>
       <item>𒃲𒌑</item>
+      <item>𒄀𒀀𒂗</item>
       <item>𒄀𒁹</item>
+      <item>𒄀𒂗𒀸</item>
       <item>𒄀𒅁𒌋𒌝</item>
       <item>𒄀𒅆𒉡𒉡</item>
+      <item>𒄀𒅆𒍪</item>
+      <item>𒄀𒆜</item>
       <item>𒄀𒇲𒁹</item>
       <item>𒄀𒈠𒉡</item>
       <item>𒄀𒈠𒉡𒉡</item>
@@ -2078,6 +2290,10 @@
       <item>𒄀𒌋𒇲</item>
       <item>𒄀𒌋𒇲𒋻</item>
       <item>𒄀𒌋𒈷</item>
+      <item>𒄑𒇲</item>
+      <item>𒄑𒇲?</item>
+      <item>𒄑𒇲𒆠</item>
+      <item>𒄑𒇲𒌋</item>
       <item>𒄭𒁹</item>
       <item>𒄭𒈠</item>
       <item>𒄭𒉡</item>
@@ -2100,9 +2316,12 @@
       <item>𒄷𒌝</item>
       <item>𒄷𒌝𒉡</item>
       <item>𒄿𒃲</item>
+      <item>𒄿𒅆𒅆</item>
       <item>𒄿𒈷</item>
+      <item>𒄿𒈷𒂗</item>
       <item>𒄿𒉡𒌋</item>
       <item>𒄿𒌝</item>
+      <item>𒄿𒍪𒊕</item>
       <item>𒅁𒀀?</item>
       <item>𒅁𒁹</item>
       <item>𒅁𒁹𒀸𒌋𒁹</item>
@@ -2111,7 +2330,6 @@
       <item>𒅁𒁹𒈷𒁹𒈠𒉡</item>
       <item>𒅁𒁹𒈷𒌋𒁹</item>
       <item>𒅁𒁹𒌝𒉡</item>
-      <item>𒅁𒂍</item>
       <item>𒅁𒂍𒁀</item>
       <item>𒅁𒂍𒁀𒁀</item>
       <item>𒅁𒂍𒋻</item>
@@ -2143,6 +2361,7 @@
       <item>𒅁𒌋𒌝𒁀</item>
       <item>𒅁𒌋𒌝𒁹</item>
       <item>𒅁𒌋𒍪</item>
+      <item>𒅁𒌑𒉡</item>
       <item>𒅁𒌝𒉡</item>
       <item>𒅁𒍪</item>
       <item>𒅁𒍪𒉌</item>
@@ -2152,6 +2371,7 @@
       <item>𒅆𒀀𒇽</item>
       <item>𒅆𒀀𒉌</item>
       <item>𒅆𒀸</item>
+      <item>𒅆𒀸𒇲</item>
       <item>𒅆𒁀</item>
       <item>𒅆𒁀?</item>
       <item>𒅆𒁀𒁹</item>
@@ -2161,6 +2381,7 @@
       <item>𒅆𒁹𒂗𒁹</item>
       <item>𒅆𒁹𒃲𒉡𒌝</item>
       <item>𒅆𒁹𒈠𒉡</item>
+      <item>𒅆𒂗𒁀</item>
       <item>𒅆𒂗𒁹</item>
       <item>𒅆𒃲𒉡𒌋</item>
       <item>𒅆𒄿</item>
@@ -2193,18 +2414,24 @@
       <item>𒅆𒌝</item>
       <item>𒅆𒌝𒁀</item>
       <item>𒅆𒌝𒁀𒁹</item>
+      <item>𒅆𒌝𒆠</item>
       <item>𒅆𒌝𒉌</item>
       <item>𒅆𒌝𒉡</item>
       <item>𒆜</item>
+      <item>𒆜𒄿𒅆</item>
+      <item>𒆜𒄿𒆜</item>
       <item>𒆜𒆜</item>
       <item>𒆜𒆜𒆜</item>
       <item>𒆜𒆜𒊕</item>
+      <item>𒆜𒈷</item>
       <item>𒆜𒉡𒌋</item>
       <item>𒆜𒉡𒌋𒃲</item>
       <item>𒆜𒉡𒌋𒈠𒉡</item>
       <item>𒆜𒊕</item>
       <item>𒆜𒊕𒆜</item>
       <item>𒆜𒊕𒊕</item>
+      <item>𒆜𒊻</item>
+      <item>𒆜𒋻𒂍</item>
       <item>𒆠</item>
       <item>𒆠?</item>
       <item>𒆠𒀸</item>
@@ -2241,14 +2468,17 @@
       <item>𒆠𒃲𒌋𒀸</item>
       <item>𒆠𒃲𒌝</item>
       <item>𒆠𒄷𒌋</item>
+      <item>𒆠𒅁</item>
       <item>𒆠𒆠?</item>
       <item>𒆠𒇲</item>
       <item>𒆠𒇲𒁹</item>
+      <item>𒆠𒈠𒉡</item>
       <item>𒆠𒉌𒉌</item>
       <item>𒆠𒉌𒉌?</item>
       <item>𒆠𒉡𒆠</item>
       <item>𒆠𒉡𒉡</item>
       <item>𒆠𒊕𒌝</item>
+      <item>𒆠𒊻𒅆</item>
       <item>𒆠𒋻</item>
       <item>𒆠𒋻?</item>
       <item>𒇲</item>
@@ -2262,16 +2492,19 @@
       <item>𒇲𒁹𒉌?</item>
       <item>𒇲𒁹𒌋𒌋</item>
       <item>𒇲𒂍𒉡𒆠</item>
+      <item>𒇲𒂗𒃲</item>
       <item>𒇲𒄭𒊕</item>
       <item>𒇲𒅁𒌋𒌝</item>
       <item>𒇲𒅆𒉌</item>
       <item>𒇲𒆠</item>
       <item>𒇲𒇲</item>
+      <item>𒇲𒇽</item>
       <item>𒇲𒈠𒂗</item>
       <item>𒇲𒈷</item>
       <item>𒇲𒉌</item>
       <item>𒇲𒉌𒀸𒁀𒌋</item>
       <item>𒇲𒉌𒇲𒌋</item>
+      <item>𒇲𒉡</item>
       <item>𒇲𒉡𒈠𒉡</item>
       <item>𒇲𒉡𒈷𒅆</item>
       <item>𒇲𒌋</item>
@@ -2289,6 +2522,7 @@
       <item>𒇽𒀀𒉡𒀸𒌋</item>
       <item>𒇽𒀸</item>
       <item>𒇽𒀸𒁹</item>
+      <item>𒇽𒀸𒌋</item>
       <item>𒇽𒁀𒃲</item>
       <item>𒇽𒁀𒌋𒉡</item>
       <item>𒇽𒁀𒌋𒌝</item>
@@ -2299,11 +2533,11 @@
       <item>𒇽𒂍</item>
       <item>𒇽𒂍𒉌</item>
       <item>𒇽𒂍𒉡𒆠</item>
+      <item>𒇽𒃲𒆜</item>
       <item>𒇽𒄿</item>
       <item>𒇽𒄿𒇽𒉌</item>
       <item>𒇽𒄿𒈷𒈷</item>
       <item>𒇽𒄿𒌝</item>
-      <item>𒇽𒄿𒍾</item>
       <item>𒇽𒅆𒉌</item>
       <item>𒇽𒇲𒁹</item>
       <item>𒇽𒇽𒀸</item>
@@ -2333,6 +2567,7 @@
       <item>𒈠𒁀𒋻𒃲</item>
       <item>𒈠𒁀𒋻𒉡</item>
       <item>𒈠𒁀𒋻𒌋𒉡</item>
+      <item>𒈠𒂍</item>
       <item>𒈠𒂍?</item>
       <item>𒈠𒂗</item>
       <item>𒈠𒂗?</item>
@@ -2347,6 +2582,7 @@
       <item>𒈠𒃲𒉡?</item>
       <item>𒈠𒃲𒌝</item>
       <item>𒈠𒃲𒍪</item>
+      <item>𒈠𒄀𒊻</item>
       <item>𒈠𒄷𒇲</item>
       <item>𒈠𒅁𒁹</item>
       <item>𒈠𒇲𒈷𒉡𒌋</item>
@@ -2406,11 +2642,14 @@
       <item>𒈧𒁹𒋻𒈠𒉡</item>
       <item>𒈧𒁹𒌋𒁹</item>
       <item>𒈧𒁹𒌋𒈠𒉡</item>
+      <item>𒈧𒂍𒈧</item>
+      <item>𒈧𒈠𒀸</item>
       <item>𒈧𒈠𒉡𒌋</item>
       <item>𒈧𒉌?</item>
       <item>𒈧𒉌𒂍𒉌</item>
       <item>𒈷?</item>
       <item>𒈷𒀀?</item>
+      <item>𒈷𒀭</item>
       <item>𒈷𒀸?</item>
       <item>𒈷𒁀</item>
       <item>𒈷𒁹</item>
@@ -2420,6 +2659,8 @@
       <item>𒈷𒁹𒁹?</item>
       <item>𒈷𒁹𒌋𒀸𒉡</item>
       <item>𒈷𒁹𒌋𒈠𒉡𒉡</item>
+      <item>𒈷𒄿</item>
+      <item>𒈷𒅁𒉡</item>
       <item>𒈷𒅆</item>
       <item>𒈷𒅆𒀸𒉡</item>
       <item>𒈷𒈷</item>
@@ -2429,6 +2670,7 @@
       <item>𒈷𒌋𒉌</item>
       <item>𒈷𒌝</item>
       <item>𒈷𒌝?</item>
+      <item>𒈾𒊓𒄣</item>
       <item>𒉌</item>
       <item>𒉌?</item>
       <item>𒉌𒀀𒇽</item>
@@ -2476,6 +2718,7 @@
       <item>𒉡𒁀𒍪𒆠</item>
       <item>𒉡𒁹</item>
       <item>𒉡𒁹𒁹?</item>
+      <item>𒉡𒂍</item>
       <item>𒉡𒂍𒉌𒌋</item>
       <item>𒉡𒂗𒄷</item>
       <item>𒉡𒃲</item>
@@ -2525,6 +2768,7 @@
       <item>𒉡𒉡𒌋</item>
       <item>𒉡𒉡𒌋𒉡</item>
       <item>𒉡𒊕</item>
+      <item>𒉡𒊻𒆠</item>
       <item>𒉡𒌋𒈷𒈷</item>
       <item>𒉡𒌋𒉌</item>
       <item>𒉡𒌋𒉡</item>
@@ -2538,7 +2782,9 @@
       <item>𒉡𒌝?</item>
       <item>𒉡𒌝𒀸?</item>
       <item>𒉡𒌝𒃲</item>
+      <item>𒉺𒊓𒋗</item>
       <item>𒊕</item>
+      <item>𒊕𒁹</item>
       <item>𒊕𒅁𒌋𒌝</item>
       <item>𒊕𒆜</item>
       <item>𒊕𒆜𒆜</item>
@@ -2553,12 +2799,16 @@
       <item>𒊕𒊕𒊕𒊕</item>
       <item>𒊕𒊕𒌝</item>
       <item>𒊕𒋻</item>
+      <item>𒊕𒌋𒄿</item>
       <item>𒊕𒌝</item>
       <item>𒊻𒀀𒁹</item>
       <item>𒊻𒀀𒁹𒁀</item>
       <item>𒊻𒀀𒁹𒁀𒃲</item>
       <item>𒊻𒀀𒁹𒃲𒉌</item>
       <item>𒊻𒀀𒁹𒉡</item>
+      <item>𒊻𒀸</item>
+      <item>𒊻𒀸𒄿</item>
+      <item>𒊻𒊕</item>
       <item>𒋻</item>
       <item>𒋻𒀀</item>
       <item>𒋻𒀀𒈠𒉡</item>
@@ -2570,8 +2820,9 @@
       <item>𒋻𒁹𒈠𒉡𒌋</item>
       <item>𒋻𒁹𒉡</item>
       <item>𒋻𒂍</item>
-      <item>𒋻𒂍𒉡</item>
       <item>𒋻𒂍𒋻</item>
+      <item>𒋻𒃲</item>
+      <item>𒋻𒃲𒁀</item>
       <item>𒋻𒄷?</item>
       <item>𒋻𒄷𒀸</item>
       <item>𒋻𒅁𒌋𒌝</item>
@@ -2603,6 +2854,7 @@
       <item>𒌋𒁹𒉌</item>
       <item>𒌋𒁹𒋻</item>
       <item>𒌋𒁹𒌋</item>
+      <item>𒌋𒂗</item>
       <item>𒌋𒃲𒁹𒀸𒀸</item>
       <item>𒌋𒃲𒁹𒀸𒁹</item>
       <item>𒌋𒃲𒁹𒁹𒀸</item>
@@ -2637,16 +2889,21 @@
       <item>𒌋𒉡𒌋𒉡</item>
       <item>𒌋𒉡𒌋𒌋</item>
       <item>𒌋𒊕</item>
+      <item>𒌋𒊕𒉡</item>
       <item>𒌋𒋻𒄷</item>
       <item>𒌋𒌑𒁀</item>
       <item>𒌋𒌑𒌑</item>
       <item>𒌋𒌝𒉡</item>
       <item>𒌋𒍪</item>
       <item>𒌋𒍪𒉡</item>
+      <item>𒌋𒍪𒍪</item>
       <item>𒌑𒁀𒃲</item>
       <item>𒌑𒁹</item>
       <item>𒌑𒄿</item>
       <item>𒌑𒅁</item>
+      <item>𒌑𒆠𒋻</item>
+      <item>𒌑𒇽</item>
+      <item>𒌑𒇽𒇲</item>
       <item>𒌑𒈧𒉌</item>
       <item>𒌑𒊕</item>
       <item>𒌑𒌋</item>
@@ -2656,6 +2913,8 @@
       <item>𒌑𒌝𒁀𒉡?</item>
       <item>𒌑𒌝𒂍</item>
       <item>𒌑𒌝𒉡</item>
+      <item>𒌑𒍪</item>
+      <item>𒌑𒍪𒀸</item>
       <item>𒌝?</item>
       <item>𒌝𒀀𒉌</item>
       <item>𒌝𒀀𒉌𒉡</item>
@@ -2696,6 +2955,7 @@
       <item>𒌝𒅆𒌋</item>
       <item>𒌝𒆜</item>
       <item>𒌝𒆠</item>
+      <item>𒌝𒇲</item>
       <item>𒌝𒇽</item>
       <item>𒌝𒈠</item>
       <item>𒌝𒈠?</item>
@@ -2721,6 +2981,7 @@
       <item>𒌝𒉡𒌋𒉡</item>
       <item>𒌝𒊕</item>
       <item>𒌝𒊕𒊕</item>
+      <item>𒌝𒊻𒌑</item>
       <item>𒌝𒋻</item>
       <item>𒌝𒋻𒌋</item>
       <item>𒌝𒌋𒁹</item>
@@ -2728,7 +2989,12 @@
       <item>𒌝𒌝</item>
       <item>𒌝𒌝𒁹</item>
       <item>𒌝𒍪</item>
+      <item>𒌝𒍪𒅁</item>
       <item>𒍪</item>
+      <item>𒍪𒀸𒌑</item>
+      <item>𒍪𒂗𒌑</item>
+      <item>𒍪𒆜</item>
+      <item>𒍪𒇲</item>
       <item>𒍪𒉡?</item>
     </list>
     <contexts>
