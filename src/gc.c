@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <pthread.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ── Safe points (no-ops; see gc.h) ───────────────────────────────────────── */
 
@@ -203,7 +204,20 @@ void gc_unregister_root(void *slot) {
 
 /* ── Lifecycle ────────────────────────────────────────────────────────────── */
 
+/* The collector returns NULL when it cannot get memory (the address space is
+ * limited, or the machine is out of memory), and most callers write through
+ * what they are given, so that was a crash with no message (#626). Say what
+ * happened and stop. Only async-signal-safe calls: this runs inside the
+ * allocator, with its lock held. */
+static void *gc_out_of_memory(size_t bytes) {
+    char msg[96];
+    int n = snprintf(msg, sizeof msg, "curry: out of memory (cannot allocate %zu bytes)\n", bytes);
+    if (n > 0) { ssize_t w = write(2, msg, (size_t)n); (void)w; }
+    _exit(1);
+}
+
 void gc_init(void) {
+    GC_set_oom_fn(gc_out_of_memory);
     GC_INIT();
     GC_allow_register_threads();
     GC_set_on_collection_event(gc_boehm_event_cb);
