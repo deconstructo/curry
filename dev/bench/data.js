@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796973179399,
+  "lastUpdate": 1796976768855,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28822,6 +28822,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 59.872,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2d41e43c4bef3cd4fa307c34e3d6ae8654b95bc5",
+          "message": "Merge pull request #614 from deconstructo/fix/604-actor-death-message\n\nfix(#604): a dead actor says why it died; mock-server tests fail fast",
+          "timestamp": "2026-12-11T19:11:42+11:00",
+          "tree_id": "d0b3f1231467ed00defe48f1faa2d57931d8d755",
+          "url": "https://github.com/deconstructo/curry/commit/2d41e43c4bef3cd4fa307c34e3d6ae8654b95bc5"
+        },
+        "date": 1796976767510,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.69,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.75,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 158.904,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 259.429,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 60.344,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 93.106,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 72.672,
             "unit": "ms"
           }
         ]
