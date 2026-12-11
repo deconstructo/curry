@@ -326,6 +326,12 @@ val_t sx_collect(val_t expr, val_t var);                     /* collect like-deg
 val_t sx_leading_coeff(val_t expr, val_t var);               /* coefficient of highest-degree term */
 bool  sx_poly_coeffs(val_t expr, val_t var, int maxdeg, val_t *out); /* out[k] = coefficient of var^k, k <= maxdeg; false if not such a polynomial */
 
+/* ---- Equations, isolation and elimination (sx_solve.c, #10) ---- */
+bool  sx_is_equation(val_t e);                               /* (= lhs rhs) node made by sx_make_equation */
+val_t sx_make_equation(val_t lhs, val_t rhs);                /* the equation lhs = rhs */
+val_t sx_isolate(val_t eq, val_t var);                       /* list of equations (= var value) */
+val_t sx_eliminate(val_t eqs, val_t var);                    /* the other equations with var substituted out */
+
 /* ---- Display ---- */
 void  sx_write(val_t expr, val_t port);
 void  sx_write_infix(val_t expr, val_t port);   /* infix:  x^2 + 2*x + 1  */
@@ -352,6 +358,7 @@ extern val_t SX_LIMIT;
 extern val_t SX_SIGN;
 extern val_t SX_FLOOR, SX_CEILING, SX_ROUND, SX_TRUNCATE, SX_MAX, SX_MIN;
 extern val_t SX_LT, SX_LE, SX_GT, SX_GE;
+extern val_t SX_EQ;      /* equation node (= lhs rhs), see sx_solve.c */
 extern val_t SX_APPLY;   /* symbolic function application: (apply fn arg0 arg1 ...) */
 extern val_t SX_LAPLACE; /* unevaluated Laplace transform node */
 extern val_t SX_FOURIER; /* unevaluated Fourier transform node */
