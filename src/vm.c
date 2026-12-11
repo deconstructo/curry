@@ -2219,6 +2219,12 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 vm_close_upvalues(vm->handler_stack[chi].sp);
                 vm->handler_count = chi;
                 vm->frame_count   = vm->handler_stack[chi].frame_count;
+                /* Bytecode that popped below the handler's saved stack
+                 * pointer (a loaded file can: #518) leaves slots between sp
+                 * and the saved one that the collector did not scan, so
+                 * what they hold may be freed. Make them void before they
+                 * are live again. Compiled code never does this. */
+                for (val_t *p = vm->sp; p < vm->handler_stack[chi].sp; p++) *p = V_VOID;
                 vm->sp            = vm->handler_stack[chi].sp;
                 /* open_upvalues: not restored from the snapshot -- see
                  * vm_exn_state_restore. vm_close_upvalues above left the

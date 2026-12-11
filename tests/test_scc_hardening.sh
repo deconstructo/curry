@@ -13,11 +13,15 @@
 #     are refused;
 #   - a local slot above the stack, a pop of an empty stack and a handler
 #     left pushed at return are refused;
+#   - a captured local that is slid over without OP_CLOSE_UP is refused, and
+#     the same function as compiled runs;
 #   - every truncation of the file is refused or runs, and none crashes.
 # "Refused" means a nonzero exit status below 128 (not killed by a signal).
 #
-# Not covered by the loader checks, and so not tested: popping below a live
-# handler's stack, and popping a captured slot without OP_CLOSE_UP.
+# Popping below a live handler's saved stack is not refused by the loader: a
+# catch makes the slots it exposes void instead (OP_PUSH_HANDLER in vm.c).
+# That needs bytecode that cannot be made by changing bytes in place, and so
+# is not tested here.
 
 set -uo pipefail
 CURRY="${1:?usage: test_scc_hardening.sh <curry>}"
@@ -42,6 +46,12 @@ cat > "$dir/h.scm" <<'SCM'
 (f)
 SCM
 "$CURRY" -c "$dir/h.scm" -o "$dir/h.scc" || { echo "FAIL: could not compile"; exit 1; }
+
+cat > "$dir/c.scm" <<'SCM'
+(define (f) (let ((x 41)) (lambda () (+ x 1))))
+(display ((f)))
+SCM
+"$CURRY" -c "$dir/c.scm" -o "$dir/c.scc" || { echo "FAIL: could not compile"; exit 1; }
 
 pass=0; fail=0
 ok()   { echo "PASS: $1"; pass=$((pass + 1)); }
@@ -114,7 +124,13 @@ seq = bytes([OP["OP_CALL"], 0, OP["OP_POP_HANDLER"]])
 assert h.count(seq) == 1, "OP_CALL 0; OP_POP_HANDLER not found once"
 open(d + "/handler.scc", "wb").write(h.replace(seq, seq[:2] + bytes([OP["OP_NOP"]])))
 
-# 8. every truncation
+# 8. a function that slides over a captured local without closing its upvalue
+c = open(d + "/c.scc", "rb").read()
+seq = bytes([OP["OP_CLOSE_UP"], 0])
+assert c.count(seq) == 1, "OP_CLOSE_UP 0 not found once"
+open(d + "/noclose.scc", "wb").write(c.replace(seq, bytes([OP["OP_NOP"], OP["OP_NOP"]])))
+
+# 9. every truncation
 for n in range(0, len(data)):
     open("%s/trunc.%d.scc" % (d, n), "wb").write(data[:n])
 print(len(data))
@@ -183,6 +199,9 @@ rejected_by_loader() {   # rejected_by_loader <label> <file>
 rejected_by_loader "a local slot above the stack is refused" "$dir/slot.scc"
 rejected_by_loader "a pop of an empty stack is refused" "$dir/under.scc"
 rejected_by_loader "a handler left pushed at return is refused" "$dir/handler.scc"
+rejected_by_loader "a captured local slid over without OP_CLOSE_UP is refused" "$dir/noclose.scc"
+out="$("$CURRY" "$dir/c.scc" 2>&1)"
+[ "$out" = "42" ] && ok "the same function as compiled runs" || bad "the same function as compiled runs (got: $out)"
 
 crashes=0
 for ((n = 0; n < size; n++)); do
