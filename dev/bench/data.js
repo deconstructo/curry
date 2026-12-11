@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796988055786,
+  "lastUpdate": 1797003778803,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28999,6 +28999,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 72.409,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "191f3f53880c0bf9ca2e83ecf9a942eede7bab1f",
+          "message": "Merge pull request #618 from deconstructo/feat/10-linear-system\n\nfeat(#10): solve-system takes equations and symbolic coefficients",
+          "timestamp": "2026-12-12T02:42:08+11:00",
+          "tree_id": "dacef6ef23570822ad0d341dbaeb45c9888220eb",
+          "url": "https://github.com/deconstructo/curry/commit/191f3f53880c0bf9ca2e83ecf9a942eede7bab1f"
+        },
+        "date": 1797003776932,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.769,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.781,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 159.641,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 258.745,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 60.199,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 92.882,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 73.36,
             "unit": "ms"
           }
         ]
