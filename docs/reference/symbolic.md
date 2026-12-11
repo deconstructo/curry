@@ -554,7 +554,21 @@ An equation is a value made with `(equation lhs rhs)`. It is a symbolic node wit
 (solve (- (+ (* a (expt x 2)) (* b x)) c) x)  ; the quadratic formula, as two expressions
 ```
 
-A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients such as `a`, `b` and `c`; the leading coefficient is taken to be nonzero. A polynomial of degree 3 or more is factored over the rationals and each factor solved. A factor of degree 3 or more that does not factor further has no closed form, and `solve` raises an error. An expression that is not a polynomial in `x`, such as `(sin x)`, returns `#f`. `(solve-system eqs vars)` solves a linear system.
+A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients such as `a`, `b` and `c`; the leading coefficient is taken to be nonzero. A polynomial of degree 3 or more is factored over the rationals and each factor solved. A factor of degree 3 or more that does not factor further has no closed form, and `solve` raises an error. An expression that is not a polynomial in `x`, such as `(sin x)`, returns `#f`. 
+
+### `solve-system`
+
+`(solve-system eqs vars)` solves a linear system. Each item of `eqs` is an equation made with `equation`, or an expression meaning `expr = 0`. It returns an association list of `(variable . value)`, or `#f` when the system is not linear in `vars`, has no solution, or has more than one.
+
+```scheme
+(solve-system (list (equation (+ x y) 10) (equation (- x y) 2)) (list x y))
+; ((x . 6) (y . 4))
+(solve-system (list (equation (+ (* a x) (* b y)) e)
+                    (equation (+ (* c x) (* d y)) f)) (list x y))
+; ((x . (/ (- (* d e) (* b f)) (- (* a d) (* b c)))) (y . ...))
+```
+
+Coefficients may be symbolic, as long as they do not contain a variable in `vars`. With symbolic coefficients the system must be square and have at most 6 unknowns. It is solved by Cramer's rule, and a determinant that is not exactly zero is taken to be nonzero, as `solve` does for a leading coefficient. A system of numbers only uses row reduction and has no size limit below 64 unknowns.
 
 ### `isolate`
 

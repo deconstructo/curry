@@ -184,6 +184,64 @@
 (assert-equal "eliminate uses the isolatable equation"
   (length (eliminate (list (equation (sin x) y) (equation (+ x 1) 5)) x)) 1)
 
+;;; ---- solve-system: symbolic coefficients and equations ----
+
+(define a (sym-var 'a))
+(define b (sym-var 'b))
+(define c (sym-var 'c))
+(define d (sym-var 'd))
+(define e (sym-var 'e))
+(define f (sym-var 'f))
+(define z (sym-var 'z))
+
+;; The parameters get these exact numbers, then the solution is put into an
+;; expression. The result is 0 when the solution holds. (Expanding symbolically
+;; does not combine fractions that share a denominator, so this checks numerically.)
+(define params (list (cons a 2) (cons b 3) (cons c 5) (cons d 7) (cons e 11) (cons f 13)))
+(define (with-params ex)
+  (let loop ((p params) (ex ex))
+    (if (null? p) ex (loop (cdr p) (substitute ex (caar p) (cdar p))))))
+(define (residual expr sol)
+  (let loop ((s sol) (ex (with-params expr)))
+    (if (null? s) (simplify (expand ex))
+        (loop (cdr s) (substitute ex (caar s) (with-params (cdar s)))))))
+
+(assert-equal "solve-system takes equations"
+  (solve-system (list (equation (+ x y) 10) (equation (- x y) 2)) (list x y))
+  (list (cons x 6) (cons y 4)))
+(assert-equal "solve-system: one equation, symbolic coefficient"
+  (cdar (solve-system (list (equation (* a x) b)) (list x))) (/ b a))
+
+(let ((sol (solve-system (list (equation (+ (* a x) (* b y)) e)
+                               (equation (+ (* c x) (* d y)) f)) (list x y))))
+  (assert-true "2x2 with symbolic coefficients solves" (and sol (= (length sol) 2)))
+  (assert-equal "2x2: first equation holds"
+    (residual (- (+ (* a x) (* b y)) e) sol) 0)
+  (assert-equal "2x2: second equation holds"
+    (residual (- (+ (* c x) (* d y)) f) sol) 0))
+
+(let ((sol (solve-system (list (equation (+ x y z) a)
+                               (equation (- x y) b)
+                               (equation (+ x (* 2 z)) c)) (list x y z))))
+  (assert-true "3x3 with symbolic right sides solves" (and sol (= (length sol) 3)))
+  (assert-equal "3x3: equation 1 holds" (residual (- (+ x y z) a) sol) 0)
+  (assert-equal "3x3: equation 2 holds" (residual (- (- x y) b) sol) 0)
+  (assert-equal "3x3: equation 3 holds" (residual (- (+ x (* 2 z)) c) sol) 0))
+
+(assert-equal "a symbolic right side with numeric coefficients"
+  (cdr (assoc x (solve-system (list (equation (+ x y) a) (equation (- x y) 0)) (list x y))))
+  (* 1/2 a))
+(assert-equal "not linear gives #f"
+  (solve-system (list (equation (* x y) 1)) (list x y)) #f)
+(assert-equal "a coefficient that contains an unknown gives #f"
+  (solve-system (list (equation (* x x) a)) (list x)) #f)
+(assert-equal "a singular system gives #f"
+  (solve-system (list (equation (+ x y) a) (equation (+ x y) a)) (list x y)) #f)
+(assert-equal "an inconsistent numeric system gives #f"
+  (solve-system (list (equation (+ x y) 1) (equation (+ x y) 2)) (list x y)) #f)
+(assert-equal "a non-square symbolic system gives #f"
+  (solve-system (list (equation (* a x) b) (equation (* c x) d)) (list x)) #f)
+
 ;;; ---- report ----
 
 (display "sx_solve tests: ")

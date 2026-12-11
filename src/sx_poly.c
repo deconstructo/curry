@@ -1023,21 +1023,47 @@ val_t sx_solve(val_t expr, val_t var) {
 /* PART 9: Linear system solver (Gaussian elimination)                         */
 /* ========================================================================== */
 
+/* Zero for sure: a number equal to zero. A symbolic entry is not provably zero. */
+static bool sys_zero(val_t v) { return vis_number(v) && num_is_zero(v); }
+
+/* Entries are numbers or expressions in the other symbols (a, b, ...). Each is
+ * expanded and simplified so that a*b - b*a becomes the exact zero. */
+static val_t sys_norm(val_t v) { return sx_simplify(sx_expand(v)); }
+
+/* Determinant of the n x n matrix a, by cofactor expansion along its first
+ * unused row over the columns not yet in `used`. The cost grows as n!, so only
+ * a small symbolic system comes here. */
+static val_t sys_det(val_t **a, int n, int row, unsigned used) {
+    check_c_stack_depth("symbolic");
+    if (row == n) return Q(1);
+    val_t sum = Q(0);
+    int sign = 1;
+    for (int col = 0; col < n; col++) {
+        if (used & (1u << col)) continue;
+        if (!sys_zero(a[row][col])) {
+            val_t t = sx_mul(a[row][col], sys_det(a, n, row + 1, used | (1u << col)));
+            sum = sign > 0 ? sx_add(sum, t) : sx_sub(sum, t);
+        }
+        sign = -sign;
+    }
+    return sys_norm(sum);
+}
+
+#define SYS_SYMBOLIC_MAX 6   /* most unknowns in a system with symbolic coefficients */
+
 val_t sx_solve_system(val_t eqs, val_t vars) {
-    /* Count equations and variables */
-    int m = 0, n = 0;
-    val_t tmp = eqs;   while (vis_pair(tmp)) { m++; tmp = vcdr(tmp); }
-    tmp = vars; while (vis_pair(tmp)) { n++; tmp = vcdr(tmp); }
-    if (m == 0 || n == 0) return V_FALSE;
+    int m = scm_list_length(eqs), n = scm_list_length(vars);
+    if (m < 1 || n < 1 || n > 64) return V_FALSE;
 
-    /* Extract variable list */
     val_t var_arr[64];
-    if (n > 64) return V_FALSE;
-    tmp = vars;
-    for (int i = 0; i < n; i++) { var_arr[i] = vcar(tmp); tmp = vcdr(tmp); }
+    val_t tmp = vars;
+    for (int i = 0; i < n; i++) {
+        var_arr[i] = vcar(tmp); tmp = vcdr(tmp);
+        if (!vis_symvar(var_arr[i])) return V_FALSE;
+    }
 
-    /* Build augmented matrix [A | b] from linear equations (expr = 0) */
-    /* Matrix rows: m equations, n+1 columns (n coefficients + RHS) */
+    /* Build augmented matrix [A | b]. Each item is an equation (= lhs rhs) or
+     * an expression meaning expr = 0. */
     val_t **mat = (val_t **)gc_alloc_raw_pinned((size_t)m * sizeof(val_t *));
     for (int i = 0; i < m; i++) {
         mat[i] = (val_t *)gc_alloc_raw_pinned((size_t)(n + 1) * sizeof(val_t));
@@ -1047,73 +1073,104 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
     tmp = eqs;
     for (int i = 0; i < m; i++) {
         val_t eq = vcar(tmp); tmp = vcdr(tmp);
-        val_t ex = sx_simplify(sx_expand(eq));
-        /* Extract coefficients via partial differentiation (exact for linear) */
+        if (sx_is_equation(eq))
+            eq = sx_sub(as_symexpr(eq)->args[0], as_symexpr(eq)->args[1]);
+        val_t ex = sys_norm(eq);
+        /* Coefficients by partial differentiation (exact for linear). A
+         * coefficient may be symbolic, but it must not contain a variable
+         * being solved for, or the system is not linear in them. */
         for (int j = 0; j < n; j++) {
-            val_t c_expr = sx_simplify(sx_diff(ex, var_arr[j]));
-            if (!vis_number(c_expr)) return V_FALSE; /* non-linear */
+            val_t c_expr = sys_norm(sx_diff(ex, var_arr[j]));
+            for (int k = 0; k < n; k++)
+                if (sx_depends_on(c_expr, var_arr[k])) return V_FALSE;   /* non-linear */
             mat[i][j] = c_expr;
         }
-        /* RHS = -(constant term) = -eq evaluated at all vars = 0 */
+        /* RHS = -(constant term): the expression with every variable at 0. */
         val_t zero_sub = ex;
         for (int j = 0; j < n; j++)
             zero_sub = sx_substitute(zero_sub, var_arr[j], Q(0));
-        zero_sub = sx_simplify(zero_sub);
-        if (!vis_number(zero_sub)) return V_FALSE;
-        mat[i][n] = num_neg(zero_sub);
+        zero_sub = sys_norm(zero_sub);
+        for (int k = 0; k < n; k++)
+            if (sx_depends_on(zero_sub, var_arr[k])) return V_FALSE;
+        mat[i][n] = sys_norm(sx_neg(zero_sub));
     }
 
-    /* Gaussian elimination with partial pivoting */
+    /* Coefficients that are not all numbers: solve a square system by
+     * Cramer's rule, which gives one fraction of expanded polynomials. Row
+     * reduction with symbolic pivots would nest fractions that do not cancel.
+     * The determinant is taken to be nonzero unless it is exactly zero. */
+    bool all_numeric = true;
+    for (int i = 0; i < m && all_numeric; i++)
+        for (int j = 0; j <= n; j++)
+            if (!vis_number(mat[i][j])) { all_numeric = false; break; }
+    if (!all_numeric) {
+        if (m != n || n > SYS_SYMBOLIC_MAX) return V_FALSE;
+        val_t det = sys_det(mat, n, 0, 0);
+        if (sys_zero(det)) return V_FALSE;
+        val_t **t = (val_t **)gc_alloc_raw_pinned((size_t)n * sizeof(val_t *));
+        for (int i = 0; i < n; i++) {
+            t[i] = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+            for (int j = 0; j < n; j++) t[i][j] = mat[i][j];
+        }
+        val_t out = V_NIL;
+        for (int col = n - 1; col >= 0; col--) {
+            for (int i = 0; i < n; i++) t[i][col] = mat[i][n];   /* b replaces column col */
+            val_t num = sys_det(t, n, 0, 0);
+            for (int i = 0; i < n; i++) t[i][col] = mat[i][col];
+            val_t v = vis_number(det) ? sys_norm(sx_mul(num, num_div(Q(1), det)))
+                                      : sx_simplify(sx_div(num, det));
+            out = scm_cons(scm_cons(var_arr[col], v), out);
+        }
+        return out;
+    }
+
+    /* Gaussian elimination over numbers. A pivot that is a nonzero number is
+     * preferred. */
     int pivot_row = 0;
     for (int col = 0; col < n && pivot_row < m; col++) {
-        /* Find pivot */
         int best = -1;
-        for (int row = pivot_row; row < m; row++) {
-            if (!qzero(mat[row][col])) { best = row; break; }
-        }
+        for (int row = pivot_row; row < m; row++)
+            if (vis_number(mat[row][col]) && !sys_zero(mat[row][col])) { best = row; break; }
+        if (best < 0)
+            for (int row = pivot_row; row < m; row++)
+                if (!sys_zero(mat[row][col])) { best = row; break; }
         if (best < 0) continue; /* free variable */
 
-        /* Swap rows */
         if (best != pivot_row) {
             val_t *rtmp = mat[pivot_row]; mat[pivot_row] = mat[best]; mat[best] = rtmp;
         }
 
-        /* Eliminate column */
         val_t piv = mat[pivot_row][col];
         for (int row = 0; row < m; row++) {
             if (row == pivot_row) continue;
-            if (qzero(mat[row][col])) continue;
-            val_t factor = num_div(mat[row][col], piv);
+            if (sys_zero(mat[row][col])) continue;
+            val_t factor = sx_div(mat[row][col], piv);
             for (int k = col; k <= n; k++)
-                mat[row][k] = num_sub(mat[row][k], num_mul(factor, mat[pivot_row][k]));
+                mat[row][k] = sys_norm(sx_sub(mat[row][k], sx_mul(factor, mat[pivot_row][k])));
+            mat[row][col] = Q(0);
         }
         pivot_row++;
     }
 
-    /* Back-substitute: build solution alist */
-    /* Check for inconsistency: row with all-zero coefficients but non-zero RHS */
-    for (int i = pivot_row; i < m; i++) {
-        if (!qzero(mat[i][n])) return V_FALSE; /* inconsistent */
-    }
+    /* A row with no coefficients and a right side that is not zero cannot hold.
+     * A symbolic right side is not known to be zero, so it counts too. */
+    for (int i = pivot_row; i < m; i++)
+        if (!sys_zero(mat[i][n])) return V_FALSE;
 
     val_t result = V_NIL;
     int solved = 0;
     for (int col = 0; col < n; col++) {
-        /* Find the pivot row for this column */
         int pr = -1;
-        for (int row = 0; row < pivot_row; row++) {
-            if (!qzero(mat[row][col])) { pr = row; break; }
-        }
-        if (pr < 0) continue; /* free variable — skip */
-        val_t sol = num_div(mat[pr][n], mat[pr][col]);
-        sol = sx_simplify(sol);
+        for (int row = 0; row < pivot_row; row++)
+            if (!sys_zero(mat[row][col])) { pr = row; break; }
+        if (pr < 0) continue; /* free variable */
+        val_t sol = sx_simplify(sx_div(mat[pr][n], mat[pr][col]));
         result = scm_cons(scm_cons(var_arr[col], sol), result);
         solved++;
     }
 
     if (solved != n) return V_FALSE; /* underdetermined */
 
-    /* Reverse for natural order */
     val_t rev = V_NIL;
     while (vis_pair(result)) { rev = scm_cons(vcar(result), rev); result = vcdr(result); }
     return rev;
