@@ -208,6 +208,9 @@ typedef struct {
      * actor_spawn, adopted on the new thread in actor_thread. */
     char **load_dir_snap;
     int    load_dir_snap_count;
+    /* The spawning thread's parameterize bindings (#504), copied there and
+     * adopted by the new thread's VM. */
+    val_t  params;
 } ActorStart;
 
 /* Print why an actor died. An error object or condition shows its code and
@@ -235,6 +238,7 @@ static void *actor_thread(void *arg) {
     load_dir_adopt_snapshot(start->load_dir_snap, start->load_dir_snap_count);
     pthread_cleanup_push(actor_thread_cleanup, NULL);
     vm_init();
+    vm->param_bindings = start->params;
 
     Actor *self = start->actor;
     current_actor = self;
@@ -349,6 +353,7 @@ val_t actor_spawn(val_t closure, val_t args) {
     start->closure = closure;
     start->args    = args;
     start->load_dir_snap = load_dir_snapshot(&start->load_dir_snap_count);
+    start->params  = vm_param_snapshot();
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);

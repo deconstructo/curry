@@ -71,6 +71,8 @@ add_test(NAME global_shadowing_cache
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_global_shadowing_cache.sh
             $<TARGET_FILE:curry>)
 add_test(NAME profiler COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/profiler_tests.scm)
+add_test(NAME parameter_threads COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/parameter_threads_tests.scm)
+set_tests_properties(parameter_threads PROPERTIES TIMEOUT 60)
 add_test(NAME after_thunk_overflow
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/after_thunk_overflow_test.sh $<TARGET_FILE:curry>)
 add_test(NAME compiler_gc COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/compiler_gc_tests.scm)

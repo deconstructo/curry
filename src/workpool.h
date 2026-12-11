@@ -36,6 +36,7 @@ typedef struct {
     pthread_cond_t  *done_cond;
     void (*task)(void *);   /* WORK_TASK: run task(task_arg); no completion signal */
     void  *task_arg;
+    val_t  params;          /* the submitting thread's parameterize bindings (#504) */
 } WorkItem;
 
 /* ── Chase-Lev work-stealing deque ─────────────────────────────────────── */

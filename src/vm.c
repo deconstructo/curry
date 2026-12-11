@@ -389,7 +389,34 @@ void vm_init(void) {
     vm->handler_count = 0;
     vm->sr_local_macros = V_NIL;   /* #600 */
     vm->sr_local_vars   = V_NIL;
+    vm->param_bindings  = V_NIL;   /* #504 */
     GC_call_with_alloc_lock(vm_list_add, vm);
+}
+
+val_t vm_param_binding(val_t param) {
+    if (!vm) return V_FALSE;
+    for (val_t l = vm->param_bindings; vis_pair(l); l = vcdr(l)) {
+        val_t b = vcar(l);
+        if (vcar(b) == param) return b;
+    }
+    return V_FALSE;
+}
+
+val_t vm_param_snapshot(void) {
+    if (!vm) return V_NIL;
+    /* Copied innermost last and consed on, so the order is kept. The list is
+     * short (one entry per live parameterize binding), so walk it twice
+     * instead of using a temporary array. */
+    int n = 0;
+    for (val_t l = vm->param_bindings; vis_pair(l); l = vcdr(l)) n++;
+    val_t copy = V_NIL;
+    for (int skip = n - 1; skip >= 0; skip--) {
+        val_t l = vm->param_bindings;
+        for (int i = 0; i < skip; i++) l = vcdr(l);
+        val_t b = vcar(l);
+        copy = scm_cons(scm_cons(vcar(b), vcdr(b)), copy);
+    }
+    return copy;
 }
 
 /* Free a VM given by pointer, without reading the thread-local `vm`
