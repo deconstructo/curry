@@ -798,6 +798,12 @@ AKK_PR("partial-fractions","ḫepû-zittim",        "𒇲𒁀𒋻")
 AKK_PR("solve",        "purussûm",       "𒁀𒋻𒉌")
 AKK_PR("solve-system",  "purussu-puḫrim", "𒁀𒋻𒉌𒉌")
 AKK_PR("groebner",      "purussu-kalāma", "𒁀𒋻𒉌𒉡")
+/* nasāqum: "to pick out, to select" — isolating picks the unknown out of
+ * the expression around it. */
+AKK_PR("isolate",       "nasāqum",        "𒈾𒊓𒄣")    /* NA.SA.KUM */
+/* pasāsum: "to efface, to wipe out (writing on a tablet)" — eliminating
+ * wipes a variable off the tablet. */
+AKK_PR("eliminate",     "pasāsum",        "𒉺𒊓𒋗")    /* PA.SA.SU */
 /* parṣu: "rite, ordinance, prescribed procedure" — genuine, a rule is a
  * prescribed procedure. */
 AKK_PR("list-rules",    "šumū-parṣim",    "𒌋𒇲𒉌𒌋")
