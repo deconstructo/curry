@@ -33,6 +33,7 @@
 #include "runtime_internal.h"
 #include "value.h"
 #include "object.h"
+#include "symbol.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -371,7 +372,10 @@ val_t stm_atomically(val_t thunk) {
             jit_depth_restore(saved_jit_depth);
             vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
             ctl_drop_dead(ctl_mark);
-            wind_unwind_to(wf);        /* the cleanups of the with-... forms the retry left */
+            if (wind_unwind_to(wf)) {  /* the cleanups of the with-... forms the retry left */
+                wind_pop_cleanup(wf);  /* restores current_tx */
+                scm_raise_code(EC_STACK_OVERFLOW, "atomically: call stack overflow, after thunks skipped");
+            }
             tx_wait_for_change(tx);
             continue;
         }
@@ -432,7 +436,10 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     jit_depth_restore(saved_jit_depth);
     vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
     ctl_drop_dead(ctl_mark);
-    wind_unwind_to(saved_wind);        /* a retry left the cleanups of with-... forms */
+    if (wind_unwind_to(saved_wind)) {  /* a retry left the cleanups of with-... forms */
+        tx->retry_jmp = saved_retry;
+        scm_raise_code(EC_STACK_OVERFLOW, "or-else: call stack overflow, after thunks skipped");
+    }
     ctl_truncate(ctl_mark);
 
     tx->rlen     = saved_rlen;
@@ -450,7 +457,10 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     }
     jit_depth_restore(saved_jit_depth);
     vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
-    wind_unwind_to(saved_wind);        /* a retry left the cleanups of with-... forms */
+    if (wind_unwind_to(saved_wind)) {  /* a retry left the cleanups of with-... forms */
+        tx->retry_jmp = saved_retry;
+        scm_raise_code(EC_STACK_OVERFLOW, "or-else: call stack overflow, after thunks skipped");
+    }
     ctl_truncate(ctl_mark);
 
     tx->rlen     = saved_rlen;

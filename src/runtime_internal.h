@@ -27,6 +27,6 @@ bool is_definition(val_t form);
 /* Unwind dynamic-wind frames from current_wind down to target, calling each
  * `after` thunk.  Used before longjmp-ing to an escape continuation, both
  * from eval()'s own continuation-invocation case and from apply()/apply_arr(). */
-void wind_unwind_to(struct WindFrame *target);
+bool wind_unwind_to(struct WindFrame *target);   /* true: an after thunk was skipped for lack of C stack (#598) */
 
 #endif /* CURRY_RUNTIME_INTERNAL_H */
