@@ -28,11 +28,15 @@ Facts checked against `src/symbolic.h`/`src/symbolic.c`/`src/sx_poly.c` and
 | Comparisons | `sx_lt`/`sx_le`/`sx_gt`/`sx_ge` return a decided boolean or an unevaluated symbolic node when undecidable (sign-flagged vars vs. numeric only — see "Symbolic inequalities" in `symbolic.md`) |
 | Substitution | `sx_substitute(expr, var, val)` — already exists, is exactly the primitive `eliminate` needs |
 | Linear algebra | `src/matrix.c` — dense matrices over the numeric tower (fixnum/bignum/rational/flonum/complex/quaternion/etc.). **No symbolic entries** — confirmed by grep, matrix.c never touches `T_SYMEXPR`/`T_SYMVAR`. |
-| **Equations as first-class objects** | **Absent.** There is no `=` symbolic node (`sx_lt`/`sx_le`/`sx_gt`/`sx_ge` exist; `sx_eq` does not) and no equation type. `simplify`/`substitute`/etc. all operate on bare expressions, not on `lhs = rhs` pairs. |
-| **Solving** | **Partly built.** `solve` (one variable, polynomial, returns a list of roots), `solve-system` (linear systems, Gaussian elimination) and `groebner` exist in `src/sx_poly.c`. There is no `isolate` and no `eliminate`. |
+| **Equations as first-class objects** | **Built** (PR #617). `(equation lhs rhs)` makes a symbolic `(= lhs rhs)` node (Candidate A below), with `equation?`, `equation-lhs`, `equation-rhs`. Plain `=` on symbolic values stays structural. |
+| **Solving** | `solve` (one variable, polynomial), `solve-system` (linear; PR #618 adds equations and symbolic coefficients), `groebner`, `isolate` and `eliminate` (PR #617) all exist in `src/sx_poly.c` and `src/sx_solve.c`. |
 
-The gap that remains is `isolate`, `eliminate` and the equation node. Those would be new CAS surface.
-`solve` already covers Tier 2 below, apart from the points noted there.
+**Status.** Tiers 1 to 3 are built. Where the build differs from the text below:
+a symbolic divisor or factor is taken to be nonzero, as `solve` does, instead of raising unless it is provably nonzero;
+`eliminate` raises when isolating gives more than one value, and does not branch (Scáth's decision);
+`eliminate` expands each side so that like terms collect;
+the symbolic linear solver is Cramer's rule for square systems of up to 6 unknowns, not a general routine.
+The user reference is "Solving equations" in `docs/reference/symbolic.md`.
 
 ## 2. What "solve" actually needs to mean here (scoping the ambition down)
 

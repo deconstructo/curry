@@ -804,6 +804,13 @@ AKK_PR("isolate",       "nasāqum",        "𒈾𒊓𒄣")    /* NA.SA.KUM */
 /* pasāsum: "to efface, to wipe out (writing on a tablet)" — eliminating
  * wipes a variable off the tablet. */
 AKK_PR("eliminate",     "pasāsum",        "𒉺𒊓𒋗")    /* PA.SA.SU */
+/* šitqultum: "balance, equilibrium" (from šaqālum, "to weigh") — an equation
+ * sets two sides against each other on a balance. GIŠ.LAL is the balance. The
+ * left and right sides take KI and U as fold-left and fold-right do. */
+AKK_PR("equation",      "šitqultum",        "𒄑𒇲")      /* GIŠ.LAL = balance */
+AKK_PR("equation?",     "šitqultum?",       "𒄑𒇲?")
+AKK_PR("equation-lhs",  "šumēl-šitqultim",  "𒄑𒇲𒆠")    /* GIŠ.LAL.KI = left of the balance */
+AKK_PR("equation-rhs",  "imitti-šitqultim", "𒄑𒇲𒌋")    /* GIŠ.LAL.U = right of the balance */
 /* parṣu: "rite, ordinance, prescribed procedure" — genuine, a rule is a
  * prescribed procedure. */
 AKK_PR("list-rules",    "šumū-parṣim",    "𒌋𒇲𒉌𒌋")
