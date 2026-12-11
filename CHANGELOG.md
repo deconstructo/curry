@@ -1,5 +1,35 @@
 # Changelog
 
+### 1.36.0 - 2026-12-12
+
+**New: equations as values, `isolate`, `eliminate` (#10).** `(equation lhs rhs)` makes a symbolic `lhs = rhs`, with `equation?`, `equation-lhs` and `equation-rhs`. `(isolate eq x)` returns the equations `x = value` for an equation where `x` appears once, undoing `+ - * /`, negation, `expt`, `sqrt`, `exp`, `log`, `asin`, `acos` and `atan`; an even power gives both roots, and a `positive` or `negative` assumption on `x` drops values it rules out. `(eliminate eqs x)` isolates `x` in one equation and substitutes it into the others. They have the Akkadian names `šitqultum` (equation), `nasāqum` (isolate) and `pasāsum` (eliminate), and cuneiform names. See "Solving equations" in `docs/reference/symbolic.md`.
+
+**Changed: `solve-system`.** It takes equations as well as expressions, and its coefficients may be symbolic when they hold none of the unknowns (a square system of up to 6 unknowns, by Cramer's rule). It now returns `#f` for a system with no unique solution; `x + y = 2` with unknowns `(x y)` used to return `x = 2, y = 2` (#618).
+
+**Changed: `solve`.** It solves a quadratic with symbolic coefficients, and raises "no closed form for an irreducible polynomial of degree N" where it used to overflow the stack (#615).
+
+**Breaking changes.**
+- A top-level or library `define` of `when`, `unless`, `delay`, `delay-force`, `values`, `apply`, `call-with-values`, `parameterize`, `guard`, `receive`, `with-exception-handler`, `symbolic`, `with-assumptions`, `define-rule`, `define-ruleset`, `define-algebra` or `defined?` now hides the special form of that name in code compiled after it (#557, #586). Core syntax such as `if`, `define`, `lambda` and `let` stays a form.
+- Running `curry x.scm` reads and writes its cache only under `~/.cache/curry/`. A `.scc` beside the source is no longer picked up (#518, #588). Cache files are mode 0600; a cache owned by another user or writable by others is not loaded.
+- `send!` to something that is not an actor, and `receive` outside an actor, raise. They used to drop the message and return `#f` (#552). The main thread still has no mailbox (#613).
+- The module search path no longer includes `lib/curry/modules` relative to the current directory (#591).
+- A `.scc` file is checked when loaded: lengths, immediates, bytecode, slots, stack depth and handler pairing (#518, #583, #587). A malformed file is refused.
+
+**Fixed.**
+- A dead actor says why it died, and the `ros` and websocket tests fail at once with that message (#604, diagnosis only; the connect stall that kills the mock server under heavy load is not fixed).
+- A continuation call or `atomically` retry that skips an after thunk because the stack is used up raises `stack-overflow` instead of carrying on (#597, #598).
+- `-c` does not write through a symlink, `-o` exits nonzero when the write fails, and the cache key is taken before the script runs (#589, #590).
+- R6RS `define-record-type` with `(parent ...)` inherits (#542).
+- `let*` with a malformed binding list raises an error (#578), and the LLVM JIT refuses a malformed special form instead of crashing (#576) and honours a local that hides a special form (#566).
+- The profiler no longer lists the procedures made for `do` and `letrec`, and its call counts no longer depend on level or exit path (#594, #595).
+- The collector sees the Scheme values in the compiler's tree and the local macro and variable name lists (#570, #600).
+
+**Faster.** Nested lambdas compile in linear time (#514), and a chain of symbolic products builds in linear time (#515).
+
+**New: for developers.** `CURRY_GC_STRESS` build that collects every few allocations, with an audit that fails on an unexplained thread-local Scheme value (#601); `CURRY_JIT_PERF_MAP` names compiled code for Linux `perf`; an opt-in dump of the chunk when a global lookup fails (#570).
+
+**Known limits.** The `ros` test can still time out on an overloaded Linux runner (#604). The main thread has no actor identity or mailbox (#613). The interactive isolation notebook is #619.
+
 ### 1.35.2 - 2026-12-05
 
 **New: `open-binary-input-file` and `open-binary-output-file`** from R7RS `(scheme file)`, which were missing (#573).

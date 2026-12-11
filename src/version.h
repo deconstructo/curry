@@ -1,4 +1,4 @@
 #ifndef CURRY_VERSION_H
 #define CURRY_VERSION_H
-#define CURRY_VERSION "1.35.2"
+#define CURRY_VERSION "1.36.0"
 #endif /* CURRY_VERSION_H */
