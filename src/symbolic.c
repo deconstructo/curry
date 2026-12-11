@@ -2652,6 +2652,33 @@ static bool decomp_monomial(val_t term, val_t var, val_t *coeff, long *deg) {
     return false;
 }
 
+/* Coefficients of `expr` as a polynomial in `var`, possibly symbolic ones:
+ * out[k] is the coefficient of var^k for k = 0..maxdeg. Returns false, leaving
+ * out unspecified, when expr is not a polynomial in var or its degree is above
+ * maxdeg. sx_solve uses it where expr_to_poly (numeric coefficients only) fails. */
+bool sx_poly_coeffs(val_t expr, val_t var, int maxdeg, val_t *out) {
+    if (!vis_symvar(var) || maxdeg < 0) return false;
+    for (int k = 0; k <= maxdeg; k++) out[k] = vfix(0);
+
+    val_t expanded = sx_expand(expr);
+    int nterms;
+    val_t *terms;
+    val_t single[1];
+    if (vis_symexpr(expanded) && as_symexpr(expanded)->op == SX_ADD) {
+        nterms = (int)as_symexpr(expanded)->nargs;
+        terms  = as_symexpr(expanded)->args;
+    } else {
+        single[0] = expanded; nterms = 1; terms = single;
+    }
+    for (int i = 0; i < nterms; i++) {
+        val_t c; long d;
+        if (!decomp_monomial(terms[i], var, &c, &d)) return false;
+        if (d < 0 || d > maxdeg) return false;
+        out[d] = sx_add(out[d], c);
+    }
+    return true;
+}
+
 val_t sx_collect(val_t expr, val_t var) {
     if (!vis_symvar(var))
         scm_raise(V_FALSE, "collect: second argument must be a symbolic variable");

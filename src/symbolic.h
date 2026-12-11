@@ -324,6 +324,7 @@ val_t sx_expand(val_t expr);                                 /* distribute * ove
 val_t sx_degree(val_t expr, val_t var);                      /* polynomial degree in var (fixnum) */
 val_t sx_collect(val_t expr, val_t var);                     /* collect like-degree terms in var */
 val_t sx_leading_coeff(val_t expr, val_t var);               /* coefficient of highest-degree term */
+bool  sx_poly_coeffs(val_t expr, val_t var, int maxdeg, val_t *out); /* out[k] = coefficient of var^k, k <= maxdeg; false if not such a polynomial */
 
 /* ---- Display ---- */
 void  sx_write(val_t expr, val_t port);
