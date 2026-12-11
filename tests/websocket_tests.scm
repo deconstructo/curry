@@ -129,8 +129,24 @@
 ;; just pass the timeout straight through).
 (define %accept-timeout-ms 10000)
 
+;; Issue #604: when a mock server actor raised (e.g. its tcp-accept timed out
+;; on an overloaded CI runner), the actor died without a word and the main
+;; thread waited until ctest's 60 s TIMEOUT, with nothing in the log naming the
+;; cause. A server body run through this reports the error and fails the whole
+;; test at once.
+(define (run-server-actor! label thunk)
+  (guard (e (#t (let ((err (current-error-port)))
+                  (display "FAIL: mock server actor " err) (display label err)
+                  (display " died: " err)
+                  (display (if (error-object? e) (error-object-message e) e) err)
+                  (newline err)
+                  (flush-output-port err)
+                  (exit 1))))
+    (thunk)))
+
 (define server-thread
   (spawn (lambda ()
+   (run-server-actor! "server-thread" (lambda ()
            (let* ((conn (tcp-accept listener %accept-timeout-ms)) (in (car conn)) (out (cdr conn)))
              (server-accept! in out)
 
@@ -177,7 +193,7 @@
                (lambda (opcode fin? payload)
                  (if (= opcode #x8) (server-write-frame! out #x8 #t (bytevector)))))
 
-             (close-port in) (close-port out)))))
+             (close-port in) (close-port out)))))))
 
 ;;; ---- drive the real client module against it ----
 
@@ -216,6 +232,7 @@
 
 (define mask-server-thread
   (spawn (lambda ()
+   (run-server-actor! "mask-server-thread" (lambda ()
            (let* ((conn (tcp-accept mask-listener %accept-timeout-ms)) (in (car conn)) (out (cdr conn)))
              (server-accept! in out)
              ;; a text frame with the mask bit deliberately SET, plus a
@@ -226,7 +243,7 @@
              (write-bytevector (bytevector 1 2 3 4) out) ; mask key
              (write-bytevector (string->utf8 "hello") out)
              (flush-output-port out)
-             (close-port in) (close-port out)))))
+             (close-port in) (close-port out)))))))
 
 (define mask-ws (ws-connect (string-append "ws://127.0.0.1:" (number->string mask-test-port) "/")))
 (check "ws-recv! rejects a masked frame from a server"
