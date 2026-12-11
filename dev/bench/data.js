@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796978034609,
+  "lastUpdate": 1796988055786,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -28940,6 +28940,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 85.854,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9f5da19cd66430834f07682f6aa7e5920c5ccd84",
+          "message": "Merge pull request #617 from deconstructo/feat/10-isolate-eliminate\n\nfeat(#10): equations as values, isolate and eliminate",
+          "timestamp": "2026-12-11T22:19:58+11:00",
+          "tree_id": "f016a9e6d943f580632eb2a7350fdacea5c0dc1b",
+          "url": "https://github.com/deconstructo/curry/commit/9f5da19cd66430834f07682f6aa7e5920c5ccd84"
+        },
+        "date": 1796988053778,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 17.128,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.788,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 155.825,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 260.269,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 61.083,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 92.365,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 72.409,
             "unit": "ms"
           }
         ]
