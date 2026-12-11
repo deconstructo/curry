@@ -1030,6 +1030,17 @@ static bool sys_zero(val_t v) { return vis_number(v) && num_is_zero(v); }
  * expanded and simplified so that a*b - b*a becomes the exact zero. */
 static val_t sys_norm(val_t v) { return sx_simplify(sx_expand(v)); }
 
+/* Arithmetic that stays on the numeric tower when both operands are numbers,
+ * so a system of numbers pays nothing for the symbolic path. */
+static val_t sys_div(val_t a, val_t b) {
+    return (vis_number(a) && vis_number(b)) ? num_div(a, b) : sx_div(a, b);
+}
+static val_t sys_sub_mul(val_t x, val_t f, val_t y) {          /* x - f*y */
+    if (vis_number(x) && vis_number(f) && vis_number(y))
+        return num_sub(x, num_mul(f, y));
+    return sys_norm(sx_sub(x, sx_mul(f, y)));
+}
+
 /* Determinant of the n x n matrix a, by cofactor expansion along its first
  * unused row over the columns not yet in `used`. The cost grows as n!, so only
  * a small symbolic system comes here. */
@@ -1099,9 +1110,9 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
      * Cramer's rule, which gives one fraction of expanded polynomials. Row
      * reduction with symbolic pivots would nest fractions that do not cancel.
      * The determinant is taken to be nonzero unless it is exactly zero. */
-    bool all_numeric = true;
+    bool all_numeric = true;       /* the coefficients; a right side may be symbolic */
     for (int i = 0; i < m && all_numeric; i++)
-        for (int j = 0; j <= n; j++)
+        for (int j = 0; j < n; j++)
             if (!vis_number(mat[i][j])) { all_numeric = false; break; }
     if (!all_numeric) {
         if (m != n || n > SYS_SYMBOLIC_MAX) return V_FALSE;
@@ -1127,14 +1138,13 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
     /* Gaussian elimination over numbers. A pivot that is a nonzero number is
      * preferred. */
     int pivot_row = 0;
+    int pivcol[64];                /* the column each pivot row solves for */
     for (int col = 0; col < n && pivot_row < m; col++) {
         int best = -1;
         for (int row = pivot_row; row < m; row++)
-            if (vis_number(mat[row][col]) && !sys_zero(mat[row][col])) { best = row; break; }
-        if (best < 0)
-            for (int row = pivot_row; row < m; row++)
-                if (!sys_zero(mat[row][col])) { best = row; break; }
+            if (!sys_zero(mat[row][col])) { best = row; break; }
         if (best < 0) continue; /* free variable */
+        pivcol[pivot_row] = col;
 
         if (best != pivot_row) {
             val_t *rtmp = mat[pivot_row]; mat[pivot_row] = mat[best]; mat[best] = rtmp;
@@ -1144,9 +1154,9 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
         for (int row = 0; row < m; row++) {
             if (row == pivot_row) continue;
             if (sys_zero(mat[row][col])) continue;
-            val_t factor = sx_div(mat[row][col], piv);
+            val_t factor = sys_div(mat[row][col], piv);
             for (int k = col; k <= n; k++)
-                mat[row][k] = sys_norm(sx_sub(mat[row][k], sx_mul(factor, mat[pivot_row][k])));
+                mat[row][k] = sys_sub_mul(mat[row][k], factor, mat[pivot_row][k]);
             mat[row][col] = Q(0);
         }
         pivot_row++;
@@ -1157,23 +1167,20 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
     for (int i = pivot_row; i < m; i++)
         if (!sys_zero(mat[i][n])) return V_FALSE;
 
+    /* Every unknown must have a pivot, or the solution is not unique. */
+    if (pivot_row != n) return V_FALSE;
+
     val_t result = V_NIL;
-    int solved = 0;
-    for (int col = 0; col < n; col++) {
-        int pr = -1;
-        for (int row = 0; row < pivot_row; row++)
-            if (!sys_zero(mat[row][col])) { pr = row; break; }
-        if (pr < 0) continue; /* free variable */
-        val_t sol = sx_simplify(sx_div(mat[pr][n], mat[pr][col]));
-        result = scm_cons(scm_cons(var_arr[col], sol), result);
-        solved++;
+    for (int r = n - 1; r >= 0; r--) {
+        val_t sol = sx_simplify(sys_div(mat[r][n], mat[r][pivcol[r]]));
+        result = scm_cons(scm_cons(var_arr[pivcol[r]], sol), result);
     }
-
-    if (solved != n) return V_FALSE; /* underdetermined */
-
-    val_t rev = V_NIL;
-    while (vis_pair(result)) { rev = scm_cons(vcar(result), rev); result = vcdr(result); }
-    return rev;
+    /* Back into the order of vars. */
+    val_t ordered = V_NIL;
+    for (int c = n - 1; c >= 0; c--)
+        for (val_t q = result; vis_pair(q); q = vcdr(q))
+            if (vcar(vcar(q)) == var_arr[c]) { ordered = scm_cons(vcar(q), ordered); break; }
+    return ordered;
 }
 
 /* ========================================================================== */

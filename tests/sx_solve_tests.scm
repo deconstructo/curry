@@ -186,8 +186,6 @@
 
 ;;; ---- solve-system: symbolic coefficients and equations ----
 
-(define a (sym-var 'a))
-(define b (sym-var 'b))
 (define c (sym-var 'c))
 (define d (sym-var 'd))
 (define e (sym-var 'e))
@@ -241,6 +239,21 @@
   (solve-system (list (equation (+ x y) 1) (equation (+ x y) 2)) (list x y)) #f)
 (assert-equal "a non-square symbolic system gives #f"
   (solve-system (list (equation (* a x) b) (equation (* c x) d)) (list x)) #f)
+
+(assert-equal "an underdetermined numeric system gives #f"
+  (solve-system (list (equation (+ x y) 2)) (list x y)) #f)
+(assert-equal "a redundant numeric system gives #f"
+  (solve-system (list (equation (+ x y) 2) (equation (* 2 (+ x y)) 4)) (list x y)) #f)
+(assert-equal "a repeated unknown gives #f"
+  (solve-system (list (equation x 1)) (list x x)) #f)
+(assert-equal "an unknown that is not a symbolic variable gives #f"
+  (solve-system (list (equation x 1)) (list 3)) #f)
+(assert-equal "a numeric system with a symbolic right side and more equations than unknowns"
+  (cdr (assoc x (solve-system (list (equation x a) (equation (* 2 x) (* 2 a))) (list x))))
+  a)
+(assert-true "a system with float coefficients solves"
+  (let ((sol (solve-system (list (equation (+ (* 0.5 x) y) 3.0) (equation (- x y) 0.0)) (list x y))))
+    (and sol (< (abs (- (cdr (assoc x sol)) 2.0)) 1e-9))))
 
 ;;; ---- report ----
 
