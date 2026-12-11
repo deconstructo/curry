@@ -210,6 +210,21 @@ typedef struct {
     int    load_dir_snap_count;
 } ActorStart;
 
+/* Print why an actor died. An error object or condition shows its code and
+ * message, as the top-level "Error:" report does. Writing the object itself
+ * printed only "#<error>", so a CI log of a dead actor never said why (#604). */
+static void actor_report_death(val_t reason) {
+    if (vis_error(reason)) {
+        val_t code = as_err(reason)->code;
+        if (vis_symbol(code)) fprintf(stderr, "[%s] ", sym_cstr(code));
+        scm_display_shared(as_err(reason)->message, PORT_STDERR);
+    } else if (vis_condition(reason) && vis_string(as_condition(reason)->message)) {
+        scm_display_shared(as_condition(reason)->message, PORT_STDERR);
+    } else {
+        scm_write_shared(reason, PORT_STDERR);
+    }
+}
+
 static void actor_thread_cleanup(void *arg) {
     (void)arg;
 }
@@ -239,7 +254,7 @@ static void *actor_thread(void *arg) {
         jit_depth_restore(h.saved_jit_depth);
         reason = h.exn;
         fprintf(stderr, "Actor %lu died: ", (unsigned long)self->id);
-        scm_write_shared(reason, PORT_STDERR);
+        actor_report_death(reason);
         fprintf(stderr, "\n");
     }
     atomic_fetch_add_explicit(&self->ns_in_body, mono_ns() - t0, memory_order_relaxed);

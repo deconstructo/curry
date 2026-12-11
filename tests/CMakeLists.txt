@@ -653,3 +653,5 @@ endif()
 add_test(NAME tls_values    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/check_tls_values.sh ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME continuation_after_thunk_overflow
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/continuation_after_thunk_overflow_test.sh $<TARGET_FILE:curry>)
+add_test(NAME actor_death_message
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/actor_death_message_test.sh $<TARGET_FILE:curry>)

@@ -111,8 +111,24 @@
 (define listener (ws-listen 0))
 (define test-port (ws-listener-port listener))
 
+;; Issue #604: when a mock server actor raised (e.g. its tcp-accept timed out
+;; on an overloaded CI runner), the actor died without a word and the main
+;; thread waited until ctest's 60 s TIMEOUT, with nothing in the log naming the
+;; cause. A server body run through this reports the error and fails the whole
+;; test at once.
+(define (run-server-actor! label thunk)
+  (guard (e (#t (let ((err (current-error-port)))
+                  (display "FAIL: mock server actor " err) (display label err)
+                  (display " died: " err)
+                  (display (if (error-object? e) (error-object-message e) e) err)
+                  (newline err)
+                  (flush-output-port err)
+                  (exit 1))))
+    (thunk)))
+
 (define server-thread
   (spawn (lambda ()
+   (run-server-actor! "server-thread" (lambda ()
            (let ((conn (ws-accept listener)))
              (set! pass (if (equal? (ws-path conn) "/live-data") (+ pass 1) pass))
              (if (not (equal? (ws-path conn) "/live-data"))
@@ -129,7 +145,7 @@
              ;; marks the connection closed, matching the client role's
              ;; own close-handshake behavior in websocket_tests.scm
              (ws-recv! conn)
-             (ws-close! conn)))))
+             (ws-close! conn)))))))
 
 ;;; ---- drive an independent hand-rolled client against it ----
 
