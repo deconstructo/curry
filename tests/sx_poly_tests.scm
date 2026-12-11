@@ -240,6 +240,59 @@
     (and (list? g) (> (length g) 0))))
 
 ;;; ============================================================
+;;; solve: irreducible polynomials and symbolic coefficients (#615)
+;;; ============================================================
+
+;; An irreducible polynomial of degree 3 or more has no closed form. solve used
+;; to call itself on the same polynomial until the C stack guard stopped it.
+;; Same elements, in any order.
+(define (same-set? got want)
+  (and (= (length got) (length want))
+       (let loop ((w want))
+         (or (null? w) (and (member (car w) got) (loop (cdr w)))))))
+;; True only for the clean "no closed form" error, not for the old stack overflow.
+(define (string-has? str part)
+  (let ((n (string-length str)) (m (string-length part)))
+    (let loop ((i 0))
+      (cond ((> (+ i m) n) #f)
+            ((string=? (substring str i (+ i m)) part) #t)
+            (else (loop (+ i 1)))))))
+(define (solve-raises? expr)
+  (guard (e (#t (and (error-object? e)
+                     (string-has? (error-object-message e) "no closed form"))))
+    (solve expr x) #f))
+(assert-true "solve: x^3 + x - 1 raises instead of overflowing the stack"
+  (solve-raises? (- (+ (expt x 3) x) 1)))
+(assert-true "solve: x^5 - x - 1 raises"
+  (solve-raises? (- (- (expt x 5) x) 1)))
+(assert-true "solve: a reducible polynomial with an irreducible cubic factor raises"
+  (solve-raises? (* (+ x 1) (- (+ (expt x 3) x) 1))))
+;; Reducible polynomials of degree 3 still solve.
+(assert-true "solve: x^3 - 6x^2 + 11x - 6"
+  (same-set? (solve (+ (- (expt x 3) (* 6 (expt x 2))) (* 11 x) -6) x) '(1 2 3)))
+
+;; Linear and quadratic with symbolic coefficients use the formula.
+(define a (sym-var 'a))
+(define b (sym-var 'b))
+(define c (sym-var 'c))
+(define (value-at expr vals)          ; vals: list of (var . number)
+  (let loop ((e expr) (vs vals))
+    (if (null? vs) e (loop (substitute e (caar vs) (cdar vs)) (cdr vs)))))
+(let ([sols (solve (- (* a x) b) x)])
+  (assert-equal "solve: a*x - b = 0 has one root" (length sols) 1)
+  (assert-equal "solve: a*x - b = 0 gives b/a at a=2, b=6"
+    (value-at (car sols) (list (cons a 2) (cons b 6))) 3))
+(let ([sols (solve (- (+ (* a (expt x 2)) (* b x)) c) x)])
+  (assert-equal "solve: a*x^2 + b*x - c = 0 has two roots" (length sols) 2)
+  ;; x^2 + 2x - 3 = 0 (a=1, b=2, c=3) has roots 1 and -3
+  (assert-true "solve: a*x^2 + b*x - c = 0 at a=1, b=2, c=3"
+    (same-set? (map (lambda (r) (value-at r (list (cons a 1) (cons b 2) (cons c 3)))) sols)
+               '(-3 1))))
+;; Not a polynomial in x, or above degree 2 with symbolic coefficients: unchanged.
+(assert-equal "solve: a*sin(x) is not a polynomial" (solve (* a (sin x)) x) #f)
+(assert-equal "solve: a*x^3 + b with symbolic coefficients is unchanged" (solve (+ (* a (expt x 3)) b) x) #f)
+
+;;; ============================================================
 ;;; Report
 ;;; ============================================================
 (display "sx_poly tests: ")

@@ -1,6 +1,11 @@
 # `solve` / variable isolation / elimination: scope and design
 
-*Design doc, 2026-08-15 — not yet implemented. Written to be decided on, not acted on.*
+*Design doc, 2026-08-15. Written to be decided on, not acted on.*
+
+> **Correction, 2026-12-11.** This doc said no solver existed. That was wrong when it was
+> written: `solve`, `solve-system` and `groebner` were added on 2026-06-10 (commit `0b568b74`,
+> `src/sx_poly.c`). What is still not built is `isolate`, `eliminate` and an equation node.
+> Sections 1, 2 and 5 below carry notes on what exists. The proposals themselves are unchanged.
 
 Motivated by [issue #10](https://github.com/deconstructo/curry/issues/10) (`dharmatech`): interactive
 variable isolation/elimination over sets of equations, demoed via a Sympy-based UI, with a
@@ -24,9 +29,10 @@ Facts checked against `src/symbolic.h`/`src/symbolic.c`/`src/sx_poly.c` and
 | Substitution | `sx_substitute(expr, var, val)` — already exists, is exactly the primitive `eliminate` needs |
 | Linear algebra | `src/matrix.c` — dense matrices over the numeric tower (fixnum/bignum/rational/flonum/complex/quaternion/etc.). **No symbolic entries** — confirmed by grep, matrix.c never touches `T_SYMEXPR`/`T_SYMVAR`. |
 | **Equations as first-class objects** | **Absent.** There is no `=` symbolic node (`sx_lt`/`sx_le`/`sx_gt`/`sx_ge` exist; `sx_eq` does not) and no equation type. `simplify`/`substitute`/etc. all operate on bare expressions, not on `lhs = rhs` pairs. |
-| **Solving** | **Absent.** No `solve`, no `isolate`, no `eliminate` anywhere in the codebase. |
+| **Solving** | **Partly built.** `solve` (one variable, polynomial, returns a list of roots), `solve-system` (linear systems, Gaussian elimination) and `groebner` exist in `src/sx_poly.c`. There is no `isolate` and no `eliminate`. |
 
-The gap is real and total — this would be new CAS surface, not an extension of something partial.
+The gap that remains is `isolate`, `eliminate` and the equation node. Those would be new CAS surface.
+`solve` already covers Tier 2 below, apart from the points noted there.
 
 ## 2. What "solve" actually needs to mean here (scoping the ambition down)
 
@@ -84,6 +90,15 @@ convenience filter on top when the variable already carries a sign assumption** 
 CAS (see "Symbolic inequalities"), rather than inventing a second assumption-passing convention.
 
 ### Tier 2 — `solve`: closed-form single-variable polynomial solving
+
+*Status 2026-12-11: built, and it differs from the text below in these ways.* `solve` returns a
+list of roots, as recommended for Tier 1. Degree 1 and 2 use the formula. Degree 3 or more is
+factored with `sx_poly_factor` and each factor is solved, so a reducible cubic such as
+`x³ - 6x² + 11x - 6` gives `(3 2 1)`. An irreducible factor of degree 3 or more raises
+"no closed form for an irreducible polynomial of degree N", where it used to overflow the stack
+(#615). Linear and quadratic polynomials with symbolic coefficients (`a*x² + b*x - c`) use the
+formula too, taking the leading coefficient to be nonzero. A polynomial that is not in the variable
+returns `#f`.
 
 Building on `sx_degree`/`sx_collect` (already exist): given `expr` (implicitly `expr = 0`) and a
 target variable, if `expr` is polynomial in that variable of degree ≤ 2, use the linear/quadratic
@@ -152,8 +167,8 @@ of `(= lhs rhs)` expressions already gives Tier 3 everything it needs.
 
 ## 4. What this doc does *not* propose
 
-- **No general nonlinear multi-equation solver** (Gröbner bases, resultant-based elimination for
-  arbitrary systems). Tier 3's pairwise `eliminate` is a deliberately narrower, composable
+- **No general nonlinear multi-equation solver** (resultant-based elimination for arbitrary
+  systems; `groebner` exists, but nothing solves a system through it). Tier 3's pairwise `eliminate` is a deliberately narrower, composable
   primitive, not a step toward this.
 - **No interactive UI** (colored click-to-isolate, Jupyter-lite-style notebook). That's the
   second half of issue #10 and is explicitly deferred by the repo owner pending
@@ -167,11 +182,17 @@ of `(= lhs rhs)` expressions already gives Tier 3 everything it needs.
 
 1. Multi-valued result shape — list-always (recommended above) vs. principal-value-only vs.
    assumption-gated single value. This is the one genuinely user-facing API design choice.
+   *`solve` already returns a list, so `isolate` returning a list too would be consistent.*
 2. Where does this code live — a new `src/sx_solve.c` (mirroring `sx_poly.c`'s own file split) or
    folded into `symbolic.c` directly? Given `sx_poly.c` already established the precedent of
    splitting a CAS sub-area into its own file once it's non-trivial, `src/sx_solve.c` seems
    consistent, but this is a small enough call to make at implementation time rather than here.
+   *`solve` ended up in `src/sx_poly.c`, in the polynomial file. `sx_poly_coeffs`, which `solve` and
+   `isolate` can both use to read symbolic coefficients, is in `symbolic.c`.*
 3. Should Tier 2's degree-≤2 restriction extend to cubic (via Cardano's formula) as a fast
    follow-up, or stay capped at quadratic indefinitely? No signal from the issue either way.
+   *Reducible cubics already solve through factoring. An irreducible one raises.*
 4. Does `isolate`/`solve` get an Akkadian/cuneiform name alias like the rest of the CAS surface
    (`∂`, `∫`, etc.)? Consistent with existing convention if so; not decided here.
+   *`solve` and `solve-system` already have aliases in `src/akkadian_names.h` (`purussûm`,
+   `purussu-puḫrim`). `isolate` and `eliminate` would need theirs.*

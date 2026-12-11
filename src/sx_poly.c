@@ -929,6 +929,28 @@ val_t sx_solve(val_t expr, val_t var) {
     val_t *cp = expr_to_poly(p, var, &dp);
 
     if (!cp) {
+        /* Not a polynomial with numeric coefficients. Linear and quadratic
+         * with symbolic coefficients (a*x^2 + b*x - c) still have a formula.
+         * The leading coefficient is taken to be nonzero, as for any generic
+         * solution in the symbols; that is what solving for x means here. */
+        val_t cs[3];
+        if (sx_poly_coeffs(p, var, 2, cs)) {
+            int deg = 2;
+            while (deg > 0 && vis_number(cs[deg]) && num_is_zero(cs[deg])) deg--;
+            if (deg == 1) {
+                val_t sol = sx_simplify(sx_div(sx_neg(cs[0]), cs[1]));
+                return scm_cons(sol, V_NIL);
+            }
+            if (deg == 2) {
+                val_t disc = sx_simplify(sx_sub(sx_mul(cs[1], cs[1]),
+                                                sx_mul(Q(4), sx_mul(cs[2], cs[0]))));
+                val_t sqrt_disc = sx_sqrt(disc);
+                val_t denom = sx_mul(Q(2), cs[2]);
+                val_t s1 = sx_simplify(sx_div(sx_add(sx_neg(cs[1]), sqrt_disc), denom));
+                val_t s2 = sx_simplify(sx_div(sx_sub(sx_neg(cs[1]), sqrt_disc), denom));
+                return scm_cons(s1, scm_cons(s2, V_NIL));
+            }
+        }
         /* Not a polynomial — return unevaluated (future: trig/exp solvers) */
         return V_FALSE;
     }
@@ -978,6 +1000,11 @@ val_t sx_solve(val_t expr, val_t var) {
     while (vis_pair(factors)) {
         val_t kv = vcar(factors); factors = vcdr(factors);
         val_t f  = vcar(kv);
+        /* A factor as large as the polynomial itself is irreducible over the
+         * rationals. Solving it again would recurse on the same polynomial
+         * forever (#615), and there is no closed form to fall back on. */
+        if (sx_degree_long(f, var) >= dp)
+            scm_raise(V_FALSE, "solve: no closed form for an irreducible polynomial of degree %d", dp);
         /* Recursively solve f = 0 */
         val_t fsols = sx_solve(f, var);
         if (vis_pair(fsols) || vis_nil(fsols)) {
