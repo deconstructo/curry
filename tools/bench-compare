@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Compare the speed of two versions of curry.
+
+    tools/bench-compare REF_A REF_B [options]
+
+REF is anything git understands (a tag, a branch, a commit), or `.` for the
+working tree as it is now (uncommitted changes included).
+
+Why a tool and not two runs by hand: a comparison is only worth reading if
+the two builds differ in nothing but the code. This builds both with the same
+CMake options, alternates which one runs first in each round (so drift in the
+machine's speed does not favour one), and reports a difference only when it is
+bigger than --threshold and the two sets of runs do not overlap. CI cannot do
+this: its runners differ by 2x from job to job, so its gate is 130% and cannot
+fail a merge (.github/workflows/benchmark.yml).
+
+What it runs, from the working tree's copy of the files, against each build:
+  tests/bench_ci.scm    the small VM suite CI runs
+  tests/bench_wide.scm  strings, hashing, sorting, bignums, GC, actors, algebra
+and two measurements the files cannot make from inside the process:
+  startup(hello)        process start to exit, for `(display 1)`
+  compile(r7rs_tests)   `curry -c` of tests/r7rs_tests.scm
+
+Builds are kept under $TMPDIR/cb-* between runs (a worktree and a build tree
+for each commit and option set), so a second comparison against the same
+reference is quick. --clean removes them.
+
+Options (before or after the refs):
+  --rounds N         timed rounds per version (default 5)
+  --suite S          ci, wide or all (default all)
+  --only TEXT        only benchmarks whose name contains TEXT
+  --threshold PCT    smallest difference worth flagging (default 5)
+  -D NAME=VALUE      a CMake option for both builds, repeatable
+                     (e.g. -D BUILD_LLVM=ON -D LLVM_DIR=/opt/homebrew/opt/llvm/lib/cmake/llvm)
+  --build-type T     CMAKE_BUILD_TYPE (default Release)
+  --json FILE        also write the results as JSON
+  --clean            remove the cached builds and exit
+
+Needs git, cmake, a C compiler and python3 (standard library only).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP = os.environ.get("TMPDIR", tempfile.gettempdir()).rstrip("/")
+SUITES = {"ci": ["bench_ci.scm"], "wide": ["bench_wide.scm"],
+          "all": ["bench_ci.scm", "bench_wide.scm"]}
+
+
+def run(cmd, cwd=None, check=True, quiet=True):
+    r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE if quiet else None,
+                       stderr=subprocess.STDOUT if quiet else None, text=True)
+    if check and r.returncode != 0:
+        sys.exit("command failed: %s\n%s" % (" ".join(cmd), (r.stdout or "")[-2000:]))
+    return r
+
+
+def git(*args):
+    return run(["git", "-C", REPO] + list(args)).stdout.strip()
+
+
+def cache_dirs():
+    return sorted(d for d in os.listdir(TMP) if d.startswith("cb-"))
+
+
+def clean():
+    for d in cache_dirs():
+        path = os.path.join(TMP, d)
+        wt = os.path.join(path, "src")
+        if os.path.isdir(wt) and os.path.exists(os.path.join(wt, ".git")):
+            run(["git", "-C", REPO, "worktree", "remove", "--force", wt], check=False)
+        shutil.rmtree(path, ignore_errors=True)
+        print("removed", path)
+    run(["git", "-C", REPO, "worktree", "prune"], check=False)
+
+
+def build(ref, flags, build_type):
+    """Return (label, path to the curry binary, environment) for ref, building if needed."""
+    key = hashlib.sha1(("|".join(flags) + build_type).encode()).hexdigest()[:6]
+    if ref == ".":
+        label = "worktree"
+        root = os.path.join(TMP, "cb-work-" + key)
+        src = REPO
+    else:
+        sha = git("rev-parse", "--short=9", ref + "^{commit}")
+        label = ref if len(ref) < 20 else sha
+        root = os.path.join(TMP, "cb-%s-%s" % (sha, key))
+        src = os.path.join(root, "src")
+        if not os.path.isdir(src):
+            os.makedirs(root, exist_ok=True)
+            run(["git", "-C", REPO, "worktree", "add", "--detach", src, sha])
+    bdir = os.path.join(root, "build")
+    exe = os.path.join(bdir, "curry")
+    cmake = ["cmake", "-S", src, "-B", bdir, "-DCMAKE_BUILD_TYPE=" + build_type] + \
+            ["-D" + f for f in flags]
+    print("building %s (%s) ..." % (label, bdir), flush=True)
+    run(cmake)
+    run(["cmake", "--build", bdir, "--target", "curry", "-j", str(os.cpu_count() or 4)])
+    if not os.path.exists(exe):
+        sys.exit("no binary at " + exe)
+    # The binary looks for modules under <build>/../lib, which is only right for
+    # a build directory inside the source tree.
+    env = dict(os.environ, CURRY_MODULE_PATH=os.path.join(src, "lib", "curry", "modules"))
+    return label, exe, env
+
+
+def run_suite(exe, env, files, only, outdir):
+    """One timed pass of every benchmark file: {name: ms}."""
+    results = {}
+    for f in files:
+        out = os.path.join(outdir, "r.json")
+        cmd = [exe, "--clear-cache", os.path.join(REPO, "tests", f), "--out", out]
+        if only and f == "bench_wide.scm":
+            cmd += ["--only", only]
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        if r.returncode != 0 or not os.path.exists(out):
+            print("  warning: %s failed under %s" % (f, exe), file=sys.stderr)
+            continue
+        for d in json.load(open(out)):
+            if not only or only in d["name"]:
+                results[d["name"]] = d["value"]
+        os.remove(out)
+    return results
+
+
+def timed(cmd, n, env):
+    ts = []
+    for _ in range(n):
+        t0 = time.perf_counter()
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        ts.append((time.perf_counter() - t0) * 1000.0)
+    return statistics.median(ts)
+
+
+def run_process_timings(exe, env, outdir, only):
+    res = {}
+    hello = os.path.join(outdir, "hello.scm")
+    open(hello, "w").write("(display 1)\n")
+    if not only or only in "startup(hello)":
+        res["startup(hello)"] = timed([exe, "--clear-cache", hello], 15, env)
+    if not only or only in "compile(r7rs_tests)":
+        out = os.path.join(outdir, "c.scc")
+        res["compile(r7rs_tests)"] = timed(
+            [exe, "-c", os.path.join(REPO, "tests", "r7rs_tests.scm"), "-o", out], 5, env)
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Compare the speed of two curry versions.",
+                                 usage="tools/bench-compare REF_A REF_B [options]")
+    ap.add_argument("refs", nargs="*")
+    ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--suite", choices=list(SUITES), default="all")
+    ap.add_argument("--only")
+    ap.add_argument("--threshold", type=float, default=5.0)
+    ap.add_argument("-D", dest="flags", action="append", default=[])
+    ap.add_argument("--build-type", default="Release")
+    ap.add_argument("--json")
+    ap.add_argument("--clean", action="store_true")
+    a = ap.parse_args()
+
+    if a.clean:
+        clean()
+        return
+    if len(a.refs) != 2:
+        ap.error("give two refs (use . for the working tree)")
+    if a.rounds < 3:
+        ap.error("--rounds must be at least 3")
+
+    try:
+        load = os.getloadavg()[0]
+        if load > (os.cpu_count() or 1) * 0.5:
+            print("warning: load average is %.1f; results will be noisy" % load, file=sys.stderr)
+    except OSError:
+        pass
+
+    builds = [build(r, a.flags, a.build_type) for r in a.refs]
+    la, lb = builds[0][0], builds[1][0]
+    if la == lb:
+        la, lb = la + "(A)", lb + "(B)"
+    files = SUITES[a.suite]
+    samples = [{}, {}]   # per version: name -> [ms per round]
+    outdir = tempfile.mkdtemp(prefix="cbrun-", dir=TMP)
+    try:
+        for rnd in range(a.rounds):
+            order = (0, 1) if rnd % 2 == 0 else (1, 0)
+            for i in order:
+                exe, env = builds[i][1], builds[i][2]
+                print("round %d/%d  %s" % (rnd + 1, a.rounds, builds[i][0]), flush=True)
+                got = run_suite(exe, env, files, a.only, outdir)
+                got.update(run_process_timings(exe, env, outdir, a.only))
+                for k, v in got.items():
+                    samples[i].setdefault(k, []).append(v)
+    finally:
+        shutil.rmtree(outdir, ignore_errors=True)
+
+    names = [n for n in samples[0] if n in samples[1]]
+    rows, flagged = [], 0
+    for n in names:
+        x, y = samples[0][n], samples[1][n]
+        mx, my = statistics.median(x), statistics.median(y)
+        ratio = my / mx if mx > 0 else float("inf")
+        pct = (ratio - 1.0) * 100.0
+        overlap = not (max(x) < min(y) or max(y) < min(x))
+        verdict = "same"
+        if abs(pct) >= a.threshold and not overlap:
+            verdict = "SLOWER" if pct > 0 else "faster"
+            flagged += 1
+        rows.append({"name": n, "a_ms": mx, "b_ms": my, "pct": pct, "verdict": verdict,
+                     "a_runs": x, "b_runs": y})
+
+    only_a = [n for n in samples[0] if n not in samples[1]]
+    only_b = [n for n in samples[1] if n not in samples[0]]
+    w = max([len(r["name"]) for r in rows] + [9])
+    print()
+    print("%-*s %11s %11s %8s  %s" % (w, "benchmark", la[:11], lb[:11], "change", ""))
+    for r in rows:
+        mark = "" if r["verdict"] == "same" else "  <-- " + r["verdict"]
+        print("%-*s %11.3f %11.3f %+7.1f%%%s" % (w, r["name"], r["a_ms"], r["b_ms"], r["pct"], mark))
+    print()
+    print("times in ms (median of %d rounds, each round the median of the file's own runs);" % a.rounds)
+    print("flagged when the change is at least %.0f%% and the two sets of rounds do not overlap" % a.threshold)
+    print("%d of %d flagged" % (flagged, len(rows)))
+    if only_a:
+        print("only in %s: %s" % (la, ", ".join(only_a)))
+    if only_b:
+        print("only in %s: %s" % (lb, ", ".join(only_b)))
+    if a.json:
+        json.dump({"a": la, "b": lb, "rounds": a.rounds, "flags": a.flags,
+                   "build_type": a.build_type, "results": rows}, open(a.json, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
