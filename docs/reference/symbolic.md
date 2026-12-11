@@ -28,6 +28,10 @@ Curry's numeric tower includes a built-in computer algebra system (CAS). Any ope
 | `(quad f a b)` | Gauss-Kronrod G7K15 adaptive numerical quadrature |
 | `(< a b)` / `(<= a b)` / `(> a b)` / `(>= a b)` | Ordering: decided (`#t`/`#f`) or an error for a symbolic operand (see "Symbolic values in comparisons" below) |
 | `(sym< a b)` / `(sym<= a b)` / `(sym> a b)` / `(sym>= a b)` | The comparison as an expression, when it cannot be decided |
+| `(equation lhs rhs)` / `(equation? e)` / `(equation-lhs e)` / `(equation-rhs e)` | An equation as a value (see "Solving equations") |
+| `(solve expr x)` / `(solve-system eqs vars)` | Roots of `expr = 0` in `x`; a linear system |
+| `(isolate eq x)` | The equations `x = value` that follow from `eq`, when `x` appears once |
+| `(eliminate eqs x)` | The other equations with `x` substituted out |
 | `(sym->string expr)` / `(sym->infix expr)` | Infix string: `x^2 + 2*x + 1` |
 | `(sym->latex expr)` | LaTeX string: `x^{2} + 2 x + 1` |
 | `(sym->markdown expr)` / `(sym->markdown expr 'display)` | Markdown math: `$x^2$` inline, `` $$x^2$$ `` display |
@@ -527,6 +531,60 @@ They convert every number inside the expression: `(exact->inexact (+ x 1))` is `
 ### Code that asks `(number? e)` to mean "already evaluated"
 
 `number?` is now `#t` for a symbolic value, so such a test no longer says whether anything is left to substitute. Use `(symbolic? e)` for that: `(if (symbolic? e) (substitute e v x) e)`.
+
+## Solving equations
+
+An equation is a value made with `(equation lhs rhs)`. It is a symbolic node with the operator `=`, the way the comparison nodes are, so `substitute`, `simplify` and `sym->infix` work on it. Plain `=` on symbolic values stays structural (see "Equality" above): `(= e1 e2)` asks whether two equations are the same expression.
+
+```scheme
+(define x (sym-var 'x))
+(define y (sym-var 'y))
+(define e (equation (+ (* 2 x) 3) y))
+(sym->infix e)           ; "3 + 2 * x = y"
+(equation-rhs e)         ; y
+(substitute e x 2)       ; (= 7 y)
+```
+
+### `solve`
+
+`(solve expr x)` returns the list of roots of `expr = 0` in `x`.
+
+```scheme
+(solve (- (* x x) 4) x)                    ; (2 -2)
+(solve (- (+ (* a (expt x 2)) (* b x)) c) x)  ; the quadratic formula, as two expressions
+```
+
+A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients such as `a`, `b` and `c`; the leading coefficient is taken to be nonzero. A polynomial of degree 3 or more is factored over the rationals and each factor solved. A factor of degree 3 or more that does not factor further has no closed form, and `solve` raises an error. An expression that is not a polynomial in `x`, such as `(sin x)`, returns `#f`. `(solve-system eqs vars)` solves a linear system.
+
+### `isolate`
+
+`(isolate eq x)` takes an equation where `x` appears exactly once and returns a list of equations `(= x value)`, one for each value of `x` that satisfies it. It works from the operator at the root of the side holding `x`, applying the inverse to the other side until `x` stands alone.
+
+```scheme
+(isolate (equation (+ (* 2 x) 3) 7) x)      ; ((= x 2))
+(isolate (equation (/ x a) b) x)            ; ((= x (* a b)))
+(isolate (equation (expt x 2) 4) x)         ; ((= x 2) (= x -2))
+(isolate (equation (expt 2 x) 8) x)         ; ((= x 3))
+```
+
+The inverses it knows: `+`, `-`, unary `-`, `*`, `/`, `expt` (variable in the base or in the exponent), `sqrt`, `exp`, `log`, `asin`, `acos`, `atan`. Notes on what it returns:
+
+- The result is always a list. An even integer power gives two values, the positive and the negative root.
+- If `x` carries a `'positive` or `'negative` assumption, a numeric value that the assumption rules out is dropped. With `(sym-var 'x 'positive)`, `x² = 4` gives `((= x 2))`, and `x = -1` gives `()`.
+- A symbolic factor or divisor is taken to be nonzero, as `solve` does for a leading coefficient. A divisor that is exactly zero raises an error.
+- `sqrt` is undone by squaring, which can add a value that does not satisfy the original equation. A logarithm uses the principal value.
+- Operators with no single inverse (`sin`, `cos`, `tan`, `abs` and the like) raise an error, as does an equation where `x` appears more than once or not at all. For a polynomial in `x`, use `solve`.
+
+### `eliminate`
+
+`(eliminate eqs x)` takes a list of equations. It isolates `x` in the first equation where `x` appears once, and substitutes that value into the others. It returns the remaining equations, with like terms collected.
+
+```scheme
+(eliminate (list (equation (+ x y) 10) (equation (- x y) 2)) x)
+; ((= (+ 10 (* -2 y)) 2))
+```
+
+An equation that does not contain `x` is kept as it is. Eliminating from a single equation returns `()`. It raises an error if `x` appears once in none of the equations, if isolating it gives more than one value (isolate it yourself and choose one), or if an assumption rules out every value. It does not solve a system: it removes one variable.
 
 ## Symbolic differentiation
 

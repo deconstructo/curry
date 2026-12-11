@@ -27,7 +27,7 @@ extern void scm_write(val_t v, val_t port);
 #define SP_ATOM  5   /* numbers, variables, function calls */
 
 static bool sp_is_cmp_op(val_t op) {
-    return op == SX_LT || op == SX_LE || op == SX_GT || op == SX_GE;
+    return op == SX_LT || op == SX_LE || op == SX_GT || op == SX_GE || op == SX_EQ;
 }
 
 /* floor, ceiling, round, truncate, max, min print as function calls */
@@ -233,7 +233,8 @@ static void sp_infix(val_t expr, int ctx, val_t port) {
         port_write_char(port, ')');
     } else if (sp_is_cmp_op(op) && n == 2) {
         sp_infix(a[0], SP_ADD, port);
-        if (op == SX_LT) pws(port, " < ");
+        if (op == SX_EQ) pws(port, " = ");
+        else if (op == SX_LT) pws(port, " < ");
         else if (op == SX_LE) pws(port, " <= ");
         else if (op == SX_GT) pws(port, " > ");
         else pws(port, " >= ");
@@ -722,7 +723,8 @@ static void sl_latex(val_t expr, int ctx, val_t port) {
         pws(port, "\\right)");
     } else if (sp_is_cmp_op(op) && n == 2) {
         sl_latex(a[0], SP_ADD, port);
-        if (op == SX_LT) pws(port, " < ");
+        if (op == SX_EQ) pws(port, " = ");
+        else if (op == SX_LT) pws(port, " < ");
         else if (op == SX_LE) pws(port, " \\leq ");
         else if (op == SX_GT) pws(port, " > ");
         else pws(port, " \\geq ");

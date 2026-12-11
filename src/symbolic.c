@@ -30,6 +30,7 @@ val_t SX_LIMIT;
 val_t SX_SIGN;
 val_t SX_FLOOR, SX_CEILING, SX_ROUND, SX_TRUNCATE, SX_MAX, SX_MIN;
 val_t SX_LT, SX_LE, SX_GT, SX_GE;
+val_t SX_EQ;
 val_t SX_APPLY;
 val_t SX_LAPLACE;
 val_t SX_FOURIER;
@@ -79,6 +80,7 @@ void symbolic_init(void) {
     SX_LE        = sym_intern_cstr("<=");
     SX_GT        = sym_intern_cstr(">");
     SX_GE        = sym_intern_cstr(">=");
+    SX_EQ        = sym_intern_cstr("=");
     SX_APPLY     = sym_intern_cstr("apply");
     SX_LAPLACE   = sym_intern_cstr("laplace");
     SX_FOURIER   = sym_intern_cstr("fourier");

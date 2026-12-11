@@ -165,6 +165,7 @@ add_test(NAME babylonian_astronomy COMMAND curry --clear-cache ${CMAKE_CURRENT_S
 add_test(NAME sx_rules      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_rules_tests.scm)
 add_test(NAME sx_algebra    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_algebra_tests.scm)
 add_test(NAME sx_poly       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_poly_tests.scm)
+add_test(NAME sx_solve      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_solve_tests.scm)
 add_test(NAME sx_risch      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_risch_tests.scm)
 add_test(NAME logic        COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/logic_tests.scm)
 add_test(NAME aviation_weather COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/aviation_weather_tests.scm)

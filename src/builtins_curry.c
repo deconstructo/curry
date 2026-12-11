@@ -119,6 +119,24 @@ static val_t prim_solve(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_solve(av[0], av[1]); }
 static val_t prim_solve_system(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_solve_system(av[0], av[1]); }
+static val_t prim_equation(int ac, val_t *av, void *ud)
+    { (void)ac;(void)ud; return sx_make_equation(av[0], av[1]); }
+static val_t prim_equation_p(int ac, val_t *av, void *ud)
+    { (void)ac;(void)ud; return vbool(sx_is_equation(av[0])); }
+static val_t prim_equation_lhs(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    if (!sx_is_equation(av[0])) scm_raise(V_FALSE, "equation-lhs: not an equation");
+    return as_symexpr(av[0])->args[0];
+}
+static val_t prim_equation_rhs(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    if (!sx_is_equation(av[0])) scm_raise(V_FALSE, "equation-rhs: not an equation");
+    return as_symexpr(av[0])->args[1];
+}
+static val_t prim_isolate(int ac, val_t *av, void *ud)
+    { (void)ac;(void)ud; return sx_isolate(av[0], av[1]); }
+static val_t prim_eliminate(int ac, val_t *av, void *ud)
+    { (void)ac;(void)ud; return sx_eliminate(av[0], av[1]); }
 static val_t prim_groebner(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_groebner(av[0], av[1]); }
 
@@ -1981,6 +1999,12 @@ void builtins_curry_register(val_t env) {
     DEF("solve",             prim_solve,              2, 2);
     DEF("solve-system",      prim_solve_system,       2, 2);
     DEF("groebner",          prim_groebner,           2, 2);
+    DEF("equation",          prim_equation,           2, 2);
+    DEF("equation?",         prim_equation_p,         1, 1);
+    DEF("equation-lhs",      prim_equation_lhs,       1, 1);
+    DEF("equation-rhs",      prim_equation_rhs,       1, 1);
+    DEF("isolate",           prim_isolate,            2, 2);
+    DEF("eliminate",         prim_eliminate,          2, 2);
 
     /* User-defined rewrite rules */
     DEF("list-rules",   prim_list_rules,  0, 1);
