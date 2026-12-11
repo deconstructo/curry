@@ -644,16 +644,22 @@ static bool is_internal_chunk(const char *name) {
            !strcmp(name, "<letrec>");
 }
 
+/* Profiling hooks (#594, #623). With profiling off, which is the case that
+   matters for speed, a call costs one store and one test of the global level,
+   and a return one test of `frame->prof_cl`, a field of a frame it is already
+   using. `prof_cl` is also the validity key: `prof_start_ns` is only written,
+   and only read, when it is non-NULL. So a frame needs no clearing when
+   profiling is switched on part way through a run, and the slow work stays
+   out of line, where it does not enlarge vm_run. */
+
 /* Start profiling `frame`, which is about to run `cl`; `counted` is false for
    a self tail call. Callers do this after vm_bind_args, so that a call with
    the wrong number of arguments is not counted on any path. */
-static inline void prof_frame_begin(CallFrame *frame, const BcClosure *cl,
-                                    bool counted) {
-    frame->prof_cl = NULL;
-    frame->prof_start_ns = 0;
-    if (__builtin_expect(curry_profiling_level >= 1, 0) &&
-            cl->chunk->name && !is_internal_chunk(cl->chunk->name)) {
+static __attribute__((noinline)) void prof_frame_begin_slow(CallFrame *frame,
+        const BcClosure *cl, bool counted) {
+    if (cl->chunk->name && !is_internal_chunk(cl->chunk->name)) {
         frame->prof_cl = cl;
+        frame->prof_start_ns = 0;
         if (counted)
             profiling_record_call(sym_intern_cstr(cl->chunk->name));
         if (curry_profiling_level >= 2)
@@ -661,24 +667,43 @@ static inline void prof_frame_begin(CallFrame *frame, const BcClosure *cl,
     }
 }
 
+static inline void prof_frame_begin(CallFrame *frame, const BcClosure *cl,
+                                    bool counted) {
+    frame->prof_cl = NULL;
+    if (__builtin_expect(curry_profiling_level >= 1, 0))
+        prof_frame_begin_slow(frame, cl, counted);
+}
+
 /* Add the time spent in `frame` to the procedure it is charged to. Calls are
    counted on entry, so an exit that misses this loses time but never a call. */
-static inline void prof_frame_end(const CallFrame *frame) {
-    if (__builtin_expect(curry_profiling_level >= 2, 0) && frame->prof_start_ns)
+static __attribute__((noinline)) void prof_frame_end_slow(const CallFrame *frame) {
+    if (curry_profiling_level >= 2 && frame->prof_start_ns)
         profiling_record_time(sym_intern_cstr(frame->prof_cl->chunk->name),
                               frame->prof_start_ns);
+}
+
+static inline void prof_frame_end(const CallFrame *frame) {
+    if (__builtin_expect(frame->prof_cl != NULL, 0))
+        prof_frame_end_slow(frame);
 }
 
 /* A tail call to `cl` is about to reuse `frame`. An internal chunk is part of
    the procedure that tail-calls it, so that procedure stays charged. Otherwise
    the old procedure's time ends here; a self tail call is not counted. */
-static inline void prof_frame_tail(CallFrame *frame, const BcClosure *cl) {
-    if (__builtin_expect(curry_profiling_level >= 1, 0) &&
-            cl->chunk->name && is_internal_chunk(cl->chunk->name))
+static __attribute__((noinline)) void prof_frame_tail_slow(CallFrame *frame,
+        const BcClosure *cl) {
+    if (cl->chunk->name && is_internal_chunk(cl->chunk->name))
         return;
     bool counted = cl != frame->prof_cl;
     prof_frame_end(frame);
-    prof_frame_begin(frame, cl, counted);
+    frame->prof_cl = NULL;
+    if (curry_profiling_level >= 1)
+        prof_frame_begin_slow(frame, cl, counted);
+}
+
+static inline void prof_frame_tail(CallFrame *frame, const BcClosure *cl) {
+    if (__builtin_expect(curry_profiling_level >= 1 || frame->prof_cl != NULL, 0))
+        prof_frame_tail_slow(frame, cl);
 }
 
 /* ── Return helper (shared by RETURN and non-BcClosure TAIL_CALL) ───── */
