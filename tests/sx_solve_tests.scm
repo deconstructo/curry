@@ -184,6 +184,16 @@
 (assert-equal "eliminate uses the isolatable equation"
   (length (eliminate (list (equation (sin x) y) (equation (+ x 1) 5)) x)) 1)
 
+;;; ---- Akkadian and cuneiform names ----
+
+(let ((q (šitqultum (* 2 x) 8)))
+  (assert-true "šitqultum and its sign name make and recognise an equation"
+    (and (šitqultum? q) (𒄑𒇲? q) (not (šitqultum? x))))
+  (assert-equal "šumēl-šitqultim is the left side" (šumēl-šitqultim q) (* 2 x))
+  (assert-equal "imitti-šitqultim is the right side" (imitti-šitqultim q) 8)
+  (assert-equal "the sign names give the same sides" (list (𒄑𒇲𒆠 q) (𒄑𒇲𒌋 q)) (list (* 2 x) 8))
+  (assert-equal "nasāqum isolates" (values-of (nasāqum q x)) '(4)))
+
 ;;; ---- report ----
 
 (display "sx_solve tests: ")
