@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797005022934,
+  "lastUpdate": 1797023011939,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29176,6 +29176,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 46.852,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3752da388dc2340382666aa40944abb9d501e40a",
+          "message": "Merge pull request #622 from deconstructo/fix/604-accept-timeout\n\nRaise mock-server accept timeout; regenerate editor syntax files",
+          "timestamp": "2026-12-12T08:02:43+11:00",
+          "tree_id": "304d447c75cd0d5c6ba154fce089d9da424a4025",
+          "url": "https://github.com/deconstructo/curry/commit/3752da388dc2340382666aa40944abb9d501e40a"
+        },
+        "date": 1797023010266,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.595,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.983,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 204.073,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 335.313,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 78.148,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 119.516,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 93.18,
             "unit": "ms"
           }
         ]
