@@ -133,6 +133,9 @@
   (set! id (timer-schedule! t (lambda () (set! count (+ count 1))) 20 20))
   (%wait-until (lambda () (>= count 1)) 500)
   (timer-reschedule! t id 100000 0)
+  ;; A firing already in flight when we rescheduled may still land; let it
+  ;; finish (two periods) before taking the count (#630).
+  (thread-sleep! 0.04)
   (let ((seen-after-cancel count))
     (thread-sleep! 0.1)
     (check "period 0 stops further periodic firing" count seen-after-cancel))
