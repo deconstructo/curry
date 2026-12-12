@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797077378813,
+  "lastUpdate": 1797078082353,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29766,6 +29766,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 53.422,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ec11d5cf452cabbc5492e024e45a990798627f5f",
+          "message": "Merge pull request #641 from deconstructo/fix/640-registry-lock\n\nSampler: do not hold the registry lock while waiting for samples (#640)",
+          "timestamp": "2026-12-12T23:20:54+11:00",
+          "tree_id": "8b2655c1b1281191f2bd176de171fd4f24e1c6b6",
+          "url": "https://github.com/deconstructo/curry/commit/ec11d5cf452cabbc5492e024e45a990798627f5f"
+        },
+        "date": 1797078081371,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.714,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 2.897,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 88.059,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 172.312,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 46.419,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 56.564,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 43.81,
             "unit": "ms"
           }
         ]
