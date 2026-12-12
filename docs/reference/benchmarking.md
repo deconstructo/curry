@@ -143,6 +143,40 @@ worker if needed.
 
 ---
 
+### `tests/bench_ci.scm` and `tests/bench_wide.scm` — suites for comparing versions
+
+Both print JSON (`--out FILE`) in the format `tools/bench-compare` reads.
+`bench_ci.scm` is the small VM suite CI runs. `bench_wide.scm` covers what it
+does not: strings, hash tables, sorting, vectors, bignums and rationals, GC
+with live data, closures and `apply`, records, exceptions, `parameterize`,
+actor message passing and the symbolic algebra. A benchmark that raises (a
+feature an older version lacks) is left out, so the file runs against old
+versions, back to v1.23.4, the first with `(srfi 95)` (the file imports it
+for `sort`). `tools/bench-compare` reads the benchmark files from the working
+tree, so do not switch branches while it runs. `--only TEXT` runs the benchmarks whose name contains TEXT.
+
+## Comparing two versions
+
+```bash
+tools/bench-compare v1.35.2 .                    # a tag against the working tree
+tools/bench-compare main my-branch --rounds 7
+tools/bench-compare v1.35.2 . -D BUILD_LLVM=ON -D LLVM_DIR=/opt/homebrew/opt/llvm/lib/cmake/llvm
+tools/bench-compare --clean                      # remove the cached builds
+```
+
+It builds both versions with the same CMake options, alternates which runs
+first in each round, and flags a change only when it is at least
+`--threshold` percent (default 5) and the runs of the two versions do not
+overlap. It also times process startup and `curry -c` of
+`tests/r7rs_tests.scm`. Builds are kept under `$TMPDIR/cb-*`.
+
+Use it, not CI, to ask "did this get slower": the CI runners differ by about
+2x from job to job, so the CI gate (130%, and it cannot fail a merge) sees
+only large changes. A comparison is only meaningful between builds with the
+same options: a build with `BUILD_LLVM=ON` is several times faster on some
+benchmarks and starts about 15 ms slower than one without it. Close other
+programs first; the tool warns when the load average is high.
+
 ## Reading results from the terminal
 
 Even without the Docker stack, every benchmark prints a one-line summary to
