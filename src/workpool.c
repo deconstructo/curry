@@ -130,6 +130,12 @@ static void execute_item(WorkItem *item) {
     vm_exn_state_save(&saved_fc, &saved_sp, &saved_uv);
     h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
 
+    /* Run under the submitting thread's parameterize bindings (#504), and put
+     * this worker's own back afterwards, on an error too. A C task runs no
+     * Scheme code. */
+    val_t saved_params = vm->param_bindings;
+    if (item->kind != WORK_TASK) vm->param_bindings = item->params;
+
     if (setjmp(h.jmp) == 0) {
         switch (item->kind) {
         case WORK_MAP:
@@ -164,6 +170,7 @@ static void execute_item(WorkItem *item) {
         item->error = true;
         item->exn   = h.exn;
     }
+    vm->param_bindings = saved_params;
 
 
     /* Signal one completion to the dispatcher (a task signals for itself). */
@@ -299,7 +306,8 @@ bool pool_submit_task(void (*task)(void *), void *arg) {
     /* Reachable through the deque's buf[] (GC memory, via global_pool). */
     WorkItem *item = gc_alloc_raw_pinned(sizeof(WorkItem));
     *item = (WorkItem){ .kind = WORK_TASK, .result = V_VOID, .exn = V_FALSE,
-                        .task = task, .task_arg = arg };
+                        .task = task, .task_arg = arg,
+                        .params = V_NIL };
     unsigned first = atomic_fetch_add(&next_deque, 1);
     for (int i = 0; i < nw; i++) {
         if (deque_push(&global_pool->deques[(first + (unsigned)i) % (unsigned)nw], item)) {
@@ -325,6 +333,9 @@ WorkItem **pool_submit(WorkKind kind, val_t fn,
 
     WorkItem **items = gc_alloc_raw_pinned(nchunks * sizeof(WorkItem *));
 
+    /* One copy for every chunk of this call. */
+    val_t params = vm_param_snapshot();
+
     int pos = 0;
     for (int c = 0; c < nchunks; c++) {
         int sz = (n - pos) / (nchunks - c);
@@ -343,6 +354,7 @@ WorkItem **pool_submit(WorkKind kind, val_t fn,
             .n_done     = n_done,
             .done_mutex = done_mutex,
             .done_cond  = done_cond,
+            .params     = params,
         };
         items[c] = item;
 

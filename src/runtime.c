@@ -739,10 +739,14 @@ val_t apply(val_t proc, val_t args) {
     }
     if (vis_param(proc)) {
         Parameter *p = as_param(proc);
-        if (vis_nil(args)) return p->init;
+        /* A binding made by parameterize on this thread wins over the
+         * default (#504). Setting changes the binding if there is one. */
+        val_t b = vm_param_binding(proc);
+        if (vis_nil(args)) return vis_pair(b) ? vcdr(b) : p->init;
         val_t newval = vcar(args);
         if (!vis_false(p->converter)) newval = apply(p->converter, make_pair(newval, V_NIL));
-        gc_wb_slot(&p->init, newval);
+        if (vis_pair(b)) gc_wb_slot(&as_pair(b)->cdr, newval);
+        else gc_wb_slot(&p->init, newval);
         return V_VOID;
     }
     if (vis_traced(proc)) {

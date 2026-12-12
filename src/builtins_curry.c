@@ -245,19 +245,19 @@ static val_t prim_assumption_restore(int ac, val_t *av, void *ud) {
  * runs. Escape-only continuations mean the body is never re-entered, so
  * there is no before step to redo. */
 
-typedef struct { int n; val_t *obj; val_t *old; } SavedBindings;
+typedef struct { int n; val_t *obj; val_t *old; val_t params; } SavedBindings;
 
-/* A parameter object's cell is set directly: no Scheme code runs, and the
- * old value is not passed through the converter again (R7RS). A procedure
- * that is not a parameter object is called with the old value, as before. */
+/* A parameter object is bound for this thread only (#504): the binding goes
+ * on the front of vm->param_bindings, and leaving restores that list as it
+ * was, with no Scheme code and no converter call (R7RS). A procedure that is
+ * not a parameter object is called with the old value, as before. */
 static void restore_parameters(void *arg) {
     SavedBindings *sb = arg;
+    if (vm) vm->param_bindings = sb->params;
     /* Source order, as the old after thunk did. sb->n counts the bindings
      * set so far, so a setter that raised part way restores just those. */
-    for (int i = 0; i < sb->n; i++) {
-        if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, sb->old[i]);
-        else apply(sb->obj[i], scm_cons(sb->old[i], V_NIL));
-    }
+    for (int i = 0; i < sb->n; i++)
+        if (!vis_param(sb->obj[i])) apply(sb->obj[i], scm_cons(sb->old[i], V_NIL));
 }
 
 /* (%parameterize thunk p1 v1 p2 v2 ...): the compiled form of parameterize. */
@@ -277,7 +277,7 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
         sb->obj[i] = p;
         if (vis_param(p)) {
             Parameter *pp = as_param(p);
-            sb->old[i] = pp->init;
+            sb->old[i] = V_FALSE;   /* restored by putting the binding list back */
             newv[i] = vis_false(pp->converter) ? v : apply(pp->converter, scm_cons(v, V_NIL));
         } else {
             sb->old[i] = apply(p, V_NIL);
@@ -288,10 +288,13 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
      * parameter object may raise as it is set, and the ones set before it
      * must still be restored. */
     sb->n = 0;
+    sb->params = vm ? vm->param_bindings : V_NIL;
     WindFrame *wf = wind_push_cleanup(restore_parameters, sb);
     for (int i = 0; i < n; i++) {
-        if (vis_param(sb->obj[i])) gc_wb_slot(&as_param(sb->obj[i])->init, newv[i]);
-        else apply(sb->obj[i], scm_cons(newv[i], V_NIL));
+        if (vis_param(sb->obj[i])) {
+            if (vm) vm->param_bindings =
+                scm_cons(scm_cons(sb->obj[i], newv[i]), vm->param_bindings);
+        } else apply(sb->obj[i], scm_cons(newv[i], V_NIL));
         sb->n = i + 1;
     }
     val_t result = apply(av[0], V_NIL);

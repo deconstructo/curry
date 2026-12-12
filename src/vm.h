@@ -144,6 +144,12 @@ typedef struct VM {
      * struct but not thread-local storage. */
     val_t         sr_local_macros;
     val_t         sr_local_vars;
+
+    /* #504: the bindings `parameterize` has made on this thread, innermost
+     * first, as a list of (parameter . value) pairs. A parameter's own cell
+     * holds only its default; a call looks here first. It is here, not in a
+     * thread-local variable, for the same reason as the two fields above. */
+    val_t         param_bindings;
 } VM;
 
 /* Per-thread VM instance — each thread must call vm_init() before use */
@@ -153,6 +159,15 @@ extern CURRY_THREAD_LOCAL VM *vm;
 void vm_init(void);
 void vm_free(void);
 void vm_free_vm(struct VM *v);   /* free a given VM; does not touch `vm` */
+
+/* Parameter bindings of this thread (#504). vm_param_binding returns the
+ * (parameter . value) pair that applies to `param`, or #f if this thread has
+ * none, in which case the parameter's default applies. vm_param_snapshot
+ * returns a copy of this thread's bindings for a thread about to start, so
+ * that a child sees what its parent saw but a later change in either does
+ * not reach the other. */
+val_t vm_param_binding(val_t param);
+val_t vm_param_snapshot(void);
 
 /* Reset stack after a caught exception (longjmp leaves VM in unknown state). */
 void vm_reset(void);
