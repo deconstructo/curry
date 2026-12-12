@@ -146,6 +146,26 @@
   '(do-tail do-inner)
   (list do-tail do-inner))
 
+;; Switching profiling on or off while frames are live (#623). A frame records
+;; whether it is profiled only when its call begins, so frames begun with
+;; profiling off must unwind without being charged, and frames left over from
+;; an earlier profiled run must not be mistaken for profiled ones.
+(define (deep n thunk) (if (= n 0) (thunk) (+ 1 (deep (- n 1) thunk))))
+(profiler-reset)
+(profiler-start 2)                       ; leave profiled frames in the stack
+(deep 50 (lambda () (fib 5)))
+(profiler-stop)
+(profiler-reset)
+(deep 50 (lambda ()                      ; profiling off while these 50 begin
+           (profiler-start 2)
+           (fib 10)
+           (profiler-stop)
+           0))
+(let ((e (assq 'deep (profiler-report))))
+  (check "frames begun with profiling off are not charged" (if e (car (cdr e)) 0) 0))
+(let ((e (assq 'fib (profiler-report))))
+  (check "calls made while profiling are counted" (if e (car (cdr e)) 0) 177))
+
 (if (= failures 0)
     (begin (display "profiler tests passed") (newline))
     (exit 1))
