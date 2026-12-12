@@ -48,8 +48,9 @@ namespace {
 
 std::string curry_string_to_std(val_t v) {
     if (!vis_string(v)) return {};
-    String *s = as_str(v);
-    return std::string(str_data(s), s->len);
+    uint32_t n;
+    const char *d = str_view(as_str(v), &n);
+    return std::string(d, n);
 }
 
 /* Render a value the same way the REPL's print_result() does (write
@@ -302,10 +303,12 @@ val_t jupyter_display_file_prim(int argc, val_t *argv, void *ud) {
      * free) across the scm_raise() calls below. */
     String *s = as_str(argv[0]);
     char path[4096];
-    if (s->len >= sizeof(path))
+    uint32_t plen;
+    const char *pdata = str_view(s, &plen);
+    if (plen >= sizeof(path))
         scm_raise(V_FALSE, "jupyter-display-file: path too long (max %zu bytes)", sizeof(path) - 1);
-    memcpy(path, str_data(s), s->len);
-    path[s->len] = '\0';
+    memcpy(path, pdata, plen);
+    path[plen] = '\0';
 
     bool has_id = argc >= 2;
     char id[256];
@@ -313,9 +316,7 @@ val_t jupyter_display_file_prim(int argc, val_t *argv, void *ud) {
         const char *id_src;
         uint32_t id_len;
         if (vis_string(argv[1])) {
-            String *is = as_str(argv[1]);
-            id_src = str_data(is);
-            id_len = is->len;
+            id_src = str_view(as_str(argv[1]), &id_len);
         } else if (vis_symbol(argv[1])) {
             id_src = sym_cstr(argv[1]);
             id_len = sym_len(argv[1]);

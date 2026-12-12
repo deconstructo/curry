@@ -594,7 +594,7 @@ static val_t read_string(val_t port) {
     String *str = (String *)gc_alloc_atomic(sizeof(String) + sb.len + 1);
     str->hdr.type  = T_STRING;
     str->hdr.flags = 0;
-    str->len  = (uint32_t)sb.len;
+    str->ilen = (uint32_t)sb.len;
     str->hash = 0;
     str->orig_cap = (uint32_t)sb.len; str->ext = NULL;
     memcpy(str->data, sb.buf, sb.len + 1);
@@ -694,8 +694,8 @@ static val_t read_list_at(val_t port, int close_ch, bool first);
 static val_t token_symbol(val_t port, const char *buf, uint32_t len) {
     if (!(as_port(port)->flags & PORT_FOLD_CASE)) return sym_intern(buf, len);
     val_t f = scm_string_foldcase_bytes(buf, len);
-    const char *fb = str_data(as_str(f));
-    uint32_t fl = as_str(f)->len;
+    uint32_t fl;
+    const char *fb = str_view(as_str(f), &fl);
     if (strlen(fb) == fl) {
         if (!strcmp(fb, "+inf.0")) return num_make_float(1.0/0.0);
         if (!strcmp(fb, "-inf.0")) return num_make_float(-1.0/0.0);

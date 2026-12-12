@@ -557,7 +557,7 @@ static val_t deferred_cstr(const char *text) {
     uint32_t len = (uint32_t)strlen(text);
     String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
     str->hdr.type = T_STRING; str->hdr.flags = 0;
-    str->len = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
+    str->ilen = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
     memcpy(str->data, text, len + 1);
     return vptr(str);
 }

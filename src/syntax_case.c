@@ -443,7 +443,7 @@ static val_t prim_generate_temporaries(int ac, val_t *av, void *ud) {
 }
 
 static const char *sc_text(val_t v, char *buf, size_t n) {
-    if (vis_string(v)) { snprintf(buf, n, "%.*s", (int)as_str(v)->len, str_data(as_str(v))); return buf; }
+    if (vis_string(v)) { uint32_t sl; const char *sd = str_view(as_str(v), &sl); snprintf(buf, n, "%.*s", (int)sl, sd); return buf; }
     if (vis_symbol(v)) return sym_cstr(v);
     if (vis_synobj(v)) return sym_cstr(as_synobj(v)->name);
     return NULL;

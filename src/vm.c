@@ -231,7 +231,7 @@ static val_t vm_cstr_to_string(const char *s) {
     uint32_t len = (uint32_t)strlen(s);
     String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
     str->hdr.type = T_STRING; str->hdr.flags = 0;
-    str->len = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
+    str->ilen = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
     memcpy(str->data, s, len + 1);
     return vptr(str);
 }

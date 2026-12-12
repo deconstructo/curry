@@ -27,6 +27,7 @@
 #endif
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 #include <pthread.h>
 
 /*
@@ -253,20 +254,47 @@ typedef struct {
 #define STR_IS_ASCII      0x2u
 #define STR_CURSOR_VALID  0x4u
 
+/* A string's bytes live either inline (data[], length ilen) or, after
+ * string-set! changes a character's UTF-8 width, in a separate StrExt that
+ * carries its own length. Readers take (pointer, length) from ONE load of
+ * ext (str_view), so a thread reading a string while another thread resizes
+ * it always sees a matching pair: an old string or a new one, never the new
+ * buffer with the old length (#633). ilen never changes after allocation;
+ * use str_len()/str_view(), never ilen, to learn a string's length. */
+typedef struct {
+    uint32_t len;      /* byte length, excluding NUL */
+    uint32_t cap;      /* bytes allocated for data[], including the NUL */
+    char     data[];
+} StrExt;
+
 typedef struct {
     Hdr      hdr;
-    uint32_t len;      /* current byte length, excluding NUL */
+    uint32_t ilen;     /* inline length, set at allocation; see StrExt */
     uint32_t hash;
     uint32_t orig_cap; /* inline data[] capacity set at allocation; never shrinks */
-    char    *ext;      /* NULL → use inline data[]; set by string-set! on width change */
+    StrExt  *ext;      /* NULL -> use inline data[]; set by string-set! on width change */
     uint32_t nchars;      /* cached codepoint count; valid iff STR_META_VALID */
     uint32_t cache_idx;   /* last codepoint index looked up; valid iff STR_CURSOR_VALID */
     uint32_t cache_off;   /* byte offset of cache_idx; valid iff STR_CURSOR_VALID */
     char     data[];   /* original inline storage */
 } String;
 
-/* Access the live byte content of a String (may be in ext or inline data[]). */
-static inline char *str_data(String *s) { return s->ext ? s->ext : s->data; }
+/* The live bytes of a String and their length, as a consistent pair. */
+static inline char *str_view(String *s, uint32_t *len) {
+    StrExt *e = __atomic_load_n(&s->ext, __ATOMIC_ACQUIRE);
+    if (e) { *len = e->len; return e->data; }
+    *len = s->ilen;
+    return s->data;
+}
+static inline uint32_t str_len(String *s) { uint32_t n; (void)str_view(s, &n); return n; }
+/* Same bytes? Each side is read as one consistent (pointer, length) pair. */
+static inline bool str_equal(String *a, String *b) {
+    uint32_t na, nb; const char *pa = str_view(a, &na), *pb = str_view(b, &nb);
+    return na == nb && memcmp(pa, pb, na) == 0;
+}
+/* Pointer only: for C-string uses (file names, strcmp). Every buffer is NUL-terminated,
+ * so this is always in bounds; when you also need the length, use str_view. */
+static inline char *str_data(String *s) { uint32_t n; return str_view(s, &n); }
 
 typedef struct {
     Hdr      hdr;

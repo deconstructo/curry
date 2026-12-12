@@ -593,7 +593,7 @@ static void sl_num(val_t v, val_t port) {
     val_t str = port_get_output_string(tmp);
     port_close(tmp);
     pws(port, "\\mathrm{");
-    sl_write_escaped(port, str_data(as_str(str)), as_str(str)->len, true);
+    { uint32_t n_; const char *d_ = str_view(as_str(str), &n_); sl_write_escaped(port, d_, n_, true); }
     port_write_char(port, '}');
 }
 
@@ -893,7 +893,7 @@ static void sxc_write(val_t expr, val_t port) {
         /* Numeric leaf: render in cuneiform when the value supports it
          * (sex_to_cuneiform already falls back to plain decimal itself). */
         val_t s = sex_to_cuneiform(expr);
-        port_write_string(port, str_data(as_str(s)), as_str(s)->len);
+        { uint32_t n_; const char *d_ = str_view(as_str(s), &n_); port_write_string(port, d_, n_); }
         return;
     }
     if (vis_symvar(expr)) {

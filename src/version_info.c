@@ -46,7 +46,7 @@ static const int SRFI_NUMBERS[] = {
 static val_t make_str(const char *s) {
     size_t len = strlen(s);
     String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    str->hdr.type = T_STRING; str->hdr.flags = 0; str->len = (uint32_t)len;
+    str->hdr.type = T_STRING; str->hdr.flags = 0; str->ilen = (uint32_t)len;
     str->hash = 0; str->orig_cap = (uint32_t)len; str->ext = NULL;
     memcpy(str->data, s, len);
     str->data[len] = '\0';
