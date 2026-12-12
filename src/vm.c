@@ -203,6 +203,7 @@
 #include "opcode.h"
 #include "value.h"
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <pthread.h>
 #include "object.h"
@@ -353,6 +354,25 @@ static size_t vm_frames_bytes(int frames_soft) {
     return ((size_t)frames_soft + VM_RELAX_FRAMES) * sizeof(CallFrame);
 }
 
+/* Where to start the reservation search. A limit on the address space
+ * (ulimit -v) counts every reservation, and each thread has a VM: with the
+ * full size each, a few worker threads left the collector no room for its
+ * heap (#626). With a finite limit, each VM asks for at most 1/32 of it,
+ * leaving room for about thirty threads and everything else. */
+static int vm_first_shift(void) {
+#ifdef RLIMIT_AS
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        size_t full  = vm_stack_bytes(VM_STACK_MAX) + vm_frames_bytes(VM_FRAMES_MAX);
+        size_t share = (size_t)rl.rlim_cur / 32;
+        int shift = 0;
+        while (shift < 6 && (full >> shift) > share) shift += 2;
+        return shift;
+    }
+#endif
+    return 0;
+}
+
 void vm_init(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, vm_install_push_roots);
@@ -367,7 +387,7 @@ void vm_init(void) {
      * ulimit -v counts it too), fall back to smaller limits rather than
      * abort the process. Even the smallest step (1/64) allows 16,384
      * frames, 64 times the old fixed 256. */
-    for (int shift = 0; shift <= 6; shift += 2) {
+    for (int shift = vm_first_shift(); shift <= 6; shift += 2) {
         int sm = VM_STACK_MAX >> shift, fm = VM_FRAMES_MAX >> shift;
         void *st = vm_try_reserve(vm_stack_bytes(sm));
         void *fr = st ? vm_try_reserve(vm_frames_bytes(fm)) : NULL;

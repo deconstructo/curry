@@ -288,6 +288,9 @@ add_test(NAME scc_hardening
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_hardening.sh
             $<TARGET_FILE:curry>)
 set_tests_properties(scc_hardening PROPERTIES TIMEOUT 300)
+add_test(NAME address_space_limit
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_address_space_limit.sh $<TARGET_FILE:curry>)
+set_tests_properties(address_space_limit PROPERTIES TIMEOUT 300)
 # Issue #152's ,env regression subtest races two actors against a busy-wait
 # poll loop (env152-loop) whose termination depends on both actors actually
 # finishing -- the same open-ended-hang risk shape actors/websocket/ros
