@@ -1434,6 +1434,8 @@ static val_t prim_string_for_each(int ac, val_t *av, void *ud) {
     }
     return V_VOID;
 }
+static StrExt *strext_new(uint32_t len);
+static void str_publish(String *s, StrExt *e);
 static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string-fill!: not a string");
@@ -1449,9 +1451,30 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     else if (u < 0x800)   { enc[0]=(char)(0xC0|(u>>6)); enc[1]=(char)(0x80|(u&0x3F)); elen=2; }
     else if (u < 0x10000) { enc[0]=(char)(0xE0|(u>>12)); enc[1]=(char)(0x80|((u>>6)&0x3F)); enc[2]=(char)(0x80|(u&0x3F)); elen=3; }
     else { enc[0]=(char)(0xF0|(u>>18)); enc[1]=(char)(0x80|((u>>12)&0x3F)); enc[2]=(char)(0x80|((u>>6)&0x3F)); enc[3]=(char)(0x80|(u&0x3F)); elen=4; }
-    /* Fill byte-by-byte within range (only safe for same-width chars) */
-    for (uint32_t b = sb; b + (uint32_t)elen <= eb; b += (uint32_t)elen)
-        memcpy(sd + b, enc, (size_t)elen);
+    /* The range holds `count` characters of mixed widths, and each becomes
+     * elen bytes. When that is the same number of bytes, fill in place;
+     * otherwise the string's byte length changes and it moves to a new
+     * buffer, as string-set! does (#635). */
+    uint32_t count = 0;
+    for (uint32_t b = sb; b < eb; b++)
+        if (((unsigned char)sd[b] & 0xC0) != 0x80) count++;
+    uint64_t filled = (uint64_t)count * (uint64_t)elen;
+    if (filled == (uint64_t)(eb - sb)) {
+        for (uint32_t b = sb; b < eb; b += (uint32_t)elen)
+            memcpy(sd + b, enc, (size_t)elen);
+    } else {
+        uint64_t new_len64 = (uint64_t)s_n - (eb - sb) + filled;
+        if (new_len64 > UINT32_MAX - 1)
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-fill!: result too long");
+        uint32_t new_len = (uint32_t)new_len64;
+        StrExt *ne = strext_new(new_len);
+        memcpy(ne->data, sd, sb);
+        for (uint32_t i = 0; i < count; i++)
+            memcpy(ne->data + sb + (size_t)i * (size_t)elen, enc, (size_t)elen);
+        memcpy(ne->data + sb + filled, sd + eb, s_n - eb);
+        str_publish(s, ne);
+    }
+    s->hash = 0;
     /* The fill char's byte width may differ from what was there before,
      * changing this string's ASCII-ness even though its length doesn't
      * change — the cached nchars/ASCII/cursor state must not be trusted
