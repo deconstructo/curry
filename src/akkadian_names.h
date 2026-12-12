@@ -1035,6 +1035,16 @@ AKK_PR("profiler-level",       "šinīpat-manāḫtim",     "𒀸𒈠𒉡")   /*
 AKK_PR("profiler-report",      "ṭēm-manāḫtim",         "𒅆𒈠𒉡")   /* ṭēmu = report, genuine */
 AKK_PR("profiler-report/top",  "ṭēm-manāḫtim-elûm",    "𒅆𒈠𒉡𒃲") /* the topmost report (elûm, reused) */
 
+/* The sampling profiler: leqûm, "to take" (the sign IB, as in `let`), takes a
+ * sample of the toil. Same verbs as the call profiler above. */
+AKK_PR("sampler-start",           "šurrû-leqê-manāḫtim",       "𒋻𒅁𒈠𒉡")     /* begin the taking */
+AKK_PR("sampler-stop",            "gamār-leqê-manāḫtim",       "𒃲𒅁𒈠𒉡")     /* complete the taking */
+AKK_PR("sampler-reset",           "turru-leqê-manāḫtim",       "𒄀𒅁𒈠𒉡")     /* turn the taking back */
+AKK_PR("sampler-running?",        "baši-leqê-manāḫtim?",       "𒈷𒅁𒈠𒉡?")    /* baši: it exists (ME = to be) */
+AKK_PR("sampler-samples",         "minût-leqê-manāḫtim",       "𒈠𒈾𒅁𒈠𒉡")   /* the count of takings (minûtu, as in bernoulli) */
+AKK_PR("sampler-report",          "ṭēm-leqê-manāḫtim",         "𒅆𒅁𒈠𒉡")     /* ṭēmu = report, as profiler-report */
+AKK_PR("sampler-write-collapsed", "šaṭār-kamrāt-leqê-manāḫtim","𒌝𒃲𒅁𒈠𒉡")   /* write (UM) the heaped (GAL) stacks */
+
 /* ---- (curry crypto) ---- */
 AKK_PR("base64-encode",  "ṭuppu-šutēšurum", "𒌝𒋻𒌋")   /* put the document in order */
 AKK_PR("base64-decode",  "ṭuppu-turrum",    "𒌝𒄀𒌋")   /* turn the document back */

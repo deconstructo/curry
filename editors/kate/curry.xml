@@ -960,6 +960,7 @@
       <item>banû-šumim</item>
       <item>banû-ḫamṭim</item>
       <item>banû-ṣalmim</item>
+      <item>baši-leqê-manāḫtim?</item>
       <item>bašû-bābim?</item>
       <item>bašû-egertim?</item>
       <item>bašû-libbi?</item>
@@ -1057,6 +1058,7 @@
       <item>erēb-ṭuppi-ḫamṭi-puzri</item>
       <item>gabbu-napḫarim?</item>
       <item>gamrum?</item>
+      <item>gamār-leqê-manāḫtim</item>
       <item>gamār-manāḫtim</item>
       <item>gamār-nikkassim</item>
       <item>gamār-uṣurtim</item>
@@ -1246,6 +1248,7 @@
       <item>minâtum-ana-nindabîm</item>
       <item>minâtum-ana-ṣindim</item>
       <item>minâtum?</item>
+      <item>minût-leqê-manāḫtim</item>
       <item>minûtu-maḫrītum</item>
       <item>minûtu-šanītum</item>
       <item>mithāriš-mitḫārum-ṣibtim?</item>
@@ -1551,6 +1554,7 @@
       <item>tawirtum</item>
       <item>tawirtum-ṣīrum</item>
       <item>terṣītum?</item>
+      <item>turru-leqê-manāḫtim</item>
       <item>turru-manāḫti-labīrtim</item>
       <item>turru-manāḫtim</item>
       <item>turru-minâtim</item>
@@ -1706,6 +1710,7 @@
       <item>šapār-šulmim</item>
       <item>šaqût-ṣalmi-nāṣirim</item>
       <item>šaqût-ṣalmim</item>
+      <item>šaṭār-kamrāt-leqê-manāḫtim</item>
       <item>šaṭār-mār-šipri</item>
       <item>šaṭār-uṣurti-kilīlim</item>
       <item>šaṭār-uṣurtim</item>
@@ -1766,6 +1771,7 @@
       <item>šumū-uṣurtim</item>
       <item>šumū-ṭuppi-ḫamṭi</item>
       <item>šupul-ḫamṭim</item>
+      <item>šurrû-leqê-manāḫtim</item>
       <item>šurrû-manāḫtim</item>
       <item>šurrû-puḫur-ṭuppi</item>
       <item>šurrû-riksī</item>
@@ -1915,6 +1921,7 @@
       <item>ṭēm-kimti-šumim</item>
       <item>ṭēm-kimtim</item>
       <item>ṭēm-kimtim?</item>
+      <item>ṭēm-leqê-manāḫtim</item>
       <item>ṭēm-lē'im</item>
       <item>ṭēm-manāḫti-labīrtim</item>
       <item>ṭēm-manāḫtim</item>
@@ -2256,6 +2263,7 @@
       <item>𒃲𒁹𒌋𒄀</item>
       <item>𒃲𒃲</item>
       <item>𒃲𒄀</item>
+      <item>𒃲𒅁𒈠𒉡</item>
       <item>𒃲𒅆𒋻</item>
       <item>𒃲𒇲𒀭</item>
       <item>𒃲𒇽</item>
@@ -2276,6 +2284,7 @@
       <item>𒄀𒀀𒂗</item>
       <item>𒄀𒁹</item>
       <item>𒄀𒂗𒀸</item>
+      <item>𒄀𒅁𒈠𒉡</item>
       <item>𒄀𒅁𒌋𒌝</item>
       <item>𒄀𒅆𒉡𒉡</item>
       <item>𒄀𒅆𒍪</item>
@@ -2386,6 +2395,7 @@
       <item>𒅆𒃲𒉡𒌋</item>
       <item>𒅆𒄿</item>
       <item>𒅆𒅁𒀀</item>
+      <item>𒅆𒅁𒈠𒉡</item>
       <item>𒅆𒅁𒈷𒈷</item>
       <item>𒅆𒅁𒉌𒌋</item>
       <item>𒅆𒅁𒌋</item>
@@ -2597,6 +2607,7 @@
       <item>𒈠𒈷𒈷𒁀</item>
       <item>𒈠𒈾</item>
       <item>𒈠𒈾𒁹</item>
+      <item>𒈠𒈾𒅁𒈠𒉡</item>
       <item>𒈠𒈾𒌋</item>
       <item>𒈠𒉌</item>
       <item>𒈠𒉌𒉌</item>
@@ -2660,6 +2671,7 @@
       <item>𒈷𒁹𒌋𒀸𒉡</item>
       <item>𒈷𒁹𒌋𒈠𒉡𒉡</item>
       <item>𒈷𒄿</item>
+      <item>𒈷𒅁𒈠𒉡?</item>
       <item>𒈷𒅁𒉡</item>
       <item>𒈷𒅆</item>
       <item>𒈷𒅆𒀸𒉡</item>
@@ -2825,6 +2837,7 @@
       <item>𒋻𒃲𒁀</item>
       <item>𒋻𒄷?</item>
       <item>𒋻𒄷𒀸</item>
+      <item>𒋻𒅁𒈠𒉡</item>
       <item>𒋻𒅁𒌋𒌝</item>
       <item>𒋻𒇲</item>
       <item>𒋻𒇲𒁹</item>
@@ -2946,6 +2959,7 @@
       <item>𒌝𒃲</item>
       <item>𒌝𒃲?</item>
       <item>𒌝𒃲𒁹?</item>
+      <item>𒌝𒃲𒅁𒈠𒉡</item>
       <item>𒌝𒄀</item>
       <item>𒌝𒄀𒌋</item>
       <item>𒌝𒄿</item>
