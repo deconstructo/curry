@@ -47,6 +47,13 @@
 (check "stopped" (not (sampler-running?)))
 (sampler-stop)   ; stopping twice is harmless
 
+;; ---- bad arguments are errors, not silent defaults -----------------------------
+(define (raises? thunk)
+  (call/cc (lambda (k) (with-exception-handler (lambda (e) (k #t)) (lambda () (thunk) #f)))))
+(check "start rejects a non-integer interval" (raises? (lambda () (sampler-start 2.5))))
+(check "report rejects a non-integer count" (raises? (lambda () (sampler-report "x"))))
+(check "still not running after the bad calls" (not (sampler-running?)))
+
 ;; ---- attribution ------------------------------------------------------------
 (define n (sampler-samples))
 (check "took samples" (> n 20))

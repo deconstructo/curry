@@ -14,7 +14,19 @@
 
 /* ---- Thread registry ------------------------------------------------- */
 
-typedef struct { struct VM *vm; pthread_t tid; int id; } RegEnt;
+/* One sample: the frames of one thread, outermost first. */
+#define S_MAXDEPTH 128   /* innermost frames kept per sample */
+#define S_NAMELEN   64   /* bytes kept per procedure name, with the NUL */
+
+typedef struct {
+    int  n;
+    bool truncated;                      /* outer frames were dropped */
+    char name[S_MAXDEPTH][S_NAMELEN];
+} SampleBuf;
+
+/* Each thread has its own buffer, so a handler that answers after the helper
+ * gave up on it cannot overwrite the sample of the next thread. */
+typedef struct { struct VM *vm; pthread_t tid; int id; SampleBuf *buf; } RegEnt;
 
 static RegEnt          *reg;
 static size_t           reg_n, reg_cap;
@@ -32,6 +44,9 @@ void sampler_register_vm(struct VM *v) {
         if (!nr) { pthread_mutex_unlock(&reg_mutex); return; }
         reg = nr; reg_cap = nc;
     }
+    SampleBuf *b = calloc(1, sizeof *b);
+    if (!b) { pthread_mutex_unlock(&reg_mutex); return; }
+    reg[reg_n].buf = b;
     reg[reg_n].vm  = v;
     reg[reg_n].tid = pthread_self();
     reg[reg_n].id  = reg_next_id++;
@@ -43,23 +58,14 @@ void sampler_unregister_vm(struct VM *v) {
     if (!v) return;
     pthread_mutex_lock(&reg_mutex);
     for (size_t i = 0; i < reg_n; i++)
-        if (reg[i].vm == v) { reg[i] = reg[--reg_n]; break; }
+        if (reg[i].vm == v) { free(reg[i].buf); reg[i] = reg[--reg_n]; break; }
     pthread_mutex_unlock(&reg_mutex);
 }
 
 /* ---- Signal handler -------------------------------------------------- */
 
-#define S_MAXDEPTH 128   /* innermost frames kept per sample */
-#define S_NAMELEN   64   /* bytes kept per procedure name, with the NUL */
-
-typedef struct {
-    int  n;
-    bool truncated;                      /* outer frames were dropped */
-    char name[S_MAXDEPTH][S_NAMELEN];    /* outermost first           */
-} SampleBuf;
-
-static SampleBuf               sbuf;
 static _Atomic(struct VM *)    target_vm;
+static _Atomic(SampleBuf *)    target_buf;
 static volatile pthread_t      target_tid;
 static atomic_int              sample_done;
 
@@ -87,16 +93,19 @@ static void on_sigprof(int sig) {
     (void)sig;
     int saved_errno = errno;
     struct VM *v = atomic_load_explicit(&target_vm, memory_order_acquire);
-    /* A stray SIGPROF on some other thread must not touch the buffer. */
-    if (v && pthread_equal(pthread_self(), target_tid)) {
+    SampleBuf *sbuf = atomic_load_explicit(&target_buf, memory_order_acquire);
+    /* A stray SIGPROF on some other thread must not touch the buffer. The
+     * signal is also still caught after the sampler has stopped (see
+     * sampler_stop), where both pointers are NULL and this does nothing. */
+    if (v && sbuf && pthread_equal(pthread_self(), target_tid)) {
         int cnt = v->frame_count;
         if (cnt < 0) cnt = 0;
         if (cnt > v->frames_max) cnt = v->frames_max;
         int lo = cnt > S_MAXDEPTH ? cnt - S_MAXDEPTH : 0;
         int k = 0;
-        for (int i = lo; i < cnt; i++) frame_name(&v->frames[i], sbuf.name[k++]);
-        sbuf.truncated = lo > 0;
-        sbuf.n = k;
+        for (int i = lo; i < cnt; i++) frame_name(&v->frames[i], sbuf->name[k++]);
+        sbuf->truncated = lo > 0;
+        sbuf->n = k;
         atomic_store_explicit(&sample_done, 1, memory_order_release);
     }
     errno = saved_errno;
@@ -161,15 +170,15 @@ static void tab_clear(Tab *t) {
     t->e = NULL; t->cap = t->n = 0;
 }
 
-/* Fold the sample in sbuf into the tables. */
-static void fold(int thread_id) {
+/* Fold one thread's sample into the tables. */
+static void fold(int thread_id, SampleBuf *sbuf) {
     static char key[32 + S_MAXDEPTH * S_NAMELEN];
-    int n = sbuf.n;
+    int n = sbuf->n;
     if (n < 0) n = 0;
     if (n > S_MAXDEPTH) n = S_MAXDEPTH;
 
     size_t pos = (size_t)snprintf(key, sizeof key, "thread-%d", thread_id);
-    if (sbuf.truncated && n > 0) pos += (size_t)snprintf(key + pos, sizeof key - pos, ";...");
+    if (sbuf->truncated && n > 0) pos += (size_t)snprintf(key + pos, sizeof key - pos, ";...");
 
     /* A thread with no frames is idle (a pool worker waiting for work, or
      * the main thread between forms). Counting it would drown the report. */
@@ -179,13 +188,13 @@ static void fold(int thread_id) {
     serial++;
     total_samples++;
     for (int i = 0; i < n; i++) {
-        sbuf.name[i][S_NAMELEN - 1] = 0;   /* a torn sample must still end */
-        Ent *e = tab_get(&flat, sbuf.name[i]);
+        sbuf->name[i][S_NAMELEN - 1] = 0;   /* a torn sample must still end */
+        Ent *e = tab_get(&flat, sbuf->name[i]);
         if (e) {
             if (e->last != serial) { e->incl++; e->last = serial; }
             if (i == n - 1) e->self++;
         }
-        pos += (size_t)snprintf(key + pos, sizeof key - pos, ";%s", sbuf.name[i]);
+        pos += (size_t)snprintf(key + pos, sizeof key - pos, ";%s", sbuf->name[i]);
     }
     Ent *s = tab_get(&stacks, key);
     if (s) s->self++;
@@ -197,7 +206,8 @@ static void fold(int thread_id) {
 static pthread_t        helper;
 static atomic_bool      helper_run;
 static bool             helper_started;
-static struct sigaction old_action;
+static bool             handler_installed;
+static pthread_mutex_t  ctl_mutex = PTHREAD_MUTEX_INITIALIZER;   /* start/stop */
 
 static void sleep_ms(int ms) {
     struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -209,6 +219,7 @@ static void tick(void) {
     for (size_t i = 0; i < reg_n; i++) {
         atomic_store_explicit(&sample_done, 0, memory_order_relaxed);
         target_tid = reg[i].tid;
+        atomic_store_explicit(&target_buf, reg[i].buf, memory_order_release);
         atomic_store_explicit(&target_vm, reg[i].vm, memory_order_release);
         if (pthread_kill(reg[i].tid, SIGPROF) != 0) continue;
         bool got = false;
@@ -218,8 +229,9 @@ static void tick(void) {
             nanosleep(&ts, NULL);
         }
         atomic_store_explicit(&target_vm, NULL, memory_order_release);
+        atomic_store_explicit(&target_buf, NULL, memory_order_release);
         if (got) {
-            fold(reg[i].id);
+            fold(reg[i].id, reg[i].buf);
         } else {
             pthread_mutex_lock(&agg_mutex);
             lost_samples++;
@@ -242,33 +254,69 @@ static void *helper_main(void *arg) {
     return NULL;
 }
 
+/* fork() copies only the calling thread, so the child has no helper and may
+ * have copied a lock that another thread held. Take every lock around the
+ * fork, and in the child forget the helper and every thread but this one. */
+static void atfork_prepare(void) {
+    pthread_mutex_lock(&ctl_mutex);
+    pthread_mutex_lock(&reg_mutex);
+    pthread_mutex_lock(&agg_mutex);
+}
+static void atfork_parent(void) {
+    pthread_mutex_unlock(&agg_mutex);
+    pthread_mutex_unlock(&reg_mutex);
+    pthread_mutex_unlock(&ctl_mutex);
+}
+static void atfork_child(void) {
+    helper_started = false;
+    atomic_store(&helper_run, false);
+    atomic_store(&target_vm, NULL);
+    atomic_store(&target_buf, NULL);
+    pthread_t me = pthread_self();
+    size_t k = 0;
+    for (size_t i = 0; i < reg_n; i++) {
+        if (pthread_equal(reg[i].tid, me)) reg[k++] = reg[i];
+        else free(reg[i].buf);
+    }
+    reg_n = k;
+    atfork_parent();
+}
+
 bool sampler_start(int interval_ms) {
-    if (helper_started) return false;
     if (interval_ms < SAMPLER_MIN_MS) interval_ms = SAMPLER_MIN_MS;
     if (interval_ms > SAMPLER_MAX_MS) interval_ms = SAMPLER_MAX_MS;
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_sigprof;
-    sa.sa_flags = SA_RESTART;
-    sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGPROF, &sa, &old_action) != 0) return false;
+    pthread_mutex_lock(&ctl_mutex);
+    if (helper_started) { pthread_mutex_unlock(&ctl_mutex); return false; }
+    if (!handler_installed) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = on_sigprof;
+        sa.sa_flags = SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        if (sigaction(SIGPROF, &sa, NULL) != 0) { pthread_mutex_unlock(&ctl_mutex); return false; }
+        pthread_atfork(atfork_prepare, atfork_parent, atfork_child);
+        handler_installed = true;
+    }
     interval_ms_used = interval_ms;
     atomic_store(&helper_run, true);
-    if (pthread_create(&helper, NULL, helper_main, (void *)(intptr_t)interval_ms) != 0) {
-        atomic_store(&helper_run, false);
-        sigaction(SIGPROF, &old_action, NULL);
-        return false;
-    }
-    helper_started = true;
-    return true;
+    bool ok = pthread_create(&helper, NULL, helper_main, (void *)(intptr_t)interval_ms) == 0;
+    if (ok) helper_started = true; else atomic_store(&helper_run, false);
+    pthread_mutex_unlock(&ctl_mutex);
+    return ok;
 }
 
 void sampler_stop(void) {
-    if (!helper_started) return;
-    atomic_store(&helper_run, false);
-    pthread_join(helper, NULL);
-    helper_started = false;
-    sigaction(SIGPROF, &old_action, NULL);
+    pthread_mutex_lock(&ctl_mutex);
+    if (helper_started) {
+        atomic_store(&helper_run, false);
+        pthread_join(helper, NULL);
+        helper_started = false;
+        /* The handler stays installed. A thread that missed its window may
+         * still have SIGPROF pending, and with the default action that
+         * would end the process. With both targets NULL the handler does
+         * nothing. */
+    }
+    pthread_mutex_unlock(&ctl_mutex);
 }
 
 bool sampler_running(void) { return helper_started; }
@@ -354,8 +402,14 @@ void sampler_print_report(FILE *f, int top_n) {
     size_t n;
     Ent *s = flat_snapshot(&n);   /* n stays the full count, for the free */
     uint64_t total = sampler_samples(), lost = sampler_lost();
+    pthread_mutex_lock(&agg_mutex);
+    uint64_t dropped = dropped_keys;
+    pthread_mutex_unlock(&agg_mutex);
     fprintf(f, "\nsampling profile: %llu samples, every %d ms, %llu missed\n",
             (unsigned long long)total, interval_ms_used, (unsigned long long)lost);
+    if (dropped)
+        fprintf(f, "  warning: %llu new procedures or stacks were not recorded (table full)\n",
+                (unsigned long long)dropped);
     if (n == 0) { fprintf(f, "  (no samples)\n"); free(s); return; }
     fprintf(f, "  %7s %8s %8s  %s\n", "self%", "self", "total", "procedure");
     size_t shown = (top_n > 0 && n > (size_t)top_n) ? (size_t)top_n : n;

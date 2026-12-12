@@ -98,7 +98,12 @@ static val_t prim_profiler_report_top(int argc, val_t *argv, void *ud) {
 
 static val_t prim_sampler_start(int argc, val_t *argv, void *ud) {
     (void)ud;
-    int ms = (argc >= 1 && vis_fixnum(argv[0])) ? (int)vunfix(argv[0]) : SAMPLER_DEFAULT_MS;
+    int ms = SAMPLER_DEFAULT_MS;
+    if (argc >= 1) {
+        if (!vis_fixnum(argv[0])) curry_error("sampler-start: interval must be an integer");
+        intptr_t v = vunfix(argv[0]);
+        ms = v < SAMPLER_MIN_MS ? SAMPLER_MIN_MS : v > SAMPLER_MAX_MS ? SAMPLER_MAX_MS : (int)v;
+    }
     return sampler_start(ms) ? V_TRUE : V_FALSE;
 }
 
@@ -126,7 +131,12 @@ static val_t prim_sampler_samples(int argc, val_t *argv, void *ud) {
 
 static val_t prim_sampler_report(int argc, val_t *argv, void *ud) {
     (void)ud;
-    int n = (argc >= 1 && vis_fixnum(argv[0])) ? (int)vunfix(argv[0]) : 0;
+    int n = 0;
+    if (argc >= 1) {
+        if (!vis_fixnum(argv[0])) curry_error("sampler-report: count must be an integer");
+        intptr_t v = vunfix(argv[0]);
+        n = v < 0 ? 0 : v > 1000000 ? 1000000 : (int)v;
+    }
     return sampler_report(n);
 }
 

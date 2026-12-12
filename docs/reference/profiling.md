@@ -203,6 +203,12 @@ What a sample can and cannot see:
 - Only the innermost 128 frames of a stack are kept, and names are cut to 63
   bytes, at a character boundary. `;` and spaces in a name become `:` and `_`. A cut stack begins with
   `...` in the stacks file.
+- A sample taken in the few instructions where the VM is pushing a frame
+  can name the wrong procedure for that one sample: the frame count is raised
+  before the closure is stored. The handler checks what it reads, so this
+  costs accuracy, not safety.
+- After `fork`, the child has no sampler. With `--sample-profile` only the
+  parent prints a report.
 - Sampling signals interrupt system calls. Most restart by themselves, but
   one such as `nanosleep` can return early with `EINTR`. I did not check
   every blocking call in the runtime and its modules for this.

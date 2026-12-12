@@ -582,9 +582,10 @@ static void write_pending_scc_atexit(void) {
  * by any route, as --timings does. */
 static const char *g_sample_collapsed_path;
 static bool g_sample_cli;   /* started by an option, not by the program */
+static pid_t g_sample_pid;  /* a forked child must not print the parent's report */
 
 static void sample_profile_atexit(void) {
-    if (!g_sample_cli) return;
+    if (!g_sample_cli || getpid() != g_sample_pid) return;
     sampler_stop();   /* a no-op if the program already stopped it */
     sampler_print_report(stderr, 25);
     if (g_sample_collapsed_path && !sampler_write_collapsed(g_sample_collapsed_path))
@@ -599,6 +600,7 @@ static void start_sample_profile(const char *collapsed_path) {
         return;
     }
     g_sample_cli = true;
+    g_sample_pid = getpid();
     atexit(sample_profile_atexit);
 }
 
