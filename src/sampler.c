@@ -170,6 +170,17 @@ static void tab_clear(Tab *t) {
     t->e = NULL; t->cap = t->n = 0;
 }
 
+/* Append s to the NUL-terminated key, cutting it if it does not fit, so pos
+ * never passes the end of the buffer. */
+static void key_add(char *key, size_t cap, size_t *pos, const char *s) {
+    size_t room = cap - 1 - *pos;
+    size_t len = strlen(s);
+    if (len > room) len = room;
+    memcpy(key + *pos, s, len);
+    *pos += len;
+    key[*pos] = 0;
+}
+
 /* Fold one thread's sample into the tables. */
 static void fold(int thread_id, SampleBuf *sbuf) {
     static char key[32 + S_MAXDEPTH * S_NAMELEN];
@@ -177,8 +188,12 @@ static void fold(int thread_id, SampleBuf *sbuf) {
     if (n < 0) n = 0;
     if (n > S_MAXDEPTH) n = S_MAXDEPTH;
 
-    size_t pos = (size_t)snprintf(key, sizeof key, "thread-%d", thread_id);
-    if (sbuf->truncated && n > 0) pos += (size_t)snprintf(key + pos, sizeof key - pos, ";...");
+    char head[32];
+    snprintf(head, sizeof head, "thread-%d", thread_id);
+    size_t pos = 0;
+    key[0] = 0;
+    key_add(key, sizeof key, &pos, head);
+    if (sbuf->truncated && n > 0) key_add(key, sizeof key, &pos, ";...");
 
     /* A thread with no frames is idle (a pool worker waiting for work, or
      * the main thread between forms). Counting it would drown the report. */
@@ -194,7 +209,8 @@ static void fold(int thread_id, SampleBuf *sbuf) {
             if (e->last != serial) { e->incl++; e->last = serial; }
             if (i == n - 1) e->self++;
         }
-        pos += (size_t)snprintf(key + pos, sizeof key - pos, ";%s", sbuf->name[i]);
+        key_add(key, sizeof key, &pos, ";");
+        key_add(key, sizeof key, &pos, sbuf->name[i]);
     }
     Ent *s = tab_get(&stacks, key);
     if (s) s->self++;
