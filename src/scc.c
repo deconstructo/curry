@@ -815,7 +815,19 @@ static bool read_chunk(FILE *f, Chunk *c) {
  *
  * The number of handlers pushed must be the same on every path to an
  * instruction, and zero where the frame is left: a handler that outlives its
- * frame makes a later raise longjmp into a returned C function. */
+ * frame makes a later raise longjmp into a returned C function.
+ *
+ * Popping below a live handler's saved stack pointer is not refused here:
+ * the VM makes the slots a catch exposes void instead (OP_PUSH_HANDLER).
+ *
+ * A closure over a local slot holds an open upvalue pointing at that slot,
+ * and the compiler closes it (OP_CLOSE_UP) before the slot is popped or
+ * slid over. Code that pops a captured slot without that leaves an upvalue
+ * pointing at stack the collector does not scan, or at a later frame's
+ * slots. So the set of slots that may still have an open upvalue is
+ * followed too (a union where paths meet), and an instruction that consumes
+ * one of them is refused. A return closes them all, and so does a catch, for
+ * slots at or above the stack height it restores. */
 static bool verify_stack(const Chunk *c, const int *next) {
     /* The compiler allows 256 locals, parameters included. */
     if (c->arity > 256 || c->arity < -257) return false;
@@ -826,23 +838,32 @@ static bool verify_stack(const Chunk *c, const int *next) {
     int *work   = (int *)malloc((size_t)len * sizeof(int));
     uint8_t *queued = (uint8_t *)calloc((size_t)len, 1);
     int *handlers = (int *)malloc((size_t)len * sizeof(int));
+    /* 32 bytes per instruction: one bit per local slot (the compiler allows 256) */
+    uint8_t *captured = (uint8_t *)calloc((size_t)len, 32);
     bool ok = false;
     int n_work = 0;
-    if (!height || !work || !queued || !handlers) goto done;
+    if (!height || !work || !queued || !handlers || !captured) goto done;
     for (int i = 0; i < len; i++) height[i] = INT_MAX;
 
-#define REACH(target, h_, n_) do {                                  \
+    /* `cap_` is the 32-byte set of captured slots on the way in. The target is
+     * queued again when its height goes down or its set grows. */
+#define REACH(target, h_, n_, cap_) do {                            \
         int t_ = (target), v_ = (h_), d_ = (n_);                    \
         if (t_ >= len) goto done;                                   \
         if (height[t_] == INT_MAX) handlers[t_] = d_;               \
         else if (handlers[t_] != d_) goto done;                     \
-        if (v_ < height[t_]) {                                      \
-            height[t_] = v_;                                        \
-            if (!queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
+        bool changed_ = false;                                      \
+        if (v_ < height[t_]) { height[t_] = v_; changed_ = true; }  \
+        uint8_t *dst_ = captured + (size_t)t_ * 32;                 \
+        for (int k_ = 0; k_ < 32; k_++) {                           \
+            uint8_t o_ = dst_[k_] | (cap_)[k_];                     \
+            if (o_ != dst_[k_]) { dst_[k_] = o_; changed_ = true; } \
         }                                                           \
+        if (changed_ && !queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
     } while (0)
 
-    REACH(0, entry, 0);
+    uint8_t none[32] = {0};
+    REACH(0, entry, 0, none);
     while (n_work > 0) {
         int pc = work[--n_work];
         queued[pc] = 0;
@@ -850,6 +871,8 @@ static bool verify_stack(const Chunk *c, const int *next) {
         int a = next[pc] > pc + 1 ? code[pc + 1] : 0;
         int pops = 0, pushes = 0;
         bool falls = true;
+        uint8_t out[32];
+        memcpy(out, captured + (size_t)pc * 32, 32);
         switch ((OpCode)code[pc]) {
         case OP_CONST: case OP_CONST_W: case OP_TRUE: case OP_FALSE:
         case OP_NIL: case OP_VOID: case OP_LOAD_GLOBAL: case OP_DEFINED_GLOBAL:
@@ -861,13 +884,23 @@ static bool verify_stack(const Chunk *c, const int *next) {
         case OP_STORE_LOCAL:
             if (a >= h) goto done;
             pops = 1; break;
-        case OP_BOX_LOCAL: case OP_CLOSE_UP:
+        case OP_BOX_LOCAL:
             if (a >= h) goto done;
+            break;
+        case OP_CLOSE_UP:
+            if (a >= h) goto done;
+            /* closes every open upvalue at or above this slot */
+            for (int i = a; i < 256; i++) out[i >> 3] &= (uint8_t)~(1u << (i & 7));
             break;
         case OP_CLOSURE: {
             int n = vunptr(Chunk, c->constants[a])->upval_count;
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < n; i++) {
                 if (code[pc + 2 + 2 * i] && code[pc + 3 + 2 * i] >= h) goto done;
+                if (code[pc + 2 + 2 * i]) {
+                    int slot = code[pc + 3 + 2 * i];
+                    out[slot >> 3] |= (uint8_t)(1u << (slot & 7));
+                }
+            }
             pushes = 1; break;
         }
         case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_STORE_UP: case OP_POP:
@@ -912,6 +945,19 @@ static bool verify_stack(const Chunk *c, const int *next) {
             goto done;
         }
         if (h < pops) goto done;
+        /* The slots from h - pops up are consumed (and, with a push, the
+         * first of them is overwritten): none may still be captured. A
+         * return or tail call closes the frame's upvalues itself. */
+        switch ((OpCode)code[pc]) {
+        case OP_RETURN: case OP_HANDLER_RETURNED: case OP_TAIL_CALL:
+        case OP_TAIL_CALL_GLOBAL: case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY:
+        case OP_TAIL_CALL_WITH_VALUES:
+            break;
+        default:
+            for (int i = h - pops; i < 256; i++)
+                if (out[i >> 3] & (1u << (i & 7))) goto done;
+            break;
+        }
         int after = h - pops + pushes;
         int depth = handlers[pc], depth_after = depth;
         switch ((OpCode)code[pc]) {
@@ -926,14 +972,19 @@ static bool verify_stack(const Chunk *c, const int *next) {
             break;
         default: break;
         }
-        if (falls) REACH(next[pc], after, depth_after);
+        if (falls) REACH(next[pc], after, depth_after, out);
         switch ((OpCode)code[pc]) {
         case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
-            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after);
+            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after, out);
             break;
-        case OP_PUSH_HANDLER:   /* entered with the saved stack plus the exception */
-            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth);
+        case OP_PUSH_HANDLER: {  /* entered with the saved stack plus the exception */
+            /* a catch closes the upvalues at or above the saved height */
+            uint8_t landing[32];
+            memcpy(landing, out, 32);
+            for (int i = h; i < 256; i++) landing[i >> 3] &= (uint8_t)~(1u << (i & 7));
+            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth, landing);
             break;
+        }
         default: break;
         }
     }
@@ -944,6 +995,7 @@ done:
     free(work);
     free(queued);
     free(handlers);
+    free(captured);
     return ok;
 }
 
