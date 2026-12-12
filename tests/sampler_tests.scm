@@ -153,6 +153,21 @@
 (define a (entry (sampler-report) 'actor-spin))
 (check "an actor's frames are sampled" (and a (> (incl a) 20)))
 
+;; ---- threads starting and ending while sampling (#640) --------------------------
+;; Each actor registers a VM and unregisters it as it ends. This must neither
+;; hang (an ending thread waits for a signal already sent to it) nor crash
+;; (a signal sent to a thread that has gone).
+(sampler-reset)
+(define churn-sem (make-semaphore 0))
+(define (churn-work n) (let loop ((i 0) (a 0)) (if (< i n) (loop (+ i 1) (+ a i)) a)))
+(sampler-start 1)
+(do ((round 0 (+ round 1))) ((= round 10))
+  (do ((i 0 (+ i 1))) ((= i 20))
+    (spawn (lambda () (churn-work 5000) (sem-post! churn-sem))))
+  (do ((i 0 (+ i 1))) ((= i 20)) (sem-wait! churn-sem)))
+(sampler-stop)
+(check "200 short actors ran under the sampler" (not (sampler-running?)))
+
 (if (> failures 0)
     (begin (display failures) (display " failure(s)") (newline) (exit 1))
     (begin (display "sampler tests passed") (newline)))
