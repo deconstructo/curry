@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797052464357,
+  "lastUpdate": 1797055455111,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29412,6 +29412,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 55.864,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0a9317cc6d914de33bcb1b63beb757fc4459db1b",
+          "message": "Merge pull request #632 from deconstructo/fix/629-string-append\n\nstring-append: linear time in the number of arguments (#629)",
+          "timestamp": "2026-12-12T17:03:39+11:00",
+          "tree_id": "39a556ed889a9ccfa4d99b3171864697a736dbc3",
+          "url": "https://github.com/deconstructo/curry/commit/0a9317cc6d914de33bcb1b63beb757fc4459db1b"
+        },
+        "date": 1797055453906,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.652,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.157,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.589,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 186.854,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 52.224,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 63.28,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 47.56,
             "unit": "ms"
           }
         ]
