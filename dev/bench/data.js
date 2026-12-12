@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797078082353,
+  "lastUpdate": 1797078661584,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29825,6 +29825,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 43.81,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e8a2066e5572ceedc195b3cbf4b93db2d0b5e7a0",
+          "message": "Merge pull request #642 from deconstructo/feat/sampler-akkadian-names\n\nAkkadian and cuneiform names for the sampler procedures",
+          "timestamp": "2026-12-12T23:30:30+11:00",
+          "tree_id": "738747051c5d392dea7767e4b99c6d09c06ec414",
+          "url": "https://github.com/deconstructo/curry/commit/e8a2066e5572ceedc195b3cbf4b93db2d0b5e7a0"
+        },
+        "date": 1797078660565,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.909,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.193,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.649,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 186.581,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 49.544,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 63.533,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 48.494,
             "unit": "ms"
           }
         ]
