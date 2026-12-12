@@ -21,6 +21,7 @@
 #include "modules.h"
 #include "object.h"
 #include "profiling.h"
+#include "sampler.h"
 #include "vm.h"
 #include "debug.h"
 #include "compiler.h"
@@ -576,6 +577,33 @@ static void write_pending_scc_atexit(void) {
         scc_write_key(&g_pending_scc_key, g_pending_scc_chunks, g_pending_scc_n);
 }
 
+/* --sample-profile / --sample-collapsed: sample from the moment the option is
+ * seen (so a later -e or script is covered) and report when the process exits,
+ * by any route, as --timings does. */
+static const char *g_sample_collapsed_path;
+static bool g_sample_cli;   /* started by an option, not by the program */
+static pid_t g_sample_pid;  /* a forked child must not print the parent's report */
+
+static void sample_profile_atexit(void) {
+    if (!g_sample_cli || getpid() != g_sample_pid) return;
+    sampler_stop();   /* a no-op if the program already stopped it */
+    sampler_print_report(stderr, 25);
+    if (g_sample_collapsed_path && !sampler_write_collapsed(g_sample_collapsed_path))
+        fprintf(stderr, "curry: cannot write %s\n", g_sample_collapsed_path);
+}
+
+static void start_sample_profile(const char *collapsed_path) {
+    if (collapsed_path) g_sample_collapsed_path = collapsed_path;
+    if (g_sample_cli) return;
+    if (!sampler_start(SAMPLER_DEFAULT_MS)) {
+        fprintf(stderr, "curry: cannot start the sampling profiler\n");
+        return;
+    }
+    g_sample_cli = true;
+    g_sample_pid = getpid();
+    atexit(sample_profile_atexit);
+}
+
 static void usage(const char *argv0) {
     fprintf(stderr,
         "Usage: %s [options] [script.scm] [args...]\n"
@@ -593,6 +621,11 @@ static void usage(const char *argv0) {
         "  --gc-max-heap N   Limit GC heap (suffixes K/M/G, e.g. 256M; 0 = unlimited)\n"
         "  --timings         Print a read/expand/compile/execute pipeline timing\n"
         "                    report to stderr on exit\n"
+        "  --sample-profile  Sample the Scheme call stacks while running and print\n"
+        "                    the busiest procedures to stderr on exit\n"
+        "  --sample-collapsed FILE\n"
+        "                    Also write the sampled stacks to FILE for flamegraph.pl\n"
+        "                    or speedscope (implies --sample-profile)\n"
         "  --clear-cache     Delete any existing .scc cache for the script being\n"
         "                    run (in ~/.cache/curry) before compiling,\n"
         "                    forcing a fresh compile instead of a stale cache hit\n",
@@ -646,6 +679,8 @@ static int curry_main(int argc, char **argv) {
         { "gc",              required_argument, NULL, 0   },
         { "gc-nursery-size", required_argument, NULL, 0   },  /* removed; error */
         { "timings",         no_argument,       NULL, 0   },
+        { "sample-profile",  no_argument,       NULL, 0   },
+        { "sample-collapsed", required_argument, NULL, 0  },
         { "clear-cache",     no_argument,       NULL, 0   },
         { NULL, 0, NULL, 0 }
     };
@@ -691,6 +726,10 @@ static int curry_main(int argc, char **argv) {
             /* long option with no short form */
             if (!strcmp(long_opts[long_idx].name, "timings"))
                 curry_timings_enabled = true;
+            else if (!strcmp(long_opts[long_idx].name, "sample-profile"))
+                start_sample_profile(NULL);
+            else if (!strcmp(long_opts[long_idx].name, "sample-collapsed"))
+                start_sample_profile(optarg);
             else if (!strcmp(long_opts[long_idx].name, "clear-cache"))
                 clear_cache_flag = true;
             break;   /* --gc / --gc-nursery-size: checked in the first pass */

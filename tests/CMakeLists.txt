@@ -567,6 +567,10 @@ if(BUILD_MODULE_PROFILING AND TARGET curry_profiling)
     add_test(NAME profiling COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/profiling_tests.scm)
     set_tests_properties(profiling PROPERTIES
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    add_test(NAME sampler COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sampler_tests.scm)
+    set_tests_properties(sampler PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}"
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 endif()
 
 if(BUILD_MODULE_POSIX AND TARGET curry_posix)
