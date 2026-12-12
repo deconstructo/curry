@@ -109,7 +109,11 @@ def build(ref, flags, build_type):
         sys.exit("no binary at " + exe)
     # The binary looks for modules under <build>/../lib, which is only right for
     # a build directory inside the source tree.
-    env = dict(os.environ, CURRY_MODULE_PATH=os.path.join(src, "lib", "curry", "modules"))
+    modpath = os.path.join(src, "lib", "curry", "modules")
+    if not os.path.isdir(modpath):
+        print("warning: %s has no %s; imports will fail for this version" % (label, modpath),
+              file=sys.stderr)
+    env = dict(os.environ, CURRY_MODULE_PATH=modpath)
     return label, exe, env
 
 
@@ -133,10 +137,16 @@ def run_suite(exe, env, files, only, outdir):
 
 
 def timed(cmd, n, env):
+    """Median wall time in ms of n runs, or None if any run failed (a run that
+    fails at once would otherwise look like a very fast one)."""
     ts = []
     for _ in range(n):
         t0 = time.perf_counter()
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        if r.returncode != 0:
+            print("  warning: %s exited with status %d; not timing it" % (" ".join(cmd[:3]), r.returncode),
+                  file=sys.stderr)
+            return None
         ts.append((time.perf_counter() - t0) * 1000.0)
     return statistics.median(ts)
 
@@ -146,11 +156,14 @@ def run_process_timings(exe, env, outdir, only):
     hello = os.path.join(outdir, "hello.scm")
     open(hello, "w").write("(display 1)\n")
     if not only or only in "startup(hello)":
-        res["startup(hello)"] = timed([exe, "--clear-cache", hello], 15, env)
+        v = timed([exe, "--clear-cache", hello], 15, env)
+        if v is not None:
+            res["startup(hello)"] = v
     if not only or only in "compile(r7rs_tests)":
         out = os.path.join(outdir, "c.scc")
-        res["compile(r7rs_tests)"] = timed(
-            [exe, "-c", os.path.join(REPO, "tests", "r7rs_tests.scm"), "-o", out], 5, env)
+        v = timed([exe, "-c", os.path.join(REPO, "tests", "r7rs_tests.scm"), "-o", out], 5, env)
+        if v is not None:
+            res["compile(r7rs_tests)"] = v
     return res
 
 
@@ -221,11 +234,12 @@ def main():
     only_a = [n for n in samples[0] if n not in samples[1]]
     only_b = [n for n in samples[1] if n not in samples[0]]
     w = max([len(r["name"]) for r in rows] + [9])
+    cw = max(len(la), len(lb), 11)
     print()
-    print("%-*s %11s %11s %8s  %s" % (w, "benchmark", la[:11], lb[:11], "change", ""))
+    print("%-*s %*s %*s %8s" % (w, "benchmark", cw, la, cw, lb, "change"))
     for r in rows:
         mark = "" if r["verdict"] == "same" else "  <-- " + r["verdict"]
-        print("%-*s %11.3f %11.3f %+7.1f%%%s" % (w, r["name"], r["a_ms"], r["b_ms"], r["pct"], mark))
+        print("%-*s %*.3f %*.3f %+7.1f%%%s" % (w, r["name"], cw, r["a_ms"], cw, r["b_ms"], r["pct"], mark))
     print()
     print("times in ms (median of %d rounds, each round the median of the file's own runs);" % a.rounds)
     print("flagged when the change is at least %.0f%% and the two sets of rounds do not overlap" % a.threshold)

@@ -14,7 +14,9 @@
 ;;; have) is left out of the output rather than failing the run, so the same
 ;;; file can be run against old versions. Sizes aim at 10 to 150 ms each.
 
-;; sort comes from (srfi 95)
+;; sort comes from (srfi 95), which curry has had since v1.23.4: older
+;; versions cannot run this file at all (tools/bench-compare reports the
+;; suite as failed for them).
 (import (srfi 95))
 
 ;; ── Command line ────────────────────────────────────────────────────────────
@@ -233,7 +235,7 @@
 
 (define benchmarks
   (list
-    (list "string-build(10k)"      (lambda () (string-build 10000)))   ; quadratic until the string-append issue is fixed
+    (list "string-build(10k)"      (lambda () (string-build 10000)))   ; quadratic before #629 was fixed (#632)
     (list "string-walk(1M)"        (lambda () (string-walk 1000000)))
     (list "string-split(8k)"       (lambda () (string-split-join 8000)))
     (list "symbol-intern(200k)"    (lambda () (symbol-intern 200000)))

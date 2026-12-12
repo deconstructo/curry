@@ -151,7 +151,9 @@ does not: strings, hash tables, sorting, vectors, bignums and rationals, GC
 with live data, closures and `apply`, records, exceptions, `parameterize`,
 actor message passing and the symbolic algebra. A benchmark that raises (a
 feature an older version lacks) is left out, so the file runs against old
-versions. `--only TEXT` runs the benchmarks whose name contains TEXT.
+versions, back to v1.23.4, the first with `(srfi 95)` (the file imports it
+for `sort`). `tools/bench-compare` reads the benchmark files from the working
+tree, so do not switch branches while it runs. `--only TEXT` runs the benchmarks whose name contains TEXT.
 
 ## Comparing two versions
 
