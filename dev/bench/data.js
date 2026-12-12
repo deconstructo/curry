@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797051824790,
+  "lastUpdate": 1797052464357,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29353,6 +29353,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 52.869,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "416c72d01debcd8dd2fff25fcffedb37261aece4",
+          "message": "Merge pull request #631 from deconstructo/fix/630-srfi120-flake\n\nFix srfi_120 'period 0' test race (#630)",
+          "timestamp": "2026-12-12T16:13:18+11:00",
+          "tree_id": "065e21265baddcf64a1a89461bb8c0155d684d78",
+          "url": "https://github.com/deconstructo/curry/commit/416c72d01debcd8dd2fff25fcffedb37261aece4"
+        },
+        "date": 1797052462926,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.273,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.745,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 109.812,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 218.768,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 53.475,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 71.94,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 55.864,
             "unit": "ms"
           }
         ]
