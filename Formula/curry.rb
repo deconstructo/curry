@@ -4,11 +4,11 @@ class Curry < Formula
   license "GPL-3.0-only"
 
   # Update url + sha256 after tagging a release:
-  #   git tag v1.36.0 && git push origin v1.36.0
-  #   curl -L https://github.com/deconstructo/curry/archive/refs/tags/v1.36.0.tar.gz | shasum -a 256
-  url "https://github.com/deconstructo/curry/archive/refs/tags/v1.36.0.tar.gz"
+  #   git tag v1.37.0 && git push origin v1.37.0
+  #   curl -L https://github.com/deconstructo/curry/archive/refs/tags/v1.37.0.tar.gz | shasum -a 256
+  url "https://github.com/deconstructo/curry/archive/refs/tags/v1.37.0.tar.gz"
   sha256 "e976acfaf8309b0461a30f8decef38c13c3b9b5540d7043a5ab33bf5b62604d4"
-  version "1.36.0"
+  version "1.37.0"
 
   head "https://github.com/deconstructo/curry.git", branch: "main"
 

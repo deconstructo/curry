@@ -1,5 +1,28 @@
 # Changelog
 
+### 1.37.0 - 2026-12-12
+
+**Changed: `parameterize` binds per thread (#504).** A binding made with `parameterize` on one thread used to be seen by every other thread while the body ran. It is now private to the thread that made it. A new actor, and each work item of a parallel `map`, `reduce` or `for-each`, starts with a copy of its creator's bindings, and a later change on either side stays on that side. A program that relied on one thread's `parameterize` showing up in another no longer works; pass the value in a message instead.
+
+**Changed: `string-append` with one argument** returns a new string, as R7RS 6.7 requires; it used to return its argument (#629). A total length over 4 GiB raises an error where it used to wrap.
+
+**Faster.**
+- `string-append` takes time linear in the number of arguments. `(apply string-append parts)` with 80,000 parts went from about 3 s to under 1 ms (#629).
+- With profiling off, calls and returns no longer store or load profiling fields. `fib(25)` was about 11% slower and `tak` about 5% since 1.36.0 (#623).
+
+**Fixed.**
+- `string-fill!` with a fill character of a different UTF-8 width gave a string of the wrong length, for example `(string-length (let ((s (make-string 3 #\a))) (string-fill! s #\☃) s))` was 1 (#635).
+- A string whose byte length changed (`string-set!` or `string-copy!` with a character of another width) could be read by another thread with the new buffer and the old length, and `string-copy` or `string->list` on it could crash. A string's pointer and length are now read together, and the width-change buffer is kept alive for the collector (#633).
+- Starting under an address-space limit (`ulimit -v`) could crash, about 1 start in 700 under load. A VM now reserves at most 1/32 of the limit, and running out of memory ends the process with a message (#626).
+- A `.scc` that pops a captured local without closing it is refused, and a `catch` voids the stack slots it exposes (#518).
+- Tests: the `srfi_120` period-0 test no longer races a firing in flight (#630), and the `ros` and websocket mock servers wait 30 s to accept instead of 10 s (#604).
+
+**New: for developers.** `tools/bench-compare REF_A REF_B` builds two versions with identical CMake options and compares them (`docs/reference/benchmarking.md`), with 31 more benchmarks in `tests/bench_wide.scm` (#637). `docs/reference/concurrency.md` states that a mutable string, vector, bytevector or pair has one owning thread at a time (#634). Editor syntax files and the LSP symbol table are regenerated (#621).
+
+**For C module authors.** `String.len` is renamed `ilen`, and a string's external buffer is `StrExt`. Read a string with `str_view(s, &len)`, `str_len` or `str_data` (#633).
+
+**Known limits.** The `ros` test can still time out on an overloaded Linux runner; the connect stall behind it is not explained (#604). The main thread has no actor identity or mailbox (#613). The interactive isolation notebook is #619.
+
 ### 1.36.0 - 2026-12-12
 
 **New: equations as values, `isolate`, `eliminate` (#10).** `(equation lhs rhs)` makes a symbolic `lhs = rhs`, with `equation?`, `equation-lhs` and `equation-rhs`. `(isolate eq x)` returns the equations `x = value` for an equation where `x` appears once, undoing `+ - * /`, negation, `expt`, `sqrt`, `exp`, `log`, `asin`, `acos` and `atan`; an even power gives both roots, and a `positive` or `negative` assumption on `x` drops values it rules out. `(eliminate eqs x)` isolates `x` in one equation and substitutes it into the others. They have the Akkadian names `šitqultum` (equation), `nasāqum` (isolate) and `pasāsum` (eliminate), and cuneiform names. See "Solving equations" in `docs/reference/symbolic.md`.
