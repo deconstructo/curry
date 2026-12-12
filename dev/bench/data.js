@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797055455111,
+  "lastUpdate": 1797055550081,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29471,6 +29471,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 47.56,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0df13ca3703074b3c02161018c0a68b81ff9561f",
+          "message": "Merge pull request #634 from deconstructo/docs/633-mutable-sharing\n\ndocs: one owner at a time for mutable objects shared across threads (#633)",
+          "timestamp": "2026-12-12T17:05:09+11:00",
+          "tree_id": "09af7d0cd5a7cd4a1921b2716a65f78085ec0073",
+          "url": "https://github.com/deconstructo/curry/commit/0df13ca3703074b3c02161018c0a68b81ff9561f"
+        },
+        "date": 1797055548612,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.359,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.245,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 189.604,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 321.937,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 79.442,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 112.834,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 84.304,
             "unit": "ms"
           }
         ]
