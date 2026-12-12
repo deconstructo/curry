@@ -1309,8 +1309,12 @@ static val_t prim_string_append(int ac, val_t *av, void *ud) {
     uint32_t off = 0;
     for (int i = 0; i < ac; i++) {
         String *p = as_str(av[i]);
-        memcpy(r->data + off, str_data(p), p->len);
-        off += p->len;
+        /* string-set! on another thread can change p->len between the two
+         * passes; read it once and never write past the allocation. */
+        uint32_t n = p->len;
+        if (n > len - off) n = len - off;
+        memcpy(r->data + off, str_data(p), n);
+        off += n;
     }
     r->data[len] = '\0';
     return vptr(r);
