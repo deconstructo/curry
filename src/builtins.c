@@ -1022,9 +1022,10 @@ static val_t prim_num_str(int ac, val_t *av, void *ud) {
 static val_t prim_str_num(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string->number: not a string");
-    const char *s = str_data(as_str(av[0]));
+    uint32_t slen_;
+    const char *s = str_view(as_str(av[0]), &slen_);
     /* A character after an embedded NUL would be ignored: "12\0x" is not 12. */
-    if (strlen(s) != str_len(as_str(av[0]))) return V_FALSE;
+    if (strlen(s) != slen_) return V_FALSE;
     if (ac > 1 && vis_symbol(av[1])) {
         const char *note = as_sym(av[1])->data;
         if (strcmp(note, "neugebauer") == 0 || strcmp(note, "Neugebauer") == 0)
@@ -1202,8 +1203,13 @@ static void str_ensure_meta(String *s) {
         if ((p[b] & 0xC0) != 0x80) n++;
     }
     s->nchars = n;
-    s->hdr.flags = (uint32_t)((s->hdr.flags | STR_META_VALID) & ~(STR_IS_ASCII | STR_CURSOR_VALID));
-    if (ascii) s->hdr.flags |= STR_IS_ASCII;
+    /* Flag updates are atomic read-modify-writes so that two threads setting
+     * or clearing different bits cannot undo each other. A cache computed from
+     * a view that another thread has since replaced can still be stale until
+     * the next mutation; sharing a mutable string is unsupported
+     * (docs/reference/concurrency.md), this only keeps accesses in bounds. */
+    __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELAXED);
+    __atomic_fetch_or(&s->hdr.flags, (uint32_t)(STR_META_VALID | (ascii ? STR_IS_ASCII : 0)), __ATOMIC_RELEASE);
 }
 
 /* Character count, cached (see str_ensure_meta). Replaces what used to be
@@ -1218,7 +1224,7 @@ static uint32_t str_nchars(String *s) { str_ensure_meta(s); return s->nchars; }
  * remembered byte offset point at the wrong place, so the cache has to be
  * recomputed from scratch (lazily, on next use) rather than trusted. */
 static void str_invalidate_cache(String *s) {
-    s->hdr.flags &= ~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID);
+    __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELEASE);
 }
 
 /* Byte offset of character index n, clamped to s->len if n is at or past
@@ -1258,7 +1264,7 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
     while (b < byte_len && ((unsigned char)data[b] & 0xC0) == 0x80) b++;
     __atomic_store_n(&s->cache_idx, i, __ATOMIC_RELAXED);
     __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
-    s->hdr.flags |= STR_CURSOR_VALID;
+    __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_CURSOR_VALID, __ATOMIC_RELEASE);
     return b < byte_len ? b : byte_len;
 }
 
@@ -2172,11 +2178,22 @@ static val_t prim_string_downcase(int ac, val_t *av, void *ud) {
  * never a mix of the two (#633). */
 static StrExt *strext_new(uint32_t len) {
     StrExt *e = (StrExt *)gc_alloc_raw_pinned_atomic(sizeof(StrExt) + (size_t)len + 1);
-    e->len = len; e->cap = len + 1;
+    e->len = len;
     e->data[len] = '\0';
     return e;
 }
-static void str_publish(String *s, StrExt *e) { __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE); }
+/* Strings are allocated pointer-free (gc_alloc_atomic), so the collector does
+ * not see s->ext, and a buffer reachable only from there would be freed while
+ * the string still uses it (shown by a CURRY_GC_STRESS build). A registered
+ * finalizer's client data stays alive as long as its object does, so the
+ * buffer is registered as the client data of a no-op finalizer on s. Each
+ * width change replaces the previous registration. The registration comes
+ * first, so the buffer is already protected when it becomes visible. */
+static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
+static void str_publish(String *s, StrExt *e) {
+    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
+    __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
+}
 
 /* (string-set! str k char) — in-place when same UTF-8 byte width; reallocates ext otherwise */
 static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {

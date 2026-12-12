@@ -263,7 +263,6 @@ typedef struct {
  * use str_len()/str_view(), never ilen, to learn a string's length. */
 typedef struct {
     uint32_t len;      /* byte length, excluding NUL */
-    uint32_t cap;      /* bytes allocated for data[], including the NUL */
     char     data[];
 } StrExt;
 

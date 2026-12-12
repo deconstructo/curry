@@ -30,8 +30,14 @@
 (define rounds 20000)
 (define bad 0)
 (define done #f)
+(define finished #f)
 
 (define (writer)
+  (dynamic-wind
+    (lambda () #f)
+    writer-body
+    (lambda () (set! done #t))))
+(define (writer-body)
   (let loop ((i 0))
     (when (< i rounds)
       ;; widths 1, 3, 4, 2 bytes in turn: every step replaces the buffer
@@ -40,7 +46,7 @@
       (string-set! s 0 #\😀)
       (string-set! s 0 #\é)
       (loop (+ i 1))))
-  (set! done #t))
+  (set! finished #t))
 
 (define (reader)
   (let loop ()
@@ -62,7 +68,7 @@
 (for-each thread-join! threads)
 
 (check "readers always got strings back" 0 bad)
-(check "writer finished" #t done)
+(check "writer finished without an error" #t finished)
 
 (display "string thread tests: ") (display pass-count) (display " passed, ")
 (display fail-count) (display " failed") (newline)
