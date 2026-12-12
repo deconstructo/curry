@@ -155,6 +155,22 @@ versions, back to v1.23.4, the first with `(srfi 95)` (the file imports it
 for `sort`). `tools/bench-compare` reads the benchmark files from the working
 tree, so do not switch branches while it runs. `--only TEXT` runs the benchmarks whose name contains TEXT.
 
+### `tests/bench_numeric.scm` — the numeric tower and core calls
+
+Same format and timing method. One operation per benchmark, so a profile of
+one benchmark points at one code path. Names start with a group: `fx-` fixnum
+(including the step from fixnum to bignum), `fl-` flonum (arithmetic,
+comparison, `sqrt`, trigonometry, `expt`, rounding, mixed exact and inexact),
+`kernel-` small numeric programs (Horner, dot product, Mandelbrot), `bignum-`
+and `rational-`, `conv-` (`exact->inexact`, `inexact->exact`, `number->string`
+and `string->number` on each type), `f64-` (`(curry f64vector)`), `cx-`
+complex, `quat-` quaternion, `mpfr-` and `surreal-`, and `core-` for core
+execution that `bench_ci.scm` does not reach (non-tail recursion, closure
+creation and calls, captured variables, global `set!`, `do` loops, `apply`).
+`tools/bench-compare --suite numeric` runs only this file, and `--only fl-`
+runs one group. The file imports `(curry f64vector)`, so a version without
+that module cannot run it at all.
+
 ## Comparing two versions
 
 ```bash

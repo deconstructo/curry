@@ -1,0 +1,260 @@
+diff --git a/src/builtins.c b/src/builtins.c
+index a782c5b2..c4a8d993 100644
+--- a/src/builtins.c
++++ b/src/builtins.c
+@@ -707,12 +707,14 @@ static val_t prim_assv(int ac, val_t *av, void *ud) {
+  * builtins.h's own comment on why the compiler/VM need these exact
+  * function pointers for Tier 2.5 open-coding. */
+ val_t prim_add(int ac, val_t *av, void *ud) {
+-    (void)ud; val_t r = vfix(0);
++    (void)ud; if (ac == 2) return num_add(av[0], av[1]);   /* EXPERIMENT */
++    val_t r = vfix(0);
+     for (int i=0; i<ac; i++) r = num_add(r, av[i]);
+     return r;
+ }
+ val_t prim_mul(int ac, val_t *av, void *ud) {
+-    (void)ud; val_t r = vfix(1);
++    (void)ud; if (ac == 2) return num_mul(av[0], av[1]);   /* EXPERIMENT */
++    val_t r = vfix(1);
+     for (int i=0; i<ac; i++) r = num_mul(r, av[i]);
+     return r;
+ }
+diff --git a/src/interrupt.c b/src/interrupt.c
+index 98190f46..267a5f07 100644
+--- a/src/interrupt.c
++++ b/src/interrupt.c
+@@ -1,7 +1,7 @@
+ #include "interrupt.h"
+ #include <stdatomic.h>
+ 
+-static _Atomic bool vm_interrupt_flag = false;
++_Atomic bool vm_interrupt_flag = false;
+ 
+ void vm_interrupt_request(void) {
+     atomic_store_explicit(&vm_interrupt_flag, true, memory_order_release);
+diff --git a/src/interrupt.h b/src/interrupt.h
+index cb6dd845..a46c77b4 100644
+--- a/src/interrupt.h
++++ b/src/interrupt.h
+@@ -34,6 +34,9 @@ void vm_interrupt_request(void);
+ /* Cheap fast-path check (relaxed load, no RMW) for the dispatch loop's
+  * hot path, checked at every instruction dispatch. Internal to vm.c. */
+ bool vm_interrupt_pending(void);
++#include <stdatomic.h>
++extern _Atomic bool vm_interrupt_flag;
++static inline bool vm_interrupt_pending_inline(void) { return atomic_load_explicit(&vm_interrupt_flag, memory_order_relaxed); }
+ 
+ /* Slower, clears the flag: only called from the rare branch where
+  * vm_interrupt_pending() was true. Internal to vm.c. */
+diff --git a/src/mpfr_num.c b/src/mpfr_num.c
+index f02d4587..03dd331e 100644
+--- a/src/mpfr_num.c
++++ b/src/mpfr_num.c
+@@ -9,6 +9,10 @@
+ #include <math.h>
+ #include <string.h>
+ #include <stdlib.h>
++#include <stdlib.h>
++/* EXPERIMENT: CURRY_NOFIN=1 skips finalizer registration (leaks GMP/MPFR memory) */
++static inline int exp_nofin(void) { static int v = -1; if (v < 0) v = getenv("CURRY_NOFIN") != NULL; return v; }
++
+ 
+ /* Thread-local precision/rounding context. */
+ CURRY_THREAD_LOCAL mpfr_prec_t tl_mpfr_prec = 0;
+@@ -53,7 +57,7 @@ val_t mpfr_make(mpfr_prec_t prec) {
+     m->hdr.type  = T_MPFR;
+     m->hdr.flags = 0;
+     mpfr_init2(m->x, prec);
+-    GC_register_finalizer_no_order(m, mpfr_finalize, NULL, NULL, NULL);
++    if (!exp_nofin()) GC_register_finalizer_no_order(m, mpfr_finalize, NULL, NULL, NULL);
+     return vptr(m);
+ }
+ 
+diff --git a/src/numeric.c b/src/numeric.c
+index 1276274e..01fcce18 100644
+--- a/src/numeric.c
++++ b/src/numeric.c
+@@ -15,6 +15,10 @@
+ #include <assert.h>
+ #include <stdio.h>
+ #include <ctype.h>
++#include <stdlib.h>
++/* EXPERIMENT: CURRY_NOFIN=1 skips finalizer registration (leaks GMP/MPFR memory) */
++static inline int exp_nofin(void) { static int v = -1; if (v < 0) v = getenv("CURRY_NOFIN") != NULL; return v; }
++
+ 
+ /* Global: current display notation — 0 = decimal, else a Scheme symbol value */
+ val_t g_number_notation = 0;
+@@ -41,7 +45,7 @@ val_t make_big_from_mpz(mpz_t z) {
+     b->hdr.type  = T_BIGNUM;
+     b->hdr.flags = 0;
+     mpz_init_set(b->z, z);
+-    GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
++    if (!exp_nofin()) GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
+     return vptr(b);
+ }
+ 
+@@ -55,7 +59,7 @@ static val_t make_rat_from_mpq(mpq_t q) {
+     r->hdr.flags = 0;
+     mpq_init(r->q);
+     mpq_set(r->q, q);
+-    GC_register_finalizer_no_order(r, rational_finalize, NULL, NULL, NULL);
++    if (!exp_nofin()) GC_register_finalizer_no_order(r, rational_finalize, NULL, NULL, NULL);
+     return vptr(r);
+ }
+ 
+@@ -89,7 +93,7 @@ val_t num_make_bignum_i(long n) {
+     b->hdr.type  = T_BIGNUM;
+     b->hdr.flags = 0;
+     mpz_init_set_si(b->z, n);
+-    GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
++    if (!exp_nofin()) GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
+     return vptr(b);
+ }
+ 
+@@ -1030,6 +1034,13 @@ val_t num_remainder(val_t a, val_t b) {
+ }
+ 
+ val_t num_modulo(val_t a, val_t b) {
++    if (vis_fixnum(a) && vis_fixnum(b)) {   /* EXPERIMENT: fixnum shortcut */
++        intptr_t ib = vunfix(b);
++        if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
++        intptr_t r = vunfix(a) % ib;
++        if (r != 0 && ((r < 0) != (ib < 0))) r += ib;
++        return vfix(r);
++    }
+     /* Modulo has the same sign as b */
+     val_t r = num_remainder(a, b);
+     if (!num_is_zero(r) && (num_is_negative(r) != num_is_negative(b)))
+@@ -1038,6 +1049,13 @@ val_t num_modulo(val_t a, val_t b) {
+ }
+ 
+ val_t num_gcd(val_t a, val_t b) {
++    if (vis_fixnum(a) && vis_fixnum(b)) {   /* EXPERIMENT: Euclid on machine words */
++        intptr_t ia = vunfix(a), ib = vunfix(b);
++        uintptr_t x = ia < 0 ? (uintptr_t)0 - (uintptr_t)ia : (uintptr_t)ia;
++        uintptr_t y = ib < 0 ? (uintptr_t)0 - (uintptr_t)ib : (uintptr_t)ib;
++        while (y) { uintptr_t t = x % y; x = y; y = t; }
++        if (x <= (uintptr_t)FIXNUM_MAX) return vfix((intptr_t)x);
++    }
+     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
+     to_mpz(za,a); to_mpz(zb,b);
+     mpz_abs(za,za); mpz_abs(zb,zb);
+diff --git a/src/vm.c b/src/vm.c
+index ade99ea9..e0826416 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -1043,6 +1043,9 @@ static inline val_t open_coded_unary1(Chunk *chunk, uint8_t ci, val_t x, PrimFn
+  * (prim_num_lt/le/gt/ge's own 2-arg case dispatches to sx_lt/sx_le/
+  * sx_gt/sx_ge for a symbolic operand, which a hand-rolled fixnum-or-
+  * num_lt fast path would not replicate). */
++
++/* EXPERIMENT: inline fixnum fast path, valid while no watched arithmetic name has been redefined */
++#define FX_FAST(chunk) ((chunk)->target_env == V_VOID && !jit_arith_tainted())
+ static inline val_t open_coded_binary2(Chunk *chunk, uint8_t ci, val_t a, val_t b, PrimFn expected) {
+     val_t current = load_global_cached(chunk, ci);
+     val_t args2[2]; args2[0] = a; args2[1] = b;
+@@ -1276,7 +1279,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
+          * see the comment there. Without this, a build on a compiler
+          * without computed-goto support (anything not __GNUC__) would
+          * silently never honor vm_interrupt_request(). */
+-        if (__builtin_expect(vm_interrupt_pending(), 0) && vm_interrupt_pending_and_clear())
++        if (__builtin_expect(vm_interrupt_pending_inline(), 0) && vm_interrupt_pending_and_clear())
+             scm_raise_code(EC_INTERRUPTED, "interrupted");
+         switch (READ_U8()) {
+ #endif
+@@ -1418,18 +1421,30 @@ val_t vm_run(BcClosure *top_closure, int argc) {
+         CASE(OP_ADD) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                intptr_t r_;
++                if (!__builtin_add_overflow(vunfix(a), vunfix(b), &r_) && in_fixnum_range(r_)) { PUSH(vfix(r_)); NEXT; }
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_add));
+             NEXT;
+         }
+         CASE(OP_SUB) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                intptr_t r_;
++                if (!__builtin_sub_overflow(vunfix(a), vunfix(b), &r_) && in_fixnum_range(r_)) { PUSH(vfix(r_)); NEXT; }
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_sub));
+             NEXT;
+         }
+         CASE(OP_MUL) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                intptr_t r_;
++                if (!__builtin_mul_overflow(vunfix(a), vunfix(b), &r_) && in_fixnum_range(r_)) { PUSH(vfix(r_)); NEXT; }
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_mul));
+             NEXT;
+         }
+@@ -1458,30 +1473,45 @@ val_t vm_run(BcClosure *top_closure, int argc) {
+         CASE(OP_NUMEQ) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                PUSH(vunfix(a) == vunfix(b) ? V_TRUE : V_FALSE); NEXT;
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_eq));
+             NEXT;
+         }
+         CASE(OP_LT) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                PUSH(vunfix(a) < vunfix(b) ? V_TRUE : V_FALSE); NEXT;
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_lt));
+             NEXT;
+         }
+         CASE(OP_LE) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                PUSH(vunfix(a) <= vunfix(b) ? V_TRUE : V_FALSE); NEXT;
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_le));
+             NEXT;
+         }
+         CASE(OP_GT) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                PUSH(vunfix(a) > vunfix(b) ? V_TRUE : V_FALSE); NEXT;
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_gt));
+             NEXT;
+         }
+         CASE(OP_GE) {
+             uint8_t ci = READ_U8();
+             val_t b = POP(), a = POP();
++            if (__builtin_expect(vis_fixnum(a) && vis_fixnum(b) && FX_FAST(frame->closure->chunk), 1)) {
++                PUSH(vunfix(a) >= vunfix(b) ? V_TRUE : V_FALSE); NEXT;
++            }
+             PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_ge));
+             NEXT;
+         }
+@@ -2380,7 +2410,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
+          * the debugger hook above.
+          * Raising here unwinds through the ordinary ExnHandler/
+          * SCM_PROTECT longjmp path like any other Scheme exception. */
+-        if (__builtin_expect(vm_interrupt_pending(), 0) && vm_interrupt_pending_and_clear())
++        if (__builtin_expect(vm_interrupt_pending_inline(), 0) && vm_interrupt_pending_and_clear())
+             scm_raise_code(EC_INTERRUPTED, "interrupted");
+         goto *dt[READ_U8()];
+ #else  /* no computed goto */
+@@ -2494,7 +2524,7 @@ void bcjit_leave(val_t *slots, val_t *entry_sp) {
+ }
+ 
+ void bcjit_poll(void) {
+-    if (__builtin_expect(vm_interrupt_pending(), 0) && vm_interrupt_pending_and_clear())
++    if (__builtin_expect(vm_interrupt_pending_inline(), 0) && vm_interrupt_pending_and_clear())
+         scm_raise_code(EC_INTERRUPTED, "interrupted");
+ }
+ 
