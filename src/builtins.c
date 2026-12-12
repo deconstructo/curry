@@ -2176,16 +2176,7 @@ static StrExt *strext_new(uint32_t len) {
     e->data[len] = '\0';
     return e;
 }
-/* Strings are allocated pointer-free (gc_alloc_atomic), so the collector does
- * not see s->ext. The finalizer table does keep a registered client-data
- * pointer alive for as long as its object lives, so registering the buffer as
- * the client data of a no-op finalizer on s keeps it from being freed while s
- * is in use. Each width change replaces the previous registration. */
-static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
-static void str_publish(String *s, StrExt *e) {
-    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
-    __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
-}
+static void str_publish(String *s, StrExt *e) { __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE); }
 
 /* (string-set! str k char) — in-place when same UTF-8 byte width; reallocates ext otherwise */
 static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
