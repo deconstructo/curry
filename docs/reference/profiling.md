@@ -183,6 +183,19 @@ From Scheme, after `(import (curry profiling))`:
 | `(sampler-report [n])` | `((name . (self . inclusive)) ...)`, most self samples first. |
 | `(sampler-write-collapsed path)` | Write the stacks file; `#f` if it cannot be written. |
 
+Akkadian names, from `leqûm` ("to take", as in `let`) and `manāḫtum`
+("toil"), the same word the call profiler uses:
+
+| English | Akkadian | Cuneiform |
+|---------|----------|-----------|
+| `sampler-start` | `šurrû-leqê-manāḫtim` | `𒋻𒅁𒈠𒉡` |
+| `sampler-stop` | `gamār-leqê-manāḫtim` | `𒃲𒅁𒈠𒉡` |
+| `sampler-reset` | `turru-leqê-manāḫtim` | `𒄀𒅁𒈠𒉡` |
+| `sampler-running?` | `baši-leqê-manāḫtim?` | `𒈷𒅁𒈠𒉡?` |
+| `sampler-samples` | `minût-leqê-manāḫtim` | `𒈠𒈾𒅁𒈠𒉡` |
+| `sampler-report` | `ṭēm-leqê-manāḫtim` | `𒅆𒅁𒈠𒉡` |
+| `sampler-write-collapsed` | `šaṭār-kamrāt-leqê-manāḫtim` | `𒌝𒃲𒅁𒈠𒉡` |
+
 **Self** counts samples where the procedure was the innermost frame.
 **Inclusive** counts samples where it was anywhere on the stack, once per
 sample, so a recursive procedure is not counted twice (`fib` in a 0.9 s run
