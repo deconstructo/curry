@@ -1294,10 +1294,33 @@ static val_t prim_string_copy(int ac, val_t *av, void *ud) {
 }
 static val_t prim_string_append(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) { String *e=CURRY_NEW_ATOM(String); e->hdr.type=T_STRING; e->hdr.flags=0; e->len=0; e->hash=0; e->orig_cap=0; e->ext=NULL; e->data[0]=0; return vptr(e); }
-    if (!vis_string(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: not a string");
-    val_t r = av[0];
-    for(int i=1;i<ac;i++) r = scm_string_append(r, av[i]);
-    return r;
+    /* Measure first, allocate once, copy each part in. Folding through
+     * scm_string_append copied the growing result once per argument, which
+     * is quadratic in the argument count (#629). */
+    uint64_t total = 0;
+    for (int i = 0; i < ac; i++) {
+        if (!vis_string(av[i])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: not a string");
+        total += as_str(av[i])->len;
+    }
+    if (total > UINT32_MAX - 1) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: result too long");
+    uint32_t len = (uint32_t)total;
+    String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    uint32_t off = 0;
+    for (int i = 0; i < ac; i++) {
+        String *p = as_str(av[i]);
+        /* string-set! on another thread can change p->len between the two
+         * passes; read it once and never write past the allocation. */
+        uint32_t n = p->len;
+        if (n > len - off) n = len - off;
+        memcpy(r->data + off, str_data(p), n);
+        off += n;
+    }
+    /* If a part shrank meanwhile, off < len: the tail is unwritten, so the
+     * result must not claim it. */
+    r->len = off;
+    r->data[off] = '\0';
+    return vptr(r);
 }
 static val_t prim_string_to_list(int ac, val_t *av, void *ud) {
     (void)ud;
