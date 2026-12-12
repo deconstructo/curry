@@ -1316,7 +1316,10 @@ static val_t prim_string_append(int ac, val_t *av, void *ud) {
         memcpy(r->data + off, str_data(p), n);
         off += n;
     }
-    r->data[len] = '\0';
+    /* If a part shrank meanwhile, off < len: the tail is unwritten, so the
+     * result must not claim it. */
+    r->len = off;
+    r->data[off] = '\0';
     return vptr(r);
 }
 static val_t prim_string_to_list(int ac, val_t *av, void *ud) {
