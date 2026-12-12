@@ -1241,8 +1241,12 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
     str_ensure_meta(s);
     if (s->hdr.flags & STR_IS_ASCII) { uint32_t r = n < s->nchars ? n : byte_len; return r < byte_len ? r : byte_len; }
     uint32_t i, b;
-    if ((s->hdr.flags & STR_CURSOR_VALID) && n >= s->cache_idx && s->cache_off <= byte_len) {
-        i = s->cache_idx; b = s->cache_off;
+    /* Each cache field is read once into a local, then validated: another
+     * thread may rewrite them between a check and a use. */
+    uint32_t ci = __atomic_load_n(&s->cache_idx, __ATOMIC_RELAXED);
+    uint32_t co = __atomic_load_n(&s->cache_off, __ATOMIC_RELAXED);
+    if ((s->hdr.flags & STR_CURSOR_VALID) && n >= ci && co <= byte_len) {
+        i = ci; b = co;
     } else {
         i = 0; b = 0;
     }
@@ -1252,10 +1256,10 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
     }
     /* Advance past continuation bytes when i==n was hit mid-sequence */
     while (b < byte_len && ((unsigned char)data[b] & 0xC0) == 0x80) b++;
-    s->cache_idx = i;
-    s->cache_off = b;
+    __atomic_store_n(&s->cache_idx, i, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
     s->hdr.flags |= STR_CURSOR_VALID;
-    return b;
+    return b < byte_len ? b : byte_len;
 }
 
 /* Validate a [start,end) *character* range against a UTF-8 buffer's real
