@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797051356773,
+  "lastUpdate": 1797051824790,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -29294,6 +29294,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 72.948,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5e3d75b3a78419093dfb16741299f65c22d8d688",
+          "message": "Merge pull request #628 from deconstructo/fix/518-verifier-handlers-upvalues\n\nRefuse bytecode that pops a captured slot; void what a catch exposes",
+          "timestamp": "2026-12-12T16:02:28+11:00",
+          "tree_id": "61109a4a63bd60300b9edf170e56d50af2c5e822",
+          "url": "https://github.com/deconstructo/curry/commit/5e3d75b3a78419093dfb16741299f65c22d8d688"
+        },
+        "date": 1797051823330,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.276,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.753,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 109.92,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 214.279,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 52.478,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 71.077,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 52.869,
             "unit": "ms"
           }
         ]
