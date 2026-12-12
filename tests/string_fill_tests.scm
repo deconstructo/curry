@@ -52,6 +52,19 @@
   (check "substring after widening" "☃☃" (substring s 1 3))
   (check "string-append after widening" "b☃☃☃!" (string-append s "!")))
 
+;; errors
+(check "start after end" 'caught
+       (guard (e (#t 'caught)) (string-fill! (string-copy "abcd") #\x 3 1)))
+(check "end past the length" 'caught
+       (guard (e (#t 'caught)) (string-fill! (string-copy "abcd") #\x 0 9)))
+(check "negative start" 'caught
+       (guard (e (#t 'caught)) (string-fill! (string-copy "abcd") #\x -1)))
+(check "fill is not a character" 'caught
+       (guard (e (#t 'caught)) (string-fill! (string-copy "abcd") "x")))
+(let ((s (string-copy "abcd")))
+  (guard (e (#t #f)) (string-fill! s #\☃ 3 1))
+  (check "a refused fill leaves the string alone" "abcd" s))
+
 (display "string-fill! tests: ") (display pass-count) (display " passed, ")
 (display fail-count) (display " failed") (newline)
 (if (> fail-count 0) (begin (display "SOME TESTS FAILED") (newline) (exit 1)) (begin (display "all OK") (newline)))

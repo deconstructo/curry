@@ -1136,6 +1136,29 @@ static val_t prim_string(int ac, val_t *av, void *ud) {
  * O(n²) overall. str_invalidate_cache MUST be called after any mutation of
  * a string's bytes (string-set!, string-fill!, string-copy!) so a stale
  * cache is never read as if it were still current. */
+/* A fresh external buffer for a string whose byte length changes. Its length
+ * lives in the buffer, and str_publish swaps the pointer in with one release
+ * store, so a reader on another thread sees the old string or the new one,
+ * never a mix of the two (#633). */
+static StrExt *strext_new(uint32_t len) {
+    StrExt *e = (StrExt *)gc_alloc_raw_pinned_atomic(sizeof(StrExt) + (size_t)len + 1);
+    e->len = len;
+    e->data[len] = '\0';
+    return e;
+}
+/* Strings are allocated pointer-free (gc_alloc_atomic), so the collector does
+ * not see s->ext, and a buffer reachable only from there would be freed while
+ * the string still uses it (shown by a CURRY_GC_STRESS build). A registered
+ * finalizer's client data stays alive as long as its object does, so the
+ * buffer is registered as the client data of a no-op finalizer on s. Each
+ * width change replaces the previous registration. The registration comes
+ * first, so the buffer is already protected when it becomes visible. */
+static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
+static void str_publish(String *s, StrExt *e) {
+    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
+    __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
+}
+
 static uint32_t str_nchars(String *s);
 static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n);
 static void str_invalidate_cache(String *s);
@@ -1434,8 +1457,6 @@ static val_t prim_string_for_each(int ac, val_t *av, void *ud) {
     }
     return V_VOID;
 }
-static StrExt *strext_new(uint32_t len);
-static void str_publish(String *s, StrExt *e);
 static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string-fill!: not a string");
@@ -2217,29 +2238,6 @@ static val_t prim_string_downcase(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string-downcase: not a string");
     return string_case_map(av[0], 1);
-}
-
-/* A fresh external buffer for a string whose byte length changes. Its length
- * lives in the buffer, and str_publish swaps the pointer in with one release
- * store, so a reader on another thread sees the old string or the new one,
- * never a mix of the two (#633). */
-static StrExt *strext_new(uint32_t len) {
-    StrExt *e = (StrExt *)gc_alloc_raw_pinned_atomic(sizeof(StrExt) + (size_t)len + 1);
-    e->len = len;
-    e->data[len] = '\0';
-    return e;
-}
-/* Strings are allocated pointer-free (gc_alloc_atomic), so the collector does
- * not see s->ext, and a buffer reachable only from there would be freed while
- * the string still uses it (shown by a CURRY_GC_STRESS build). A registered
- * finalizer's client data stays alive as long as its object does, so the
- * buffer is registered as the client data of a no-op finalizer on s. Each
- * width change replaces the previous registration. The registration comes
- * first, so the buffer is already protected when it becomes visible. */
-static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
-static void str_publish(String *s, StrExt *e) {
-    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
-    __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
 }
 
 /* (string-set! str k char) — in-place when same UTF-8 byte width; reallocates ext otherwise */
