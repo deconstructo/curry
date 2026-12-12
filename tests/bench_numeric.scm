@@ -4,6 +4,7 @@
 ;;;   ./build/curry tests/bench_numeric.scm                # JSON to stdout
 ;;;   ./build/curry tests/bench_numeric.scm --out FILE     # JSON to FILE
 ;;;   ./build/curry tests/bench_numeric.scm --only fl-     # names containing "fl-"
+;;;   ./build/curry tests/bench_numeric.scm --only fx-gcd --runs 60   # long run, to profile
 ;;;
 ;;; Same output format and timing method as bench_ci.scm and bench_wide.scm
 ;;; (median of timed runs after one warmup), so tools/bench-compare reads it.
@@ -47,7 +48,9 @@
 
 ;; ── Timing ──────────────────────────────────────────────────────────────────
 
-(define RUNS 7)
+;; --runs N changes the number of timed runs (default 7); a high N with --only
+;; keeps one benchmark running long enough to attach a profiler to.
+(define RUNS (let ((r (flag-value "--runs" argv))) (or (and r (string->number r)) 7)))
 (define jps (jiffies-per-second))
 
 (define (time-once thunk)
