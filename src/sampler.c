@@ -42,8 +42,9 @@ typedef struct RegNode {
 
 static _Atomic(RegNode *) reg_head;
 static int                reg_next_id;
-/* Held by the helper thread for the whole of a tick, so a thread cannot end
- * (and pthread_kill cannot name a dead thread) while a signal is on its way. */
+/* Protects the list and the nodes' vm, tid and id. The helper holds it while
+ * it sends the signals and again while it collects the samples, not while it
+ * waits, so starting and ending threads are not held up by a slow one. */
 static pthread_mutex_t    reg_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void sampler_register_vm(struct VM *v) {
@@ -67,16 +68,30 @@ void sampler_register_vm(struct VM *v) {
     pthread_mutex_unlock(&reg_mutex);
 }
 
+/* A thread that ends must not do so while a signal is on its way to it:
+ * pthread_kill on a finished thread is undefined. The signal is sent under
+ * the lock, so by the time this thread sees its node it either is not asked
+ * or has a request pending. The handler runs on this thread, so waiting for
+ * it is short; if SIGPROF is blocked here, the helper gives up on the request
+ * at its deadline and clears it. The lock is not held while waiting. */
 void sampler_unregister_vm(struct VM *v) {
     if (!v) return;
-    pthread_mutex_lock(&reg_mutex);
-    for (RegNode *n = atomic_load(&reg_head); n; n = n->next)
-        if (atomic_load(&n->vm) == v) {
-            atomic_store(&n->requested, false);
-            atomic_store(&n->vm, NULL);
-            break;
+    for (;;) {
+        pthread_mutex_lock(&reg_mutex);
+        RegNode *n = atomic_load(&reg_head);
+        while (n && atomic_load(&n->vm) != v) n = n->next;
+        if (!n) { pthread_mutex_unlock(&reg_mutex); return; }
+        if (atomic_load(&n->requested) && !atomic_load(&n->done)) {
+            pthread_mutex_unlock(&reg_mutex);
+            struct timespec ts = { 0, 20000 };
+            nanosleep(&ts, NULL);
+            continue;
         }
-    pthread_mutex_unlock(&reg_mutex);
+        atomic_store(&n->requested, false);
+        atomic_store(&n->vm, NULL);
+        pthread_mutex_unlock(&reg_mutex);
+        return;
+    }
 }
 
 /* ---- Signal handler -------------------------------------------------- */
@@ -248,7 +263,8 @@ static void sleep_ms(int ms) {
 
 /* Ask every thread for a sample at once, then wait one shared deadline. A
  * thread that is slow to get the CPU delays only its own sample, not those of
- * the threads after it in the list. */
+ * the threads after it in the list. The registry lock is taken to send the
+ * signals and to collect the samples, and is free during the wait. */
 static void tick(void) {
     pthread_mutex_lock(&reg_mutex);
     int asked = 0;
@@ -259,6 +275,8 @@ static void tick(void) {
         if (pthread_kill(n->tid, SIGPROF) != 0) atomic_store(&n->requested, false);
         else asked++;
     }
+    pthread_mutex_unlock(&reg_mutex);
+
     for (int w = 0; w < 400 && asked > 0; w++) {       /* up to about 20 ms */
         int pending = 0;
         for (RegNode *n = atomic_load(&reg_head); n; n = n->next)
@@ -267,8 +285,10 @@ static void tick(void) {
         struct timespec ts = { 0, 50000 };
         nanosleep(&ts, NULL);
     }
+
+    pthread_mutex_lock(&reg_mutex);
     for (RegNode *n = atomic_load(&reg_head); n; n = n->next) {
-        if (!atomic_load(&n->requested)) continue;
+        if (!atomic_load(&n->requested)) continue;   /* none asked, or its thread ended */
         bool got = atomic_load_explicit(&n->done, memory_order_acquire);
         atomic_store(&n->requested, false);
         if (got) {
