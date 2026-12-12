@@ -151,6 +151,65 @@ Pass `0` or omit to get all entries.
 
 ---
 
+## Sampling profiler
+
+The call profiler above counts calls and adds time to every call, so it slows
+call-heavy code by 75% to 140% and cannot tell self time from inclusive time.
+The sampling profiler does not touch the call path. A helper thread wakes
+every few milliseconds, signals each thread that has a VM, and the signal
+handler, running on that thread, copies the names of its Scheme frames. The
+cost is a few percent at the default rate.
+
+```
+curry --sample-profile script.scm
+curry --sample-profile --sample-collapsed out.txt script.scm
+```
+
+Both print the 25 busiest procedures to stderr when the process exits.
+`--sample-collapsed FILE` also writes one line per distinct stack
+(`thread-0;<toplevel>;main;fib;fib 41`), the input format of `flamegraph.pl`
+and speedscope. Each option starts sampling where it appears on the command
+line, so put it before `-e`.
+
+From Scheme, after `(import (curry profiling))`:
+
+| Procedure | Result |
+|-----------|--------|
+| `(sampler-start [interval-ms])` | Start, default 2 ms (1 to 1000). `#f` if already running. |
+| `(sampler-stop)` | Stop; the samples are kept. |
+| `(sampler-reset)` | Discard the samples. |
+| `(sampler-running?)` | `#t` or `#f`. |
+| `(sampler-samples)` | Samples taken, one per busy thread per tick. |
+| `(sampler-report [n])` | `((name . (self . inclusive)) ...)`, most self samples first. |
+| `(sampler-write-collapsed path)` | Write the stacks file; `#f` if it cannot be written. |
+
+**Self** counts samples where the procedure was the innermost frame.
+**Inclusive** counts samples where it was anywhere on the stack, once per
+sample, so a recursive procedure is not counted twice (`fib` in a 0.9 s run
+reads about 0.9 s here, against 1.8 s from the call profiler).
+
+What a sample can and cannot see:
+
+- Only Scheme frames. Time in a primitive or a C module is charged to the
+  Scheme procedure that called it. Code the LLVM JIT has compiled pushes no
+  frames, so it is charged to the nearest bytecode caller.
+- A tail call replaces its caller's frame, so the caller disappears from the
+  stack. A `do` loop is a procedure of its own and is listed as `<do>`.
+  Named `let` loops are listed under their own names, so two loops both
+  called `loop` share a row.
+- A thread with no frames (a pool worker waiting for work) is not sampled.
+  An actor blocked inside a Scheme procedure is, so it shows as time in that
+  procedure.
+- Only the innermost 128 frames of a stack are kept, and names are cut to 39
+  bytes. `;` and spaces in a name become `:` and `_`. A cut stack begins with
+  `...` in the stacks file.
+- Sampling signals interrupt system calls. Most restart by themselves, but
+  one such as `nanosleep` can return early with `EINTR`. I did not check
+  every blocking call in the runtime and its modules for this.
+- `SIGPROF` is used, so a program that sets its own `SIGPROF` handler
+  conflicts. At most 100000 distinct procedures and 100000 distinct stacks
+  are kept; later new ones are dropped.
+
 ## REPL `,profile` command
 
 Inside the REPL, `,profile` prints a formatted table without needing to

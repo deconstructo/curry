@@ -13,6 +13,17 @@
  *   (profiler-report)                 — alist: ((name . (calls . ns)) ...)
  *   (profiler-report/top n)           — top N entries by call count
  *
+ * Sampling profiler (src/sampler.c): a helper thread samples the Scheme call
+ * stack of every thread, so it costs little and sees where time goes.
+ *   (sampler-start [interval-ms])     — begin, default 2 ms; #f if running
+ *   (sampler-stop)                    — stop; the data is kept
+ *   (sampler-reset)                   — discard the samples
+ *   (sampler-running?)
+ *   (sampler-samples)                 — samples taken so far
+ *   (sampler-report [n])              — ((name . (self . inclusive)) ...),
+ *                                       busiest self time first
+ *   (sampler-write-collapsed path)    — stacks for flamegraph.pl / speedscope
+ *
  * ns values are wall-clock nanoseconds (non-zero only for apply() paths
  * at level >= 2; TCO calls are counted but not timed).
  */
@@ -22,6 +33,8 @@
 #include "env.h"
 #include "symbol.h"
 #include "builtins.h"
+#include "sampler.h"
+#include <string.h>
 
 static void sync_scheme_binding(int level) {
     extern val_t GLOBAL_ENV;
@@ -83,6 +96,52 @@ static val_t prim_profiler_report_top(int argc, val_t *argv, void *ud) {
     return result;
 }
 
+static val_t prim_sampler_start(int argc, val_t *argv, void *ud) {
+    (void)ud;
+    int ms = (argc >= 1 && vis_fixnum(argv[0])) ? (int)vunfix(argv[0]) : SAMPLER_DEFAULT_MS;
+    return sampler_start(ms) ? V_TRUE : V_FALSE;
+}
+
+static val_t prim_sampler_stop(int argc, val_t *argv, void *ud) {
+    (void)argc; (void)argv; (void)ud;
+    sampler_stop();
+    return V_VOID;
+}
+
+static val_t prim_sampler_reset(int argc, val_t *argv, void *ud) {
+    (void)argc; (void)argv; (void)ud;
+    sampler_reset();
+    return V_VOID;
+}
+
+static val_t prim_sampler_running(int argc, val_t *argv, void *ud) {
+    (void)argc; (void)argv; (void)ud;
+    return sampler_running() ? V_TRUE : V_FALSE;
+}
+
+static val_t prim_sampler_samples(int argc, val_t *argv, void *ud) {
+    (void)argc; (void)argv; (void)ud;
+    return vfix((intptr_t)sampler_samples());
+}
+
+static val_t prim_sampler_report(int argc, val_t *argv, void *ud) {
+    (void)ud;
+    int n = (argc >= 1 && vis_fixnum(argv[0])) ? (int)vunfix(argv[0]) : 0;
+    return sampler_report(n);
+}
+
+static val_t prim_sampler_write_collapsed(int argc, val_t *argv, void *ud) {
+    (void)argc; (void)ud;
+    if (!curry_is_string(argv[0])) {
+        curry_error("sampler-write-collapsed: path must be a string");
+    }
+    /* A path with an embedded NUL would be cut short by fopen. */
+    if (strlen(curry_string(argv[0])) != curry_string_length(argv[0])) {
+        curry_error("sampler-write-collapsed: path contains a NUL");
+    }
+    return sampler_write_collapsed(curry_string(argv[0])) ? V_TRUE : V_FALSE;
+}
+
 void curry_module_init(CurryVM *vm) {
     curry_define_fn(vm, "profiler-start",      prim_profiler_start,      0, 1, NULL);
     curry_define_fn(vm, "profiler-stop",       prim_profiler_stop,       0, 0, NULL);
@@ -90,4 +149,11 @@ void curry_module_init(CurryVM *vm) {
     curry_define_fn(vm, "profiler-level",      prim_profiler_level,      0, 0, NULL);
     curry_define_fn(vm, "profiler-report",     prim_profiler_report,     0, 0, NULL);
     curry_define_fn(vm, "profiler-report/top", prim_profiler_report_top, 0, 1, NULL);
+    curry_define_fn(vm, "sampler-start",           prim_sampler_start,           0, 1, NULL);
+    curry_define_fn(vm, "sampler-stop",            prim_sampler_stop,            0, 0, NULL);
+    curry_define_fn(vm, "sampler-reset",           prim_sampler_reset,           0, 0, NULL);
+    curry_define_fn(vm, "sampler-running?",        prim_sampler_running,         0, 0, NULL);
+    curry_define_fn(vm, "sampler-samples",         prim_sampler_samples,         0, 0, NULL);
+    curry_define_fn(vm, "sampler-report",          prim_sampler_report,          0, 1, NULL);
+    curry_define_fn(vm, "sampler-write-collapsed", prim_sampler_write_collapsed, 1, 1, NULL);
 }

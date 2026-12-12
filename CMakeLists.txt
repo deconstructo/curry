@@ -152,6 +152,7 @@ set(CORE_SOURCES
   src/syntax_rules.c
   src/syntax_case.c
   src/profiling.c
+  src/sampler.c
   src/compiler.c
   src/compiler_classic.c
   src/ir_lower.c

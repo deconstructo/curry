@@ -198,6 +198,7 @@
 #include "debug.h"
 #include "interrupt.h"
 #include "profiling.h"
+#include "sampler.h"
 #include "compiler.h"
 #include "chunk.h"
 #include "opcode.h"
@@ -411,6 +412,7 @@ void vm_init(void) {
     vm->sr_local_vars   = V_NIL;
     vm->param_bindings  = V_NIL;   /* #504 */
     GC_call_with_alloc_lock(vm_list_add, vm);
+    sampler_register_vm(vm);
 }
 
 val_t vm_param_binding(val_t param) {
@@ -452,6 +454,7 @@ void vm_free_vm(VM *v) {
         up->location = &up->closed;
         v->open_upvalues = up->next;
     }
+    sampler_unregister_vm(v);   /* before the frames are unmapped */
     GC_call_with_alloc_lock(vm_list_remove, v);
     munmap(v->stack,  vm_stack_bytes(v->stack_soft));
     munmap(v->frames, vm_frames_bytes(v->frames_soft));
