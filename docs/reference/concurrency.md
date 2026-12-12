@@ -351,6 +351,18 @@ An update that reads and then writes is two operations, and another thread can r
 
 Wrap such an update in a mutex from `(curry sync)`, or keep one writer. Plain variables are not protected: a `set!` on a global from a parallel `map` loses updates, and a `set!` on a captured local is shared with the actor that captured it and with the code that spawned it: such a variable lives in one heap box that every closure holds, so two threads writing it need a mutex, a tvar or a message just like a global (#448). The Bernoulli and Euler number caches are not yet locked (#454).
 
+## Mutable strings, vectors and pairs: one owner at a time
+
+Sending a value to an actor or channel passes a pointer; nothing is copied. A mutable string, vector, bytevector or pair therefore becomes visible to both threads. The rule:
+
+- **One thread owns a mutable object at a time.** Sending it hands over ownership: the sender must not touch it again.
+- **Sharing one without a lock is undefined.** If two threads can reach the same object and either one mutates it (`string-set!`, `vector-set!`, `set-car!`, `string-copy!`, ...), guard every access with a mutex from `(curry sync)`, or keep the data in a tvar and replace it whole.
+- **Immutable use is always fine.** Any number of threads may read an object that nobody mutates, and a literal is never mutated.
+
+Strings are the sharpest case. `string-set!` with a character of a different UTF-8 width replaces the string's buffer and byte length in two separate stores, so a thread reading the string at that moment can see the new buffer with the old length. Vectors and pairs fail more gently, with stale or interleaved values. Hash tables, sets and string output ports are the exceptions: they carry their own lock (see above).
+
+The safe pattern is to send a copy (`string-copy`, `vector-copy`) when the sender keeps using the original.
+
 ## Shared global state and actors
 
 A few pieces of process-wide state are reachable from any actor concurrently
