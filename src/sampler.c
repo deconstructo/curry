@@ -24,50 +24,62 @@ typedef struct {
     char name[S_MAXDEPTH][S_NAMELEN];
 } SampleBuf;
 
-/* Each thread has its own buffer, so a handler that answers after the helper
- * gave up on it cannot overwrite the sample of the next thread. */
-typedef struct { struct VM *vm; pthread_t tid; int id; SampleBuf *buf; } RegEnt;
+/* One node per thread that has a VM. Nodes are never freed: a signal can
+ * arrive after its thread was unregistered, and the handler walks the list,
+ * so every node it can reach must stay valid memory. A node whose thread has
+ * gone (vm == NULL) is reused by the next thread that registers. Each node
+ * has its own sample buffer, so a handler that answers after the helper gave
+ * up on it cannot overwrite another thread's sample. */
+typedef struct RegNode {
+    struct RegNode  *next;        /* set before the node is published, then fixed */
+    _Atomic(struct VM *) vm;      /* NULL while the node is free                   */
+    pthread_t        tid;
+    int              id;
+    atomic_bool      requested;   /* the helper wants a sample from this thread    */
+    atomic_bool      done;        /* the handler has filled buf                    */
+    SampleBuf       *buf;
+} RegNode;
 
-static RegEnt          *reg;
-static size_t           reg_n, reg_cap;
-static int              reg_next_id;
-/* Held by the helper thread for the whole of a tick, so a VM cannot be freed
- * (and its thread cannot exit) while a signal is on its way to it. */
-static pthread_mutex_t  reg_mutex = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic(RegNode *) reg_head;
+static int                reg_next_id;
+/* Held by the helper thread for the whole of a tick, so a thread cannot end
+ * (and pthread_kill cannot name a dead thread) while a signal is on its way. */
+static pthread_mutex_t    reg_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void sampler_register_vm(struct VM *v) {
     if (!v) return;
     pthread_mutex_lock(&reg_mutex);
-    if (reg_n == reg_cap) {
-        size_t nc = reg_cap ? reg_cap * 2 : 16;
-        RegEnt *nr = realloc(reg, nc * sizeof *nr);
-        if (!nr) { pthread_mutex_unlock(&reg_mutex); return; }
-        reg = nr; reg_cap = nc;
+    RegNode *n = atomic_load(&reg_head);
+    while (n && atomic_load(&n->vm)) n = n->next;
+    bool fresh = (n == NULL);
+    if (fresh) {
+        n = calloc(1, sizeof *n);
+        if (n) n->buf = calloc(1, sizeof *n->buf);
+        if (!n || !n->buf) { free(n); pthread_mutex_unlock(&reg_mutex); return; }
+        n->next = atomic_load(&reg_head);
     }
-    SampleBuf *b = calloc(1, sizeof *b);
-    if (!b) { pthread_mutex_unlock(&reg_mutex); return; }
-    reg[reg_n].buf = b;
-    reg[reg_n].vm  = v;
-    reg[reg_n].tid = pthread_self();
-    reg[reg_n].id  = reg_next_id++;
-    reg_n++;
+    n->tid = pthread_self();
+    n->id  = reg_next_id++;
+    atomic_store(&n->requested, false);
+    atomic_store(&n->done, false);
+    atomic_store(&n->vm, v);                 /* publishes the fields above */
+    if (fresh) atomic_store(&reg_head, n);   /* a new node goes to the front */
     pthread_mutex_unlock(&reg_mutex);
 }
 
 void sampler_unregister_vm(struct VM *v) {
     if (!v) return;
     pthread_mutex_lock(&reg_mutex);
-    for (size_t i = 0; i < reg_n; i++)
-        if (reg[i].vm == v) { free(reg[i].buf); reg[i] = reg[--reg_n]; break; }
+    for (RegNode *n = atomic_load(&reg_head); n; n = n->next)
+        if (atomic_load(&n->vm) == v) {
+            atomic_store(&n->requested, false);
+            atomic_store(&n->vm, NULL);
+            break;
+        }
     pthread_mutex_unlock(&reg_mutex);
 }
 
 /* ---- Signal handler -------------------------------------------------- */
-
-static _Atomic(struct VM *)    target_vm;
-static _Atomic(SampleBuf *)    target_buf;
-static volatile pthread_t      target_tid;
-static atomic_int              sample_done;
 
 /* Copy a frame's procedure name into out, replacing the characters that
  * would break a collapsed-stack line. Async-signal-safe: byte reads and
@@ -92,12 +104,15 @@ static void frame_name(const CallFrame *fr, char *out) {
 static void on_sigprof(int sig) {
     (void)sig;
     int saved_errno = errno;
-    struct VM *v = atomic_load_explicit(&target_vm, memory_order_acquire);
-    SampleBuf *sbuf = atomic_load_explicit(&target_buf, memory_order_acquire);
-    /* A stray SIGPROF on some other thread must not touch the buffer. The
-     * signal is also still caught after the sampler has stopped (see
-     * sampler_stop), where both pointers are NULL and this does nothing. */
-    if (v && sbuf && pthread_equal(pthread_self(), target_tid)) {
+    pthread_t me = pthread_self();
+    /* Find this thread's node. Only a node the helper asked a sample from
+     * answers, so a stray SIGPROF, or one that arrives after the sampler
+     * stopped, does nothing. */
+    for (RegNode *n = atomic_load_explicit(&reg_head, memory_order_acquire); n; n = n->next) {
+        if (!atomic_load_explicit(&n->requested, memory_order_acquire)) continue;
+        struct VM *v = atomic_load_explicit(&n->vm, memory_order_acquire);
+        if (!v || !pthread_equal(n->tid, me)) continue;
+        SampleBuf *sbuf = n->buf;
         int cnt = v->frame_count;
         if (cnt < 0) cnt = 0;
         if (cnt > v->frames_max) cnt = v->frames_max;
@@ -106,7 +121,8 @@ static void on_sigprof(int sig) {
         for (int i = lo; i < cnt; i++) frame_name(&v->frames[i], sbuf->name[k++]);
         sbuf->truncated = lo > 0;
         sbuf->n = k;
-        atomic_store_explicit(&sample_done, 1, memory_order_release);
+        atomic_store_explicit(&n->done, true, memory_order_release);
+        break;
     }
     errno = saved_errno;
 }
@@ -230,24 +246,33 @@ static void sleep_ms(int ms) {
     nanosleep(&ts, NULL);
 }
 
+/* Ask every thread for a sample at once, then wait one shared deadline. A
+ * thread that is slow to get the CPU delays only its own sample, not those of
+ * the threads after it in the list. */
 static void tick(void) {
     pthread_mutex_lock(&reg_mutex);
-    for (size_t i = 0; i < reg_n; i++) {
-        atomic_store_explicit(&sample_done, 0, memory_order_relaxed);
-        target_tid = reg[i].tid;
-        atomic_store_explicit(&target_buf, reg[i].buf, memory_order_release);
-        atomic_store_explicit(&target_vm, reg[i].vm, memory_order_release);
-        if (pthread_kill(reg[i].tid, SIGPROF) != 0) continue;
-        bool got = false;
-        for (int w = 0; w < 400; w++) {            /* up to about 20 ms */
-            if (atomic_load_explicit(&sample_done, memory_order_acquire)) { got = true; break; }
-            struct timespec ts = { 0, 50000 };
-            nanosleep(&ts, NULL);
-        }
-        atomic_store_explicit(&target_vm, NULL, memory_order_release);
-        atomic_store_explicit(&target_buf, NULL, memory_order_release);
+    int asked = 0;
+    for (RegNode *n = atomic_load(&reg_head); n; n = n->next) {
+        if (!atomic_load(&n->vm)) continue;
+        atomic_store(&n->done, false);
+        atomic_store(&n->requested, true);
+        if (pthread_kill(n->tid, SIGPROF) != 0) atomic_store(&n->requested, false);
+        else asked++;
+    }
+    for (int w = 0; w < 400 && asked > 0; w++) {       /* up to about 20 ms */
+        int pending = 0;
+        for (RegNode *n = atomic_load(&reg_head); n; n = n->next)
+            if (atomic_load(&n->requested) && !atomic_load(&n->done)) pending++;
+        if (!pending) break;
+        struct timespec ts = { 0, 50000 };
+        nanosleep(&ts, NULL);
+    }
+    for (RegNode *n = atomic_load(&reg_head); n; n = n->next) {
+        if (!atomic_load(&n->requested)) continue;
+        bool got = atomic_load_explicit(&n->done, memory_order_acquire);
+        atomic_store(&n->requested, false);
         if (got) {
-            fold(reg[i].id, reg[i].buf);
+            fold(n->id, n->buf);
         } else {
             pthread_mutex_lock(&agg_mutex);
             lost_samples++;
@@ -286,15 +311,11 @@ static void atfork_parent(void) {
 static void atfork_child(void) {
     helper_started = false;
     atomic_store(&helper_run, false);
-    atomic_store(&target_vm, NULL);
-    atomic_store(&target_buf, NULL);
     pthread_t me = pthread_self();
-    size_t k = 0;
-    for (size_t i = 0; i < reg_n; i++) {
-        if (pthread_equal(reg[i].tid, me)) reg[k++] = reg[i];
-        else free(reg[i].buf);
+    for (RegNode *n = atomic_load(&reg_head); n; n = n->next) {
+        atomic_store(&n->requested, false);
+        if (!pthread_equal(n->tid, me)) atomic_store(&n->vm, NULL);
     }
-    reg_n = k;
     atfork_parent();
 }
 

@@ -19,9 +19,22 @@
 ;; procedure stays on the stack, and the samples are charged to <do> and
 ;; show hot-leaf as its caller.
 (define (deadline ms) (+ (current-jiffy) (quotient (* ms (jiffies-per-second)) 1000)))
+
+;; A workload runs until `enough?` says so or `ms` have passed, whichever is
+;; first. A loaded machine takes fewer samples per second, so a fixed run
+;; length would make these tests fail there (it did, on CI).
+(define (enough-samples?) (>= (sampler-samples) 100))
+(define-syntax spin
+  (syntax-rules ()
+    ((_ ms enough? result)
+     (let ((end (deadline ms)))
+       (do ((a 0 (+ a 1)))
+           ((and (zero? (remainder a 512))
+                 (or (>= (current-jiffy) end) (enough?)))
+            result))))))
+
 (define (hot-leaf ms)
-  (let ((end (deadline ms)))
-    (+ 0 (do ((a 0 (+ a 1))) ((>= (current-jiffy) end) 0)))))
+  (+ 0 (spin ms enough-samples? 0)))
 (define (hot-caller ms) (+ 1 (hot-leaf ms)))       ; not a tail call: stays on the stack
 (define (rec n ms) (if (= n 0) (+ 1 (hot-leaf ms)) (+ 1 (rec (- n 1) ms))))
 
@@ -42,7 +55,7 @@
 (check "start returns #t" (eq? (sampler-start 1) #t))
 (check "running" (sampler-running?))
 (check "second start returns #f" (eq? (sampler-start 1) #f))
-(hot-caller 300)
+(hot-caller 10000)
 (sampler-stop)
 (check "stopped" (not (sampler-running?)))
 (sampler-stop)   ; stopping twice is harmless
@@ -78,7 +91,7 @@
 (check "reset clears samples" (= (sampler-samples) 0))
 (check "reset clears the report" (null? (sampler-report)))
 (sampler-start 1)
-(rec 50 250)
+(rec 50 10000)
 (sampler-stop)
 (define n2 (sampler-samples))
 (define r (entry (sampler-report) 'rec))
@@ -113,11 +126,10 @@
 
 ;; ---- long names are cut at a character boundary -------------------------------
 (define (ééééééééééééééééééééééééééééééééééééééééééé ms)
-  (let ((end (deadline ms)))
-    (+ 0 (do ((a 0 (+ a 1))) ((>= (current-jiffy) end) 0)))))
+  (+ 0 (spin ms (lambda () (>= (sampler-samples) 20)) 0)))
 (sampler-reset)
 (sampler-start 1)
-(+ 0 (ééééééééééééééééééééééééééééééééééééééééééé 100))
+(+ 0 (ééééééééééééééééééééééééééééééééééééééééééé 10000))
 (sampler-stop)
 (check "a long multi-byte name is cut to whole characters"
        (any (lambda (e)
@@ -128,13 +140,14 @@
             (sampler-report)))
 
 ;; ---- another thread --------------------------------------------------------------
+(define (actor-enough?)
+  (let ((e (entry (sampler-report) 'actor-spin))) (and e (>= (incl e) 30))))
 (define (actor-spin ms)
-  (let ((end (deadline ms)))
-    (list (do ((a 0 (+ a 1))) ((>= (current-jiffy) end) 'done)))))
+  (list (spin ms actor-enough? 'done)))
 (sampler-reset)
 (define done (make-semaphore 0))
 (sampler-start 1)
-(spawn (lambda () (actor-spin 300) (sem-post! done)))
+(spawn (lambda () (actor-spin 10000) (sem-post! done)))
 (sem-wait! done)
 (sampler-stop)
 (define a (entry (sampler-report) 'actor-spin))
