@@ -499,7 +499,7 @@ static val_t make_error(val_t kind, val_t code, const char *msg) {
 
     uint32_t len = (uint32_t)strlen(full);
     String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    s->hdr.type=T_STRING; s->hdr.flags=0; s->len=len; s->hash=0; s->orig_cap=len; s->ext=NULL;
+    s->hdr.type=T_STRING; s->hdr.flags=0; s->ilen=len; s->hash=0; s->orig_cap=len; s->ext=NULL;
     memcpy(s->data, full, len+1);
     e->message   = vptr(s);
     e->irritants = V_NIL;

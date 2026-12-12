@@ -124,7 +124,7 @@ static __attribute__((noinline)) int equal_leaf(val_t a, val_t b) {
     }
     if (vis_string(a) && vis_string(b)) {
         String *sa = as_str(a), *sb = as_str(b);
-        return sa->len == sb->len && memcmp(str_data(sa), str_data(sb), sa->len) == 0;
+        return str_equal(sa, sb);
     }
     if (vis_bytes(a) && vis_bytes(b)) {
         Bytevector *ba = as_bytes(a), *bb = as_bytes(b);
@@ -358,7 +358,7 @@ static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
     }
     if (vis_string(v)) {
         String *s = as_str(v);
-        return hash_bytes(str_data(s), s->len);
+        { uint32_t n; const char *d = str_view(s, &n); return hash_bytes(d, n); }
     }
     if (vis_symbol(v)) return as_sym(v)->hash;
     if (vis_synobj(v))

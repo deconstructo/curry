@@ -174,7 +174,7 @@ val_t scm_make_string(uint32_t len, int fill) {
     int bytes_per = fill < 0x80 ? 1 : fill < 0x800 ? 2 : fill < 0x10000 ? 3 : 4;
     uint32_t total = len * (uint32_t)bytes_per;
     String *s = (String *)gc_alloc_atomic(sizeof(String) + total + 1);
-    s->hdr.type=T_STRING; s->hdr.flags=0; s->len=total; s->hash=0;
+    s->hdr.type=T_STRING; s->hdr.flags=0; s->ilen=total; s->hash=0;
     s->orig_cap=total; s->ext=NULL;
     /* Fill with UTF-8 encoded fill_char */
     char enc[5]; int elen;
@@ -190,22 +190,26 @@ val_t scm_make_string(uint32_t len, int fill) {
 
 val_t scm_string_copy(val_t sv) {
     String *s = as_str(sv);
-    const char *sdata = str_data(s);
-    String *c = (String *)gc_alloc_atomic(sizeof(String) + s->len + 1);
-    c->hdr.type = T_STRING; c->hdr.flags = 0; c->len = s->len; c->hash = s->hash;
-    c->orig_cap = s->len; c->ext = NULL;
-    memcpy(c->data, sdata, s->len + 1);
+    uint32_t slen;
+    const char *sdata = str_view(s, &slen);
+    String *c = (String *)gc_alloc_atomic(sizeof(String) + slen + 1);
+    c->hdr.type = T_STRING; c->hdr.flags = 0; c->ilen = slen; c->hash = s->hash;
+    c->orig_cap = slen; c->ext = NULL;
+    memcpy(c->data, sdata, slen);
+    c->data[slen] = '\0';
     return vptr(c);
 }
 
 val_t scm_string_append(val_t a, val_t b) {
     if (!vis_string(a) || !vis_string(b)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: not a string");
-    String *sa = as_str(a), *sb = as_str(b);
-    uint32_t len = sa->len + sb->len;
+    uint32_t na, nb;
+    const char *pa = str_view(as_str(a), &na), *pb = str_view(as_str(b), &nb);
+    if ((uint64_t)na + nb > UINT32_MAX - 1) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: result too long");
+    uint32_t len = na + nb;
     String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
-    memcpy(r->data, str_data(sa), sa->len);
-    memcpy(r->data + sa->len, str_data(sb), sb->len);
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->ilen=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    memcpy(r->data, pa, na);
+    memcpy(r->data + na, pb, nb);
     r->data[len] = '\0';
     return vptr(r);
 }
@@ -213,7 +217,8 @@ val_t scm_string_append(val_t a, val_t b) {
 val_t scm_string_to_symbol(val_t sv) {
     if (!vis_string(sv)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string->symbol: not a string");
     String *s = as_str(sv);
-    return sym_intern(str_data(s), s->len);
+    uint32_t n; const char *d = str_view(s, &n);
+    return sym_intern(d, n);
 }
 
 val_t scm_symbol_to_string(val_t sym) {
@@ -221,7 +226,7 @@ val_t scm_symbol_to_string(val_t sym) {
     const char *name = sym_cstr(sym);
     uint32_t len = sym_len(sym);
     String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    s->hdr.type=T_STRING; s->hdr.flags=0; s->len=len; s->hash=0; s->orig_cap=len; s->ext=NULL;
+    s->hdr.type=T_STRING; s->hdr.flags=0; s->ilen=len; s->hash=0; s->orig_cap=len; s->ext=NULL;
     memcpy(s->data, name, len + 1);
     return vptr(s);
 }
@@ -1017,9 +1022,10 @@ static val_t prim_num_str(int ac, val_t *av, void *ud) {
 static val_t prim_str_num(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string->number: not a string");
-    const char *s = str_data(as_str(av[0]));
+    uint32_t slen_;
+    const char *s = str_view(as_str(av[0]), &slen_);
     /* A character after an embedded NUL would be ignored: "12\0x" is not 12. */
-    if (strlen(s) != as_str(av[0])->len) return V_FALSE;
+    if (strlen(s) != slen_) return V_FALSE;
     if (ac > 1 && vis_symbol(av[1])) {
         const char *note = as_sym(av[1])->data;
         if (strcmp(note, "neugebauer") == 0 || strcmp(note, "Neugebauer") == 0)
@@ -1131,7 +1137,7 @@ static val_t prim_string(int ac, val_t *av, void *ud) {
  * a string's bytes (string-set!, string-fill!, string-copy!) so a stale
  * cache is never read as if it were still current. */
 static uint32_t str_nchars(String *s);
-static uint32_t str_char_offset(String *s, uint32_t n);
+static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n);
 static void str_invalidate_cache(String *s);
 
 static val_t prim_string_length(int ac, val_t *av, void *ud) {
@@ -1150,9 +1156,10 @@ static val_t prim_string_ref(int ac, val_t *av, void *ud) {
     /* idx checked against 0 explicitly (not cast to unsigned) so a negative
      * index raises cleanly instead of wrapping to a huge offset. */
     if (idx < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-ref: index out of range");
-    const char *sd = str_data(s);
-    const char *end = sd + s->len;
-    const char *p = sd + str_char_offset(s, (uint32_t)idx);
+    uint32_t slen;
+    const char *sd = str_view(s, &slen);
+    const char *end = sd + slen;
+    const char *p = sd + str_char_offset(s, sd, slen, (uint32_t)idx);
     /* idx >= character count: str_char_offset clamps to byte_len (the
      * buffer end) rather than raising itself, so that's checked here,
      * before any decode read past the buffer. */
@@ -1187,8 +1194,8 @@ static val_t prim_string_ref(int ac, val_t *av, void *ud) {
  * initialization of this cache is needed at any allocation site. */
 static void str_ensure_meta(String *s) {
     if (s->hdr.flags & STR_META_VALID) return;
-    const unsigned char *p = (const unsigned char *)str_data(s);
-    uint32_t byte_len = s->len;
+    uint32_t byte_len;
+    const unsigned char *p = (const unsigned char *)str_view(s, &byte_len);
     uint32_t n = 0;
     bool ascii = true;
     for (uint32_t b = 0; b < byte_len; b++) {
@@ -1196,8 +1203,13 @@ static void str_ensure_meta(String *s) {
         if ((p[b] & 0xC0) != 0x80) n++;
     }
     s->nchars = n;
-    s->hdr.flags = (uint32_t)((s->hdr.flags | STR_META_VALID) & ~(STR_IS_ASCII | STR_CURSOR_VALID));
-    if (ascii) s->hdr.flags |= STR_IS_ASCII;
+    /* Flag updates are atomic read-modify-writes so that two threads setting
+     * or clearing different bits cannot undo each other. A cache computed from
+     * a view that another thread has since replaced can still be stale until
+     * the next mutation; sharing a mutable string is unsupported
+     * (docs/reference/concurrency.md), this only keeps accesses in bounds. */
+    __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELAXED);
+    __atomic_fetch_or(&s->hdr.flags, (uint32_t)(STR_META_VALID | (ascii ? STR_IS_ASCII : 0)), __ATOMIC_RELEASE);
 }
 
 /* Character count, cached (see str_ensure_meta). Replaces what used to be
@@ -1212,7 +1224,7 @@ static uint32_t str_nchars(String *s) { str_ensure_meta(s); return s->nchars; }
  * remembered byte offset point at the wrong place, so the cache has to be
  * recomputed from scratch (lazily, on next use) rather than trusted. */
 static void str_invalidate_cache(String *s) {
-    s->hdr.flags &= ~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID);
+    __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELEASE);
 }
 
 /* Byte offset of character index n, clamped to s->len if n is at or past
@@ -1228,14 +1240,19 @@ static void str_invalidate_cache(String *s) {
  * exactly the access pattern a cursor-based parser produces — and O(n)
  * worst case for a single random or backward access, same as the
  * original implementation always was. */
-static uint32_t str_char_offset(String *s, uint32_t n) {
+static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n) {
+    /* data/byte_len are the caller's own view of the string. The cache fields
+     * can belong to another thread's view of a string being resized, so every
+     * offset taken from them is clamped to byte_len (#633). */
     str_ensure_meta(s);
-    if (s->hdr.flags & STR_IS_ASCII) return n < s->nchars ? n : s->len;
-    const char *data = str_data(s);
-    uint32_t byte_len = s->len;
+    if (s->hdr.flags & STR_IS_ASCII) { uint32_t r = n < s->nchars ? n : byte_len; return r < byte_len ? r : byte_len; }
     uint32_t i, b;
-    if ((s->hdr.flags & STR_CURSOR_VALID) && n >= s->cache_idx) {
-        i = s->cache_idx; b = s->cache_off;
+    /* Each cache field is read once into a local, then validated: another
+     * thread may rewrite them between a check and a use. */
+    uint32_t ci = __atomic_load_n(&s->cache_idx, __ATOMIC_RELAXED);
+    uint32_t co = __atomic_load_n(&s->cache_off, __ATOMIC_RELAXED);
+    if ((s->hdr.flags & STR_CURSOR_VALID) && n >= ci && co <= byte_len) {
+        i = ci; b = co;
     } else {
         i = 0; b = 0;
     }
@@ -1245,10 +1262,10 @@ static uint32_t str_char_offset(String *s, uint32_t n) {
     }
     /* Advance past continuation bytes when i==n was hit mid-sequence */
     while (b < byte_len && ((unsigned char)data[b] & 0xC0) == 0x80) b++;
-    s->cache_idx = i;
-    s->cache_off = b;
-    s->hdr.flags |= STR_CURSOR_VALID;
-    return b;
+    __atomic_store_n(&s->cache_idx, i, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
+    __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_CURSOR_VALID, __ATOMIC_RELEASE);
+    return b < byte_len ? b : byte_len;
 }
 
 /* Validate a [start,end) *character* range against a UTF-8 buffer's real
@@ -1259,7 +1276,7 @@ static uint32_t str_char_offset(String *s, uint32_t n) {
  * to the buffer end (which corrupts rather than errors, since callers
  * then compute lengths as a difference of two independently-clamped
  * offsets that can end up in the wrong order). */
-static void string_range_to_bytes(String *s,
+static void string_range_to_bytes(String *s, const char *sd, uint32_t slen,
                                    int ac, val_t *av, int start_idx,
                                    const char *who,
                                    uint32_t *sb_out, uint32_t *eb_out) {
@@ -1276,49 +1293,52 @@ static void string_range_to_bytes(String *s,
      * small on a plain (uint32_t) cast and could slip past the check. */
     if (istart < 0 || iend < istart || iend > (intptr_t)nchars)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: index out of range", who);
-    *sb_out = str_char_offset(s, (uint32_t)istart);
-    *eb_out = str_char_offset(s, (uint32_t)iend);
+    *sb_out = str_char_offset(s, sd, slen, (uint32_t)istart);
+    *eb_out = str_char_offset(s, sd, slen, (uint32_t)iend);
+    if (*eb_out < *sb_out) *eb_out = *sb_out;
 }
 static val_t prim_string_copy(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string-copy: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 1, "string-copy", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 1, "string-copy", &sb, &eb);
     uint32_t len = eb - sb;
     String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->ilen=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
     memcpy(r->data, sd + sb, len); r->data[len] = '\0';
     return vptr(r);
 }
 static val_t prim_string_append(int ac, val_t *av, void *ud) {
-    (void)ud; if(ac==0) { String *e=CURRY_NEW_ATOM(String); e->hdr.type=T_STRING; e->hdr.flags=0; e->len=0; e->hash=0; e->orig_cap=0; e->ext=NULL; e->data[0]=0; return vptr(e); }
+    (void)ud; if(ac==0) { String *e=CURRY_NEW_ATOM(String); e->hdr.type=T_STRING; e->hdr.flags=0; e->ilen=0; e->hash=0; e->orig_cap=0; e->ext=NULL; e->data[0]=0; return vptr(e); }
     /* Measure first, allocate once, copy each part in. Folding through
      * scm_string_append copied the growing result once per argument, which
      * is quadratic in the argument count (#629). */
     uint64_t total = 0;
     for (int i = 0; i < ac; i++) {
         if (!vis_string(av[i])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: not a string");
-        total += as_str(av[i])->len;
+        total += str_len(as_str(av[i]));
     }
     if (total > UINT32_MAX - 1) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-append: result too long");
     uint32_t len = (uint32_t)total;
     String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->hash=0; r->orig_cap=len; r->ext=NULL;
     uint32_t off = 0;
     for (int i = 0; i < ac; i++) {
-        String *p = as_str(av[i]);
-        /* string-set! on another thread can change p->len between the two
-         * passes; read it once and never write past the allocation. */
-        uint32_t n = p->len;
+        /* A part resized by another thread between the passes: take its
+         * pointer and length from one view, and never write past the
+         * allocation (#633). */
+        uint32_t n;
+        const char *d = str_view(as_str(av[i]), &n);
         if (n > len - off) n = len - off;
-        memcpy(r->data + off, str_data(p), n);
+        memcpy(r->data + off, d, n);
         off += n;
     }
     /* If a part shrank meanwhile, off < len: the tail is unwritten, so the
      * result must not claim it. */
-    r->len = off;
+    r->ilen = off;
     r->data[off] = '\0';
     return vptr(r);
 }
@@ -1326,9 +1346,10 @@ static val_t prim_string_to_list(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string->list: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 1, "string->list", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 1, "string->list", &sb, &eb);
     val_t port = port_open_input_string(sd + sb, eb - sb);
     val_t chars = V_NIL; int cp;
     while((cp=port_read_char(port))!=-1) chars=scm_cons(vchr((uint32_t)cp),chars);
@@ -1346,9 +1367,10 @@ static val_t prim_string_to_vector(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string->vector: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 1, "string->vector", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 1, "string->vector", &sb, &eb);
     val_t port = port_open_input_string(sd + sb, eb - sb);
     val_t chars = V_NIL; int cp; uint32_t n = 0;
     while ((cp = port_read_char(port)) != -1) { chars = scm_cons(vchr((uint32_t)cp), chars); n++; }
@@ -1369,7 +1391,7 @@ static val_t prim_string_map(int ac, val_t *av, void *ud) {
     val_t *ports = (val_t *)alloca((size_t)nstrs * sizeof(val_t));
     for (int i = 0; i < nstrs; i++) {
         String *s = as_str(av[i+1]);
-        ports[i] = port_open_input_string(str_data(s), s->len);
+        { uint32_t n; const char *d = str_view(s, &n); ports[i] = port_open_input_string(d, n); }
     }
     val_t out = port_open_output_string();
     for (;;) {
@@ -1398,7 +1420,7 @@ static val_t prim_string_for_each(int ac, val_t *av, void *ud) {
     val_t *ports = (val_t *)alloca((size_t)nstrs * sizeof(val_t));
     for (int i = 0; i < nstrs; i++) {
         String *s = as_str(av[i+1]);
-        ports[i] = port_open_input_string(str_data(s), s->len);
+        { uint32_t n; const char *d = str_view(s, &n); ports[i] = port_open_input_string(d, n); }
     }
     for (;;) {
         val_t args = V_NIL; bool any_eof = false;
@@ -1417,9 +1439,10 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string-fill!: not a string");
     if (!vis_char(av[1]))   scm_raise(V_FALSE, "string-fill!: not a character");
     String *s = as_str(av[0]);
-    char *sd = str_data(s);
+    uint32_t s_n;
+    char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 2, "string-fill!", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 2, "string-fill!", &sb, &eb);
     /* Encode fill char */
     uint32_t u = vunchr(av[1]); char enc[4]; int elen;
     if      (u < 0x80)    { enc[0]=(char)u; elen=1; }
@@ -1473,7 +1496,8 @@ val_t scm_string_foldcase_bytes(const char *data, size_t len) {
 }
 static val_t string_case_map(val_t str, int mode) {
     String *s = as_str(str);
-    return string_case_map_bytes(str_data(s), (size_t)s->len, mode);
+    uint32_t n; const char *d = str_view(s, &n);
+    return string_case_map_bytes(d, (size_t)n, mode);
 }
 static val_t prim_string_foldcase(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
@@ -1506,7 +1530,7 @@ static void check_all_strings(int ac, val_t *av, const char *who) {
 }
 static val_t prim_string_eq(int ac, val_t *av, void *ud) {
     (void)ud; check_all_strings(ac, av, "string=?");
-    for(int i=1;i<ac;i++) { String *a=as_str(av[i-1]),*b=as_str(av[i]); if(a->len!=b->len||memcmp(str_data(a),str_data(b),a->len)!=0) return V_FALSE; } return V_TRUE;
+    for(int i=1;i<ac;i++) { String *a=as_str(av[i-1]),*b=as_str(av[i]); if(!str_equal(a,b)) return V_FALSE; } return V_TRUE;
 }
 static val_t prim_string_lt(int ac, val_t *av, void *ud) {
     (void)ud; check_all_strings(ac, av, "string<?");
@@ -1516,12 +1540,13 @@ static val_t prim_substring(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "substring: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 1, "substring", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 1, "substring", &sb, &eb);
     uint32_t len = eb - sb;
     String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->ilen=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
     memcpy(r->data, sd + sb, len); r->data[len] = '\0';
     return vptr(r);
 }
@@ -1537,10 +1562,11 @@ static val_t prim_write_string(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "write-string: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     val_t port = ac > 1 ? av[1] : PORT_STDOUT;
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 2, "write-string", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 2, "write-string", &sb, &eb);
     port_write_string(port, sd + sb, eb - sb);
     return V_VOID;
 }
@@ -1548,9 +1574,10 @@ static val_t prim_string_to_utf8(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "string->utf8: not a string");
     String *s = as_str(av[0]);
-    const char *sd = str_data(s);
+    uint32_t s_n;
+    const char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
-    string_range_to_bytes(s, ac, av, 1, "string->utf8", &sb, &eb);
+    string_range_to_bytes(s, sd, s_n, ac, av, 1, "string->utf8", &sb, &eb);
     uint32_t len = eb - sb;
     Bytevector *b = CURRY_NEW_FLEX_ATOM(Bytevector, len);
     b->hdr.type=T_BYTEVECTOR; b->hdr.flags=0; b->len=len;
@@ -1610,7 +1637,7 @@ static val_t prim_utf8_to_string(int ac, val_t *av, void *ud) {
     if (!utf8_is_well_formed(bv->data + sb, len))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "utf8->string: invalid UTF-8 sequence");
     String *r = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    r->hdr.type=T_STRING; r->hdr.flags=0; r->len=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
+    r->hdr.type=T_STRING; r->hdr.flags=0; r->ilen=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
     memcpy(r->data, bv->data + sb, len); r->data[len] = '\0';
     return vptr(r);
 }
@@ -1956,7 +1983,7 @@ static val_t prim_read(int ac, val_t *av, void *ud) {(void)ud; return scm_read(a
 static val_t prim_read_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_read_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
 static val_t prim_peek_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_peek_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
 static val_t prim_read_line(int ac, val_t *av, void *ud) {(void)ud; return port_read_line(ac>0?av[0]:PORT_STDIN);}
-static val_t prim_open_input_string(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "open-input-string: not a string"); return port_open_input_string(str_data(as_str(av[0])),as_str(av[0])->len);}
+static val_t prim_open_input_string(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "open-input-string: not a string"); { uint32_t n; const char *d = str_view(as_str(av[0]), &n); return port_open_input_string(d, n); } }
 static val_t prim_open_output_string(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return port_open_output_string();}
 static val_t prim_get_output_string(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return port_get_output_string(av[0]);}
 static val_t prim_open_input_bytevector(int ac, val_t *av, void *ud) {
@@ -2147,8 +2174,9 @@ static int str_ci_cmp(val_t x, val_t y) {
     /* compare the full foldcase of each, as R7RS 6.7 defines string-ci=? */
     val_t fa = string_case_map(x, 2), fb = string_case_map(y, 2);
     String *sa = as_str(fa), *sb = as_str(fb);
-    size_t la = sa->len, lb = sb->len;
-    int c = memcmp(str_data(sa), str_data(sb), la < lb ? la : lb);
+    uint32_t ua, ub; const char *pa = str_view(sa, &ua), *pb = str_view(sb, &ub);
+    size_t la = ua, lb = ub;
+    int c = memcmp(pa, pb, la < lb ? la : lb);
     return c ? c : (la > lb) - (la < lb);
 }
 static val_t prim_string_ci_eq(int ac, val_t *av, void *ud) {(void)ud; check_all_strings(ac, av, "string-ci=?"); for(int i=1;i<ac;i++) if(str_ci_cmp(av[i-1],av[i])!=0) return V_FALSE; return V_TRUE;}
@@ -2168,6 +2196,29 @@ static val_t prim_string_downcase(int ac, val_t *av, void *ud) {
     return string_case_map(av[0], 1);
 }
 
+/* A fresh external buffer for a string whose byte length changes. Its length
+ * lives in the buffer, and str_publish swaps the pointer in with one release
+ * store, so a reader on another thread sees the old string or the new one,
+ * never a mix of the two (#633). */
+static StrExt *strext_new(uint32_t len) {
+    StrExt *e = (StrExt *)gc_alloc_raw_pinned_atomic(sizeof(StrExt) + (size_t)len + 1);
+    e->len = len;
+    e->data[len] = '\0';
+    return e;
+}
+/* Strings are allocated pointer-free (gc_alloc_atomic), so the collector does
+ * not see s->ext, and a buffer reachable only from there would be freed while
+ * the string still uses it (shown by a CURRY_GC_STRESS build). A registered
+ * finalizer's client data stays alive as long as its object does, so the
+ * buffer is registered as the client data of a no-op finalizer on s. Each
+ * width change replaces the previous registration. The registration comes
+ * first, so the buffer is already protected when it becomes visible. */
+static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
+static void str_publish(String *s, StrExt *e) {
+    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
+    __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
+}
+
 /* (string-set! str k char) — in-place when same UTF-8 byte width; reallocates ext otherwise */
 static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
@@ -2175,7 +2226,8 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "string-set!: index must be exact integer");
     if (!vis_char(av[2]))   scm_raise(V_FALSE, "string-set!: not a character");
     String *s = as_str(av[0]);
-    char *sd = str_data(s);
+    uint32_t slen;
+    char *sd = str_view(s, &slen);
     intptr_t idx = vunfix(av[1]);
     /* Checked against 0 and the real character count explicitly, not just
      * cast to unsigned and handed to str_char_offset: a negative index
@@ -2188,8 +2240,9 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
     if (idx < 0 || (uint32_t)idx >= nchars)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-set!: index out of range");
     uint32_t k = (uint32_t)idx;
-    uint32_t bstart = str_char_offset(s, k);
-    uint32_t bend   = str_char_offset(s, k + 1);
+    uint32_t bstart = str_char_offset(s, sd, slen, k);
+    uint32_t bend   = str_char_offset(s, sd, slen, k + 1);
+    if (bend < bstart) bend = bstart;
     uint32_t old_blen = bend - bstart;
     uint32_t u = vunchr(av[2]); char enc[4]; int elen;
     if      (u < 0x80)    { enc[0]=(char)u; elen=1; }
@@ -2201,14 +2254,12 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
         memcpy(sd + bstart, enc, (size_t)elen);
     } else {
         /* Different width: allocate a new buffer, copy surrounding bytes, redirect. */
-        uint32_t new_len = s->len - old_blen + (uint32_t)elen;
-        char *new_buf = (char *)gc_alloc_raw_pinned_atomic(new_len + 1);
-        memcpy(new_buf, sd, bstart);
-        memcpy(new_buf + bstart, enc, (size_t)elen);
-        memcpy(new_buf + bstart + elen, sd + bend, s->len - bend);
-        new_buf[new_len] = '\0';
-        s->ext = new_buf;
-        s->len = new_len;
+        uint32_t new_len = slen - old_blen + (uint32_t)elen;
+        StrExt *ne = strext_new(new_len);
+        memcpy(ne->data, sd, bstart);
+        memcpy(ne->data + bstart, enc, (size_t)elen);
+        memcpy(ne->data + bstart + elen, sd + bend, slen - bend);
+        str_publish(s, ne);
     }
     s->hash = 0;
     str_invalidate_cache(s);
@@ -2223,10 +2274,11 @@ static val_t prim_string_copy_bang(int ac, val_t *av, void *ud) {
     if (!vis_string(av[2])) scm_raise(V_FALSE, "string-copy!: from not a string");
     String *to    = as_str(av[0]);
     String *from  = as_str(av[2]);
-    char       *tod   = str_data(to);
-    const char *fromd = str_data(from);
+    uint32_t tolen, from_n;
+    char       *tod   = str_view(to, &tolen);
+    const char *fromd = str_view(from, &from_n);
     uint32_t sb, eb;
-    string_range_to_bytes(from, ac, av, 3, "string-copy!", &sb, &eb);
+    string_range_to_bytes(from, fromd, from_n, ac, av, 3, "string-copy!", &sb, &eb);
 
     /* Count characters in the source slice to find the matching dest range. */
     uint32_t char_count = 0;
@@ -2254,22 +2306,21 @@ static val_t prim_string_copy_bang(int ac, val_t *av, void *ud) {
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-copy!: at/length out of range");
     uint32_t at_char = (uint32_t)iat;
 
-    uint32_t at_b     = str_char_offset(to, at_char);
-    uint32_t at_end_b = str_char_offset(to, at_char + char_count);
+    uint32_t at_b     = str_char_offset(to, tod, tolen, at_char);
+    uint32_t at_end_b = str_char_offset(to, tod, tolen, at_char + char_count);
+    if (at_end_b < at_b) at_end_b = at_b;
 
     uint32_t src_bytes = eb - sb;
     uint32_t dst_bytes = at_end_b - at_b;
     if (src_bytes == dst_bytes) {
         memmove(tod + at_b, fromd + sb, src_bytes);
     } else {
-        uint32_t new_len = to->len - dst_bytes + src_bytes;
-        char *new_buf = (char *)gc_alloc_raw_pinned_atomic(new_len + 1);
-        memcpy(new_buf, tod, at_b);
-        memcpy(new_buf + at_b, fromd + sb, src_bytes);
-        memcpy(new_buf + at_b + src_bytes, tod + at_end_b, to->len - at_end_b);
-        new_buf[new_len] = '\0';
-        to->ext = new_buf;
-        to->len = new_len;
+        uint32_t new_len = tolen - dst_bytes + src_bytes;
+        StrExt *ne = strext_new(new_len);
+        memcpy(ne->data, tod, at_b);
+        memcpy(ne->data + at_b, fromd + sb, src_bytes);
+        memcpy(ne->data + at_b + src_bytes, tod + at_end_b, tolen - at_end_b);
+        str_publish(to, ne);
     }
     to->hash = 0;
     str_invalidate_cache(to);
@@ -2502,7 +2553,7 @@ static val_t prim_get_env_var(int ac, val_t *av, void *ud) {
     if (!val) return V_FALSE;
     uint32_t len = (uint32_t)strlen(val);
     String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    s->hdr.type = T_STRING; s->hdr.flags = 0; s->len = len; s->hash = 0; s->orig_cap = len; s->ext = NULL;
+    s->hdr.type = T_STRING; s->hdr.flags = 0; s->ilen = len; s->hash = 0; s->orig_cap = len; s->ext = NULL;
     memcpy(s->data, val, len + 1);
     return vptr(s);
 }
@@ -2516,10 +2567,10 @@ static val_t prim_get_env_vars(int ac, val_t *av, void *ud) {
         uint32_t nlen = (uint32_t)(eq - *e);
         uint32_t vlen = (uint32_t)strlen(eq + 1);
         String *name  = (String *)gc_alloc_atomic(sizeof(String) + nlen + 1);
-        name->hdr.type=T_STRING; name->hdr.flags=0; name->len=nlen; name->hash=0; name->orig_cap=nlen; name->ext=NULL;
+        name->hdr.type=T_STRING; name->hdr.flags=0; name->ilen=nlen; name->hash=0; name->orig_cap=nlen; name->ext=NULL;
         memcpy(name->data, *e, nlen); name->data[nlen] = '\0';
         String *value = (String *)gc_alloc_atomic(sizeof(String) + vlen + 1);
-        value->hdr.type=T_STRING; value->hdr.flags=0; value->len=vlen; value->hash=0; value->orig_cap=vlen; value->ext=NULL;
+        value->hdr.type=T_STRING; value->hdr.flags=0; value->ilen=vlen; value->hash=0; value->orig_cap=vlen; value->ext=NULL;
         memcpy(value->data, eq + 1, vlen + 1);
         result = scm_cons(scm_cons(vptr(name), vptr(value)), result);
     }
@@ -2875,7 +2926,7 @@ static val_t prim_raise_deferred_error(int ac, val_t *av, void *ud) {
         uint32_t len = (uint32_t)(sizeof fallback - 1);
         String *m = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
         m->hdr.type = T_STRING; m->hdr.flags = 0;
-        m->len = len; m->hash = 0; m->orig_cap = len; m->ext = NULL;
+        m->ilen = len; m->hash = 0; m->orig_cap = len; m->ext = NULL;
         memcpy(m->data, fallback, len + 1);
         e->message = vptr(m);
     }
@@ -3656,7 +3707,7 @@ static val_t bi_cstr_to_string(const char *s) {
     uint32_t len = (uint32_t)strlen(s);
     String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
     str->hdr.type = T_STRING; str->hdr.flags = 0;
-    str->len = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
+    str->ilen = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
     memcpy(str->data, s, len + 1);
     return vptr(str);
 }
@@ -3827,7 +3878,7 @@ static val_t prim_object_size(int ac, val_t *av, void *ud) {
     if (vis_string(v)) {
         String *s = as_str(v);
         size_t sz = sizeof(String) + (size_t)s->orig_cap + 1; /* inline block: always allocated */
-        if (s->ext) sz += (size_t)s->len + 1;                 /* ext buffer, if content moved out */
+        StrExt *xe = s->ext; if (xe) sz += (size_t)xe->len + 1;                 /* ext buffer, if content moved out */
         return vfix((intptr_t)sz);
     }
     if (vis_vector(v))     return vfix((intptr_t)(sizeof(Vector) + (size_t)as_vec(v)->len * sizeof(val_t)));
@@ -3945,7 +3996,7 @@ static val_t prim_disassemble(int ac, val_t *av, void *ud) {
      * for exactly this reason. */
     String *s = (String *)gc_alloc_atomic(sizeof(String) + buf_len + 1);
     s->hdr.type = T_STRING; s->hdr.flags = 0;
-    s->len = (uint32_t)buf_len; s->hash = 0; s->orig_cap = (uint32_t)buf_len; s->ext = NULL;
+    s->ilen = (uint32_t)buf_len; s->hash = 0; s->orig_cap = (uint32_t)buf_len; s->ext = NULL;
     memcpy(s->data, buf, buf_len);
     s->data[buf_len] = '\0';
     free(buf);

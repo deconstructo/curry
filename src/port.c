@@ -443,7 +443,7 @@ val_t port_get_output_string(val_t v) {
         if (s && now <= cap) {
             memcpy(s->data, p->u.str.buf, now + 1);
             spin_unlock(&p->lock);
-            s->len = now;
+            s->ilen = now;
             s->orig_cap = now;
             return vptr(s);
         }
@@ -528,19 +528,19 @@ static void write_number_notation(val_t v, val_t port, bool in_container) {
              * so it stays inexact. */
             if (cuneiform && in_container
                 && (vis_flonum(v) || str_data(as_str(s))[0] == '-'
-                    || memchr(str_data(as_str(s)), ' ', as_str(s)->len)
+                    || strchr(str_data(as_str(s)), ' ')
                     || reader_is_akkadian_cuneiform(str_data(as_str(s))))) {
                 if (!vis_flonum(v)) {
                     val_t n = sex_to_neugebauer(v, -1);
                     if (!vis_false(n)) {
                         port_write_string(port, "#s", 2);
-                        port_write_string(port, str_data(as_str(n)), as_str(n)->len);
+                        { uint32_t n_; const char *d_ = str_view(as_str(n), &n_); port_write_string(port, d_, n_); }
                         return;
                     }
                 }
                 /* fall through to the decimal fallback below */
             } else {
-                port_write_string(port, str_data(as_str(s)), as_str(s)->len);
+                { uint32_t n_; const char *d_ = str_view(as_str(s), &n_); port_write_string(port, d_, n_); }
                 return;
             }
         }
@@ -594,7 +594,7 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         else                 { port_write_char(port, (int)cp);          }
         return;
     }
-    if (vis_string(v))   { write_string_escaped(port, str_data(as_str(v)), as_str(v)->len); return; }
+    if (vis_string(v))   { { uint32_t n_; const char *d_ = str_view(as_str(v), &n_); write_string_escaped(port, d_, n_); } return; }
     if (vis_symbol(v))   { port_write_string(port, as_sym(v)->data, as_sym(v)->len); return; }
     if (vis_synobj(v))   {
         val_t nm = as_synobj(v)->name;
@@ -608,7 +608,7 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
     if (vis_rational(v)) { write_number_notation(v, port, in_container); return; }
     if (vis_mpfr(v)) {
         val_t s = num_to_string(v, 10);
-        port_write_string(port, str_data(as_str(s)), as_str(s)->len);
+        { uint32_t n_; const char *d_ = str_view(as_str(s), &n_); port_write_string(port, d_, n_); }
         return;
     }
     if (vis_ival(v)) {
@@ -1006,7 +1006,7 @@ void scm_display(val_t v, val_t port) { scm_display_ctx(v, port, false); }
 static void scm_display_ctx(val_t v, val_t port, bool in_container) {
     /* Like write but strings/chars printed without quotes/escapes */
     if (vis_string(v)) {
-        port_write_string(port, str_data(as_str(v)), as_str(v)->len);
+        { uint32_t n_; const char *d_ = str_view(as_str(v), &n_); port_write_string(port, d_, n_); }
         return;
     }
     if (vis_char(v)) {

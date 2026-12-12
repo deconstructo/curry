@@ -362,7 +362,7 @@ static bool write_const_body(FILE *f, val_t v) {
     }
     case CTAG_STRING: {
         String *s = as_str(v);
-        return wstr(f, str_data(s), s->len);
+        { uint32_t n; const char *d = str_view(s, &n); return wstr(f, d, n); }
     }
     case CTAG_SYMBOL: {
         Symbol *s = as_sym(v);
@@ -562,7 +562,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!buf) return false;
         String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
         s->hdr.type = T_STRING; s->hdr.flags = 0;
-        s->len = len; s->hash = 0; s->orig_cap = len; s->ext = NULL;
+        s->ilen = len; s->hash = 0; s->orig_cap = len; s->ext = NULL;
         memcpy(s->data, buf, len + 1);
         free(buf);
         *out = vptr(s);

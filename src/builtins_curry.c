@@ -1786,7 +1786,7 @@ static val_t prim_jit_refusal_reason(int ac, val_t *av, void *ud) {
     uint32_t len = (uint32_t)strlen(why);
     String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
     str->hdr.type = T_STRING; str->hdr.flags = 0;
-    str->len = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
+    str->ilen = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
     memcpy(str->data, why, len + 1);
     return vptr(str);
 }
@@ -1825,7 +1825,7 @@ static val_t prim_curry_version(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;
     size_t len = strlen(CURRY_VERSION);
     String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    s->hdr.type = T_STRING; s->hdr.flags = 0; s->len = (uint32_t)len;
+    s->hdr.type = T_STRING; s->hdr.flags = 0; s->ilen = (uint32_t)len;
     s->hash = 0; s->orig_cap = (uint32_t)len; s->ext = NULL;
     memcpy(s->data, CURRY_VERSION, len);
     s->data[len] = '\0';
