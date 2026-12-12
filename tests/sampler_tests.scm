@@ -104,6 +104,22 @@
 (check "unwritable path gives #f"
        (eq? (sampler-write-collapsed "/nonexistent-dir/x.txt") #f))
 
+;; ---- long names are cut at a character boundary -------------------------------
+(define (ééééééééééééééééééééééééééééééééééééééééééé ms)
+  (let ((end (deadline ms)))
+    (+ 0 (do ((a 0 (+ a 1))) ((>= (current-jiffy) end) 0)))))
+(sampler-reset)
+(sampler-start 1)
+(+ 0 (ééééééééééééééééééééééééééééééééééééééééééé 100))
+(sampler-stop)
+(check "a long multi-byte name is cut to whole characters"
+       (any (lambda (e)
+              (let ((str (symbol->string (car e))))
+                (and (> (string-length str) 20) (< (string-length str) 42)
+                     (char=? (string-ref str 0) #\é)
+                     (every (lambda (c) (char=? c #\é)) (string->list str)))))
+            (sampler-report)))
+
 ;; ---- another thread --------------------------------------------------------------
 (define (actor-spin ms)
   (let ((end (deadline ms)))

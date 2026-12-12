@@ -50,7 +50,7 @@ void sampler_unregister_vm(struct VM *v) {
 /* ---- Signal handler -------------------------------------------------- */
 
 #define S_MAXDEPTH 128   /* innermost frames kept per sample */
-#define S_NAMELEN   40   /* bytes kept per procedure name, with the NUL */
+#define S_NAMELEN   64   /* bytes kept per procedure name, with the NUL */
 
 typedef struct {
     int  n;
@@ -77,6 +77,9 @@ static void frame_name(const CallFrame *fr, char *out) {
         char c = s[i];
         out[i] = (c == ';') ? ':' : (c == ' ') ? '_' : ((unsigned char)c < 32) ? '?' : c;
     }
+    /* Cut inside a multi-byte character (cuneiform names are 4 bytes a
+     * letter) and the name would be invalid UTF-8: back up to its start. */
+    if (s[i]) while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
     out[i] = 0;
 }
 

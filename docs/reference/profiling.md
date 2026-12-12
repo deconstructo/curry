@@ -200,8 +200,8 @@ What a sample can and cannot see:
 - A thread with no frames (a pool worker waiting for work) is not sampled.
   An actor blocked inside a Scheme procedure is, so it shows as time in that
   procedure.
-- Only the innermost 128 frames of a stack are kept, and names are cut to 39
-  bytes. `;` and spaces in a name become `:` and `_`. A cut stack begins with
+- Only the innermost 128 frames of a stack are kept, and names are cut to 63
+  bytes, at a character boundary. `;` and spaces in a name become `:` and `_`. A cut stack begins with
   `...` in the stacks file.
 - Sampling signals interrupt system calls. Most restart by themselves, but
   one such as `nanosleep` can return early with `EINTR`. I did not check
