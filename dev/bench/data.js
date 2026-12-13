@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797130194061,
+  "lastUpdate": 1797131241103,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30179,6 +30179,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 52.93,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8ee5c101acdcc849b41a971ab43959e0826a20da",
+          "message": "Merge pull request #654 from deconstructo/fix/652-653-equal-depth-repl-tty\n\nFix equal? depth limit (#652) and piped REPL prompts (#653)",
+          "timestamp": "2026-12-13T14:06:50+11:00",
+          "tree_id": "85b857ee4363bf2840af08ac7041608298c51065",
+          "url": "https://github.com/deconstructo/curry/commit/8ee5c101acdcc849b41a971ab43959e0826a20da"
+        },
+        "date": 1797131239715,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.378,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.094,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 96.983,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 120.409,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 52.03,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 61.665,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 45.732,
             "unit": "ms"
           }
         ]
