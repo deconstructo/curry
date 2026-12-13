@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797140789902,
+  "lastUpdate": 1797143345524,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30592,6 +30592,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 85.456,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35bc9973b3194d72d0d10dc1bd213c20b7196ec2",
+          "message": "Merge pull request #664 from deconstructo/fix/661-gcd-lcm-inexact\n\ngcd and lcm accept inexact integers, with any number of arguments (#661)",
+          "timestamp": "2026-12-13T17:28:13+11:00",
+          "tree_id": "05503e35f232b4644d0fe7c9e42d3f6b017850a9",
+          "url": "https://github.com/deconstructo/curry/commit/35bc9973b3194d72d0d10dc1bd213c20b7196ec2"
+        },
+        "date": 1797143343578,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.759,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.135,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 191.647,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 183.797,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.948,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 96.977,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 85.685,
             "unit": "ms"
           }
         ]
