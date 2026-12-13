@@ -97,14 +97,15 @@ bool scm_eqv(val_t a, val_t b) {
  *
  * Phase 1 is the plain walk. It gives up when it is EQUAL_DEPTH levels deep
  * in cars or elements (a cycle through one goes deeper without end) or after
- * EQUAL_BUDGET containers (a circular cdr spine, or structure shared very
- * many times). Phase 2 then compares again with union-find over the
+ * EQUAL_BUDGET pairs and elements (a circular cdr spine, or structure shared
+ * very many times). Both limits are what cyclic data costs before phase 2, so
+ * they bound its time and memory; deeper acyclic data is compared there. Phase 2 then compares again with union-find over the
  * containers met (Adams and Dybvig, "Efficient nondestructive equality
  * checking for trees and graphs"): two containers already found in one class
  * are taken as equal, so a cycle is entered once. The result is #t for
  * structures that unfold to the same (possibly infinite) tree. */
 #define EQUAL_BUDGET 10000000
-#define EQUAL_DEPTH   1000000
+#define EQUAL_DEPTH     10000
 
 /* Comparisons that do not look inside containers: 1 equal, 0 not equal, -1
  * when a and b are containers of the same kind whose elements are still to
@@ -243,6 +244,7 @@ static int equal_walk(val_t a, val_t b, UfMap *m) {
             if (d < 0) { a = u; b = v; continue; }  /* along the spine */
         } else {
             uint32_t n = container_len(a);
+            if (!m && (budget -= n) < 0) return -1;
             if (n) PUSH_FRAME(a, b, n);
         }
     next:                       /* find the next two containers */
@@ -268,8 +270,6 @@ static int equal_walk(val_t a, val_t b, UfMap *m) {
 }
 
 bool scm_equal(val_t a, val_t b) {
-    /* Symbolic values come back here through sx_equal. */
-    check_c_stack_depth("equal?");
     int r = equal_leaf(a, b);
     if (r >= 0) return r;
     r = equal_walk(a, b, NULL);

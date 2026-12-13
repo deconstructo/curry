@@ -53,7 +53,9 @@
 (check "120000-deep nesting, different leaves"
        (equal? (nest-list 120000) (let loop ((i 0) (x 2)) (if (= i 120000) x (loop (+ i 1) (list x)))))
        #f)
-(check "1500000-deep nesting, past phase 1's depth limit"
+(define (self-vector n) (let ((v (make-vector n 0))) (vector-set! v (- n 1) v) v))
+(check "large self-containing vectors" (equal? (self-vector 10000) (self-vector 10000)) #t)
+(check "1500000-deep nesting"
        (equal? (nest-list 1500000) (nest-list 1500000)) #t)
 (define (nest-vec n leaf) (let loop ((i 0) (x leaf)) (if (= i n) x (loop (+ i 1) (vector x i)))))
 (check "300000-deep vectors, equal and not"
