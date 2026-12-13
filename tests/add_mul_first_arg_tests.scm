@@ -6,8 +6,9 @@
 ;;; the first argument when there are two or more. These tests pin the results
 ;;; that must not change (every numeric type, mixed types, three or more
 ;;; arguments, the errors for a non-number in any position, one and no
-;;; arguments) and the one result that does: (+ -0.0 -0.0) is -0.0, as IEEE
-;;; says, where 0 + -0.0 had made it 0.0.
+;;; arguments) and the results that do change: (+ -0.0 -0.0) is -0.0, as IEEE
+;;; says, where 0 + -0.0 had made it 0.0, and so is the one-argument (+ -0.0)
+;;; (#650).
 
 (import (scheme base) (scheme write) (scheme inexact) (scheme complex) (scheme process-context))
 
@@ -80,6 +81,18 @@
 (check "(* 1 -0.0)" (neg-zero? (* 1 -0.0)) #t)
 (check "(* -0.0 -1) is +0.0" (neg-zero? (* -0.0 -1)) #f)
 (check "(+ -0.0 1) and (+ 1 -0.0)" (list (+ -0.0 1) (+ 1 -0.0)) '(1.0 1.0))
+
+;; one argument: a number is returned as it is, so a negative zero keeps its sign (#650)
+(check "(+ -0.0)" (neg-zero? (+ -0.0)) #t)
+(check "(* -0.0)" (neg-zero? (* -0.0)) #t)
+(check "(+ 0.0) is +0.0" (neg-zero? (+ 0.0)) #f)
+(check "(+ 1.5) (+ 1+2i)" (list (+ 1.5) (+ 1+2i) (+ 1/2) (+ (expt 10 30))) (list 1.5 1+2i 1/2 (expt 10 30)))
+(check "(+ nan)" (nan? (+ nan)) #t)
+(check "(+ inf)" (+ inf) inf)
+(check "(+ -0.0+1.0i) keeps the sign of its real part"
+       (let ((z (+ (make-rectangular -0.0 1.0)))) (list (neg-zero? (real-part z)) (imag-part z)))
+       '(#t 1.0))
+(check "(+ 'a) and (+ \"x\") still raise" (list (errors? (+ 'a)) (errors? (+ "x"))) '(#t #t))
 
 ;; the same through a procedure the compiler cannot open-code
 (define (add2 a b) (+ a b))
