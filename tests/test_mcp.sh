@@ -42,10 +42,57 @@ check_contains() {
     fi
 }
 
-# ---- shared server script ----
+# ---- waiting for the server ----
+#
+# The SSE part talks to a server running in the background. Waiting a fixed
+# time for it (sleep 0.4, 0.3, 0.2) failed on a loaded machine: the server was
+# not ready, a grep found nothing, and `set -e` ended the script with no FAIL
+# line (#656). So wait for what the next step needs, and only as long as it
+# takes, up to a limit that a slow machine will not reach.
 
-SERVER_SCM=$(mktemp /tmp/mcp_test_XXXXXX.scm)
-trap 'rm -f "$SERVER_SCM"' EXIT
+WAIT_SECONDS=30
+
+# wait_until CMD ARGS... : run CMD every 0.1 s until it succeeds; 1 on timeout.
+wait_until() {
+    local tries=$(( WAIT_SECONDS * 10 )) i=0
+    while ! "$@"; do
+        i=$(( i + 1 ))
+        [ "$i" -ge "$tries" ] && return 1
+        sleep 0.1
+    done
+    return 0
+}
+
+# stream_has FILE NEEDLE : the stream file contains the text.
+stream_has() { grep -qF -- "$2" "$1" 2>/dev/null; }
+
+# wait_stream FILE NEEDLE : wait for text to arrive in a stream file. A timeout
+# is not an error here: the check that follows reports what is missing.
+wait_stream() { wait_until stream_has "$1" "$2" || true; }
+
+# ---- scratch files ----
+#
+# One directory, made with the X's last: BSD mktemp (macOS) only replaces
+# trailing X's, so `mktemp /tmp/name_XXXXXX.scm` made a file with that literal
+# name, and every later run failed with "File exists" if one was left behind.
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mcp_test.XXXXXX")
+SERVER_SCM="$TMP_DIR/server.scm"
+SSE_SCM="$TMP_DIR/sse.scm"
+SSE_LOG="$TMP_DIR/sse.log"
+SSE_TMP="$TMP_DIR/stream1.txt"
+SSE_TMP2="$TMP_DIR/stream2.txt"
+
+SRV_PID="" CURL_PID="" CURL_PID2=""
+cleanup_sse() {
+    local pid
+    for pid in $CURL_PID $CURL_PID2 $SRV_PID; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+}
+trap 'cleanup_sse; rm -rf "$TMP_DIR"' EXIT
+
+# ---- shared server script ----
 
 cat > "$SERVER_SCM" << 'SCHEME'
 (import (curry mcp))
@@ -137,31 +184,29 @@ echo "=== SSE transport ==="
 if ! command -v curl &>/dev/null; then
     echo "SKIP: curl not found — skipping SSE tests"
 else
-    SSE_PORT=19873
+    # MCP_TEST_PORT lets copies of this test run side by side.
+    SSE_PORT="${MCP_TEST_PORT:-19873}"
 
-    # Start server in background
-    SSE_SCM=$(mktemp /tmp/mcp_sse_XXXXXX.scm)
-    trap 'rm -f "$SERVER_SCM" "$SSE_SCM"' EXIT
+    # Start server in background. It prints "listening" to stderr once the
+    # socket is bound, so that line is the signal that it is ready.
     cat "$SERVER_SCM" > "$SSE_SCM"
     echo "(mcp-serve-sse $SSE_PORT)" >> "$SSE_SCM"
 
-    CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" "$SSE_SCM" &
+    CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" "$SSE_SCM" 2> "$SSE_LOG" &
     SRV_PID=$!
-    # Give it a moment to bind
-    sleep 0.4
-
-    cleanup_sse() { kill "$SRV_PID" 2>/dev/null || true; wait "$SRV_PID" 2>/dev/null || true; }
-    trap 'rm -f "$SERVER_SCM" "$SSE_SCM"; cleanup_sse' EXIT
+    wait_until stream_has "$SSE_LOG" "SSE server listening" || true
+    if ! kill -0 "$SRV_PID" 2>/dev/null; then
+        echo "FAIL: SSE: the server exited before it was listening"
+        cat "$SSE_LOG"
+        (( fail++ )) || true
+    fi
 
     # Open SSE stream, capture endpoint event, keep curl running in background
-    SSE_TMP=$(mktemp /tmp/sse_stream_XXXXXX.txt)
-    trap 'rm -f "$SERVER_SCM" "$SSE_SCM" "$SSE_TMP"; cleanup_sse' EXIT
-
     curl -s -N "http://localhost:$SSE_PORT/sse" > "$SSE_TMP" &
     CURL_PID=$!
-    sleep 0.3
+    wait_stream "$SSE_TMP" "sessionId="
 
-    ENDPOINT=$(grep "sessionId=" "$SSE_TMP" | head -1 | sed 's/data: //' | tr -d '\r\n')
+    ENDPOINT=$(grep "sessionId=" "$SSE_TMP" | head -1 | sed 's/data: //' | tr -d '\r\n' || true)
     SESSID=$(echo "$ENDPOINT" | sed 's|.*sessionId=||')
 
     check_contains "SSE: endpoint event received" "$ENDPOINT" "sessionId="
@@ -171,7 +216,7 @@ else
         -H "Content-Type: application/json" \
         -d '{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
         > /dev/null
-    sleep 0.2
+    wait_stream "$SSE_TMP" '"id":1'
     SSE_SO_FAR=$(cat "$SSE_TMP")
     check_contains "SSE: initialize response in stream"   "$SSE_SO_FAR" '"protocolVersion"'
     check_contains "SSE: initialize id=1 matched"         "$SSE_SO_FAR" '"id":1'
@@ -181,7 +226,7 @@ else
         -H "Content-Type: application/json" \
         -d '{"jsonrpc":"2.0","method":"tools/list","id":2,"params":{}}' \
         > /dev/null
-    sleep 0.2
+    wait_stream "$SSE_TMP" '"id":2'
     SSE_SO_FAR=$(cat "$SSE_TMP")
     check_contains "SSE: tools/list has add"   "$SSE_SO_FAR" '"add"'
     check_contains "SSE: tools/list has greet" "$SSE_SO_FAR" '"greet"'
@@ -191,7 +236,7 @@ else
         -H "Content-Type: application/json" \
         -d '{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"add","arguments":{"a":100,"b":23}}}' \
         > /dev/null
-    sleep 0.2
+    wait_stream "$SSE_TMP" '"id":3'
     SSE_SO_FAR=$(cat "$SSE_TMP")
     check_contains "SSE: add 100+23 = 123" "$SSE_SO_FAR" '"123"'
 
@@ -200,30 +245,31 @@ else
         -H "Content-Type: application/json" \
         -d '{"jsonrpc":"2.0","method":"tools/call","id":4,"params":{"name":"greet","arguments":{"name":"SSE","lang":"de"}}}' \
         > /dev/null
-    sleep 0.2
+    wait_stream "$SSE_TMP" '"id":4'
     SSE_SO_FAR=$(cat "$SSE_TMP")
     check_contains "SSE: greet result" "$SSE_SO_FAR" 'Hello, SSE [de]'
 
     # Two independent sessions get independent streams
-    SSE_TMP2=$(mktemp /tmp/sse_stream2_XXXXXX.txt)
-    trap 'rm -f "$SERVER_SCM" "$SSE_SCM" "$SSE_TMP" "$SSE_TMP2"; cleanup_sse' EXIT
     curl -s -N "http://localhost:$SSE_PORT/sse" > "$SSE_TMP2" &
     CURL_PID2=$!
-    sleep 0.3
-    SESSID2=$(grep "sessionId=" "$SSE_TMP2" | head -1 | sed 's|.*sessionId=||' | tr -d '\r\n')
+    wait_stream "$SSE_TMP2" "sessionId="
+    SESSID2=$(grep "sessionId=" "$SSE_TMP2" | head -1 | sed 's|.*sessionId=||' | tr -d '\r\n' || true)
 
-    [ "$SESSID" != "$SESSID2" ]
     check "SSE: two sessions have distinct IDs" "$([ "$SESSID" != "$SESSID2" ] && echo yes || echo no)" "yes"
 
-    # Send to session 1; only session 1 stream should get the response
-    BEFORE=$(wc -c < "$SSE_TMP2")
+    # Send to session 1; only session 1 stream should get the response.
     curl -s -X POST "http://localhost:$SSE_PORT/message?sessionId=$SESSID" \
         -H "Content-Type: application/json" \
         -d '{"jsonrpc":"2.0","method":"tools/call","id":5,"params":{"name":"add","arguments":{"a":1,"b":1}}}' \
         > /dev/null
-    sleep 0.2
-    AFTER=$(wc -c < "$SSE_TMP2")
-    check "SSE: response to session 1 not echoed to session 2" "$BEFORE" "$AFTER"
+    # The answer reaching session 1 shows the server has handled the request;
+    # only then is "session 2 got nothing" a meaningful thing to check.
+    wait_stream "$SSE_TMP" '"id":5'
+    # Session 2 has had nothing but its endpoint event: one "data:" line. (The
+    # server also sends ": keepalive" comments every 15 s, so the size of the
+    # stream is not a test; on a loaded machine one can arrive in between.)
+    DATA_LINES=$(grep -c '^data:' "$SSE_TMP2" || true)
+    check "SSE: response to session 1 not echoed to session 2" "$DATA_LINES" "1"
 
     # CORS preflight
     CORS_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS \
@@ -235,8 +281,6 @@ else
     STATUS_404=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:$SSE_PORT/nope")
     check "SSE: unknown path → 404" "$STATUS_404" "404"
 
-    kill "$CURL_PID" "$CURL_PID2" 2>/dev/null
-    wait "$CURL_PID" "$CURL_PID2" 2>/dev/null || true
     cleanup_sse
 fi
 
