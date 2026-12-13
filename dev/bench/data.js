@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797125725058,
+  "lastUpdate": 1797126585135,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30002,6 +30002,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 46.125,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c41e3ffe06c872483e1259465af34afb0b9490bb",
+          "message": "Merge pull request #648 from deconstructo/feat/sdl3\n\n(curry sdl3): windows, 2D rendering, events and input through SDL3",
+          "timestamp": "2026-12-13T12:49:03+11:00",
+          "tree_id": "e50d10977159a234340e5caf0616aa5108dfe718",
+          "url": "https://github.com/deconstructo/curry/commit/c41e3ffe06c872483e1259465af34afb0b9490bb"
+        },
+        "date": 1797126583246,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 17.379,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.786,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 150.501,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 310.75,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 76.702,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 104.812,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 72.558,
             "unit": "ms"
           }
         ]
