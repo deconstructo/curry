@@ -17,6 +17,7 @@ fail a merge (.github/workflows/benchmark.yml).
 What it runs, from the working tree's copy of the files, against each build:
   tests/bench_ci.scm    the small VM suite CI runs
   tests/bench_wide.scm  strings, hashing, sorting, bignums, GC, actors, algebra
+  tests/bench_numeric.scm  the numeric tower, conversions, f64vector, and core calls
 and two measurements the files cannot make from inside the process:
   startup(hello)        process start to exit, for `(display 1)`
   compile(r7rs_tests)   `curry -c` of tests/r7rs_tests.scm
@@ -53,7 +54,8 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = os.environ.get("TMPDIR", tempfile.gettempdir()).rstrip("/")
 SUITES = {"ci": ["bench_ci.scm"], "wide": ["bench_wide.scm"],
-          "all": ["bench_ci.scm", "bench_wide.scm"]}
+          "numeric": ["bench_numeric.scm"],
+          "all": ["bench_ci.scm", "bench_wide.scm", "bench_numeric.scm"]}
 
 
 def run(cmd, cwd=None, check=True, quiet=True):
@@ -123,7 +125,7 @@ def run_suite(exe, env, files, only, outdir):
     for f in files:
         out = os.path.join(outdir, "r.json")
         cmd = [exe, "--clear-cache", os.path.join(REPO, "tests", f), "--out", out]
-        if only and f == "bench_wide.scm":
+        if only and f in ("bench_wide.scm", "bench_numeric.scm"):
             cmd += ["--only", only]
         r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         if r.returncode != 0 or not os.path.exists(out):
