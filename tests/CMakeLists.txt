@@ -167,6 +167,7 @@ add_test(NAME sicm              COMMAND curry --clear-cache ${CMAKE_CURRENT_SOUR
 add_test(NAME akkadian      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/akkadian_tests.scm)
 add_test(NAME reader_dotted_list COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_dotted_list_tests.scm)
 add_test(NAME add_mul_first_arg COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/add_mul_first_arg_tests.scm)
+add_test(NAME fixnum_gcd_add COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/fixnum_gcd_add_tests.scm)
 add_test(NAME conditions    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/conditions_tests.scm)
 add_test(NAME numtheory     COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/numtheory_tests.scm)
 add_test(NAME sexagesimal   COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sexagesimal_tests.scm)
@@ -453,7 +454,7 @@ if(BUILD_LLVM)
     # failure here that the plain run does not have is a JIT bug. To run
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg sexagesimal hash_tombstone string_case jit
+              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit
               continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
@@ -469,7 +470,7 @@ if(BUILD_LLVM)
     set_tests_properties(jit_bytecode_exit PROPERTIES
                          ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg sexagesimal hash_tombstone string_case jit jit_bytecode
+              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
               continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_bc_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
@@ -479,7 +480,7 @@ if(BUILD_LLVM)
     # The source backend is no longer the default but stays selectable:
     # the same suites with it forced.
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg sexagesimal hash_tombstone string_case jit
+              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit
               continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing jit_keyword_shadowing global_form_shadowing)
         add_test(NAME jit_src_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)

@@ -340,6 +340,10 @@ options on both sides.
    design first (collector-managed GMP memory, inline small values, or explicit frees). Risk: medium to high; memory
    safety of every numeric type is involved, and `CURRY_GC_STRESS` runs are required.
 6. **Fixnum shortcuts for `gcd`, `lcm`, `modulo` and the overflow path** (#646). `gcd` -35%. Risk: very low.
+   **Done.** Measured over 5 rounds on the same Release build: `fx-gcd(300k)` 29.5 to 19.0 ms, `lcm` 32 to 17 ms,
+   `modulo` 20-23 to 17 ms, an addition that overflows 316 to 239 ms (the bignum allocation still dominates). The
+   overflow path now builds the bignum from the machine-word sum with `num_make_bignum_i`, with no temporary `mpz`
+   values. `fx-overflow` does not change: its overflow comes from `*`, whose overflow path is a separate case.
 7. **Shortest-round-trip flonum printing.** `number->string` on a flonum 10x to 30x faster. Risk: low if the existing
    output is kept byte for byte; the tests cover many values, and a comparison against the current code on a million
    random doubles would settle it.
