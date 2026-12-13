@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797131241103,
+  "lastUpdate": 1797137414197,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30238,6 +30238,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 45.732,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0074da94caf80c44deac209b5148d275cf2bceeb",
+          "message": "Merge pull request #657 from deconstructo/perf/646-fixnum-gcd-add\n\nFixnum paths for gcd, lcm, modulo and the add overflow (#646)",
+          "timestamp": "2026-12-13T15:49:18+11:00",
+          "tree_id": "f459d42015e31c4c6decc22412385eb41592849a",
+          "url": "https://github.com/deconstructo/curry/commit/0074da94caf80c44deac209b5148d275cf2bceeb"
+        },
+        "date": 1797137412735,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.71,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.585,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 146.491,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 196.859,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 74.103,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 96.435,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 72.169,
             "unit": "ms"
           }
         ]
