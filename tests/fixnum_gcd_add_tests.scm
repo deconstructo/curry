@@ -24,6 +24,8 @@
 (define-syntax errors?
   (syntax-rules () ((_ e) (guard (x (#t #t)) e #f))))
 
+(define nan (/ 0.0 0.0))
+(define inf (/ 1.0 0.0))
 (define mx 2305843009213693951)          ; the largest fixnum, 2^61 - 1
 (define mn (- -2305843009213693951 1))   ; the smallest fixnum, -2^61
 
@@ -208,6 +210,30 @@
 (check "(gcd nan) (lcm inf)"
        (list (errors? (gcd (/ 0.0 0.0))) (errors? (lcm (/ 1.0 0.0)))) '(#t #t))
 (check "(gcd 1+2i) (lcm 1+2i)" (list (errors? (gcd 1+2i)) (errors? (lcm 1+2i))) '(#t #t))
+
+;; inexact integers are integers (R7RS 6.2.6): the result is inexact when any
+;; argument is (#661). These raised "exact integer required" before.
+(check "R7RS: (lcm 32.0 -36)" (lcm 32.0 -36) 288.0)
+(check "(lcm 32 -36.0)" (lcm 32 -36.0) 288.0)
+(check "gcd with one inexact argument"
+       (list (gcd 4.0 6) (gcd 6 4.0) (gcd 4.0 6.0) (gcd -4.0 6) (gcd 4.0 -6.0))
+       '(2.0 2.0 2.0 2.0 2.0))
+(check "gcd with zero" (list (gcd 0.0 6) (gcd 6 0.0) (gcd 0.0 0.0) (gcd -0.0 5)) '(6.0 6.0 0.0 5.0))
+(check "gcd of three or more" (list (gcd 12 18 27.0) (gcd 12.0 18 27) (gcd 12 18.0 27) (gcd 100.0 75.0 50.0 25.0))
+       '(3.0 3.0 3.0 25.0))
+(check "lcm with one inexact argument" (list (lcm 4.0 6) (lcm 4.0 6.0) (lcm 2 3.0 4) (lcm 2.0 3 4 5))
+       '(12.0 12.0 12.0 60.0))
+(check "lcm with zero" (list (lcm 0.0 6) (lcm 6 0.0)) '(0.0 0.0))
+(check "large inexact integers" (list (gcd 1e20 6) (gcd 1e20 1e15) (lcm 1e10 3))
+       '(2.0 1e15 3e10))
+(check "the result is inexact" (list (exact? (gcd 4.0 6)) (inexact? (gcd 4.0 6)) (inexact? (lcm 6 4.0))) '(#f #t #t))
+(check "exact arguments still give an exact result" (list (exact? (gcd 12 18)) (exact? (lcm 4 6))) '(#t #t))
+(check "a non-integer flonum raises" (list (errors? (gcd 4.5 6)) (errors? (gcd 6 4.5)) (errors? (gcd 4.0 4.5)) (errors? (lcm 4.5 6)))
+       '(#t #t #t #t))
+(check "NaN and infinity raise" (list (errors? (gcd nan 2)) (errors? (gcd 2 inf)) (errors? (lcm inf 2))) '(#t #t #t))
+(check "a rational, complex or non-number next to a flonum raises"
+       (list (errors? (gcd 1/2 4.0)) (errors? (gcd 4.0 1/2)) (errors? (gcd 1+2i 4.0)) (errors? (gcd 4.0 'a)) (errors? (lcm "x" 2.0)))
+       '(#t #t #t #t #t))
 
 ;; the same in a loop, so the JIT takes it over
 (check "sum of gcds"
