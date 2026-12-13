@@ -706,13 +706,31 @@ static val_t prim_assv(int ac, val_t *av, void *ud) {
 /* Not static (prim_add/prim_mul here, prim_sub just below) -- see
  * builtins.h's own comment on why the compiler/VM need these exact
  * function pointers for Tier 2.5 open-coding. */
+/* With two or more arguments the sum starts from the first one, not from the
+ * identity: `0 + a` is real work for every type but a fixnum (a flonum is
+ * boxed again, a bignum or rational is copied through mpz with a new
+ * finalizer, an MPFR value is re-rounded, a complex goes through the whole
+ * dispatch), and every open-coded (+ a b) reaches here (#643). One argument
+ * keeps the identity so that (+ x) still checks that x is a number. */
 val_t prim_add(int ac, val_t *av, void *ud) {
-    (void)ud; val_t r = vfix(0);
+    (void)ud;
+    if (ac >= 2) {
+        val_t r = num_add(av[0], av[1]);
+        for (int i=2; i<ac; i++) r = num_add(r, av[i]);
+        return r;
+    }
+    val_t r = vfix(0);
     for (int i=0; i<ac; i++) r = num_add(r, av[i]);
     return r;
 }
 val_t prim_mul(int ac, val_t *av, void *ud) {
-    (void)ud; val_t r = vfix(1);
+    (void)ud;
+    if (ac >= 2) {
+        val_t r = num_mul(av[0], av[1]);
+        for (int i=2; i<ac; i++) r = num_mul(r, av[i]);
+        return r;
+    }
+    val_t r = vfix(1);
     for (int i=0; i<ac; i++) r = num_mul(r, av[i]);
     return r;
 }

@@ -321,6 +321,9 @@ options on both sides.
 1. **Fix the `prim_add` and `prim_mul` start value** (#643). One line in each function. Suite -24%; MPFR, bignum,
    complex and flonum loops -40% to -65%. Check that `(+ 'a)`, `(+ "x" 1)` and `(*)` keep their results and errors. Risk:
    very low. Do this first.
+   **Done.** Two or more arguments start from the first one; one argument keeps the identity so `(+ 'a)` still raises.
+   Measured over 5 rounds, 54 benchmarks, none slower: MPFR 0.37x, bignum add 0.51x, complex 0.55x, flonum add/mul
+   0.60x. The one visible change is `(+ -0.0 -0.0)`, which is now `-0.0` as IEEE says; it was `0.0` through `0 + -0.0`.
 2. **Set the collector's initial heap and marker count** (#645). Suite another -10%; flonum kernels -20% to -40%,
    `alloc-churn` -44%. Needs measurement on Linux and on a machine with few cores to choose the numbers, and a check
    against the address-space handling of #626. Risk: low; memory use at start-up rises by the initial heap if it is
