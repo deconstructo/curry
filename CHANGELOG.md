@@ -1,5 +1,13 @@
 # Changelog
 
+### 1.38.0 - 2026-12-13
+
+**New: a sampling profiler (#639).** `curry --sample-profile` and the `sampler-*` procedures in `(curry profiling)` sample the Scheme stack of every thread that has a VM every few milliseconds. It gives a flat table (self and inclusive samples, recursion counted once) and a table of whole stacks for `flamegraph.pl` or speedscope. Overhead is a few percent, against 75-140% for the call profiler, and it sees actors and pool workers. The procedures have Akkadian and cuneiform names (#642).
+
+**Fixed.** The sampler no longer holds the thread registry lock while it waits for samples, which could stall a thread starting or ending during a sample (#640). Function names are cut at a character boundary, keeping 63 bytes, and the stack key is built with a bounds-checked append.
+
+**New: for developers.** `tests/bench_numeric.scm` benchmarks the numeric tower and core calls, and `docs/thoughts/performance-profile-2026-12.md` records the profile of the core and numeric tower with the experiments tried (#647).
+
 ### 1.37.0 - 2026-12-12
 
 **Changed: `parameterize` binds per thread (#504).** A binding made with `parameterize` on one thread used to be seen by every other thread while the body ran. It is now private to the thread that made it. A new actor, and each work item of a parallel `map`, `reduce` or `for-each`, starts with a copy of its creator's bindings, and a later change on either side stays on that side. A program that relied on one thread's `parameterize` showing up in another no longer works; pass the value in a message instead.
