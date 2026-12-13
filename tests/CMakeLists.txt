@@ -97,6 +97,7 @@ add_test(NAME core_frame COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}
 add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_own_names_tests.scm)
 add_test(NAME desugar_imports COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/desugar_imports_tests.scm)
 add_test(NAME vm_batch_541 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_batch_541_tests.scm)
+add_test(NAME do_loop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/do_loop_tests.scm)
 add_test(NAME circular_forms COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/circular_forms_tests.scm)
 set_tests_properties(circular_forms PROPERTIES TIMEOUT 60)
 add_test(NAME reader_batch_538 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_batch_538_tests.scm)
@@ -452,7 +453,7 @@ if(BUILD_LLVM)
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")
@@ -468,7 +469,7 @@ if(BUILD_LLVM)
                          ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_bc_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_bc_force_${t} PROPERTIES
