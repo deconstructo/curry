@@ -216,9 +216,32 @@ static void *gc_out_of_memory(size_t bytes) {
     _exit(1);
 }
 
+/* Defaults for what Boehm leaves to its own heuristics (#645). A fresh process
+ * got a heap of about 1.7 MB, so a loop that allocates 30 MB ran 150
+ * collections, each marking the whole live set (the global environment and the
+ * compiled library code, about 1 MB) to free about 200 KB. And with one marker
+ * thread per core (ten on an M1 Max) every collection woke ten threads and
+ * waited for the slowest: with several Scheme threads running (actors, the work
+ * pool) the markers compete with them for the cores. One marker thread, that is
+ * marking on the collecting thread alone, was faster at every live-set size
+ * measured, from 1 MB to 800 MB, and its longest pause was shorter. See
+ * "Defaults" in docs/reference/gc.md for the numbers.
+ *
+ * Both are only defaults: Boehm's own environment variables win. */
+#define GC_DEFAULT_INITIAL_HEAP ((size_t)32 << 20)
+#define GC_DEFAULT_MARKERS      1u
+
 void gc_init(void) {
     GC_set_oom_fn(gc_out_of_memory);
+    /* Must come before GC_INIT. GC_MARKERS, if set, is what the user asked for. */
+    if (!getenv("GC_MARKERS"))
+        GC_set_markers_count(GC_DEFAULT_MARKERS);
     GC_INIT();
+    /* Reserve the heap up front. The pages are not touched, so this costs
+     * address space and not memory; if the address space is limited
+     * (ulimit -v, #626) the call fails quietly and the heap grows as before. */
+    if (!getenv("GC_INITIAL_HEAP_SIZE") && GC_get_heap_size() < GC_DEFAULT_INITIAL_HEAP)
+        (void)GC_expand_hp(GC_DEFAULT_INITIAL_HEAP - GC_get_heap_size());
     GC_allow_register_threads();
     GC_set_on_collection_event(gc_boehm_event_cb);
 }

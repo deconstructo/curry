@@ -98,6 +98,11 @@ add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME desugar_imports COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/desugar_imports_tests.scm)
 add_test(NAME vm_batch_541 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_batch_541_tests.scm)
 add_test(NAME do_loop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/do_loop_tests.scm)
+# gc_init sets a 32 MB initial heap and one marker thread; Boehm's environment
+# variables win. The second run checks that they still do (#645).
+add_test(NAME gc_defaults COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
+add_test(NAME gc_defaults_env COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
+set_tests_properties(gc_defaults_env PROPERTIES ENVIRONMENT "GC_MARKERS=3;GC_INITIAL_HEAP_SIZE=48M")
 add_test(NAME circular_forms COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/circular_forms_tests.scm)
 set_tests_properties(circular_forms PROPERTIES TIMEOUT 60)
 add_test(NAME reader_batch_538 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_batch_538_tests.scm)

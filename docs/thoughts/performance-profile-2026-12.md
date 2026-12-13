@@ -328,6 +328,11 @@ options on both sides.
    `alloc-churn` -44%. Needs measurement on Linux and on a machine with few cores to choose the numbers, and a check
    against the address-space handling of #626. Risk: low; memory use at start-up rises by the initial heap if it is
    committed (use a reservation that is not touched until used).
+   **Done, with different numbers from the trial.** 32 MB initial heap (64 MB and 128 MB gave no more) and 1 marker, not
+   4: with 2 or 4 markers the thread-heavy workloads (`map` on the work pool, actors) did not improve, and with 1 they
+   took 0.35x and 0.40x of the old time; at 6M live pairs (800 MB) 1 marker was also the fastest, with the shortest
+   pause. Reserving the heap leaves resident memory and start-up time unchanged. Not measured: Linux, and a machine
+   without efficiency cores. Numbers in "Defaults" in `docs/reference/gc.md`.
 3. **Interpreter fixnum fast path with a correct redefinition guard, and the inline interrupt test.** Interpreter
    fixnum code -35% to -41% (and a further -8% to -14% from the inline interrupt test). This is the largest change
    for the LLVM-off build and for the first 50 calls of every procedure in the default build. Needs a design for the

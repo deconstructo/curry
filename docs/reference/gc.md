@@ -65,7 +65,7 @@ An alist of collector statistics. Times are in nanoseconds.
 | `major-count`, `major-total-ns`, `major-max-ns` | Whole collections: count, total and longest duration. Boehm does not report these in incremental mode, so they stay 0 there. |
 | `stw-count`, `stw-total-ns`, `stw-max-ns` | Stop-the-world intervals: the pauses every thread sees. In incremental mode one collection is split into several of them. |
 | `stw-ring-ns` | The last 1024 stop-the-world durations, oldest first. Sort it for percentiles. |
-| `parallel-markers` | Number of marker threads (Boehm uses one per core by default; set with the `GC_MARKERS` environment variable). |
+| `parallel-markers` | Number of marker threads. Curry sets 1 (marking on the collecting thread alone, see "Defaults" below); Boehm's own default is one per core. Set with the `GC_MARKERS` environment variable. |
 | `incremental` | `#t` when Boehm's incremental mode is on. |
 
 ### `(gc-stats-reset!)`
@@ -88,14 +88,74 @@ and keep the heap smaller.
 ### `(gc-set-max-heap! bytes)`
 
 Cap the heap at `bytes` bytes. `0` means no limit (default). Same as the
-`--gc-max-heap N` command-line option (suffixes K/M/G).
+`--gc-max-heap N` command-line option (suffixes K/M/G). The initial heap
+(32 MB, see "Defaults") is reserved before the option is read, so a cap below
+32 MB does not shrink it.
+
+---
+
+## Defaults
+
+Curry sets two values that Boehm leaves to its own heuristics (#645):
+
+| Setting | Curry's default | Boehm's own | Override |
+|---|---|---|---|
+| Initial heap | 32 MB | about 1.7 MB | `GC_INITIAL_HEAP_SIZE=64M` |
+| Marker threads | 1 | one per core | `GC_MARKERS=4` |
+
+Both environment variables win over the defaults, and `(gc-stats)` reports what is
+in effect (`heap-size`, `parallel-markers`).
+
+**Why a bigger initial heap.** A fresh process had a heap of about 1.7 MB, so a
+loop that allocates 30 MB of flonums ran about 150 collections. Each one marked the
+whole live set (the global environment, the compiled library code, the symbol
+tables, about 1 MB) to free about 200 KB. The 32 MB is reserved with
+`GC_expand_hp`; the pages are not touched, so resident memory at start-up is the
+same (28 MB for a script that prints one number) and start-up time does not change.
+If the address space is limited (`ulimit -v`) the reservation fails quietly and the
+heap grows as before. 16 MB gave a little less, and 64 MB and 128 MB gave no more
+than 32 MB did.
+
+**Why one marker.** With one marker per core, every collection wakes all the
+marker threads and waits for the slowest one. That cost more than the marking saved
+at every live-set size measured, from 1 MB to 800 MB, and with several Scheme
+threads the markers also compete with them for the cores. One marker means no
+helper threads: the collecting thread marks alone.
+
+Measured on an Apple M1 Max (10 cores: 8 performance, 2 efficiency), Boehm 8.2.12,
+Release build with LLVM, median of 5 runs, one fresh process per run. "Old" is
+Boehm's own defaults. "Pause" is the longest stop-the-world interval.
+
+| Workload | old | new | pause old | pause new |
+|---|---|---|---|---|
+| 1M flonum additions | 59 ms | 40 ms | 0.6 ms | 0.6 ms |
+| 100k short lists | 58 ms | 29 ms | 0.6 ms | 0.6 ms |
+| 500k closures | 92 ms | 74 ms | 0.6 ms | 0.6 ms |
+| 1M live pairs, then 1M flonums | 342 ms | 217 ms | 76 ms | 50 ms |
+| 3M live pairs, then 1M flonums | 1136 ms | 560 ms | 274 ms | 128 ms |
+| 6M live pairs (about 800 MB), then 3M flonums | 2038 ms | 1371 ms | 586 ms | 325 ms |
+| parallel `map`, 30 x 4000 items | 1655 ms | 584 ms | 0.8 ms | 0.8 ms |
+| 6 actors allocating | 274 ms | 109 ms | 0.7 ms | 0.6 ms |
+
+The marker count on the 6M-pair workload, with the 32 MB heap: 1 marker 1.37 s,
+2 markers 1.45 s, 4 markers 1.53 s, 8 markers 1.74 s, and Boehm's default of 10 gave
+2.0 s. Two or four markers do not help the thread-heavy workloads (they are within
+5% of the default there); only no helper threads at all does.
+
+`tests/bench_numeric.scm`, 54 benchmarks: 2790 ms to 2672 ms in all. The floating
+point and complex benchmarks are 15-20% faster; none is more than 6% slower (two
+MPFR ones). This is where it is not measured: Linux, and machines with all
+performance cores. A program with a very large live set on a many-core machine may
+do better with parallel marking, and `GC_MARKERS=N` turns it back on.
 
 ---
 
 ## Pause times
 
 Measured on an Apple M1 Max (10 cores), Boehm 8.2.12, median of 5 runs per
-setting. "max pause" is the longest stop-the-world interval.
+setting, with Boehm's own defaults (curry has set 1 marker and a 32 MB initial
+heap since #645; see "Defaults" above). The `default` columns below mean Boehm's
+own one marker per core. "max pause" is the longest stop-the-world interval.
 
 | Workload | default | `GC_ENABLE_INCREMENTAL=1 GC_PAUSE_TIME_TARGET=5` | `GC_MARKERS=1` |
 |---|---|---|---|
