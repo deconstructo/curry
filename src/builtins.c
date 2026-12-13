@@ -815,23 +815,39 @@ static val_t prim_sym_ge(int ac, val_t *av, void *ud) { (void)ac;(void)ud; retur
 static val_t prim_max(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_max(r,av[i]); return r;}
 static val_t prim_min(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_min(r,av[i]); return r;}
 static val_t prim_abs(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_abs(av[0]);}
-/* One argument: (gcd n) and (lcm n) are |n|, and n must be an integer. That
- * was only num_abs, which accepts any number and returns anything else
- * unchanged, so (gcd 'a), (gcd "x"), (gcd 1/2) and (gcd 4.5) all returned
- * their argument (#655). An exact integer goes through num_gcd(n, 0) or
- * num_lcm(n, 1), the checks that two or more arguments already get. An inexact
- * integer is an integer too (R7RS 6.2.6), so (gcd 4.0) stays 4.0. */
-static val_t gcd_lcm_one(val_t a, bool lcm) {
-    if (vis_flonum(a)) {
-        double d = vfloat(a);
-        if (!isfinite(d) || d != floor(d))
-            scm_raise(V_FALSE, "integer required, got non-integer real");
-        return num_abs(a);
+/* gcd and lcm take integers, and an inexact integer is an integer (R7RS
+ * 6.2.6): (gcd 4.0 6) is 2.0 and (lcm 32.0 -36) is 288.0, inexact when any
+ * argument is (#661). Two exact arguments keep the plain paths below. With a
+ * flonum among the arguments, each flonum must hold an integer (4.5, NaN and
+ * infinity raise); the sum is then folded over the exact values, from the
+ * identity of the operation, and the result made inexact. The fold from the
+ * identity also makes one argument |n| and checks its type, as num_gcd and
+ * num_lcm do for every other argument (#655). */
+static val_t gcd_lcm_inexact(int ac, val_t *av, bool lcm) {
+    val_t r = vfix(lcm ? 1 : 0);
+    for (int i = 0; i < ac; i++) {
+        val_t a = av[i];
+        if (vis_flonum(a)) {
+            double d = vfloat(a);
+            if (!isfinite(d) || d != floor(d))
+                scm_raise(V_FALSE, "integer required, got non-integer real");
+            a = num_exact(a);
+        }
+        r = lcm ? num_lcm(r, a) : num_gcd(r, a);
     }
+    return num_inexact(r);
+}
+static bool any_flonum(int ac, val_t *av) {
+    for (int i = 0; i < ac; i++) if (vis_flonum(av[i])) return true;
+    return false;
+}
+/* One exact argument: |n| for an integer, an error for anything else (#655). */
+static val_t gcd_lcm_one(val_t a, bool lcm) {
     return lcm ? num_lcm(a, vfix(1)) : num_gcd(a, vfix(0));
 }
 static val_t prim_gcd(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(0);
+    if (any_flonum(ac, av)) return gcd_lcm_inexact(ac, av, false);
     if(ac==1) return gcd_lcm_one(av[0], false);
     val_t r=num_abs(av[0]);
     for(int i=1;i<ac;i++) r=num_gcd(r,av[i]);
@@ -839,6 +855,7 @@ static val_t prim_gcd(int ac, val_t *av, void *ud) {
 }
 static val_t prim_lcm(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(1);
+    if (any_flonum(ac, av)) return gcd_lcm_inexact(ac, av, true);
     if(ac==1) return gcd_lcm_one(av[0], true);
     val_t r=num_abs(av[0]);
     for(int i=1;i<ac;i++) r=num_lcm(r,av[i]);
