@@ -815,14 +815,31 @@ static val_t prim_sym_ge(int ac, val_t *av, void *ud) { (void)ac;(void)ud; retur
 static val_t prim_max(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_max(r,av[i]); return r;}
 static val_t prim_min(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_min(r,av[i]); return r;}
 static val_t prim_abs(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_abs(av[0]);}
+/* One argument: (gcd n) and (lcm n) are |n|, and n must be an integer. That
+ * was only num_abs, which accepts any number and returns anything else
+ * unchanged, so (gcd 'a), (gcd "x"), (gcd 1/2) and (gcd 4.5) all returned
+ * their argument (#655). An exact integer goes through num_gcd(n, 0) or
+ * num_lcm(n, 1), the checks that two or more arguments already get. An inexact
+ * integer is an integer too (R7RS 6.2.6), so (gcd 4.0) stays 4.0. */
+static val_t gcd_lcm_one(val_t a, bool lcm) {
+    if (vis_flonum(a)) {
+        double d = vfloat(a);
+        if (!isfinite(d) || d != floor(d))
+            scm_raise(V_FALSE, "integer required, got non-integer real");
+        return num_abs(a);
+    }
+    return lcm ? num_lcm(a, vfix(1)) : num_gcd(a, vfix(0));
+}
 static val_t prim_gcd(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(0);
+    if(ac==1) return gcd_lcm_one(av[0], false);
     val_t r=num_abs(av[0]);
     for(int i=1;i<ac;i++) r=num_gcd(r,av[i]);
     return r;
 }
 static val_t prim_lcm(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(1);
+    if(ac==1) return gcd_lcm_one(av[0], true);
     val_t r=num_abs(av[0]);
     for(int i=1;i<ac;i++) r=num_lcm(r,av[i]);
     return r;

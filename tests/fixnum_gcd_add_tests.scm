@@ -188,6 +188,27 @@
 (check "(modulo 2 'a)" (errors? (modulo 2 'a)) #t)
 (check "(modulo 7 1/2)" (errors? (modulo 7 1/2)) #t)
 
+;; one argument: |n| for an integer, an error for anything else (#655). It used to
+;; return a value that is not an integer unchanged.
+(check "(gcd 7) (gcd -7) (gcd 0)" (list (gcd 7) (gcd -7) (gcd 0)) '(7 7 0))
+(check "(lcm 7) (lcm -7) (lcm 0)" (list (lcm 7) (lcm -7) (lcm 0)) '(7 7 0))
+(check "(gcd mx) (gcd mn)" (list (gcd mx) (gcd mn)) (list mx (- mn)))
+(check "(lcm mx) (lcm mn)" (list (lcm mx) (lcm mn)) (list mx (- mn)))
+(check "(gcd big) (lcm big) are |big|"
+       (list (gcd (expt 2 70)) (gcd (- (expt 2 70))) (lcm (- (expt 2 70))))
+       (list (expt 2 70) (expt 2 70) (expt 2 70)))
+(check "an inexact integer is an integer" (list (gcd 4.0) (gcd -4.0) (lcm 4.0) (lcm -4.0)) '(4.0 4.0 4.0 4.0))
+(check "(gcd 'a)" (errors? (gcd 'a)) #t)
+(check "(lcm 'a)" (errors? (lcm 'a)) #t)
+(check "(gcd \"x\") (lcm \"x\")" (list (errors? (gcd "x")) (errors? (lcm "x"))) '(#t #t))
+(check "(gcd '(1)) (lcm '(1))" (list (errors? (gcd '(1))) (errors? (lcm '(1)))) '(#t #t))
+(check "(gcd #t) (lcm #t) (gcd '())" (list (errors? (gcd #t)) (errors? (lcm #t)) (errors? (gcd '()))) '(#t #t #t))
+(check "(gcd 1/2) (lcm 1/2)" (list (errors? (gcd 1/2)) (errors? (lcm 1/2))) '(#t #t))
+(check "(gcd 4.5) (lcm 4.5)" (list (errors? (gcd 4.5)) (errors? (lcm 4.5))) '(#t #t))
+(check "(gcd nan) (lcm inf)"
+       (list (errors? (gcd (/ 0.0 0.0))) (errors? (lcm (/ 1.0 0.0)))) '(#t #t))
+(check "(gcd 1+2i) (lcm 1+2i)" (list (errors? (gcd 1+2i)) (errors? (lcm 1+2i))) '(#t #t))
+
 ;; the same in a loop, so the JIT takes it over
 (check "sum of gcds"
        (let lp ((i 1) (a 0)) (if (< i 400) (lp (+ i 1) (+ a (gcd i 360360))) a))
