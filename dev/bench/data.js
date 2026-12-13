@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797126585135,
+  "lastUpdate": 1797129082277,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30061,6 +30061,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 72.558,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b20877c3f9f8dc4e5f7c43c4c0739b43a2231115",
+          "message": "Merge pull request #649 from deconstructo/perf/644-do-loop-tier-up\n\nCompile do as a self-tail-calling closure so the JIT sees it (#644)",
+          "timestamp": "2026-12-13T13:30:18+11:00",
+          "tree_id": "848d3c8bfe4f066fa4c93fdcbebb1971d8ed80ec",
+          "url": "https://github.com/deconstructo/curry/commit/b20877c3f9f8dc4e5f7c43c4c0739b43a2231115"
+        },
+        "date": 1797129080806,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.297,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.752,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 109.179,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 223.779,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.111,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 71.974,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 55.452,
             "unit": "ms"
           }
         ]
