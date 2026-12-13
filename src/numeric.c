@@ -519,18 +519,12 @@ static val_t arith2(val_t a, val_t b,
 /* ---- add ---- */
 
 static val_t add_fix(intptr_t a, intptr_t b) {
-    /* Overflow-safe addition */
+    /* Both operands are fixnums (61 bits), so the sum cannot overflow an
+     * intptr_t: when it leaves the fixnum range the bignum is built straight
+     * from it, with no temporary mpz values (#646). */
     intptr_t r = a + b;
     if (in_fixnum_range(r)) return vfix(r);
-    /* Overflow: promote to bignum */
-    mpz_t z; mpz_init(z);
-    mpz_set_si(z, a); mpz_add_ui(z, z, b > 0 ? (unsigned long)b : 0);
-    /* simpler: use mpz directly */
-    mpz_t za, zb; mpz_init_set_si(za, a); mpz_init_set_si(zb, b);
-    mpz_add(z, za, zb);
-    val_t res = make_big_from_mpz(z);
-    mpz_clear(z); mpz_clear(za); mpz_clear(zb);
-    return res;
+    return num_make_bignum_i((long)r);
 }
 static val_t add_big(val_t a, val_t b) {
     mpz_t za, zb, zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
@@ -1030,6 +1024,15 @@ val_t num_remainder(val_t a, val_t b) {
 }
 
 val_t num_modulo(val_t a, val_t b) {
+    /* Two fixnums: the C remainder, moved to the sign of b. |r| < |b|, so the
+     * result stays a fixnum (#646). The error is the one num_remainder gives. */
+    if (vis_fixnum(a) && vis_fixnum(b)) {
+        intptr_t ib = vunfix(b);
+        if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
+        intptr_t r = vunfix(a) % ib;
+        if (r != 0 && ((r < 0) != (ib < 0))) r += ib;
+        return vfix(r);
+    }
     /* Modulo has the same sign as b */
     val_t r = num_remainder(a, b);
     if (!num_is_zero(r) && (num_is_negative(r) != num_is_negative(b)))
@@ -1037,7 +1040,22 @@ val_t num_modulo(val_t a, val_t b) {
     return r;
 }
 
+/* Euclid on machine words, for gcd and lcm of two fixnums (#646). The
+ * magnitude of the smallest fixnum is 2^61, which is not a fixnum: a result
+ * above FIXNUM_MAX (and an lcm that overflows) takes the mpz path below. */
+static inline uint64_t fix_abs_u64(intptr_t n) {
+    return n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+}
+static inline uint64_t gcd_u64(uint64_t a, uint64_t b) {
+    while (b) { uint64_t t = a % b; a = b; b = t; }
+    return a;
+}
+
 val_t num_gcd(val_t a, val_t b) {
+    if (vis_fixnum(a) && vis_fixnum(b)) {
+        uint64_t g = gcd_u64(fix_abs_u64(vunfix(a)), fix_abs_u64(vunfix(b)));
+        if (g <= (uint64_t)FIXNUM_MAX) return vfix((intptr_t)g);
+    }
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b);
     mpz_abs(za,za); mpz_abs(zb,zb);
@@ -1046,6 +1064,13 @@ val_t num_gcd(val_t a, val_t b) {
 }
 
 val_t num_lcm(val_t a, val_t b) {
+    if (vis_fixnum(a) && vis_fixnum(b)) {
+        uint64_t ua = fix_abs_u64(vunfix(a)), ub = fix_abs_u64(vunfix(b));
+        if (ua == 0 || ub == 0) return vfix(0);
+        uint64_t l;
+        if (!__builtin_mul_overflow(ua / gcd_u64(ua, ub), ub, &l) && l <= (uint64_t)FIXNUM_MAX)
+            return vfix((intptr_t)l);
+    }
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b);
     mpz_abs(za,za); mpz_abs(zb,zb);
