@@ -38,6 +38,14 @@
 (define (hot-caller ms) (+ 1 (hot-leaf ms)))       ; not a tail call: stays on the stack
 (define (rec n ms) (if (= n 0) (+ 1 (hot-leaf ms)) (+ 1 (rec (- n 1) ms))))
 
+;; Under CURRY_JIT=force a procedure is compiled by LLVM on its first call, and
+;; that takes tens of milliseconds, more on a loaded machine. The sampler would
+;; count that time against <toplevel> and could reach `enough?` before the loop
+;; ran at all (#660). Each workload is therefore called once with no time to
+;; spend before sampling starts, so the compile happens first.
+(hot-caller 0)
+(rec 2 0)
+
 (define (contains? s sub)
   (let ((n (string-length s)) (m (string-length sub)))
     (let loop ((i 0))
@@ -127,6 +135,7 @@
 ;; ---- long names are cut at a character boundary -------------------------------
 (define (ééééééééééééééééééééééééééééééééééééééééééé ms)
   (+ 0 (spin ms (lambda () (>= (sampler-samples) 20)) 0)))
+(+ 0 (ééééééééééééééééééééééééééééééééééééééééééé 0))
 (sampler-reset)
 (sampler-start 1)
 (+ 0 (ééééééééééééééééééééééééééééééééééééééééééé 10000))
@@ -144,6 +153,7 @@
   (let ((e (entry (sampler-report) 'actor-spin))) (and e (>= (incl e) 30))))
 (define (actor-spin ms)
   (list (spin ms actor-enough? 'done)))
+(actor-spin 0)
 (sampler-reset)
 (define done (make-semaphore 0))
 (sampler-start 1)
