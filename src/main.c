@@ -134,7 +134,12 @@ static void print_result(val_t v) {
 #define HISTORY_FILE "/.curry_history"
 #define HISTORY_MAX  500
 
+/* Set once the history file is read: saving without that would replace it
+ * with nothing (a piped ,quit). */
+static bool rl_history_loaded = false;
+
 static void rl_load_history(void) {
+    rl_history_loaded = true;
     const char *home = getenv("HOME");
     if (!home) return;
     char path[512];
@@ -143,6 +148,7 @@ static void rl_load_history(void) {
 }
 
 static void rl_save_history(void) {
+    if (!rl_history_loaded) return;
     const char *home = getenv("HOME");
     if (!home) return;
     char path[512];
@@ -476,21 +482,25 @@ static void repl(void) {
     fflush(stdout);
 
 #ifdef HAVE_READLINE
-    rl_load_history();
-    while (1) {
-        char *input = rl_read_expr();
-        if (!input) { fprintf(stdout, "\n"); break; }  /* EOF */
-        uint32_t len = (uint32_t)strlen(input);
-        val_t port = port_open_input_string(input, len);
-        free(input);
-        eval_port_exprs(port, true);
+    /* On a terminal only: GNU readline writes its prompt and echoes the input
+     * to stdout even when stdin is a pipe (#653). */
+    if (isatty(fileno(stdin))) {
+        rl_load_history();
+        while (1) {
+            char *input = rl_read_expr();
+            if (!input) { fprintf(stdout, "\n"); break; }  /* EOF */
+            uint32_t len = (uint32_t)strlen(input);
+            val_t port = port_open_input_string(input, len);
+            free(input);
+            eval_port_exprs(port, true);
+        }
+        rl_save_history();
+        return;
     }
-    rl_save_history();
-#else
+#endif
     if (isatty(fileno(stdin))) { fputs("> ", stdout); fflush(stdout); }
     eval_port_exprs(PORT_STDIN, true);
     if (isatty(fileno(stdin))) fprintf(stdout, "\n");
-#endif
 }
 
 /* ---- Compile-time execution filter ---- */
