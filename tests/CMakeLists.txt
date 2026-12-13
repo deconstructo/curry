@@ -469,7 +469,7 @@ if(BUILD_LLVM)
     set_tests_properties(jit_bytecode_exit PROPERTIES
                          ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors sexagesimal hash_tombstone string_case jit jit_bytecode
+              actors add_mul_first_arg sexagesimal hash_tombstone string_case jit jit_bytecode
               continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_bc_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
