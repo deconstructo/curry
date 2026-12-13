@@ -1987,10 +1987,10 @@
 ;;; (no re-simplification pass), so a large N here stays fast without
 ;;; needing to constrain the process's own stack via ulimit the way
 ;;; test_cli.sh's own #134 test does.
-(check "equal?: deeply nested list raises a catchable stack-overflow, not a SIGSEGV"
-       (guard (e (#t 'caught))
-         (equal? (jit133-build-deep 3000000 1) (jit133-build-deep 3000000 1)))
-       'caught)
+;;; equal? no longer recurses in C (#652), so it now compares such a list.
+(check "equal?: a 3000000-deep list is compared, not a SIGSEGV"
+       (equal? (jit133-build-deep 3000000 1) (jit133-build-deep 3000000 1))
+       #t)
 (check "equal?: ordinary depth still works correctly"
        (equal? (jit133-build-deep 50 1) (jit133-build-deep 50 1))
        #t)

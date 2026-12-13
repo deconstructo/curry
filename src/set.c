@@ -91,20 +91,20 @@ bool scm_eqv(val_t a, val_t b) {
 
 /* equal? (#519). R7RS: it must terminate on circular structure.
  *
- * Phase 1 is the plain walk, a list's cdr spine in a loop. It gives up,
- * instead of raising, when the C stack is used up (a cycle through a car or
- * a vector element goes deeper without end), after EQUAL_SPINE spine steps
- * (a circular spine never ends) or after EQUAL_BUDGET containers (structure
- * shared very many times). Phase 2 then compares again with union-find over
- * the containers met (Adams and Dybvig, "Efficient nondestructive equality
- * checking for trees and graphs"): two containers already found in one
- * class are taken as equal, so a cycle is entered once. The result is #t
- * for structures that unfold to the same (possibly infinite) tree. Phase 1
- * keeps the old frame, so acyclic data reaches as deep as before; deeper
- * than the stack allows, phase 2 raises a stack-overflow condition, as
- * before (issue #134). */
+ * The walk does not recurse in C: what is still to compare is kept in a
+ * growable stack (#652), so how deeply data may nest does not depend on the
+ * compiler's frame size or on the thread's C stack.
+ *
+ * Phase 1 is the plain walk. It gives up when it is EQUAL_DEPTH levels deep
+ * in cars or elements (a cycle through one goes deeper without end) or after
+ * EQUAL_BUDGET containers (a circular cdr spine, or structure shared very
+ * many times). Phase 2 then compares again with union-find over the
+ * containers met (Adams and Dybvig, "Efficient nondestructive equality
+ * checking for trees and graphs"): two containers already found in one class
+ * are taken as equal, so a cycle is entered once. The result is #t for
+ * structures that unfold to the same (possibly infinite) tree. */
 #define EQUAL_BUDGET 10000000
-#define EQUAL_SPINE  20000000
+#define EQUAL_DEPTH   1000000
 
 /* Comparisons that do not look inside containers: 1 equal, 0 not equal, -1
  * when a and b are containers of the same kind whose elements are still to
@@ -151,8 +151,6 @@ static val_t container_ref(val_t v, uint32_t i) {
     return vis_vector(v) ? as_vec(v)->data[i] : as_tuple(v)->data[i];
 }
 
-#define leaf3 equal_leaf
-
 /* Union-find over containers: container -> parent, in a private open-
  * addressing table keyed by address. Not a curry hash table: scm_equal runs
  * inside the operations of equal?-keyed tables, with that table's spinlock
@@ -197,69 +195,89 @@ static val_t uf_find(UfMap *m, val_t x) {
     return root;
 }
 
-/* Phase 1's budgets, per thread, not passed down: equal_fast's frame then
- * holds just its two arguments, as the old equal?'s did, and nesting reaches
- * as deep as before. scm_equal saves and restores them around a comparison,
- * since symbolic values compare through sx_equal, which may call it again. */
-static CURRY_THREAD_LOCAL long eq_budget, eq_spine;
+/* What is left to compare: the elements from i on of two vectors or tuples
+ * of length n, or, when n is 0, the two containers a and b themselves (a pair
+ * of cdrs set aside while their cars are compared). depth is the nesting level
+ * to go back to. */
+typedef struct { val_t a, b; uint32_t i, n; size_t depth; } EqFrame;
 
-static int equal_fast(val_t a, val_t b);
+#define EQUAL_LOCAL_FRAMES 16
 
-/* The elements of two vectors or tuples, out of line for the same reason. */
-static __attribute__((noinline)) int equal_fast_elements(val_t a, val_t b) {
-    uint32_t n = container_len(a);
-    for (uint32_t i = 0; i < n; i++) {
-        int c = equal_fast(container_ref(a, i), container_ref(b, i));
-        if (c != 1) return c;
-    }
-    return 1;
-}
+/* a and b are containers of the same kind. m is NULL in phase 1.
+ * Returns 1 equal, 0 not equal, -1 phase 1 gave up. */
+static int equal_walk(val_t a, val_t b, UfMap *m) {
+    /* The frames hold GC pointers: on the C stack or in a scanned block. */
+    EqFrame local[EQUAL_LOCAL_FRAMES], *stack = local;
+    size_t cap = EQUAL_LOCAL_FRAMES, sp = 0, depth = 0;
+    long budget = EQUAL_BUDGET;
 
-/* Phase 1: 1 equal, 0 not equal, -1 gave up. */
-static int equal_fast(val_t a, val_t b) {
-    if (c_stack_exhausted()) return -1;
-    for (;;) {
-        int c = leaf3(a, b);
-        if (c >= 0) return c;
-        if (--eq_budget < 0) return -1;
-        if (!vis_pair(a)) return equal_fast_elements(a, b);
-        c = equal_fast(vcar(a), vcar(b));
-        if (c != 1) return c;
-        a = vcdr(a); b = vcdr(b);             /* the spine in a loop */
-        if (--eq_spine < 0) return -1;
-    }
-}
+#define PUSH_FRAME(fa, fb, len)                                          \
+    do {                                                                 \
+        if (sp == cap) {                                                 \
+            EqFrame *grown = gc_alloc(2 * cap * sizeof(EqFrame));        \
+            memcpy(grown, stack, cap * sizeof(EqFrame));                 \
+            stack = grown; cap *= 2;                                     \
+        }                                                                \
+        stack[sp++] = (EqFrame){ (fa), (fb), 0, (len), depth };          \
+    } while (0)
 
-/* Phase 2. */
-static bool equal_uf(val_t a, val_t b, UfMap *m) {
-    check_c_stack_depth("equal?");
-    for (;;) {
-        int c = leaf3(a, b);
-        if (c >= 0) return c;
-        val_t ra = uf_find(m, a), rb = uf_find(m, b);
-        if (ra == rb) return true;            /* already taken as equal */
-        uf_put(m, ra, rb);                    /* assume equal while comparing */
-        if (!vis_pair(a)) {
-            uint32_t n = container_len(a);
-            for (uint32_t i = 0; i < n; i++)
-                if (!equal_uf(container_ref(a, i), container_ref(b, i), m)) return false;
-            return true;
+    for (;;) {                  /* a, b: containers still to compare */
+        if (!m) {
+            if (--budget < 0 || depth > EQUAL_DEPTH) return -1;
+        } else {
+            val_t ra = uf_find(m, a), rb = uf_find(m, b);
+            if (ra == rb) goto next;          /* already taken as equal */
+            uf_put(m, ra, rb);                /* assume equal while comparing */
         }
-        if (!equal_uf(vcar(a), vcar(b), m)) return false;
-        a = vcdr(a); b = vcdr(b);
+        if (vis_pair(a)) {
+            val_t x = vcar(a), y = vcar(b), u = vcdr(a), v = vcdr(b);
+            int c = equal_leaf(x, y);
+            if (c == 0) return 0;
+            int d = equal_leaf(u, v);
+            if (d == 0) return 0;
+            if (c < 0) {
+                if (d < 0) PUSH_FRAME(u, v, 0);
+                a = x; b = y; depth++;
+                continue;
+            }
+            if (d < 0) { a = u; b = v; continue; }  /* along the spine */
+        } else {
+            uint32_t n = container_len(a);
+            if (n) PUSH_FRAME(a, b, n);
+        }
+    next:                       /* find the next two containers */
+        for (;;) {
+            if (sp == 0) return 1;
+            EqFrame *f = &stack[sp - 1];
+            depth = f->depth;
+            if (f->n == 0) { a = f->a; b = f->b; sp--; break; }
+            int c = 1;
+            val_t x = V_VOID, y = V_VOID;
+            while (c == 1 && f->i < f->n) {
+                x = container_ref(f->a, f->i);
+                y = container_ref(f->b, f->i);
+                f->i++;
+                c = equal_leaf(x, y);
+            }
+            if (c == 0) return 0;
+            if (f->i == f->n) sp--;           /* the last element needs no frame */
+            if (c < 0) { a = x; b = y; depth++; break; }
+        }
     }
+#undef PUSH_FRAME
 }
 
 bool scm_equal(val_t a, val_t b) {
-    long saved_budget = eq_budget, saved_spine = eq_spine;
-    eq_budget = EQUAL_BUDGET; eq_spine = EQUAL_SPINE;
-    int r = equal_fast(a, b);
-    eq_budget = saved_budget; eq_spine = saved_spine;
+    /* Symbolic values come back here through sx_equal. */
+    check_c_stack_depth("equal?");
+    int r = equal_leaf(a, b);
+    if (r >= 0) return r;
+    r = equal_walk(a, b, NULL);
     if (r >= 0) return r;
     UfMap m = { .cap = 1024, .n = 0 };
     m.key = gc_alloc(m.cap * sizeof(val_t));
     m.val = gc_alloc(m.cap * sizeof(val_t));
-    return equal_uf(a, b, &m);
+    return equal_walk(a, b, &m);
 }
 
 /* ---- Hashing ---- */

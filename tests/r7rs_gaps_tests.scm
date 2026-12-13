@@ -47,13 +47,24 @@
        (list (equal? (make-list 300000 1) (make-list 300000 1))
              (equal? (make-list 300000 1) (append (make-list 299999 1) (list 2))))
        '(#t #f))
-;; Deep acyclic nesting reaches as far as before (the walk's frame is the
-;; old one), and a long list stays on the plain walk.
+;; Deep nesting does not depend on the C stack (#652).
 (define (nest-list n) (let loop ((i 0) (x 1)) (if (= i n) x (loop (+ i 1) (list x)))))
 (check "120000-deep nesting" (equal? (nest-list 120000) (nest-list 120000)) #t)
 (check "120000-deep nesting, different leaves"
        (equal? (nest-list 120000) (let loop ((i 0) (x 2)) (if (= i 120000) x (loop (+ i 1) (list x)))))
        #f)
+(check "1500000-deep nesting, past phase 1's depth limit"
+       (equal? (nest-list 1500000) (nest-list 1500000)) #t)
+(define (nest-vec n leaf) (let loop ((i 0) (x leaf)) (if (= i n) x (loop (+ i 1) (vector x i)))))
+(check "300000-deep vectors, equal and not"
+       (list (equal? (nest-vec 300000 1) (nest-vec 300000 1))
+             (equal? (nest-vec 300000 1) (nest-vec 300000 2)))
+       '(#t #f))
+(define (left-tree n leaf) (let loop ((i 0) (x leaf)) (if (= i n) x (loop (+ i 1) (cons x (list i))))))
+(check "200000-deep with containers in car and cdr"
+       (list (equal? (left-tree 200000 1) (left-tree 200000 1))
+             (equal? (left-tree 200000 1) (left-tree 200000 2)))
+       '(#t #f))
 ;; A circular key in a lookup: no hang (an overflow from hashing would also do).
 (check "a circular key in an equal? hash table lookup ends"
        (let ((t (make-hash-table equal?)))
