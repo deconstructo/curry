@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797143345524,
+  "lastUpdate": 1797151924692,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30651,6 +30651,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 85.685,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f9a58385344ae37f7f7c3dc5f251d0769994f109",
+          "message": "Merge pull request #665 from deconstructo/fix/656-mcp-test-polling\n\ntest_mcp.sh: wait for the server instead of sleeping (#656)",
+          "timestamp": "2026-12-13T19:51:11+11:00",
+          "tree_id": "47a6e7e48be6915c0948a824eb7251b3da96881a",
+          "url": "https://github.com/deconstructo/curry/commit/f9a58385344ae37f7f7c3dc5f251d0769994f109"
+        },
+        "date": 1797151923305,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.342,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.796,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 107.659,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 112.301,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 34.538,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 59.031,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 51.316,
             "unit": "ms"
           }
         ]
