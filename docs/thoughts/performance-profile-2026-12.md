@@ -306,6 +306,9 @@ not start with them.
   jump. Tier-up counts calls, and a named `let` gets one count per iteration through `OP_SELF_TAIL_CALL`, but a `do`
   closure is called once. 111 ms as `do`, 21 ms as the same loop in a named `let`. `CURRY_JIT_LOG=1` shows no refusal.
   The same applies to a loop at the top level of a script.
+  **Fixed** by compiling `do` as a closure over its variables that tail-calls itself, as a named `let` does: the
+  2M-iteration loop went from 109 ms to 24 ms (Release, LLVM on), a nested pair from 130 ms to 34 ms. With the JIT off
+  the loop takes the same 110 ms as before.
 - **The JIT does not help procedures called through `apply`**: `core-apply` 41.5 ms with the JIT against 39.6 ms
   without. Not investigated further.
 

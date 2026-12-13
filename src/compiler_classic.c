@@ -1668,8 +1668,9 @@ static void compile_unless(Compiler *c, val_t args, bool tail, int line) {
 
 static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     /* (do ((var init step) ...) (test expr...) body...)
-       Wrap in a zero-arg lambda so do vars start at slot 0, avoiding
-       slot-index conflicts when do appears as a call argument. */
+       Compiled as a closure called with the inits, so the do vars start at
+       slot 0 and cannot conflict with slots when do appears as a call
+       argument. */
     require_min_args(args, 2, "do");
     val_t var_specs = vcar(args);
     val_t term      = vcar(vcdr(args));
@@ -1690,35 +1691,32 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2))
         require_min_args(vcar(vs2), 2, "do");
 
+    /* The loop is a closure over its variables that tail-calls itself, as a
+     * named let does (#644). A back jump inside a closure called once never
+     * reaches the tier-up threshold (it counts calls); one OP_SELF_TAIL_CALL
+     * per iteration does, and the JIT's compiled code takes over from the
+     * next iteration. Each iteration is a fresh call, so it binds fresh
+     * variables (R7RS) and a boxed one gets a new box in the prologue. The
+     * inits are arguments, evaluated in the scope outside the loop (an init
+     * does not see the variables before it, #495). */
+    int nv = 0;
+    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) nv++;
+    check_call_argc(nv);
+
     Compiler *lc = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
     init_compiler(lc, c, "<do>");
-    lc->chunk->arity = 0;
+    lc->chunk->arity = nv;
     Compiler *d = lc;       /* alias so the rest of the function is readable */
-    begin_scope(d);
-
-    /* Evaluate every init first, each in the scope outside the loop (an init
-     * does not see the variables before it, #495): the values wait on the
-     * stack as pending slots, then become the variables. */
-    int init_base = d->local_count;
     val_t vs = var_specs;
-    while (vis_pair(vs)) {
-        compile(d, vcar(vcdr(vcar(vs))), false, line);
-        reserve_pending_slot(d);
-        vs = vcdr(vs);
-    }
-    release_pending_slots(d, init_base);
-    vs = var_specs;
     while (vis_pair(vs)) {
         add_local(d, vcar(vcar(vs)));
         mark_initialised(d);
         box_bind(d, d->local_count - 1);   /* #448 */
         vs = vcdr(vs);
     }
+    begin_scope(d);
 
-    /* Loop head */
-    int loop_start = chunk_pos(d->chunk);
-
-    /* Test — OP_JUMP_TRUE pops its condition in both branches */
+    /* Test: OP_JUMP_TRUE pops its condition in both branches */
     compile(d, test_expr, false, line);
     int exit_jmp = emit_jump(d, OP_JUMP_TRUE, line);
 
@@ -1731,33 +1729,19 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
         vs = next;
     }
 
-    /* Compute all step values first (so they don't see their own update) */
-    int nv = 0;
-    vs = var_specs;
-    while (vis_pair(vs)) { nv++; vs = vcdr(vs); }
-
-    /* Tier 2.4 fix (found by independent code review; same bug class,
-     * same fix, as SF_VALUES/SF_APPLY/SF_CALL_WITH_VALUES's own "Tier 2.4
-     * fix" comments above): this loop predates reserve_pending_slot and
-     * was never updated for it. A step expression that is itself a
-     * let / let* / letrec / letrec* / named-let now splices real locals
-     * directly into `d` -- without this bracketing, a LATER step's own
-     * splice computes its new locals' slot indices against a
-     * d->local_count that doesn't account for the EARLIER steps' own
-     * already-pushed, still-pending values, aliasing physical stack
-     * positions those earlier steps are still using.
+    /* Compute all step values first (so they don't see their own update),
+     * then tail-call the loop with them. OP_SELF_TAIL_CALL closes the
+     * frame's upvalues, so a closure that captured a variable keeps that
+     * iteration's value.
      *
-     * `base` itself is unrelated to this bracketing: it identifies the nv
-     * PERSISTENT loop-variable slots (added via add_local during the init
-     * phase above, at the very top of this function), which is exactly
-     * `saved - nv` -- `saved` (== d->local_count right before this loop)
-     * only equals `d->local_count - nv` measured AFTER the loop when
-     * nothing in between changes local_count, which no longer holds once
-     * a step can splice new locals of its own; capturing `saved` before
-     * this loop and subtracting nv from IT is what stays correct in both
-     * cases. Confirmed as a real, silent wrong-value bug: `(do ((i 0 (+ i
-     * 1)) (acc 0 (+ acc (let ((x 1)) x)))) ((= i 3) acc))` returned 0
-     * instead of 3 before this fix. */
+     * Tier 2.4 fix (found by independent code review; same bug class, same
+     * fix, as SF_VALUES/SF_APPLY/SF_CALL_WITH_VALUES's own "Tier 2.4 fix"
+     * comments above): a step expression that is itself a let / let* /
+     * letrec / letrec* / named-let splices real locals directly into `d`,
+     * so each step's pushed value must be a pending slot or a later step's
+     * splice aliases the stack position an earlier step still uses. Confirmed
+     * as a real, silent wrong-value bug: `(do ((i 0 (+ i 1)) (acc 0 (+ acc
+     * (let ((x 1)) x)))) ((= i 3) acc))` returned 0 instead of 3. */
     int saved = d->local_count;
     vs = var_specs;
     while (vis_pair(vs)) {
@@ -1767,22 +1751,8 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
         reserve_pending_slot(d);
         vs = vcdr(vs);
     }
-    int base = saved - nv;
     release_pending_slots(d, saved);
-    /* Each iteration binds fresh variables (R7RS): a closure that captured
-     * one keeps that iteration's value, so its upvalue is closed before the
-     * slot is reused, and a boxed variable gets a new box. (A step
-     * expression is compiled, so every capture is known by now.) */
-    for (int i = nv - 1; i >= 0; i--) {
-        Local *lv = &d->locals[base + i];
-        if (lv->captured) emit_ab(d, OP_CLOSE_UP, (uint8_t)(base + i), line);
-        emit_ab(d, OP_STORE_LOCAL, (uint8_t)(base + i), line);
-        if (lv->boxed) emit_ab(d, OP_BOX_LOCAL, (uint8_t)(base + i), line);
-    }
-
-    /* Jump back to loop head */
-    int back = emit_jump(d, OP_JUMP, line);
-    chunk_patch16(d->chunk, back, (uint16_t)loop_start);
+    emit_ab(d, OP_SELF_TAIL_CALL, (uint8_t)nv, line);
 
     /* Exit (condition already popped by JUMP_TRUE) */
     patch_jump(d, exit_jmp);
@@ -1801,7 +1771,19 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
         chunk_emit(c->chunk, lc->upvals[k].is_local ? 1 : 0, line);
         chunk_emit(c->chunk, (uint8_t)lc->upvals[k].index, line);
     }
-    emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
+
+    /* The closure and the inits wait on the stack as pending values while
+     * each init compiles (see compile_call), then OP_CALL consumes them. */
+    int outer_saved = c->local_count;
+    reserve_pending_slot(c);
+    vs = var_specs;
+    while (vis_pair(vs)) {
+        compile(c, vcar(vcdr(vcar(vs))), false, line);
+        reserve_pending_slot(c);
+        vs = vcdr(vs);
+    }
+    release_pending_slots(c, outer_saved);
+    emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, (uint8_t)nv, line);
 }
 
 /* ── with-exception-handler native compilation ───────────────────────── */
