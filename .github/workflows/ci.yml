@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libgc-dev libgmp-dev libmpfr-dev cmake build-essential pkg-config \
+            libgc-dev libgmp-dev libmpfr-dev libreadline-dev cmake build-essential pkg-config \
             libssl-dev libsqlite3-dev libcurl4-openssl-dev \
             libpng-dev libjpeg-dev libgit2-dev libplplot-dev \
             redis-server mosquitto gdb
@@ -85,7 +85,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libgc-dev libgmp-dev libmpfr-dev cmake build-essential pkg-config \
+            libgc-dev libgmp-dev libmpfr-dev libreadline-dev cmake build-essential pkg-config \
             libssl-dev libsqlite3-dev libcurl4-openssl-dev \
             libpng-dev libjpeg-dev libgit2-dev libplplot-dev \
             redis-server mosquitto llvm-18-dev gdb

@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Fixed.**
+- `equal?` no longer recurses on the C stack, so deeply nested data is compared instead of raising `stack-overflow`. In a GCC 16 Release build the limit had been under 100,000 levels (#652).
+- Built with GNU readline, the REPL no longer writes prompts and echoes to stdout when input is piped (#653).
+
 ### 1.38.0 - 2026-12-13
 
 **New: a sampling profiler (#639).** `curry --sample-profile` and the `sampler-*` procedures in `(curry profiling)` sample the Scheme stack of every thread that has a VM every few milliseconds. It gives a flat table (self and inclusive samples, recursion counted once) and a table of whole stacks for `flamegraph.pl` or speedscope. Overhead is a few percent, against 75-140% for the call profiler, and it sees actors and pool workers. The procedures have Akkadian and cuneiform names (#642).

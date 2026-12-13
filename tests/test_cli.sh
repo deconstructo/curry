@@ -661,6 +661,15 @@ check "piped REPL drops the rest of the bad line, runs the next" "$out" "13"
 n=$(printf '%s\n' "$err" | grep -c "read-error" || true)
 check "piped REPL reports the bad line once" "$n" "1"
 
+# #653: GNU readline wrote prompts and echoed piped input; a piped ,quit must
+# also leave the history file alone.
+HIST_HOME="$TMPDIR_CLI/histhome"
+mkdir -p "$HIST_HOME"
+printf 'keep-me\n' > "$HIST_HOME/.curry_history"
+out=$(printf '(display 42)\n,quit\n' | HOME="$HIST_HOME" "$CURRY" 2>/dev/null | tail -1)
+check "piped REPL writes no prompt or echo" "$out" "42"
+check "piped ,quit leaves the history file alone" "$(cat "$HIST_HOME/.curry_history")" "keep-me"
+
 # #547: a script that ends while an actor is still compiling under
 # CURRY_JIT=force crashed in about half the runs (exit() destroyed LLVM's
 # global objects under the actor's compile). Ten runs, each must exit 0.
