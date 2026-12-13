@@ -1,6 +1,6 @@
 # Changelog
 
-### Unreleased
+### 1.39.0 - 2026-12-13
 
 **New: `(curry sdl3)` (#648).** Windows, 2D rendering (colours, blending, rectangles, lines, points, debug text), events, keyboard and mouse state, and timing through SDL3, written in Scheme on top of `(curry ffi)`. SDL3 3.2 or later is loaded when you import the module, so the only build flag is `BUILD_FFI=ON`. Textures, surfaces, audio, gamepads and joysticks, the clipboard, dialogs, and SDL3_image and SDL3_ttf are not ported yet; SDL's GPU API is left out on purpose, because `(curry qt6)` already has the `gpu-*` layer. See `docs/reference/module-sdl3.md` and `examples/sdl3-demo.scm`. Tested on macOS, including the demo in a real window (keyboard and mouse input were not exercised there). The test suite runs on SDL's dummy video driver and skips when SDL3 is not installed, so CI does not run it.
 
