@@ -99,11 +99,12 @@ bool scm_eqv(val_t a, val_t b) {
  * in cars or elements (a cycle through one goes deeper without end) or after
  * EQUAL_BUDGET pairs and elements (a circular cdr spine, or structure shared
  * very many times). Both limits are what cyclic data costs before phase 2, so
- * they bound its time and memory; deeper acyclic data is compared there. Phase 2 then compares again with union-find over the
- * containers met (Adams and Dybvig, "Efficient nondestructive equality
- * checking for trees and graphs"): two containers already found in one class
- * are taken as equal, so a cycle is entered once. The result is #t for
- * structures that unfold to the same (possibly infinite) tree. */
+ * they bound its time and memory; deeper acyclic data is compared there.
+ * Phase 2 then compares again with union-find over the containers met (Adams
+ * and Dybvig, "Efficient nondestructive equality checking for trees and
+ * graphs"): two containers already found in one class are taken as equal, so
+ * a cycle is entered once. The result is #t for structures that unfold to the
+ * same (possibly infinite) tree. */
 #define EQUAL_BUDGET 10000000
 #define EQUAL_DEPTH     10000
 
