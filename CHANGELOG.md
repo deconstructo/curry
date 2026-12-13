@@ -2,9 +2,28 @@
 
 ### Unreleased
 
+**New: `(curry sdl3)` (#648).** Windows, 2D rendering (colours, blending, rectangles, lines, points, debug text), events, keyboard and mouse state, and timing through SDL3, written in Scheme on top of `(curry ffi)`. SDL3 3.2 or later is loaded when you import the module, so the only build flag is `BUILD_FFI=ON`. Textures, surfaces, audio, gamepads and joysticks, the clipboard, dialogs, and SDL3_image and SDL3_ttf are not ported yet; SDL's GPU API is left out on purpose, because `(curry qt6)` already has the `gpu-*` layer. See `docs/reference/module-sdl3.md` and `examples/sdl3-demo.scm`. Tested on macOS, including the demo in a real window (keyboard and mouse input were not exercised there). The test suite runs on SDL's dummy video driver and skips when SDL3 is not installed, so CI does not run it.
+
+**Changed: the collector starts with a 32 MB heap and one marker thread (#645).** A fresh process had a heap of about 1.7 MB and one marker thread per core. A loop that allocates 30 MB ran about 150 collections, and every collection woke all the marker threads and waited for the slowest. The heap is reserved but not touched, so start-up time and resident memory are unchanged. `GC_INITIAL_HEAP_SIZE` and `GC_MARKERS` still override both values, and `(gc-stats)` shows what is in effect. A `--gc-max-heap` below 32 MB does not shrink the initial heap. On an Apple M1 Max a parallel `map` takes 0.35 and six allocating actors 0.40 of the old time, a flonum loop 0.68, and a 6M-pair live set (about 800 MB) 0.67 with a longest pause of 325 ms instead of 586 ms. Two or four markers did not help the threaded workloads; only one did. These numbers are from macOS only: on Linux CI the benchmarks showed no slowdown, but that machine is too noisy to show a gain, and a machine with many performance cores and a very large live set may do better with `GC_MARKERS=N`. See "Defaults" in `docs/reference/gc.md`.
+
+**Changed: one-argument `gcd` and `lcm` check their argument (#655).** `(gcd 'a)`, `(gcd "x")`, `(gcd 1/2)`, `(gcd 4.5)` and `(gcd 1+2i)` returned their argument. They now raise, as two or more arguments already did. An inexact integer is still accepted: `(gcd 4.0)` is `4.0`. `(gcd x)` with a symbolic `x` used to return `(abs x)` and now raises.
+
+**Changed: signed zero in sums (#643, #658).** `(+ -0.0 -0.0)`, `(+ -0.0)` and `(+ -0.0+1.0i)` keep the sign of the zero, as IEEE says. They gave `0.0` before, because the sum started from an exact `0`. `(+ -0.0 0)` is still `0.0` (#650).
+
+**Changed: `do` is a closure that calls itself (#644).** The call profiler counts one call of `<do>` for each iteration instead of one in total. A `do` with more than 255 variables raises "too many arguments".
+
+**Faster.**
+- `do` loops reach the JIT (#644). A `do` was a closure called once that looped with a back jump, and the JIT counts calls, so it never compiled one. A 2M-iteration loop went from 109 ms to about 24 ms, and a nested pair from 130 ms to 34 ms. With the JIT off the speed is the same as before.
+- `(+ a b)` and `(* a b)` start from the first argument instead of from 0 and 1 (#643). The first step copied `a` for every type but a fixnum. MPFR arithmetic takes 0.37 of the old time, bignum addition 0.51, complex arithmetic 0.55, and flonum addition and multiplication 0.60.
+- `gcd` and `lcm` of two fixnums, `modulo` of two fixnums, and an addition that leaves the fixnum range avoid GMP (#646). `gcd` takes 0.64 of the old time, `lcm` 0.53, `modulo` about 0.8, and an overflowing addition 0.76. A result beyond the fixnum range (the magnitude of the smallest fixnum, 2^61) still takes the GMP path and is correct.
+
 **Fixed.**
 - `equal?` no longer recurses on the C stack, so deeply nested data is compared instead of raising `stack-overflow`. In a GCC 16 Release build the limit had been under 100,000 levels (#652).
 - Built with GNU readline, the REPL no longer writes prompts and echoes to stdout when input is piped (#653).
+
+**New: for developers.** Test suites `do_loop` (#644), `add_mul_first_arg` (#643, #650), `fixnum_gcd_add` (#646, #655) and `gc_defaults` (#645), each also run with `CURRY_JIT=force`. `docs/thoughts/performance-profile-2026-12.md` records what was done for each item of the profile.
+
+**Known limits.** `(+ -0.0 0)` is `0.0` where treating the exact `0` as an identity would give `-0.0`; undecided (#650). `(gcd 4.0 6)` and `(lcm 32.0 -36)` raise where R7RS gives `2.0` and `288.0` (#661). The `sampler` test failed once on a loaded Linux runner with `CURRY_JIT=force` (#660), and the `mcp` test waits fixed times for its server and fails on a heavily loaded machine (#656).
 
 ### 1.38.0 - 2026-12-13
 
