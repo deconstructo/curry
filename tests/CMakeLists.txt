@@ -260,9 +260,13 @@ add_test(NAME srfi_s210_multiple_values COMMAND curry --clear-cache ${CMAKE_CURR
 add_test(NAME srfi_s54_cat COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_s54_cat_tests.scm)
 add_test(NAME srfi_9_31_45 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_9_31_45_tests.scm)
 add_test(NAME case_lambda COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/case_lambda_tests.scm)
-add_test(NAME websocket COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/websocket_tests.scm)
-add_test(NAME websocket_server COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/websocket_server_tests.scm)
-add_test(NAME ros COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/ros_tests.scm)
+# Issue #604: these three still hang now and then, too rarely to reproduce.
+# run_with_hang_dump.sh prints every thread's stack after 45 s (past the
+# mock servers' 30 s accept timeout, before the CTest TIMEOUT below).
+foreach(t websocket websocket_server ros)
+    add_test(NAME ${t} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run_with_hang_dump.sh 45
+             $<TARGET_FILE:curry> --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
+endforeach()
 # Issue #110: observed in CI (macos-latest, Release, under ctest -j
 # full-suite contention, twice in a row on 2026-08-31) -- the "websocket"
 # test hung completely silent for 28+ minutes until the whole job was
@@ -284,7 +288,7 @@ add_test(NAME ros COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/ros_te
 # rare hang: even with the port-contention root cause closed, an
 # open-ended hang from some OTHER cause is still better caught as a fast,
 # diagnosable CTest TIMEOUT than a silent 28+ minute CI stall.
-set_tests_properties(websocket websocket_server ros PROPERTIES TIMEOUT 60)
+set_tests_properties(websocket websocket_server ros PROPERTIES TIMEOUT 90)
 add_test(NAME srfi_95_78_212 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_95_78_212_tests.scm)
 add_test(NAME srfi_141 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_141_tests.scm)
 add_test(NAME srfi_41 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_41_tests.scm)
