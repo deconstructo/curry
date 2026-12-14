@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797205661384,
+  "lastUpdate": 1797207807843,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30769,6 +30769,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 71.026,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "36c7887d1b75023ef4a81cc369210dacd7f43d91",
+          "message": "Merge pull request #667 from deconstructo/fix/604-hang-dump\n\ntest(#604): dump thread stacks when a websocket or ros test hangs",
+          "timestamp": "2026-12-14T11:22:53+11:00",
+          "tree_id": "7cd505bf1f14b488528e419918c20bb48193040e",
+          "url": "https://github.com/deconstructo/curry/commit/36c7887d1b75023ef4a81cc369210dacd7f43d91"
+        },
+        "date": 1797207806422,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.884,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.35,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 102.385,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 97.372,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 38.914,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 55.111,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 49.367,
             "unit": "ms"
           }
         ]
