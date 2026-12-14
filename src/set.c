@@ -54,10 +54,9 @@ static bool same_double(double x, double y) {
     return memcmp(&x, &y, sizeof x) == 0;
 }
 
-bool scm_eqv(val_t a, val_t b) {
-    if (a == b) return true;
+/* Everything scm_eqv below does not settle itself. */
+static __attribute__((noinline)) bool eqv_slow(val_t a, val_t b) {
     /* Same-type numeric comparisons */
-    if (vis_fixnum(a) && vis_fixnum(b)) return vunfix(a) == vunfix(b);
     if (vis_flonum(a) && vis_flonum(b)) return same_double(vfloat(a), vfloat(b));
     if (vis_bignum(a) && vis_bignum(b)) return mpz_cmp(as_big(a)->z, as_big(b)->z) == 0;
     if (vis_rational(a) && vis_rational(b)) return mpq_equal(as_rat(a)->q, as_rat(b)->q);
@@ -87,6 +86,15 @@ bool scm_eqv(val_t a, val_t b) {
     if (vis_char(a) && vis_char(b)) return vunchr(a) == vunchr(b);
     if (vis_symbol(a) && vis_symbol(b)) return a == b; /* interned, so pointer eq */
     return false;
+}
+
+/* memv and assv call this once per element. It is split so that the
+ * two common answers cost no prologue: with eqv_slow inlined, clang saved
+ * three registers on every call, and assv took 40% longer than under gcc. */
+bool scm_eqv(val_t a, val_t b) {
+    if (a == b) return true;
+    if (vis_fixnum(a) && vis_fixnum(b)) return false;   /* unequal fixnums */
+    return eqv_slow(a, b);
 }
 
 /* equal? (#519). R7RS: it must terminate on circular structure.
