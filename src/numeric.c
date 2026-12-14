@@ -600,6 +600,10 @@ val_t num_add(val_t a, val_t b) {
         val_t br = vis_complex(b) ? as_cpx(b)->real : b;
         val_t bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A real addend has no imaginary part to add: -0.0 + exact 0 is 0.0,
+         * so (+ -0.0-0.0i 0.0) lost the sign of its imaginary part (#675). */
+        if (!vis_complex(a)) return num_make_complex(num_add(ar, br), bi);
+        if (!vis_complex(b)) return num_make_complex(num_add(ar, br), ai);
         return num_make_complex(num_add(ar, br), num_add(ai, bi));
     }
     if (vis_oct(a) || vis_oct(b)) {
@@ -774,6 +778,11 @@ val_t num_mul(val_t a, val_t b) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A real times a complex scales each part. The full formula treats the
+         * real as r+0i, and the terms with its made-up 0 turn a -0.0 into 0.0:
+         * (* -1 0.0+0.0i) had the imaginary part 0.0 (#675). */
+        if (!vis_complex(a)) return num_make_complex(num_mul(a, br), num_mul(a, bi));
+        if (!vis_complex(b)) return num_make_complex(num_mul(ar, b), num_mul(ai, b));
         return num_make_complex(
             num_sub(num_mul(ar,br), num_mul(ai,bi)),
             num_add(num_mul(ar,bi), num_mul(ai,br))
@@ -838,7 +847,16 @@ val_t num_div(val_t a, val_t b) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A complex divided by a real divides each part, as in num_mul (#675). */
+        if (!vis_complex(b)) return num_make_complex(num_div(ar, b), num_div(ai, b));
         val_t denom = num_add(num_mul(br, br), num_mul(bi, bi));
+        /* A real divided by a complex: the made-up 0 imaginary part of the real
+         * must not be added to the products. -1 * x is -x for a flonum zero. */
+        if (!vis_complex(a))
+            return num_make_complex(
+                num_div(num_mul(ar, br), denom),
+                num_div(num_mul(vfix(-1), num_mul(ar, bi)), denom)
+            );
         return num_make_complex(
             num_div(num_add(num_mul(ar, br), num_mul(ai, bi)), denom),
             num_div(num_sub(num_mul(ai, br), num_mul(ar, bi)), denom)
