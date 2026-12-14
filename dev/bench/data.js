@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797216859710,
+  "lastUpdate": 1797231114084,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30946,6 +30946,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 85.709,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "19c913269c255ec7ed14414b18ac60fed596f199",
+          "message": "Merge pull request #670 from deconstructo/perf/spacetime-widget-updates\n\nProfile the Qt examples in Grafana; spacetime: update label and slider less often",
+          "timestamp": "2026-12-14T17:51:15+11:00",
+          "tree_id": "c86a15fea50a58b3953cd9a9fa2448664d1c8e0f",
+          "url": "https://github.com/deconstructo/curry/commit/19c913269c255ec7ed14414b18ac60fed596f199"
+        },
+        "date": 1797231112717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.463,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.849,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 146.887,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 152.596,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 50.947,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 83.992,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.001,
             "unit": "ms"
           }
         ]
