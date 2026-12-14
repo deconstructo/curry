@@ -694,7 +694,6 @@ val_t sx_poly_factor(val_t p, val_t var) {
         }
 
         /* Try Kronecker for degrees 1 .. floor(dfi/2) */
-        val_t remaining = factor;
         int drem = dfi;
         val_t *crem = cf;
         bool found_any = false;
@@ -1413,7 +1412,7 @@ static val_t integrate_pf_term(val_t A, val_t f, long k, val_t var) {
 
     if (df == 1) {
         /* Linear factor: f = c[1]*var + c[0] */
-        val_t a = cf[1], b = cf[0];
+        val_t a = cf[1];
         if (qzero(a)) return V_VOID;
         if (k == 1) {
             /* (A/a) * log|f| */

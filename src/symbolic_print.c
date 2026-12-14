@@ -473,7 +473,6 @@ static void sl_mv_unit(val_t port, const void *ctx, int i) {
     port_write_char(port, '}');
 }
 
-static val_t sl_sur_coef(const void *ctx, int i) { return ((const Surreal *)ctx)->data[2*i+1]; }
 static void sl_sur_unit(val_t port, const void *ctx, int i) {
     val_t e = ((const Surreal *)ctx)->data[2*i];
     if (num_cmp(e, vfix(1)) == 0)       pws(port, "\\omega");
