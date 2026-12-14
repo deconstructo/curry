@@ -9,6 +9,8 @@
 (define pass 0)
 (define fail 0)
 
+;; Flushed after each line: a hung run is killed, and unflushed output would
+;; be lost with it (issue #604).
 (define (check label got expected)
   (if (equal? got expected)
       (begin (display "PASS: ") (display label) (newline)
@@ -16,7 +18,8 @@
       (begin (display "FAIL: ") (display label)
              (display " — got ") (write got)
              (display "  expected ") (write expected) (newline)
-             (set! fail (+ fail 1)))))
+             (set! fail (+ fail 1))))
+  (flush-output-port (current-output-port)))
 
 (define ws-guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
 
