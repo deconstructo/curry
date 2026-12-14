@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797211829882,
+  "lastUpdate": 1797216859710,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -30887,6 +30887,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 73.87,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35cf0c24538a95a9287c2ba64e79f5cd38ae0bfb",
+          "message": "Merge pull request #669 from deconstructo/perf/eqv-fast-path\n\nKeep scm_eqv's quick answers free of a stack frame",
+          "timestamp": "2026-12-14T13:53:32+11:00",
+          "tree_id": "9279179da14e5d5365422a7361f8f7ff04366eba",
+          "url": "https://github.com/deconstructo/curry/commit/35cf0c24538a95a9287c2ba64e79f5cd38ae0bfb"
+        },
+        "date": 1797216857549,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.76,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.077,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 183.227,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 183.118,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.492,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 96.727,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 85.709,
             "unit": "ms"
           }
         ]
