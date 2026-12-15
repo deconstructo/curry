@@ -3807,6 +3807,9 @@ static bool limit_bounded_factor(val_t e) {
     return as_symexpr(e)->nargs == 1 && (op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH);
 }
 
+/* Negative powers below this are not rewritten: -n must not wrap around (the most negative fixnum). */
+#define LIMIT_MAX_NEGPOW 1000000
+
 static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int depth) {
     /* LHOPITAL_MAX below only bounds the L'Hopital-iteration count
      * (depth+1 calls); the separate tree-structural recursion into each
@@ -3907,11 +3910,12 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
          * negative power raises "division by zero" (#718). Not simplified: that would turn it back
          * into the negative power. */
         if (!limit_legacy(dir) && op == SX_EXPT && n == 2 && vis_fixnum(args[1]) && vunfix(args[1]) < 0 &&
-            sx_depends_on(args[0], var)) {
+            vunfix(args[1]) > -LIMIT_MAX_NEGPOW && sx_depends_on(args[0], var)) {
             val_t den[2] = { args[0], vfix(-vunfix(args[1])) };
             val_t q[2] = { vfix(1), sx_make_expr(SX_EXPT, 2, den) };
             val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, q), var, point, dir, depth);
-            return limit_holds_unevaluated(r) ? sx_limit_unevaluated(expr, var, point) : r;
+            /* the quotient rules could not decide: the rules below may (1 - cos x)^-1 at 0 */
+            if (!limit_holds_unevaluated(r)) return r;
         }
         if (op == SX_EXPT && n == 2) {
             val_t base = args[0], expo = args[1];
@@ -3941,6 +3945,10 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 if (!limit_legacy(dir)) return sx_limit_unevaluated(expr, var, point);
             }
             /* Non-indeterminate: both limits are determinate numbers */
+            /* an exact 0 to a negative power is a pole, not a number: num_expt would raise (#718) */
+            if (!limit_legacy(dir) && limit_is_num(bv) && !vis_complex(bv) && vis_exact(bv) && num_is_zero(bv) &&
+                limit_is_num(ev) && !vis_complex(ev) && num_to_double(ev) < 0.0)
+                return sx_limit_unevaluated(expr, var, point);
             if ((limit_legacy(dir) ? vis_number(bv) && vis_number(ev) : limit_is_num(bv) && limit_is_num(ev)) &&
                 !(vis_flonum(bv) && isnan(num_to_double(bv))) &&
                 !(vis_flonum(ev) && isnan(num_to_double(ev))))
@@ -3980,6 +3988,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 for (int i = 0; i < n; i++)
                     if (vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXPT && as_symexpr(args[i])->nargs == 2 &&
                         vis_fixnum(as_symexpr(args[i])->args[1]) && vunfix(as_symexpr(args[i])->args[1]) < 0 &&
+                        vunfix(as_symexpr(args[i])->args[1]) > -LIMIT_MAX_NEGPOW &&
                         sx_depends_on(as_symexpr(args[i])->args[0], var))
                         nneg++;
                 if (nneg > 0) {
@@ -3989,7 +3998,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     for (int i = 0; i < n; i++) {
                         SymExpr *a = vis_symexpr(args[i]) ? as_symexpr(args[i]) : NULL;
                         if (a && a->op == SX_EXPT && a->nargs == 2 && vis_fixnum(a->args[1]) && vunfix(a->args[1]) < 0 &&
-                            sx_depends_on(a->args[0], var)) {
+                            vunfix(a->args[1]) > -LIMIT_MAX_NEGPOW && sx_depends_on(a->args[0], var)) {
                             val_t pw[2] = { a->args[0], vfix(-vunfix(a->args[1])) };
                             den[nd++] = sx_make_expr(SX_EXPT, 2, pw);
                         } else num[nn++] = args[i];
@@ -3998,7 +4007,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     qn[0] = nn == 0 ? vfix(1) : nn == 1 ? num[0] : sx_make_expr(SX_MUL, nn, num);
                     qn[1] = nd == 1 ? den[0] : sx_make_expr(SX_MUL, nd, den);
                     val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, qn), var, point, dir, depth);
-                    return limit_holds_unevaluated(r) ? sx_limit_unevaluated(expr, var, point) : r;
+                    if (!limit_holds_unevaluated(r)) return r;   /* else the product rules below */
                 }
             }
             val_t *la = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));

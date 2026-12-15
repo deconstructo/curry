@@ -217,6 +217,9 @@
 (check "x^-1 e^-x at infinity" (lim (* (expt x -1) (exp (- x))) +inf.0) 0)
 (check "(x - 1)^-1 (x^2 - 1) at 1" (lim (* (expt (- x 1) -1) (- (* x x) 1)) 1) 2)
 
+(check "the most negative fixnum power does not recurse" (unevaluated? (lim (expt x -2305843009213693952) 0 'right)) #t)
+(check "(1 - cos x)^-1 at 0 still +inf" (lim (expt (- 1 (cos x)) -1) 0) +inf.0)
+
 ;; #717: a complex constant times a vanishing factor over an infinite one
 (check "x (i/x) at infinity" (lim (* x (/ +i x)) +inf.0) +i)
 (check "x ((2+i)/x) at infinity" (lim (* x (/ 2+i x)) +inf.0) 2+i)
