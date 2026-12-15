@@ -126,6 +126,7 @@ add_test(NAME complex_compare COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE
 add_test(NAME number_syntax_strict COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/number_syntax_strict_tests.scm)
 add_test(NAME bignum_sign COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/bignum_sign_tests.scm)
 add_test(NAME complex_inverse COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/complex_inverse_tests.scm)
+add_test(NAME octonion_ops COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/octonion_ops_tests.scm)
 add_test(NAME real_domain_complex COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/real_domain_complex_tests.scm)
 add_test(NAME quotient_fixnum_min COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/quotient_fixnum_min_tests.scm)
 add_test(NAME integer_flonum_division COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/integer_flonum_division_tests.scm)
