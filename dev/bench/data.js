@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797371713615,
+  "lastUpdate": 1797372164416,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32421,6 +32421,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 48.961,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aee253133a3be0fbc9c21c76e8ecfa927930dcde",
+          "message": "Merge pull request #725 from deconstructo/fix/717-718-limit-complex-and-negative-powers\n\nlimit: negative integer powers at an exact point, complex constant factors (#717, #718)",
+          "timestamp": "2026-12-16T09:01:26+11:00",
+          "tree_id": "b67156b2b55c9c305d81fdf6e56e3f7c1845705c",
+          "url": "https://github.com/deconstructo/curry/commit/aee253133a3be0fbc9c21c76e8ecfa927930dcde"
+        },
+        "date": 1797372162845,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.52,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.71,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 115.97,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 115.609,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 36.801,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 60.204,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.291,
             "unit": "ms"
           }
         ]
