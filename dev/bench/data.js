@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797370218897,
+  "lastUpdate": 1797370770579,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32244,6 +32244,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 86.292,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5b8cf70400d940602c58b94b27182d0c3babc695",
+          "message": "Merge pull request #716 from deconstructo/fix/715-mpfr-inverse-domain\n\nMPFR asin, acos, acosh, atanh outside the real domain are complex (#715)",
+          "timestamp": "2026-12-16T08:38:48+11:00",
+          "tree_id": "e071eff45de005fe660cfdb1125eaf892cac8959",
+          "url": "https://github.com/deconstructo/curry/commit/5b8cf70400d940602c58b94b27182d0c3babc695"
+        },
+        "date": 1797370768960,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.668,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.848,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 156.527,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 154.549,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 45.498,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 84.765,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 75.645,
             "unit": "ms"
           }
         ]
