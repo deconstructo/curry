@@ -213,6 +213,8 @@ static void sp_infix(val_t expr, int ctx, val_t port) {
         pws(port, "acos("); sp_infix(a[0], SP_LOW, port); port_write_char(port, ')');
     } else if (op == SX_ATAN && n == 1) {
         pws(port, "atan("); sp_infix(a[0], SP_LOW, port); port_write_char(port, ')');
+    } else if (op == SX_ATAN2 && n == 2) {
+        pws(port, "atan2("); sp_infix(a[0], SP_LOW, port); pws(port, ", "); sp_infix(a[1], SP_LOW, port); port_write_char(port, ')');
     } else if (op == SX_ASINH && n == 1) {
         pws(port, "asinh("); sp_infix(a[0], SP_LOW, port); port_write_char(port, ')');
     } else if (op == SX_ACOSH && n == 1) {
@@ -702,6 +704,8 @@ static void sl_latex(val_t expr, int ctx, val_t port) {
         pws(port, "\\arccos\\!\\left("); sl_latex(a[0], SP_LOW, port); pws(port, "\\right)");
     } else if (op == SX_ATAN && n == 1) {
         pws(port, "\\arctan\\!\\left("); sl_latex(a[0], SP_LOW, port); pws(port, "\\right)");
+    } else if (op == SX_ATAN2 && n == 2) {
+        pws(port, "\\operatorname{atan2}\\!\\left("); sl_latex(a[0], SP_LOW, port); pws(port, ", "); sl_latex(a[1], SP_LOW, port); pws(port, "\\right)");
     } else if (op == SX_ASINH && n == 1) {
         pws(port, "\\operatorname{arcsinh}\\!\\left("); sl_latex(a[0], SP_LOW, port); pws(port, "\\right)");
     } else if (op == SX_ACOSH && n == 1) {
