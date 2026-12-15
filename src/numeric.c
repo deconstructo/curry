@@ -2018,6 +2018,19 @@ val_t num_atan2(val_t y, val_t x) {
         val_t num = sur_sub(sur_mul(sur_from_val(x0), dy), sur_mul(sur_from_val(y0), dx));
         return sur_add(sur_from_val(f), sur_div(num, sur_from_val(r2)));
     }
+    if ((vis_complex(y) || vis_complex(x)) && !(num_is_zero(x) && num_is_zero(y))) {   /* (0, 0) as for real arguments */
+        /* A complex argument: atan2(y, x) = -i log((x + i y) / sqrt(x^2 + y^2)), the angle whose
+         * tangent is y/x. For real arguments it is the real angle in (-pi, pi]; the parts of a
+         * complex argument were dropped to doubles and the imaginary ones ignored (#730). Where
+         * x^2 + y^2 = 0 (x = 1, y = i) there is no such angle. */
+        val_t r2 = num_add(num_mul(x, x), num_mul(y, y));
+        if (num_is_zero(r2))
+            scm_raise(V_FALSE, "atan: undefined for x^2 + y^2 = 0");
+        val_t i = num_make_complex(vfix(0), vfix(1));
+        val_t z = num_add(x, num_mul(i, y));
+        val_t w = num_log(num_div(z, num_sqrt(r2)));
+        return num_mul(num_make_complex(vfix(0), vfix(-1)), w);
+    }
     if (vis_mpfr(y) || vis_mpfr(x)) return mpfr_num_atan2(y, x);
     return num_make_float(atan2(num_to_double(y), num_to_double(x)));
 }
