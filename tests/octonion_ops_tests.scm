@@ -95,6 +95,36 @@
 (check "expt x 1/2" (near? (expt x 1/2) (sqrt x)) #t)
 (check "expt small -1 is the inverse" (near? (expt small -1) (/ 1 small)) #t)
 
+;; review findings: scale, exact roots, zero parts
+(check "/ by a tiny octonion does not underflow"
+       (let ((r (/ (make-octonion 1 2 3 4 5 6 7 8) (make-octonion 1e-200 0 0 0 0 0 0 0))))
+         (and (< (abs (- (/ (octonion-ref r 0) 1e200) 1.0)) 1e-9) (< (abs (- (/ (octonion-ref r 7) 1e200) 8.0)) 1e-9)))
+       #t)
+(check "/ by a huge octonion does not overflow"
+       (let ((r (/ (make-octonion 1 2 3 4 5 6 7 8) (make-octonion 1e200 0 0 0 0 0 0 0))))
+         (and (> (octonion-ref r 0) 0.0) (< (abs (- (* (octonion-ref r 0) 1e200) 1.0)) 1e-9)))
+       #t)
+(check "/ by a diagonal octonion of huge parts"
+       (> (octonion-ref (/ one (make-octonion 1e200 1e200 0 0 0 0 0 0)) 0) 0.0) #t)
+(check "sin of an octonion with a tiny vector part keeps its direction"
+       (let ((r (sin (make-octonion 0 0 1e-160 0 0 0 0 0))))
+         (and (> (octonion-ref r 2) 0.0) (= (octonion-ref r 1) 0.0) (= (octonion-ref r 3) 0.0)))
+       #t)
+(check "sqrt of a negative real octonion is exact"
+       (parts (sqrt (make-octonion -4 0 0 0 0 0 0 0))) '(0.0 2.0 0.0 0.0 0.0 0.0 0.0 0.0))
+(check "sqrt of -1" (parts (sqrt (make-octonion -1 0 0 0 0 0 0 0))) '(0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0))
+(check "expt of the zero octonion to a positive power" (parts (expt zero 0.5)) '(0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0))
+(check "expt of the zero octonion to 1.5" (parts (expt zero 1.5)) '(0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0))
+(check "expt x 0.0" (expt x 0.0) 1.0)
+(define (neg-zero? v) (and (zero? v) (eqv? (/ 1.0 v) -inf.0)))
+(check "no -0.0 invented in the zero parts of cos"
+       (let ((r (cos (make-octonion 0.3 0.5 -0.2 0.1 0 0 0 0))))
+         (not (or (neg-zero? (octonion-ref r 4)) (neg-zero? (octonion-ref r 5)) (neg-zero? (octonion-ref r 6)) (neg-zero? (octonion-ref r 7)))))
+       #t)
+(check "no -0.0 in the zero parts of expt"
+       (let ((r (expt (make-octonion 1 2 3 4 0 0 0 0) 2.5)))
+         (not (or (neg-zero? (octonion-ref r 4)) (neg-zero? (octonion-ref r 7))))) #t)
+
 ;; the quaternion results are unchanged
 (check "quaternion conjugate" (= (conjugate (make-quaternion 1 2 3 4)) (make-quaternion 1 -2 -3 -4)) #t)
 (check "quaternion /" (= (/ (make-quaternion 2 4 6 8) 2) (make-quaternion 1 2 3 4)) #t)

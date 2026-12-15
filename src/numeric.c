@@ -1421,8 +1421,13 @@ val_t num_expt(val_t base, val_t exp) {
         return result;
     }
     /* An octonion to a real power: exp(e log b), in the subalgebra b generates (#684) */
-    if (vis_oct(base) && !vis_complex(exp) && !vis_oct(exp) && !vis_quat(exp))
-        return num_exp(num_mul(exp, num_log(base)));
+    if (vis_oct(base) && !vis_complex(exp) && !vis_oct(exp) && !vis_quat(exp)) {
+        double ed = num_to_double(exp), l[8];
+        if (ed == 0.0) return num_make_float(1.0);
+        oct_unpack(num_log(base), l);
+        for (int i = 0; i < 8; i++) l[i] *= ed;   /* each part: 0 * -inf is not formed (log 0 = -inf + 0 e1...) */
+        return num_exp(num_make_oct(l));
+    }
     return num_make_float(pow(num_to_double(base), num_to_double(exp)));
 }
 
@@ -1445,20 +1450,28 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
  * imaginary part on e1, as quat_assemble does (#684). */
 static val_t oct_apply(val_t v, val_t (*cf)(val_t)) {
     const double *e = as_oct(v)->e;
-    double n2 = 0.0;
-    for (int i = 1; i < 8; i++) n2 += e[i] * e[i];
-    double n = sqrt(n2);
+    double n = 0.0;
+    for (int i = 1; i < 8; i++) n = hypot(n, e[i]);   /* no underflow of the squares */
     val_t w = cf(num_make_complex(num_make_float(e[0]), num_make_float(n)));
     double re = num_to_double(num_real_part(w)), im = num_to_double(num_imag_part(w));
     double r[8] = {0};
     r[0] = re;
-    if (n < 1e-300) r[1] = im;
-    else for (int i = 1; i < 8; i++) r[i] = e[i] / n * im;
+    if (n == 0.0) r[1] = im;
+    else for (int i = 1; i < 8; i++) r[i] = e[i] == 0.0 ? 0.0 : e[i] / n * im;   /* a zero part stays +0.0 */
     return num_make_oct(r);
 }
 
 val_t num_sqrt(val_t v) {
-    if (vis_oct(v)) return oct_apply(v, num_sqrt);
+    if (vis_oct(v)) {
+        const double *e = as_oct(v)->e;
+        bool real_only = true;
+        for (int i = 1; i < 8; i++) if (e[i] != 0.0) real_only = false;
+        if (real_only && e[0] < 0.0) {   /* the principal root is on the e1 axis, exactly */
+            double r[8] = {0}; r[1] = sqrt(-e[0]);
+            return num_make_oct(r);
+        }
+        return oct_apply(v, num_sqrt);
+    }
     if (vis_symbolic(v)) return sx_sqrt(v);
     if (vis_surreal(v)) {
         /* x0 + d with a nonzero standard part and nothing infinite: carry d (#438). */
@@ -1910,8 +1923,19 @@ val_t num_oct_conjugate(val_t v) {
 }
 val_t num_oct_inverse(val_t v) {
     double e[8]; memcpy(e, as_oct(v)->e, 8*sizeof(double));
-    double n2 = 0; for(int i=0;i<8;i++) n2 += e[i]*e[i];
-    e[0] /= n2; for(int i=1;i<8;i++) e[i] = -e[i]/n2;
+    /* conj(v) / |v|^2, with the parts first divided by the largest so that
+     * the sum of squares neither underflows nor overflows (#684). */
+    double m = 0.0;
+    for (int i = 0; i < 8; i++) if (fabs(e[i]) > m) m = fabs(e[i]);
+    if (m == 0.0 || !isfinite(m)) {
+        double n2 = 0; for (int i = 0; i < 8; i++) n2 += e[i]*e[i];
+        e[0] /= n2; for (int i = 1; i < 8; i++) e[i] = -e[i]/n2;
+        return num_make_oct(e);
+    }
+    double n2 = 0;
+    for (int i = 0; i < 8; i++) { e[i] /= m; n2 += e[i]*e[i]; }
+    e[0] = e[0] / n2 / m;
+    for (int i = 1; i < 8; i++) e[i] = -e[i] / n2 / m;
     return num_make_oct(e);
 }
 
