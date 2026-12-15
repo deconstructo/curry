@@ -1527,6 +1527,36 @@ val_t num_expt(val_t base, val_t exp) {
         for (int i = 0; i < 8; i++) l[i] *= ed;   /* each part: 0 * -inf is not formed (log 0 = -inf + 0 e1...) */
         return num_exp(vis_quat(base) ? num_make_quat(l[0], l[1], l[2], l[3]) : num_make_oct(l));
     }
+    /* A complex base or exponent: b^e = exp(e log b), the principal value (#706). The real
+     * code below would take the real parts and drop the imaginary ones. */
+    if ((vis_complex(base) || vis_complex(exp)) && !vis_quat(base) && !vis_quat(exp) &&
+        !vis_oct(base) && !vis_oct(exp)) {
+        /* an exponent a + 0.0i is the real exponent a */
+        if (vis_complex(exp) && num_is_zero(as_cpx(exp)->imag)) return num_expt(base, num_inexact(as_cpx(exp)->real));   /* the part is inexact: 0.0 */
+        if (num_is_zero(base)) {
+            /* 0^0 is 1; 0^e is 0 when Re e > 0; for another e it has no value (R7RS leaves it open) */
+            if (num_is_zero(exp)) return (vis_exact(exp) && !vis_complex(exp)) ? vfix(1) : num_make_float(1.0);
+            double re = num_to_double(num_real_part(exp));
+            if (re > 0.0) return vis_exact(base) ? vfix(0) : num_make_float(0.0);
+            if (vis_exact(base)) scm_raise(V_FALSE, "expt: zero to a power whose real part is not positive");
+            return num_make_complex(num_make_float(NAN), num_make_float(NAN));
+        }
+        /* sqrt squares its parts, which overflows above 1e154 (#707): the general form below
+         * does not */
+        if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0 && vis_complex(base) &&
+            fabs(num_to_double(as_cpx(base)->real)) < 1e150 && fabs(num_to_double(as_cpx(base)->imag)) < 1e150)
+            return num_sqrt(base);
+        /* a real exponent with an integer value: repeated multiplication, which is exact where
+         * the parts are (1+i)^2.0 is 2.0i and not 1.2e-16 + 2.0i */
+        if (!vis_complex(exp) && !vis_rational(exp)) {
+            double ed = num_to_double(exp);
+            if (ed == floor(ed) && fabs(ed) <= 1024.0) {
+                val_t r = num_expt(base, vfix((long)ed));
+                return vis_flonum(exp) ? num_inexact(r) : r;
+            }
+        }
+        return num_exp(num_mul(exp, num_log(base)));
+    }
     double b = num_to_double(base), e = num_to_double(exp);
     double r = pow(b, e);
     /* A negative base to a non-integer power: b^e = |b|^e (cos(pi e) + i sin(pi e)),
@@ -1921,7 +1951,10 @@ val_t num_log(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(log(sqrt(a*a + b*b))), num_make_float(atan2(b, a)));
+        /* hypot, not sqrt(a*a + b*b), whose square overflows for a part above 1e154 (#706) */
+        double m = hypot(a, b);
+        double lg = (isinf(m) && isfinite(a) && isfinite(b)) ? log(hypot(a * 0.5, b * 0.5)) + M_LN2 : log(m);
+        return num_make_complex(num_make_float(lg), num_make_float(atan2(b, a)));
     }
     double x = num_to_double(v);
     if (x < 0) /* log of negative real → complex result */
