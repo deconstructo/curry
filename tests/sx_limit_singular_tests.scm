@@ -175,6 +175,7 @@
 (check "x^2 sin(1/x) at infinity is +inf" (lim (* (* x x) (sin (/ 1 x))) +inf.0) +inf.0)
 (check "x^3 log(1+1/x^2) at infinity is +inf" (lim (* (* x x x) (log (+ 1 (/ 1 (* x x))))) +inf.0) +inf.0)
 (check "x^4 log(1+1/x^2)^2 at infinity is 1" (lim (* (* x x x x) (expt (log (+ 1 (/ 1 (* x x)))) 2)) +inf.0) 1)
+(check "x^2 / log(1+1/x^2) at infinity is +inf (a negative power is not an equivalent factor)" (lim (* (* x x) (expt (log (+ 1 (/ 1 (* x x)))) -1)) +inf.0) +inf.0)
 (check "x^2 log(1+1/x^3) at infinity is 0" (lim (* (* x x) (log (+ 1 (/ 1 (* x x x))))) +inf.0) 0)
 
 (check "2 x sin(1/x) at infinity is 2" (lim (* 2 x (sin (/ 1 x))) +inf.0) 2)

@@ -3814,7 +3814,7 @@ static bool limit_bounded_factor(val_t e) {
 static val_t limit_vanishing_equiv(val_t f, val_t var, val_t point, int dir, int depth) {
     /* h^k with k a positive integer: h ~ g gives h^k ~ g^k */
     if (vis_symexpr(f) && as_symexpr(f)->op == SX_EXPT && as_symexpr(f)->nargs == 2 &&
-        vis_fixnum(as_symexpr(f)->args[1]) && as_symexpr(f)->args[1] > vfix(0)) {
+        vis_fixnum(as_symexpr(f)->args[1]) && vunfix(as_symexpr(f)->args[1]) > 0) {   /* signed: a tagged fixnum compares as unsigned */
         val_t g = limit_vanishing_equiv(as_symexpr(f)->args[0], var, point, dir, depth);
         if (g == V_VOID) return V_VOID;
         /* (b^a)^k = b^(a k) for an integer k; the simplifier keeps nested powers apart, which
