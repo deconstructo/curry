@@ -1404,6 +1404,44 @@ static val_t real_domain_complex(double re, double im) {
     return num_make_complex(num_make_float(re), num_make_float(im));
 }
 
+/* expt of an MPFR value, or of an exact number to an MPFR exponent, with a
+ * non-integer exponent (#687). It used to fall to libm's pow and return a flonum.
+ * A negative base to a non-integer power is complex, |b|^e (cos(pi e) + i sin(pi e)),
+ * in MPFR at the working precision; a half-integer power has an exactly zero real
+ * part, and the power 1/2 is sqrt, as for the flonums (#679). */
+static val_t mpfr_expt_general(val_t base, val_t exp) {
+    mpfr_prec_t p = tl_mpfr_prec > 0 ? tl_mpfr_prec : MPFR_DEFAULT_PREC;
+    if (vis_mpfr(base) && mpfr_val_prec(base) > p) p = mpfr_val_prec(base);
+    if (vis_mpfr(exp)  && mpfr_val_prec(exp)  > p) p = mpfr_val_prec(exp);
+    val_t bv = vis_mpfr(base) ? base : mpfr_coerce(base, p);
+    val_t ev = vis_mpfr(exp)  ? exp  : mpfr_coerce(exp,  p);
+    mpfr_srcptr B = as_mpfr(bv)->x, E = as_mpfr(ev)->x;
+    if (!(mpfr_sgn(B) < 0 && mpfr_number_p(E) && !mpfr_integer_p(E)))
+        return mpfr_num_expt(base, exp);
+    if (mpfr_cmp_d(E, 0.5) == 0) return num_sqrt(bv);
+    mpfr_rnd_t rnd = tl_mpfr_rnd;
+    val_t absb = mpfr_num_abs(bv), mod = mpfr_make(p), two = mpfr_make(p);
+    mpfr_set_ui(as_mpfr(two)->x, 2, rnd);
+    mpfr_fmod(as_mpfr(mod)->x, E, as_mpfr(two)->x, rnd);       /* exact: e mod 2 */
+    val_t m = mpfr_make(p);
+    mpfr_pow(as_mpfr(m)->x, as_mpfr(absb)->x, E, rnd);
+    mpfr_srcptr K = as_mpfr(mod)->x;
+    val_t c = mpfr_make(p), s = mpfr_make(p);
+    bool half = false;
+    if (mpfr_cmp_d(K, 0.5) == 0 || mpfr_cmp_d(K, -1.5) == 0)       { half = true; mpfr_set_si(as_mpfr(s)->x,  1, rnd); }
+    else if (mpfr_cmp_d(K, -0.5) == 0 || mpfr_cmp_d(K, 1.5) == 0)  { half = true; mpfr_set_si(as_mpfr(s)->x, -1, rnd); }
+    else {
+        val_t pi = mpfr_c_pi(p), t = mpfr_make(p);
+        mpfr_mul(as_mpfr(t)->x, K, as_mpfr(pi)->x, rnd);
+        mpfr_sin_cos(as_mpfr(s)->x, as_mpfr(c)->x, as_mpfr(t)->x, rnd);
+    }
+    val_t im = mpfr_make(p), re;
+    mpfr_mul(as_mpfr(im)->x, as_mpfr(m)->x, as_mpfr(s)->x, rnd);
+    if (half) re = num_make_float(0.0);
+    else { re = mpfr_make(p); mpfr_mul(as_mpfr(re)->x, as_mpfr(m)->x, as_mpfr(c)->x, rnd); }
+    return num_make_complex(re, im);
+}
+
 val_t num_expt(val_t base, val_t exp) {
     if (vis_symbolic(base) || vis_symbolic(exp)) return sx_expt(base, exp);
     if (vis_surreal(exp) && sur_finite_p(exp)) {   /* b^(x0 + d) = exp((x0 + d)·log b) (#438) */
@@ -1456,6 +1494,7 @@ val_t num_expt(val_t base, val_t exp) {
         }
         return result;
     }
+    if (MPFR_PAIR(base, exp)) return mpfr_expt_general(base, exp);
     /* A quaternion or an octonion to a real power: exp(e log b), in the
      * subalgebra b generates (#684, #686). Each part of log b is scaled, so the
      * zero parts do not meet an infinite one. */
@@ -1697,8 +1736,9 @@ val_t num_log(val_t v) {
     if (vis_symbolic(v)) return sx_log(v);
     if (vis_mpfr(v)) {
         if (mpfr_sgn(as_mpfr(v)->x) < 0) {
-            val_t neg = mpfr_num_neg(v);
-            return num_make_complex(mpfr_num_log(neg), num_make_float(M_PI));
+            val_t neg = mpfr_num_neg(v), lg = mpfr_num_log(neg);
+            /* the imaginary part is pi at the precision of the real part, not a double (#687) */
+            return num_make_complex(lg, mpfr_c_pi(mpfr_val_prec(lg)));
         }
         return mpfr_num_log(v);
     }

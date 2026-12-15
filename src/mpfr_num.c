@@ -307,12 +307,29 @@ val_t mpfr_c_apery(mpfr_prec_t prec) {
 /* Comparison                                                             */
 /* ---------------------------------------------------------------------- */
 
-int mpfr_num_cmp(val_t a, val_t b) {
-    mpfr_prec_t p = bin_prec(a, b);
-    val_t av = vis_mpfr(a) ? a : mpfr_coerce(a, p);
-    val_t bv = vis_mpfr(b) ? b : mpfr_coerce(b, p);
-    int c = mpfr_cmp(as_mpfr(av)->x, as_mpfr(bv)->x);
+/* The MPFR value m against an exact number or a flonum, by their exact values:
+ * the other operand is not rounded to the precision of m first (#687; as #678
+ * for a flonum). 0 for a NaN, which the predicates' unordered check handles. */
+static int mpfr_cmp_other(val_t m, val_t o) {
+    mpfr_srcptr x = as_mpfr(m)->x;
+    if (mpfr_nan_p(x)) return 0;
+    int c;
+    if (vis_fixnum(o))        c = mpfr_cmp_si(x, (long)vunfix(o));
+    else if (vis_bignum(o))   c = mpfr_cmp_z(x, as_big(o)->z);
+    else if (vis_rational(o)) c = mpfr_cmp_q(x, as_rat(o)->q);
+    else if (vis_flonum(o))   { double d = vfloat(o); if (isnan(d)) return 0; c = mpfr_cmp_d(x, d); }
+    else { mpfr_prec_t p = mpfr_get_prec(x); val_t ov = mpfr_coerce(o, p); c = mpfr_cmp(x, as_mpfr(ov)->x); }
     return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+
+int mpfr_num_cmp(val_t a, val_t b) {
+    if (vis_mpfr(a) && vis_mpfr(b)) {
+        if (mpfr_nan_p(as_mpfr(a)->x) || mpfr_nan_p(as_mpfr(b)->x)) return 0;
+        int c = mpfr_cmp(as_mpfr(a)->x, as_mpfr(b)->x);
+        return c < 0 ? -1 : c > 0 ? 1 : 0;
+    }
+    if (vis_mpfr(a)) return mpfr_cmp_other(a, b);
+    return -mpfr_cmp_other(b, a);
 }
 
 bool mpfr_num_eq(val_t a, val_t b) { return mpfr_num_cmp(a, b) == 0; }
