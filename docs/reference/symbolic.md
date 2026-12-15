@@ -883,8 +883,23 @@ The rule: scan the NC factor list left-to-right for the smallest contiguous bloc
 ; Infinity
 (limit (/ 1 x) x +inf.0)      ; => 0
 
-; One-sided limits
+; One-sided limits, at an exact or an inexact point
+(limit (/ 1 x) x 0 'right)    ; => +inf.0
+(limit (/ 1 x) x 0 'left)     ; => -inf.0
+(limit (/ 1 x) x 0)           ; => (limit (/ 1 x) x 0)   the two sides differ: no limit
+(limit (/ 1 (* x x)) x 0)     ; => +inf.0
+(limit (/ 1 (- x 1)) x 1 'left)  ; => -inf.0
 (limit (/ 1 x) x 0.0 'right)  ; => +inf.0
+
+; A bounded factor times a vanishing one
+(limit (* x (sin (/ 1 x))) x 0)   ; => 0
+
+; sqrt of a polynomial at infinity: the limit comes from the degrees
+(limit (- (sqrt (+ (* x x) x)) x) x +inf.0)   ; => 1/2
+(limit (- x (sqrt (- (* x x) 1))) x +inf.0)   ; => 0
+(limit (/ x (sqrt (+ (* x x) 1))) x +inf.0)   ; => 1
+(limit (/ x (sqrt (+ (* x x) 1))) x -inf.0)   ; => -1
+(limit (* x (exp (- x))) x +inf.0)            ; => 0
 ```
 
 ; Exotic indeterminate forms
@@ -906,7 +921,10 @@ The rule: scan the NC factor list left-to-right for the smallest contiguous bloc
 3. **0·∞** — for a product `f·g` where one factor → 0 and the other → ∞, rewrites as `f/(1/g)` or `g/(1/f)` and applies L'Hôpital.
 4. **Indeterminate powers** — `1^∞`, `0^0`, `∞^0` forms rewrite `f^g` as `exp(g·log(f))`, take the limit of the exponent, then return `exp(lim_exp)`.
 5. **Infinity** — handles `finite/∞ = 0` directly.
-6. **Fallback** — returns an unevaluated `(limit f x a)` node.
+6. **Poles** — when `f = p/q`, `q(a) = 0` and `p(a)` is not 0, the limit is `+inf.0` or `-inf.0`: the sign comes from `p(a)` and from the sign of `q` just beside `a` on the side asked for (sampled at two distances, which must agree). A two-sided limit whose sides differ stays unevaluated. An exact point is handled like an inexact one: a quotient that raises "division by zero" when `a` is substituted is treated through its own limit.
+7. **A bounded factor** — a product of `sin`, `cos`, `atan` or `tanh` of anything with factors that all have a finite limit, one of them 0, is 0, even when the limit of the bounded factor does not exist (`x·sin(1/x)` at 0).
+8. **sqrt of a polynomial at ±∞** — for `sqrt(P) ± B`, `sqrt(P1) - sqrt(P2)`, `B/sqrt(P)` and `sqrt(P)/B` with polynomials of real coefficients and `P` of even degree with a positive leading coefficient, the limit follows from the degrees and leading coefficients (through the conjugate when the leading terms cancel). This runs only when the rules above give no answer.
+9. **Fallback** — returns an unevaluated `(limit f x a)` node. A result of NaN, which is what `∞ - ∞` gives, is not a limit and is also returned unevaluated.
 
 ## Taylor series
 
