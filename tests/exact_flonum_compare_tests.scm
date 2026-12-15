@@ -1,0 +1,51 @@
+;;; = < > <= >= compare an exact number and a flonum by their exact values (#678).
+;;;
+;;; num_cmp used to round the exact operand to a double, so
+;;; 2^53+1 = 2^53.0 and 2^53 = 2^53.0 held while 2^53+1 = 2^53 did not
+;;; (= was not transitive), and a bignum past the double range equalled +inf.0.
+;;; NaN stays unordered; infinities compare by sign.
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+
+(define two53 9007199254740992)
+(check "2^53+1 = 2^53.0" (= (+ two53 1) 9007199254740992.0) #f)
+(check "2^53 = 2^53.0" (= two53 9007199254740992.0) #t)
+(check "2^53.0 < 2^53+1" (< 9007199254740992.0 (+ two53 1)) #t)
+(check "2^53+1 > 2^53.0" (> (+ two53 1) 9007199254740992.0) #t)
+(check "-(2^53+1) < -2^53.0" (< (- (+ two53 1)) -9007199254740992.0) #t)
+(check "1e30 vs 10^30" (= 1e30 (expt 10 30)) #f)
+(check "1e30 > 10^30 is the double's true value" (> 1e30 (expt 10 30)) #t)
+(check "1/3 vs the nearest double" (= 1/3 0.3333333333333333) #f)
+(check "the double is below 1/3" (> 1/3 0.3333333333333333) #t)
+(check "1/2 = 0.5" (= 1/2 0.5) #t)
+(check "0.5 = 1/2" (= 0.5 1/2) #t)
+(check "3 = 3.0" (= 3 3.0) #t)
+(check "3 <= 3.0, 3 >= 3.0" (list (<= 3 3.0) (>= 3 3.0)) '(#t #t))
+(check "bignum < +inf.0" (< (expt 10 400) +inf.0) #t)
+(check "-bignum > -inf.0" (> (- (expt 10 400)) -inf.0) #t)
+(check "bignum = +inf.0" (= (expt 10 400) +inf.0) #f)
+(check "+inf.0 > bignum" (> +inf.0 (expt 10 400)) #t)
+(check "-inf.0 < 1/3" (< -inf.0 1/3) #t)
+(check "fixnum < +inf.0" (< 5 +inf.0) #t)
+(check "NaN with fixnum" (list (= 1 +nan.0) (< 1 +nan.0) (> 1 +nan.0)) '(#f #f #f))
+(check "NaN with bignum" (list (= (expt 10 30) +nan.0) (< +nan.0 (expt 10 30))) '(#f #f))
+(check "NaN with rational" (list (= 1/3 +nan.0) (>= 1/3 +nan.0)) '(#f #f))
+(check "0 = -0.0" (= 0 -0.0) #t)
+(check "transitive" (list (= two53 9007199254740992.0)
+                          (= (+ two53 1) 9007199254740992.0)
+                          (= two53 (+ two53 1)))
+       '(#t #f #f))
+(check "min of exact and flonum is inexact" (min 1 2.0) 1.0)
+
+(newline)
+(display pass) (display " passed, ") (display fail) (display " failed")
+(newline)
+(if (> fail 0) (exit 1) (exit 0))

@@ -942,6 +942,32 @@ void num_check_ordered_fail(const char *who) {
     scm_raise(V_FALSE, "%s: no ordering on complex, quaternion or octonion numbers", who);
 }
 
+/* Compare an exact number (fixnum, bignum or rational) with a flonum by
+ * their exact values, not by rounding the exact one to a double (#678).
+ * Rounding made = non-transitive: 2^53+1 = 2^53.0 and 2^53 = 2^53.0, but
+ * 2^53+1 != 2^53. A NaN answers 0, the "unordered" value the num_unordered
+ * check in the predicates expects. */
+static int num_cmp_exact_flonum(val_t exact, double d) {
+    if (isnan(d)) return 0;
+    if (isinf(d)) return d > 0 ? -1 : 1;
+    if (vis_fixnum(exact)) {
+        intptr_t n = vunfix(exact);
+        /* Every integer of magnitude up to 2^53 is a double, so the fast
+         * comparison is exact there. */
+        const intptr_t lim = (intptr_t)1 << 53;
+        if (n >= -lim && n <= lim) {
+            double dn = (double)n;
+            return dn < d ? -1 : dn > d ? 1 : 0;
+        }
+    }
+    mpq_t qa, qd; mpq_init(qa); mpq_init(qd);
+    to_mpq(qa, exact);
+    mpq_set_d(qd, d);          /* exact: every finite double is a rational */
+    int r = mpq_cmp(qa, qd);
+    mpq_clear(qa); mpq_clear(qd);
+    return r < 0 ? -1 : r > 0 ? 1 : 0;
+}
+
 int num_cmp(val_t a, val_t b) {
     if ((vis_complex(a) || vis_complex(b)) && !vis_quat(a) && !vis_quat(b) &&
         !vis_oct(a) && !vis_oct(b))
@@ -962,16 +988,14 @@ int num_cmp(val_t a, val_t b) {
         intptr_t ia = vunfix(a), ib = vunfix(b);
         return ia < ib ? -1 : ia > ib ? 1 : 0;
     }
-    if (vis_fixnum(a) && vis_flonum(b)) {
-        double da = (double)vunfix(a), db = vfloat(b);
-        return da < db ? -1 : da > db ? 1 : 0;
-    }
-    if (vis_flonum(a) && vis_fixnum(b)) {
-        double da = vfloat(a), db = (double)vunfix(b);
-        return da < db ? -1 : da > db ? 1 : 0;
-    }
+    if (vis_fixnum(a) && vis_flonum(b)) return num_cmp_exact_flonum(a, vfloat(b));
+    if (vis_flonum(a) && vis_fixnum(b)) return -num_cmp_exact_flonum(b, vfloat(a));
     if (vis_surreal(a) || vis_surreal(b)) return sur_compare(a, b);
     if (MPFR_PAIR(a, b)) return mpfr_num_cmp(a, b);
+    if (vis_flonum(a) && (vis_bignum(b) || vis_rational(b)))
+        return -num_cmp_exact_flonum(b, vfloat(a));
+    if (vis_flonum(b) && (vis_bignum(a) || vis_rational(a)))
+        return num_cmp_exact_flonum(a, vfloat(b));
     if (vis_flonum(a) || vis_flonum(b)) {
         double da = num_to_double(a), db = num_to_double(b);
         return da < db ? -1 : da > db ? 1 : 0;
