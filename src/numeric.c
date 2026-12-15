@@ -877,6 +877,11 @@ val_t num_div(val_t a, val_t b) {
         scm_raise(V_FALSE, "cannot divide by a quantum value");
     }
     if (vis_surreal(a) || vis_surreal(b)) return sur_div(a, b);
+    /* An exact 0 divisor raises, as (/ 1 0) does; a quaternion or an octonion
+     * holds doubles, so an all-zero one is an inexact zero and gives NaN parts
+     * like a complex 0.0+0.0i (#686). */
+    if ((vis_quat(a) || vis_oct(a)) && vis_fixnum(b) && vunfix(b) == 0)
+        scm_raise_code(EC_DIVISION_BY_ZERO, "/: division by zero");
     /* Octonion division: a/b = a · b⁻¹, with b⁻¹ = conj(b) / ‖b‖². An octonion
      * is alternative, so the inverse on the right is unambiguous. A real
      * divisor divides each part, which keeps the sign of a zero part. */
@@ -1451,13 +1456,16 @@ val_t num_expt(val_t base, val_t exp) {
         }
         return result;
     }
-    /* An octonion to a real power: exp(e log b), in the subalgebra b generates (#684) */
-    if (vis_oct(base) && !vis_complex(exp) && !vis_oct(exp) && !vis_quat(exp)) {
+    /* A quaternion or an octonion to a real power: exp(e log b), in the
+     * subalgebra b generates (#684, #686). Each part of log b is scaled, so the
+     * zero parts do not meet an infinite one. */
+    if ((vis_oct(base) || vis_quat(base)) && !vis_complex(exp) && !vis_oct(exp) && !vis_quat(exp)) {
         double ed = num_to_double(exp), l[8];
         if (ed == 0.0) return num_make_float(1.0);
+        if (ed == 0.5) return num_sqrt(base);   /* exact for a negative real, and equal to (sqrt b) */
         oct_unpack(num_log(base), l);
         for (int i = 0; i < 8; i++) l[i] *= ed;   /* each part: 0 * -inf is not formed (log 0 = -inf + 0 e1...) */
-        return num_exp(num_make_oct(l));
+        return num_exp(vis_quat(base) ? num_make_quat(l[0], l[1], l[2], l[3]) : num_make_oct(l));
     }
     double b = num_to_double(base), e = num_to_double(exp);
     double r = pow(b, e);
@@ -1785,6 +1793,8 @@ val_t num_log(val_t v) {
         Quaternion *q = as_quat(v);
         double a = q->a, b = q->b, c = q->c, d = q->d;
         double qnorm = sqrt(a*a + b*b + c*c + d*d);
+        /* log 0 is -inf with a zero vector part, as the complex log 0; acos(0/0) was NaN (#686) */
+        if (qnorm == 0.0) return num_make_quat(-INFINITY, 0.0, 0.0, 0.0);
         return quat_assemble(q, log(qnorm), acos(a / qnorm));
     }
     if (vis_complex(v)) {
