@@ -259,7 +259,7 @@ AKK_PR("bernoulli",       "minûtu-maḫrītum",   "𒈠𒈾𒁹")   /* the firs
 AKK_PR("euler-number",    "minûtu-šanītum",    "𒈠𒈾𒌋")   /* the second reckoning-sequence */
 AKK_PR("bell",            "puḫur-kalāma",      "𒅁𒌋𒌋𒉡") /* assembly-of-everything (set partitions) */
 AKK_PR("big-omega",       "mīnu-zitti-kalāma", "𒈠𒁀𒋻𒉡") /* count of ALL prime shares, with multiplicity */
-AKK_PR("omega",           "mīnu-zitti-ēdûtim", "𒈠𒁀𒋻𒌋𒉡") /* count of DISTINCT prime shares */
+AKK_PR("little-omega",    "mīnu-zitti-ēdûtim", "𒈠𒁀𒋻𒌋𒉡") /* count of DISTINCT prime shares */
 
 /* ---- Procedures: type predicates ---- */
 

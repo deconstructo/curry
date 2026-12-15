@@ -1102,7 +1102,7 @@ void builtins_numtheory_register(val_t env) {
     DEF("perfect?",      prim_perfect_p,      1, 1);
     DEF("abundant?",     prim_abundant_p,     1, 1);
     DEF("deficient?",    prim_deficient_p,    1, 1);
-    DEF("omega",         prim_omega,          1, 1);
+    DEF("little-omega",  prim_omega,          1, 1);
     DEF("big-omega",     prim_big_omega,      1, 1);
 
     /* Modular arithmetic */
