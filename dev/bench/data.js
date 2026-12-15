@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797319583890,
+  "lastUpdate": 1797320373078,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32008,6 +32008,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 73.328,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b94e5600a07e3040ce8d4384c4af1c8c470d36f6",
+          "message": "Merge pull request #712 from deconstructo/fix/708-complex-inverse-huge-parts\n\nasin, acos, acosh, atanh of a number beyond the range of a double (#708)",
+          "timestamp": "2026-12-15T18:39:00+11:00",
+          "tree_id": "9faa3a0230139641d08851abef72d9af09a04486",
+          "url": "https://github.com/deconstructo/curry/commit/b94e5600a07e3040ce8d4384c4af1c8c470d36f6"
+        },
+        "date": 1797320371725,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.113,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.079,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 95.645,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 100.139,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 38.313,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 53.342,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 48.093,
             "unit": "ms"
           }
         ]
