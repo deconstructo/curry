@@ -50,8 +50,9 @@ container version        # should print the runtime version
 ```
 
 - Ports 1883, 3000, and 8086 must be free on localhost.
-- The `host.containers.internal` hostname must resolve from inside containers
-  (built into the Apple container runtime — no manual configuration needed).
+- The containers reach each other by IP address. The name
+  `host.containers.internal` does not resolve on every machine, so this guide
+  does not use it: Step 5 shows how to read each container's address.
 
 ### Optional tools
 
@@ -227,23 +228,39 @@ done
 echo "InfluxDB ready"
 ```
 
-#### Step 5 — Start Telegraf with a host-networking config
+#### Step 5 — Start Telegraf with its own config
 
-Telegraf needs to reach Mosquitto and InfluxDB.  Since these are sibling
-containers, not hosts on the same Docker network, they are only reachable via
-the host machine.  Create an Apple-containers-specific Telegraf config:
+Telegraf needs to reach Mosquitto and InfluxDB.  Apple containers have no
+service names, so use the containers' own addresses.  List them:
+
+```bash
+container ls
+```
+
+Read the address of `curry-mosquitto` and of `curry-influxdb` from the output
+(for example `192.168.64.2` and `192.168.64.3`) and put them in two shell
+variables.  An address can change when a container is removed and created
+again, so read it again after you recreate one:
+
+```bash
+MOSQUITTO_ADDR=192.168.64.2     # replace with the address from `container ls`
+INFLUXDB_ADDR=192.168.64.3      # replace with the address from `container ls`
+```
+
+Create an Apple-containers-specific Telegraf config.  The heredoc delimiter is
+not quoted, so the shell puts the two addresses into the file:
 
 ```bash
 mkdir -p /tmp/curry-bench
 
-cat > /tmp/curry-bench/telegraf.conf << 'TOML'
+cat > /tmp/curry-bench/telegraf.conf << TOML
 [agent]
   interval            = "2s"
   round_interval      = true
   flush_interval      = "5s"
 
 [[inputs.mqtt_consumer]]
-  servers   = ["tcp://host.containers.internal:1883"]
+  servers   = ["tcp://${MOSQUITTO_ADDR}:1883"]
   topics    = ["curry/bench/events"]
   client_id = "telegraf-curry-bench"
   data_format = "json_v2"
@@ -275,7 +292,7 @@ cat > /tmp/curry-bench/telegraf.conf << 'TOML'
       path = "mode"
 
 [[outputs.influxdb_v2]]
-  urls         = ["http://host.containers.internal:8086"]
+  urls         = ["http://${INFLUXDB_ADDR}:8086"]
   token        = "curry-bench-token"
   organization = "curry"
   bucket       = "benchmarks"
@@ -287,23 +304,23 @@ container run -d \
   telegraf:latest
 ```
 
-#### Step 6 — Start Grafana with a host-networking datasource
+#### Step 6 — Start Grafana with its own datasource
 
 The provisioned datasource points to `http://influxdb:8086`, which only works
-inside the Docker Compose network.  Create an override that uses the host
-address instead:
+inside the Docker Compose network.  Create an override that uses the address
+of the InfluxDB container (`INFLUXDB_ADDR` from Step 5):
 
 ```bash
 mkdir -p /tmp/curry-bench/provisioning/datasources
 mkdir -p /tmp/curry-bench/provisioning/dashboards
 
-cat > /tmp/curry-bench/provisioning/datasources/influxdb.yaml << 'YAML'
+cat > /tmp/curry-bench/provisioning/datasources/influxdb.yaml << YAML
 apiVersion: 1
 datasources:
   - name: InfluxDB
     type: influxdb
     access: proxy
-    url: http://host.containers.internal:8086
+    url: http://${INFLUXDB_ADDR}:8086
     jsonData:
       version: Flux
       organization: curry
@@ -345,7 +362,7 @@ rm -rf /tmp/curry-bench
 | Feature | Docker Compose | Apple Containers |
 |---------|---------------|-----------------|
 | Setup | One `docker compose up -d` | Four separate `container run` commands |
-| Inter-service DNS | Built-in (service names work) | Not available — use `host.containers.internal` |
+| Inter-service DNS | Built-in (service names work) | Not available — use each container's address from `container ls` |
 | Config sharing | `docker-compose.yml` mounts volumes | Separate configs in `/tmp/curry-bench/` |
 | Performance | Runs via hypervisor | Native Virtualization.framework — lower overhead |
 | Data persistence | Named Docker volumes | Not covered above — add `-v /path/on/host:/data` per service |
@@ -502,7 +519,7 @@ to make them visible in Grafana.
 
 (define (publish-result name ms)
   (mqtt-publish client "curry/bench/events"
-    (json-encode
+    (json-stringify
       `((event      . "result")
         (benchmark  . ,name)
         (gc         . "boehm")

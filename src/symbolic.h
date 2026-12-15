@@ -309,6 +309,7 @@ long  sx_degree_long(val_t expr, val_t var);                 /* degree as C long
 
 /* limit: dir = 0 (both), -1 (left), +1 (right) */
 val_t sx_limit(val_t expr, val_t var, val_t point, int dir);
+val_t sx_definite_integral(val_t expr, val_t var, val_t a, val_t b);  /* ∫ from a to b (#689) */
 
 /* Taylor series: Σ f^(k)(point)/k! · (x−point)^k  for k=0..n */
 val_t sx_series(val_t expr, val_t var, val_t point, int n);

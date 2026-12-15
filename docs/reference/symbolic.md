@@ -714,6 +714,43 @@ Definite integrals take two extra arguments for the bounds:
 
 The bounds `a` and `b` may be any numeric type: fixnum, bignum, rational, flonum, or complex.
 
+### Definite integrals when the integrand is singular
+
+`F(b) − F(a)` is the integral only if the integrand is continuous on the interval, so
+for real bounds (finite or infinite) `∫` first looks for the points of `[a, b]` where the
+integrand is undefined or unbounded (a pole, `log` at 0). It samples the integrand at 2049
+points, zooms in on the largest peaks and on every point where evaluating raises an error
+or gives a non-finite value. This costs about 3 ms. If there are none the answer is
+`F(b) − F(a)` as before, exact where it was exact. Otherwise the interval is split at those
+points and each piece uses the one-sided limits of `F`:
+
+```scheme
+(∫ (/ 1 (* x x)) x -1 1)       ; => +inf.0   (it was -2: -1/x gives -1/1 - (-1/-1))
+(∫ (/ 1 (expt (- x 1) 2)) x 0 2)  ; => +inf.0
+(∫ (log x) x 0 1)              ; => -1.0     (F = x log x - x has the limit 0 at 0)
+(∫ (/ (- (* x x) 1) (- x 1)) x 0 2)   ; => 4  (a removable singularity changes nothing)
+(∫ (/ 1 x) x -1 1)             ; error: the integral diverges ... near x = 0
+(∫ (tan x) x 0 3.141592653589793)    ; error: diverges near x = 1.5708
+```
+
+- A divergent integral is `+inf.0` or `-inf.0` when the integrand keeps its sign near the
+  singular point (`1/x²`, or a pole at an end like `1/x` on `[0, 1]`).
+- When the two sides of a pole diverge in opposite directions (`1/x` on `[-1, 1]`, `tan`
+  across π/2) there is no value, and `∫` raises an error. The principal value is not
+  computed; before this check the answer was a finite number, for example `0` for `1/x`
+  on `[-1, 1]`.
+- `(∫ f x a b)` with an integrand that has no closed-form antiderivative raises an error
+  that points at `quad`. It used to return a pseudo-integral such as `∫ 1 d1 - ∫ 1 d-1`.
+- An empty interval (`a = b`) is `0`.
+- Only real bounds are analysed. Complex or symbolic bounds, and an integrand that holds a
+  free symbol or an unknown function, are `F(b) − F(a)` as before.
+- How `F` behaves at a singular point is decided numerically (its value at `p ± 5·10⁻²ᵏ`,
+  `k = 1…6`). A pole is found when the integrand near it is at least 8 times its typical
+  size at one of the sample points, so a pole with a tiny coefficient next to terms of size
+  1 (`1e-12/(x-p)`) can be missed and the result is then `F(b) − F(a)` as before. A
+  convergent `F` whose steps shrink by less than 1% each time (`x^-0.9999`) is taken to
+  diverge.
+
 ### Rules implemented
 
 | Pattern | Antiderivative |

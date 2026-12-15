@@ -397,13 +397,8 @@ static val_t prim_sx_substitute(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_substitute(av[0], av[1], av[2]); }
 static val_t prim_sx_integrate(int ac, val_t *av, void *ud) {
     (void)ud;
-    val_t antideriv = sx_integrate(av[0], av[1]);
-    if (ac == 4) {
-        val_t Fa = sx_substitute(antideriv, av[1], av[2]);
-        val_t Fb = sx_substitute(antideriv, av[1], av[3]);
-        return sx_sub(Fb, Fa);
-    }
-    return antideriv;
+    if (ac == 4) return sx_definite_integral(av[0], av[1], av[2], av[3]);
+    return sx_integrate(av[0], av[1]);
 }
 static val_t prim_frac_diff(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;

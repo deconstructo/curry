@@ -711,9 +711,8 @@ static val_t prim_assv(int ac, val_t *av, void *ud) {
  * boxed again, a bignum or rational is copied through mpz with a new
  * finalizer, an MPFR value is re-rounded, a complex goes through the whole
  * dispatch), and every open-coded (+ a b) reaches here (#643). One argument
- * keeps the identity so that (+ x) still checks that x is a number, except for
- * a flonum or a complex number: they are numbers already, and 0 + -0.0 is 0.0,
- * which would turn the one number (+ -0.0) is into another (#650). */
+ * still goes through num_add with an exact 0, so that (+ x) checks that x is a
+ * number; num_add keeps the sign of a zero there (#650). */
 val_t prim_add(int ac, val_t *av, void *ud) {
     (void)ud;
     if (ac >= 2) {
@@ -721,7 +720,6 @@ val_t prim_add(int ac, val_t *av, void *ud) {
         for (int i=2; i<ac; i++) r = num_add(r, av[i]);
         return r;
     }
-    if (ac == 1 && (vis_flonum(av[0]) || vis_complex(av[0]))) return av[0];
     val_t r = vfix(0);
     for (int i=0; i<ac; i++) r = num_add(r, av[i]);
     return r;
