@@ -522,13 +522,18 @@ static val_t prim_raw_bits_flonum(int ac, val_t *av, void *ud) {
     return num_make_float(d);
 }
 static val_t prim_finite_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(num_is_finite(av[0])); }
+/* An integer flonum such as 4.0 is even or odd too (R7RS 6.2.6, #680). */
 static val_t prim_odd_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud;
     if (vis_fixnum(av[0])) return vbool(vunfix(av[0]) & 1);
     if (vis_bignum(av[0])) return vbool(mpz_odd_p(as_big(av[0])->z));
+    if (vis_flonum(av[0]) && isfinite(vfloat(av[0])) && vfloat(av[0]) == floor(vfloat(av[0])))
+        return vbool(fmod(vfloat(av[0]), 2.0) != 0.0);
     scm_raise(V_FALSE, "odd?: not an integer"); }
 static val_t prim_even_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud;
     if (vis_fixnum(av[0])) return vbool(!(vunfix(av[0]) & 1));
     if (vis_bignum(av[0])) return vbool(mpz_even_p(as_big(av[0])->z));
+    if (vis_flonum(av[0]) && isfinite(vfloat(av[0])) && vfloat(av[0]) == floor(vfloat(av[0])))
+        return vbool(fmod(vfloat(av[0]), 2.0) == 0.0);
     scm_raise(V_FALSE, "even?: not an integer"); }
 
 /* ---- Equivalence ---- */
@@ -887,32 +892,18 @@ static val_t prim_atanh(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return 
 static val_t prim_cot(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_cot(av[0]);}
 static val_t prim_sec(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_sec(av[0]);}
 static val_t prim_csc(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_csc(av[0]);}
-/* quotient/remainder (and their truncate-* aliases) already reject a
- * non-integer argument correctly -- they route through numeric.c's
- * to_mpz(), which raises exactly this message. floor-quotient/
- * floor-remainder/floor/ don't go anywhere near to_mpz() (they're built
- * from num_floor(num_div(...)), generic real-number arithmetic that
- * "succeeds" on a rational or flonum instead of rejecting it), so they
- * need their own copy of the same check to match R7RS's actual
- * precondition for these procedures. See GH issue #88. */
-static void check_exact_integer(val_t v, const char *who) {
-    if (vis_fixnum(v) || vis_bignum(v)) return;
-    scm_raise(V_FALSE, "%s: exact integer required, got %s", who,
-              vis_rational(v) ? "rational" :
-              vis_flonum(v)   ? "inexact real" :
-              vis_complex(v)  ? "complex" : "non-numeric value");
-}
+/* floor-quotient, floor-remainder and floor/ take exact integers and integer
+ * flonums (R7RS 6.2.6, #680); numeric.c checks the operands and does the
+ * division, so a rational, a non-integer flonum or a non-number raises there
+ * (GH #88: they used to go through num_floor(num_div(...)), which accepted
+ * a rational). */
 static val_t prim_floor_quotient(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
-    check_exact_integer(av[0], "floor-quotient");
-    check_exact_integer(av[1], "floor-quotient");
-    return num_floor(num_div(av[0],av[1]));
+    return num_floor_quotient(av[0], av[1]);
 }
 static val_t prim_floor_remainder(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
-    check_exact_integer(av[0], "floor-remainder");
-    check_exact_integer(av[1], "floor-remainder");
-    return num_sub(av[0],num_mul(prim_floor_quotient(ac,av,ud),av[1]));
+    return num_floor_remainder(av[0], av[1]);
 }
 /* numerator and denominator of a flonum are flonums: (numerator 0.5) is 1.0,
  * (denominator 0.5) is 2.0 (R7RS 6.2.6, #681). Every finite double is an
@@ -4151,9 +4142,7 @@ static val_t prim_profiling_report(int ac, val_t *av, void *ud) {(void)ac;(void)
 static val_t prim_profiling_reset(int ac, val_t *av, void *ud)  {(void)ac;(void)av;(void)ud; profiling_reset(); return V_VOID;}
 static val_t prim_floor_div(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
-    check_exact_integer(av[0], "floor/");
-    check_exact_integer(av[1], "floor/");
-    val_t q=prim_floor_quotient(ac,av,ud), r2=num_sub(av[0],num_mul(q,av[1]));
+    val_t q=num_floor_quotient(av[0],av[1]), r2=num_floor_remainder(av[0],av[1]);
     Values *mv=(Values *)gc_alloc_obj(sizeof(Values)+2*sizeof(val_t));
     mv->hdr.type=T_VALUES; mv->hdr.flags=0; mv->count=2; mv->vals[0]=q; mv->vals[1]=r2;
     return vptr(mv);

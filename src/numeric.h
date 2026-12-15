@@ -73,6 +73,8 @@ val_t num_abs(val_t a);
 val_t num_quotient(val_t a, val_t b);
 val_t num_remainder(val_t a, val_t b);
 val_t num_modulo(val_t a, val_t b);
+val_t num_floor_quotient(val_t a, val_t b);
+val_t num_floor_remainder(val_t a, val_t b);
 val_t num_gcd(val_t a, val_t b);
 val_t num_lcm(val_t a, val_t b);
 
