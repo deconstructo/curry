@@ -628,6 +628,24 @@ val_t num_neg(val_t a) {
     if (vis_surreal(a))  return sur_neg(a);
     if (vis_tuple(a))    return tuple_unop(a, num_neg);
     if (vis_mpfr(a))     return mpfr_num_neg(a);
+    /* Negate an inexact value directly. 0 - x converts the exact 0 to 0.0, and
+     * 0.0 - 0.0 is +0.0, so (- 0.0) was 0.0 instead of -0.0, and the same for
+     * every zero part of a complex, quaternion or octonion (#672). */
+    if (vis_flonum(a))   return num_make_float(-vfloat(a));
+    if (vis_oct(a)) {
+        double e[8];
+        oct_unpack(a, e);
+        for (int i = 0; i < 8; i++) e[i] = -e[i];
+        return num_make_oct(e);
+    }
+    if (vis_quat(a)) {
+        Quaternion *q = as_quat(a);
+        return num_make_quat(-q->a, -q->b, -q->c, -q->d);
+    }
+    if (vis_complex(a)) {
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        return num_make_complex(num_neg(as_cpx(a)->real), num_neg(as_cpx(a)->imag));
+    }
     return num_sub(vfix(0), a);
 }
 
