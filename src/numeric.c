@@ -1527,6 +1527,36 @@ val_t num_expt(val_t base, val_t exp) {
         for (int i = 0; i < 8; i++) l[i] *= ed;   /* each part: 0 * -inf is not formed (log 0 = -inf + 0 e1...) */
         return num_exp(vis_quat(base) ? num_make_quat(l[0], l[1], l[2], l[3]) : num_make_oct(l));
     }
+    /* A complex base or exponent: b^e = exp(e log b), the principal value (#706). The real
+     * code below would take the real parts and drop the imaginary ones. */
+    if ((vis_complex(base) || vis_complex(exp)) && !vis_quat(base) && !vis_quat(exp) &&
+        !vis_oct(base) && !vis_oct(exp)) {
+        /* an exponent a + 0.0i is the real exponent a */
+        if (vis_complex(exp) && num_is_zero(as_cpx(exp)->imag)) return num_expt(base, num_inexact(as_cpx(exp)->real));   /* the part is inexact: 0.0 */
+        if (num_is_zero(base)) {
+            /* 0^0 is 1; 0^e is 0 when Re e > 0; for another e it has no value (R7RS leaves it open) */
+            if (num_is_zero(exp)) return (vis_exact(exp) && !vis_complex(exp)) ? vfix(1) : num_make_float(1.0);
+            double re = num_to_double(num_real_part(exp));
+            if (re > 0.0) return vis_exact(base) ? vfix(0) : num_make_float(0.0);
+            if (vis_exact(base)) scm_raise(V_FALSE, "expt: zero to a power whose real part is not positive");
+            return num_make_complex(num_make_float(NAN), num_make_float(NAN));
+        }
+        /* sqrt squares its parts, which overflows above 1e154 (#707): the general form below
+         * does not */
+        if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0 && vis_complex(base) &&
+            fabs(num_to_double(as_cpx(base)->real)) < 1e150 && fabs(num_to_double(as_cpx(base)->imag)) < 1e150)
+            return num_sqrt(base);
+        /* a real exponent with an integer value: repeated multiplication, which is exact where
+         * the parts are (1+i)^2.0 is 2.0i and not 1.2e-16 + 2.0i */
+        if (!vis_complex(exp) && !vis_rational(exp)) {
+            double ed = num_to_double(exp);
+            if (ed == floor(ed) && fabs(ed) <= 1024.0) {
+                val_t r = num_expt(base, vfix((long)ed));
+                return vis_flonum(exp) ? num_inexact(r) : r;
+            }
+        }
+        return num_exp(num_mul(exp, num_log(base)));
+    }
     double b = num_to_double(base), e = num_to_double(exp);
     double r = pow(b, e);
     /* A negative base to a non-integer power: b^e = |b|^e (cos(pi e) + i sin(pi e)),
@@ -1718,6 +1748,67 @@ static val_t huge_inverse(cinv_t which, val_t re, val_t im) {
     }
 }
 
+/* asin, acos, acosh and atanh of an MPFR value outside the real domain (#715). MPFR
+ * answers NaN there; R7RS defines a complex value. The principal values, as for the
+ * flonums (#679, #701), with MPFR parts at the working precision and an exactly zero
+ * real part where there is one:
+ *   asin x = sign(x) (pi/2 - i acosh|x|)              for |x| > 1
+ *   acos x = 0 + i acosh x (x > 1),  pi - i acosh(-x) (x < -1)
+ *   acosh x = acosh(-x) + i pi (x < -1),  0 + i acos x (-1 <= x < 1)
+ *   atanh x = (1/2) ln|(1+x)/(1-x)| + i pi/2         for |x| > 1
+ * Inside the domain, and for a NaN or an infinity, the MPFR function itself. */
+static val_t mpfr_plain(cinv_t which, val_t v) {
+    switch (which) {
+        case CI_ASIN:  return mpfr_num_asin(v);
+        case CI_ACOS:  return mpfr_num_acos(v);
+        case CI_ACOSH: return mpfr_num_acosh(v);
+        default:       return mpfr_num_atanh(v);
+    }
+}
+static val_t mpfr_inverse(cinv_t which, val_t v) {
+    mpfr_srcptr x = as_mpfr(v)->x;
+    if (!mpfr_number_p(x)) return mpfr_plain(which, v);
+    int sg = mpfr_sgn(x);
+    bool outside = which == CI_ACOSH ? mpfr_cmp_si(x, 1) < 0
+                                     : (mpfr_cmp_si(x, 1) > 0 || mpfr_cmp_si(x, -1) < 0);
+    if (!outside) return mpfr_plain(which, v);
+    mpfr_prec_t p = mpfr_val_prec(v);
+    if (tl_mpfr_prec > p) p = tl_mpfr_prec;
+    mpfr_rnd_t rnd = tl_mpfr_rnd;
+    val_t ax = mpfr_num_abs(v);                        /* |x| */
+    val_t pi = mpfr_c_pi(p), re, im;
+    switch (which) {
+    case CI_ASIN: {                                    /* sign(x) (pi/2 - i acosh|x|) */
+        val_t a = mpfr_num_acosh(ax), hp = mpfr_make(p);
+        mpfr_div_2ui(as_mpfr(hp)->x, as_mpfr(pi)->x, 1, rnd);
+        re = mpfr_make(p); im = mpfr_make(p);
+        if (sg > 0) { mpfr_set(as_mpfr(re)->x, as_mpfr(hp)->x, rnd); mpfr_neg(as_mpfr(im)->x, as_mpfr(a)->x, rnd); }
+        else        { mpfr_neg(as_mpfr(re)->x, as_mpfr(hp)->x, rnd); mpfr_set(as_mpfr(im)->x, as_mpfr(a)->x, rnd); }
+        return num_make_complex(re, im);
+    }
+    case CI_ACOS: {
+        val_t a = mpfr_num_acosh(ax);
+        if (sg > 0) return num_make_complex(num_make_float(0.0), a);
+        im = mpfr_make(p);
+        mpfr_neg(as_mpfr(im)->x, as_mpfr(a)->x, rnd);
+        return num_make_complex(pi, im);
+    }
+    case CI_ACOSH:
+        if (mpfr_cmp_si(x, -1) < 0) return num_make_complex(mpfr_num_acosh(ax), pi);
+        return num_make_complex(num_make_float(0.0), mpfr_num_acos(v));   /* -1 <= x < 1 */
+    default: {                                         /* atanh: atanh(1/x) + i pi/2 */
+        /* (1/2) ln|(1+x)/(1-x)| = atanh(1/x): the quotient is near -1 for a large |x| and
+         * rounding it first leaves nothing of the real part (it was 0 at 1e300) */
+        val_t r = mpfr_make(p);
+        mpfr_ui_div(as_mpfr(r)->x, 1, x, rnd);
+        re = mpfr_num_atanh(r);
+        im = mpfr_make(p);
+        mpfr_div_2ui(as_mpfr(im)->x, as_mpfr(pi)->x, 1, rnd);
+        return num_make_complex(re, im);
+    }
+    }
+}
+
 /* asin, acos, acosh and atanh of a complex argument (#700). The formulas with
  * the log and square root of a complex number lose accuracy near the real axis
  * (a 4e-16 real part where 0.0 is exact) and (acosh z) for a negative real part
@@ -1748,7 +1839,7 @@ val_t num_asin(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_asin);
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
     if (vis_symbolic(v)) return sx_asin(v);
-    if (vis_mpfr(v)) return mpfr_num_asin(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ASIN, v);
     if (vis_quat(v)) {
         /* Project to complex plane of q, apply complex asin, reconstruct. */
         Quaternion *q = as_quat(v);
@@ -1772,7 +1863,7 @@ val_t num_acos(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_acos);
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
     if (vis_symbolic(v)) return sx_acos(v);
-    if (vis_mpfr(v)) return mpfr_num_acos(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ACOS, v);
     if (vis_quat(v)) {
         Quaternion *q = as_quat(v);
         double b = q->b, c = q->c, d = q->d;
@@ -1860,7 +1951,10 @@ val_t num_log(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(log(sqrt(a*a + b*b))), num_make_float(atan2(b, a)));
+        /* hypot, not sqrt(a*a + b*b), whose square overflows for a part above 1e154 (#706) */
+        double m = hypot(a, b);
+        double lg = (isinf(m) && isfinite(a) && isfinite(b)) ? log(hypot(a * 0.5, b * 0.5)) + M_LN2 : log(m);
+        return num_make_complex(num_make_float(lg), num_make_float(atan2(b, a)));
     }
     double x = num_to_double(v);
     if (x < 0) /* log of negative real → complex result */
@@ -1992,7 +2086,7 @@ val_t num_acosh(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_acosh);
     if (vis_surreal(v)) return sur_lift(v, "acosh", num_acosh, d_acosh);
     if (vis_symbolic(v)) return sx_acosh(v);
-    if (vis_mpfr(v)) return mpfr_num_acosh(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ACOSH, v);
     if (vis_complex(v)) return complex_inverse(v, CI_ACOSH);
     if (vis_quat(v)) {
         /* Project to the complex plane of q, apply the complex acosh, rebuild:
@@ -2015,7 +2109,7 @@ val_t num_atanh(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_atanh);
     if (vis_surreal(v)) return sur_lift(v, "atanh", num_atanh, d_atanh);
     if (vis_symbolic(v)) return sx_atanh(v);
-    if (vis_mpfr(v)) return mpfr_num_atanh(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ATANH, v);
     if (vis_complex(v)) return complex_inverse(v, CI_ATANH);
     if (vis_quat(v))
         /* atanh(q) = (1/2) · ln((1+q)/(1−q)) */
@@ -2025,7 +2119,7 @@ val_t num_atanh(val_t v) {
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ATANH, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && fabs(d) > 1.0)   /* atanh x = (1/2) ln((1+x)/(1-x)), the log of a negative number */
-        return real_domain_complex(0.5 * log(fabs((1.0 + d) / (1.0 - d))), M_PI / 2);
+        return real_domain_complex(atanh(1.0 / d), M_PI / 2);   /* = (1/2) ln|(1+x)/(1-x)| without the cancellation for a large |x| */
     return num_make_float(atanh(d));
 }
 val_t num_cot(val_t v) {
