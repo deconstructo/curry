@@ -15,6 +15,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <complex.h>
+#undef I          /* the unit macro would shadow a variable named I */
+#undef complex
 
 /* Global: current display notation — 0 = decimal, else a Scheme symbol value */
 val_t g_number_notation = 0;
@@ -1546,6 +1549,33 @@ val_t num_sqrt(val_t v) {
     return num_make_float(sqrt(x));
 }
 
+/* asin, acos, acosh and atanh of a complex argument (#700). The formulas with
+ * the log and square root of a complex number lose accuracy near the real axis
+ * (a 4e-16 real part where 0.0 is exact) and (acosh z) for a negative real part
+ * came out as the other root, with a negative real part. For a nonzero
+ * imaginary part libm's casin, cacos, cacosh and catanh give the principal
+ * value. A zero imaginary part is on the cut where the function leaves the real
+ * axis, and takes the same value as the real argument (asin 2), (atanh 2), so
+ * (atanh 2) and (atanh 2+0.i) agree. */
+typedef enum { CI_ASIN, CI_ACOS, CI_ACOSH, CI_ATANH } cinv_t;
+static val_t complex_inverse(val_t v, cinv_t which) {
+    double x = num_to_double(as_cpx(v)->real), y = num_to_double(as_cpx(v)->imag);
+    if (y == 0.0 && isfinite(x)) {
+        val_t xr = num_make_float(x);
+        val_t w = which == CI_ASIN ? num_asin(xr) : which == CI_ACOS ? num_acos(xr)
+                : which == CI_ACOSH ? num_acosh(xr) : num_atanh(xr);
+        return vis_complex(w) ? w : num_make_complex(w, num_make_float(0.0));
+    }
+    double _Complex z = CMPLX(x, y), r;
+    switch (which) {
+        case CI_ASIN:  r = casin(z);  break;
+        case CI_ACOS:  r = cacos(z);  break;
+        case CI_ACOSH: r = cacosh(z); break;
+        default:       r = catanh(z); break;
+    }
+    return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
+}
+
 val_t num_asin(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_asin);
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
@@ -1561,13 +1591,7 @@ val_t num_asin(val_t v) {
         return quat_assemble(q, num_to_double(as_cpx(w)->real),
                                 num_to_double(as_cpx(w)->imag));
     }
-    if (vis_complex(v)) {
-        /* asin(z) = -i · ln(iz + √(1−z²)) */
-        val_t i  = num_make_complex(vfix(0), vfix(1));
-        val_t ni = num_make_complex(vfix(0), vfix(-1));
-        return num_mul(ni, num_log(num_add(num_mul(i, v),
-                        num_sqrt(num_sub(vfix(1), num_mul(v, v))))));
-    }
+    if (vis_complex(v)) return complex_inverse(v, CI_ASIN);
     double d = num_to_double(v);
     if (isfinite(d) && fabs(d) > 1.0) {   /* asin x = -i ln(ix + sqrt(1-x^2)) */
         double s = d > 0 ? 1.0 : -1.0, a = acosh(fabs(d));
@@ -1589,13 +1613,7 @@ val_t num_acos(val_t v) {
         return quat_assemble(q, num_to_double(as_cpx(w)->real),
                                 num_to_double(as_cpx(w)->imag));
     }
-    if (vis_complex(v)) {
-        /* acos(z) = -i · ln(z + i·√(1−z²)) */
-        val_t i  = num_make_complex(vfix(0), vfix(1));
-        val_t ni = num_make_complex(vfix(0), vfix(-1));
-        return num_mul(ni, num_log(num_add(v,
-                        num_mul(i, num_sqrt(num_sub(vfix(1), num_mul(v, v)))))));
-    }
+    if (vis_complex(v)) return complex_inverse(v, CI_ACOS);
     double d = num_to_double(v);
     if (isfinite(d) && fabs(d) > 1.0) {   /* acos x = pi/2 - asin x */
         double a = acosh(fabs(d));
@@ -1802,9 +1820,16 @@ val_t num_acosh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "acosh", num_acosh, d_acosh);
     if (vis_symbolic(v)) return sx_acosh(v);
     if (vis_mpfr(v)) return mpfr_num_acosh(v);
-    if (vis_quat(v) || vis_complex(v))
-        /* acosh(q) = ln(q + √(q²−1)) */
-        return num_log(num_add(v, num_sqrt(num_sub(num_mul(v, v), vfix(1)))));
+    if (vis_complex(v)) return complex_inverse(v, CI_ACOSH);
+    if (vis_quat(v)) {
+        /* Project to the complex plane of q, apply the complex acosh, rebuild:
+         * ln(q + sqrt(q^2 - 1)) is the other root when Re q < 0 (#700). */
+        Quaternion *q = as_quat(v);
+        double b = q->b, c = q->c, d = q->d;
+        val_t z = num_make_complex(num_make_float(q->a), num_make_float(sqrt(b*b + c*c + d*d)));
+        val_t w = num_acosh(z);
+        return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+    }
     double d = num_to_double(v);
     if (isfinite(d) && d < 1.0) {   /* below -1: acosh|x| + i pi; from -1 to 1: i acos x */
         if (d < -1.0) return real_domain_complex(acosh(-d), M_PI);
@@ -1817,7 +1842,8 @@ val_t num_atanh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "atanh", num_atanh, d_atanh);
     if (vis_symbolic(v)) return sx_atanh(v);
     if (vis_mpfr(v)) return mpfr_num_atanh(v);
-    if (vis_quat(v) || vis_complex(v))
+    if (vis_complex(v)) return complex_inverse(v, CI_ATANH);
+    if (vis_quat(v))
         /* atanh(q) = (1/2) · ln((1+q)/(1−q)) */
         return num_mul(num_make_float(0.5),
                        num_log(num_div(num_add(vfix(1), v),

@@ -207,16 +207,14 @@ ke   ; => (* 1/2 m (expt v 2))
 | `tan`, `cot`, `sec`, `csc` | ✓ | ✓ (via sin/cos) | symbolic |
 | `asin`, `acos`, `atan`, `asinh`, `acosh`, `atanh` | ✓ | ✓ | symbolic |
 
-The inverse trig and inverse hyperbolic functions evaluate over complex numbers using the standard logarithmic identities (principal values, matching ISO C99 branch cuts):
+The inverse trig and inverse hyperbolic functions evaluate over complex numbers and give the principal value. `atan` and `asinh` use the logarithmic identities:
 
 ```
-asin(z)  = -i · ln(iz + √(1−z²))
-acos(z)  = -i · ln(z + i·√(1−z²))
 atan(z)  = (i/2) · ln((1−iz)/(1+iz))
 asinh(z) = ln(z + √(z²+1))
-acosh(z) = ln(z + √(z²−1))
-atanh(z) = (1/2) · ln((1+z)/(1−z))
 ```
+
+`asin`, `acos`, `acosh` and `atanh` of a complex number with a nonzero imaginary part use the C library's `casin`, `cacos`, `cacosh` and `catanh` (the logarithmic forms lose accuracy near the real axis, and `acosh` of a negative real part gave the other root). A zero imaginary part, `+0.0` or `-0.0`, is on a branch cut and takes the value of the real argument: `(asin 2)` and `(asin 2+0.i)` are both `1.5708-1.3170i`, `(acosh -2)` is `1.3170+3.1416i`, and `(atanh 2)` is `0.5493+1.5708i`. The cut is closed on the side Kahan's counter-clockwise continuity gives, which is the R7RS formula and not the C99 signed-zero rule (`casin(2+0.0i)` is `1.5708+1.3170i`); the sign of a zero imaginary part is ignored. Acosh has a non-negative real part.
 
 ```scheme
 (asin (make-rectangular 0 1))    ; ≈ 0+0.8814i
