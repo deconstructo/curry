@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Fixed: definite integrals with a singular integrand (#689).** `(∫ f x a b)` was `F(b) − F(a)` with no check, so a pole in `[a, b]` gave a wrong finite number: `1/x²` over `[-1, 1]` was `-2`, `1/x` over `[-1, 1]` was `0`, `tan` over `[0, π]` was `0`, and `log` over `[0, 1]` was `+nan.0`. The integrand is now scanned for the points where it is undefined or unbounded and the interval is split there. A divergent integral is `+inf.0` or `-inf.0` when the integrand keeps its sign and an error when the two sides cancel (a principal value is not computed); an integrable singularity at an end (`log`, `x log x`, `x^-0.5`) gives its value. `(∫ f x a b)` with no closed-form antiderivative raises an error that points at `quad` instead of returning `∫ 1 d1 - ∫ 1 d-1`. Regular integrals are unchanged and stay exact. See "Definite integrals when the integrand is singular" in `docs/reference/symbolic.md`.
+
 **Changed: an exact `0` is the additive identity (#650).** `(+ -0.0 0)` and `(+ 0 -0.0)` are `-0.0`; they were `0.0`. The same holds for the zeros inside complex, MPFR, quaternion and octonion numbers, and for the imaginary part when a real is added to a complex number: `(+ 1.0-0.0i 2.0)` is `3.0-0.0i`.
 
 ### 1.39.0 - 2026-12-13
