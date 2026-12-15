@@ -176,6 +176,7 @@ All numeric operations propagate through symbolic values automatically. You do n
 (asin x)              ; => (asin x)
 (acos x)              ; => (acos x)
 (atan x)              ; => (atan x)
+(atan y x)            ; => (atan2 y x)   two arguments: the angle of (x, y), folds when both are numbers
 (asinh x)             ; => (asinh x)
 (acosh x)             ; => (acosh x)
 (atanh x)             ; => (atanh x)
@@ -1325,6 +1326,8 @@ For a function f(z) = u(x,y) + i·v(x,y) written in terms of real part `u` and i
 (auto-diff (lambda (t) (+ (* t t) t)) 2)      ; => 5    [2t+1 at t=2]
 (auto-diff (lambda (x) (/ 1 x)) 2)            ; => -1/4 [−1/x² at x=2]
 ```
+
+Where the derivative is not a number the result says so: an infinite slope (`sqrt` at 0, `t^(1/3)` at 0) is `+inf.0` or `-inf.0` by sign, and a function whose value is infinite at the point (`1/t` at 0) raises "the function is not finite at this point". A removable singularity (`sin(t)/t` at 0) gives its derivative, 0.
 
 The transcendental functions carry the ε part too: a surreal `x0 + d`, with `d` infinitesimal, goes to `f(x0) + f'(x0)·d`. Only the first-order (ε) part of the result is correct; the ε² and higher coefficients of a lifted function are not:
 

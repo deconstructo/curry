@@ -232,6 +232,7 @@ val_t sx_tanh(val_t a);
 val_t sx_asin(val_t a);
 val_t sx_acos(val_t a);
 val_t sx_atan(val_t a);
+val_t sx_atan2(val_t y, val_t x);   /* the angle of (x, y); numbers fold (#692) */
 val_t sx_asinh(val_t a);
 val_t sx_acosh(val_t a);
 val_t sx_atanh(val_t a);
@@ -353,7 +354,7 @@ extern val_t SX_INTEGRATE, SX_CONJ, SX_REAL, SX_IMAG;
 extern val_t SX_FRACDIFF, SX_FRACINT;
 extern val_t SX_SINH, SX_COSH, SX_TANH;
 extern val_t SX_ASIN, SX_ACOS, SX_ATAN;
-extern val_t SX_ASINH, SX_ACOSH, SX_ATANH;
+extern val_t SX_ASINH, SX_ACOSH, SX_ATANH, SX_ATAN2;
 extern val_t SX_COT, SX_SEC, SX_CSC;
 extern val_t SX_LIMIT;
 extern val_t SX_SIGN;
