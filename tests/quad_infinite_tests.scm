@@ -53,7 +53,7 @@
 (check "infinite tolerance" (raises? (lambda () (quad (lambda (t) (* t t)) 0 1 +inf.0))) #t)
 
 ;; finite intervals are unchanged
-(check "x^2 over [0, 3]" (quad (lambda (t) (* t t)) 0 3) 9.0)
+(check-close "x^2 over [0, 3]" (quad (lambda (t) (* t t)) 0 3) 9.0 1e-12)   ; 9.0 or 9.000000000000002 by platform
 (check-close "sin over [0, pi]" (quad sin 0 pi) 2.0 1e-12)
 (check-close "reversed finite limits" (quad (lambda (t) (* t t)) 3 0) -9.0 1e-12)
 (check-close "integrable endpoint singularity" (quad (lambda (t) (/ 1 (sqrt t))) 0 1) 2.0 1e-6)
