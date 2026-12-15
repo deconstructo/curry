@@ -59,5 +59,10 @@
 (check "(atan 0 0)" (atan 0 0) 0.0)
 (check "a complex number with a zero imaginary part is real" (atan 1+0i 1) 0.7853981633974483)
 
+;; symbolic: substituting a complex value into an atan2 node reaches the same code
+(symbolic x)
+(check-close "substitute x = i" (substitute (atan x 2) x +i) 0+0.5493061443340547i)
+(check-close "substitute x = 1+i" (substitute (atan x 1) x 1+i) 1.0172219678978514+0.4023594781085251i)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
