@@ -530,6 +530,7 @@
       <item>list-rules</item>
       <item>list-tail</item>
       <item>list?</item>
+      <item>little-omega</item>
       <item>load</item>
       <item>log</item>
       <item>log-gamma</item>
@@ -609,7 +610,6 @@
       <item>octonion-ref</item>
       <item>octonion?</item>
       <item>odd?</item>
-      <item>omega</item>
       <item>open-binary-input-file</item>
       <item>open-binary-output-file</item>
       <item>open-input-bytevector</item>
