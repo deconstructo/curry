@@ -111,6 +111,29 @@
 (check "sqrt(2x^2+x) - 1.4142135623730951x" (unevaluated? (lim (- (sqrt (+ (* 2 x x) x)) (* 1.4142135623730951 x)) +inf.0)) #t)
 (check "sqrt(0.0001x^2+x) - 0.01x" (lim (- (sqrt (+ (* 0.0001 x x) x)) (* 0.01 x)) +inf.0) 50.0)
 
+;; second review: series keeps the behaviour it had before limit handled poles
+(check "series x/x^2 raises" (raises? (series (/ x (* x x)) x 0 3)) 'error)
+(check "series sin x / x^2 raises" (raises? (series (/ (sin x) (* x x)) x 0 3)) 'error)
+(check "series log x raises" (raises? (series (log x) x 0 3)) 'error)
+(check "series abs x raises" (raises? (series (abs x) x 0 3)) 'error)
+
+;; a frequency that is a decimal truncation of a multiple of pi is not a pole
+(check "1/(x sin(3.14159/x)) at 0+" (unevaluated? (lim (/ 1 (* x (sin (/ 3.14159 x)))) 0 'right)) #t)
+(check "1/(x sin(314.159/x)) at 0+" (unevaluated? (lim (/ 1 (* x (sin (/ 314.159 x)))) 0 'right)) #t)
+(check "1/(x sin(31.4159/x)) at 0+" (unevaluated? (lim (/ 1 (* x (sin (/ 31.4159 x)))) 0 'right)) #t)
+
+;; poles of a slowly vanishing denominator, and with a second root nearby
+(check "1/x^0.1 at 0+" (lim (/ 1 (expt x 0.1)) 0 'right) +inf.0)
+(check "1/x^0.2 at 0+" (lim (/ 1 (expt x 0.2)) 0 'right) +inf.0)
+(check "1/(x (x - 0.001)) at 0+ is -inf" (lim (/ 1 (* x (- x 0.001))) 0 'right) -inf.0)
+(check "1/(x (x - 0.001)) at 0 has no limit" (unevaluated? (lim (/ 1 (* x (- x 0.001))) 0)) #t)
+(check "1/((x-1)(x-1.0005)) at 1+ is -inf" (lim (/ 1 (* (- x 1) (- x 1.0005))) 1 'right) -inf.0)
+(check "1/(x (x - 1e-4)) at 0+ is -inf" (lim (/ 1 (* x (- x 1e-4))) 0 'right) -inf.0)
+(check "1/(x-1e6)^2 at 1e6" (lim (/ 1 (expt (- x 1e6) 2)) 1e6) +inf.0)
+(check "1/(e^x - 1) at 0-" (lim (/ 1 (- (exp x) 1)) 0 'left) -inf.0)
+(check "1/(1/log x) at infinity" (lim (/ 1 (/ 1 (log x))) +inf.0) +inf.0)
+(check "1/(x^2 - 4) at 2+" (lim (/ 1 (- (* x x) 4)) 2 'right) +inf.0)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

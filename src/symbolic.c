@@ -3635,6 +3635,15 @@ static val_t sx_limit_unevaluated(val_t expr, val_t var, val_t point) {
 
 /* ---- Limits at a singular point (#690) ---- */
 
+/* sx_series needs the limit code as it was before poles were handled: a pole
+ * raised, and a coefficient that is inf or an unevaluated limit is not a
+ * Taylor coefficient. It passes the direction plus LIMIT_LEGACY_DIR, which
+ * rides down the recursion and switches the pole, bounded-factor, exp and
+ * "unevaluated instead of raising" rules off (#690). */
+#define LIMIT_LEGACY_DIR 16
+static inline bool limit_legacy(int dir) { return dir >= 8; }
+static inline int  limit_dir(int dir)    { return dir >= 8 ? dir - LIMIT_LEGACY_DIR : dir; }
+
 /* expr at point by substitution, or false when the substitution raises: an
  * exact point makes 1/x at 0 raise "division by zero" before the limit code
  * can treat it as a pole. */
@@ -3651,6 +3660,7 @@ static bool limit_try_subst(val_t expr, val_t var, val_t point, val_t *out) {
  * own limit when it raises (a pole inside a quotient). */
 static val_t limit_value(val_t expr, val_t var, val_t point, int dir, int depth) {
     val_t v;
+    if (limit_legacy(dir)) return sx_simplify(sx_substitute(expr, var, point));   /* raises on a pole */
     if (limit_try_subst(expr, var, point, &v)) return v;
     return sx_limit_inner(expr, var, point, dir, depth + 1);
 }
@@ -3660,19 +3670,26 @@ static val_t limit_value(val_t expr, val_t var, val_t point, int dir, int depth)
  * +1, -1, or 0 when it cannot be told: two distances must agree. */
 static int limit_side_sign(val_t expr, val_t var, val_t point, int side) {
     double pt = vis_number(point) && !vis_complex(point) ? num_to_double(point) : 0.0;
-    enum { NPROBE = 5 };
+    enum { NPROBE = 6 };
+    /* Distances from the point, each smaller than the one before by an irregular
+     * factor: equal factors (10x) land on zeros of sin(c/x) for a c that is a
+     * decimal truncation of a multiple of pi. The first is small enough to stay
+     * clear of a second root a little way off the point. */
+    static const double fin_ratio[NPROBE] = { 1.0, 0.1618, 0.02361, 0.003819, 0.0006180, 0.0001000 };
+    static const double inf_scale[NPROBE] = { 1.0e2, 3.7e3, 1.3e5, 4.1e6, 1.7e8, 5.3e9 };
     double xs[NPROBE], vals[NPROBE];
     if (isinf(pt)) {
-        double sg = pt > 0 ? 1.0 : -1.0, x = 100.0;
-        for (int i = 0; i < NPROBE; i++, x *= 100.0) xs[i] = sg * x;
+        double sg = pt > 0 ? 1.0 : -1.0;
+        for (int i = 0; i < NPROBE; i++) xs[i] = sg * inf_scale[i];
     } else {
-        double h = 1e-3 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
-        for (int i = 0; i < NPROBE; i++, h *= 0.1) xs[i] = pt + side * h;
+        double h = 7.31e-5 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
+        for (int i = 0; i < NPROBE; i++) xs[i] = pt + side * h * fin_ratio[i];
     }
-    /* Five distances, each ten times nearer the point: expr must keep one sign
-     * and shrink every step, and be at least ten times smaller at the end. Two
-     * samples could not tell a pole from an oscillation (x cos(1/x)) or from
-     * a function that is only 0 at the point itself (x - floor x at 1). */
+    /* expr must keep one sign and shrink at every step, and end clearly smaller
+     * than it began (a slow zero such as x^0.1 shrinks to about 0.45). Samples
+     * could not tell a pole from an oscillation (x cos(1/x)) or from a function
+     * that is only 0 at the point itself (x - floor x at 1): that one grows
+     * toward 1, and fails the shrinking test. */
     int sgn = 0;
     for (int i = 0; i < NPROBE; i++) {
         val_t v;
@@ -3684,7 +3701,7 @@ static int limit_side_sign(val_t expr, val_t var, val_t point, int side) {
         if (i == 0) sgn = sg; else if (sg != sgn) return 0;
         if (i > 0 && !(fabs(vals[i]) < fabs(vals[i - 1]))) return 0;
     }
-    if (!(fabs(vals[NPROBE - 1]) <= 0.1 * fabs(vals[0]))) return 0;
+    if (!(fabs(vals[NPROBE - 1]) <= 0.7 * fabs(vals[0]))) return 0;
     return sgn;
 }
 
@@ -3694,6 +3711,7 @@ static int limit_side_sign(val_t expr, val_t var, val_t point, int side) {
 static bool limit_pole(int sign_p, val_t q, val_t var, val_t point, int dir, val_t *out) {
     bool inf_point = vis_number(point) && !vis_complex(point) && isinf(num_to_double(point));
     int sides[2], ns = 0;
+    dir = limit_dir(dir);
     if (inf_point || dir > 0) sides[ns++] = 1;
     else if (dir < 0)         sides[ns++] = -1;
     else { sides[ns++] = 1; sides[ns++] = -1; }
@@ -3780,7 +3798,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 return sx_simplify(sx_div(pv, qv));
             /* p not 0 over q -> 0: a pole. The sign of the infinity comes from p
              * and from q beside the point, on the side asked for (#690). */
-            if (((p_fin && !p_zero) || p_inf) && q_zero && !vis_complex(pv)) {
+            if (!limit_legacy(dir) && ((p_fin && !p_zero) || p_inf) && q_zero && !vis_complex(pv)) {
                 double dp = num_to_double(pv);
                 val_t r;
                 if (limit_pole(dp > 0 ? 1 : -1, q, var, point, dir, &r)) return r;
@@ -3837,8 +3855,9 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             /* A bounded factor (sin 1/x) times factors that all have a finite limit,
              * one of them 0, is 0: its own limit need not exist (#690). */
             bool any_bounded = false, all_finite = true, any_zero = false;
+            const bool use_new = !limit_legacy(dir);
             for (int i = 0; i < n; i++) {
-                if (limit_bounded_factor(args[i])) { any_bounded = true; la[i] = V_VOID; continue; }
+                if (use_new && limit_bounded_factor(args[i])) { any_bounded = true; la[i] = V_VOID; continue; }
                 la[i] = sx_limit_inner(args[i], var, point, dir, depth);
                 if (!vis_number(la[i]) || vis_complex(la[i]) || !isfinite(num_to_double(la[i]))) all_finite = false;
                 else if (num_is_zero(la[i])) any_zero = true;
@@ -3851,8 +3870,9 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             }
             /* 0 times a limit that could not be taken is not 0 (x exp(1/x) at 0+ is
              * +inf): leave the product unevaluated instead of letting it fold. */
-            for (int i = 0; i < n; i++)
-                if (limit_holds_unevaluated(la[i])) return sx_limit_unevaluated(expr, var, point);
+            if (use_new)
+                for (int i = 0; i < n; i++)
+                    if (limit_holds_unevaluated(la[i])) return sx_limit_unevaluated(expr, var, point);
             /* 0·∞: detect after taking individual limits and rewrite as ratio.
              * Heuristic: put the simpler (sym-var) factor in the denominator.
              * If the ∞ factor is a sym-var → use f/(1/g) = 0/0 form (faster convergence).
@@ -3866,7 +3886,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (vis_symvar(args[j]))
                         /* ∞ factor is a sym-var: f/(1/g) = 0/0 form */
                         rewritten = sx_div(args[i], sx_div(vfix(1), args[j]));
-                    else if (vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXP && as_symexpr(args[i])->nargs == 1)
+                    else if (!limit_legacy(dir) && vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXP && as_symexpr(args[i])->nargs == 1)
                         /* the vanishing factor is exp(u): 1/exp(u) is exp(-u), which the
                          * simplifier does not do, and the derivative of the quotient
                          * form never reaches a finite value (#690) */
@@ -3883,7 +3903,8 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
 
     /* Direct substitution fallback; a pole that raises is left unevaluated */
     val_t sub;
-    if (!limit_try_subst(expr, var, point, &sub)) return sx_limit_unevaluated(expr, var, point);
+    if (limit_legacy(dir)) sub = sx_simplify(sx_substitute(expr, var, point));   /* raises on a pole */
+    else if (!limit_try_subst(expr, var, point, &sub)) return sx_limit_unevaluated(expr, var, point);
     if (vis_number(sub)) {
         if (vis_flonum(sub) && isnan(num_to_double(sub)))
             return sx_limit_unevaluated(expr, var, point);
@@ -4045,6 +4066,11 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
 /* expr with var replaced by -var: the limit at -inf is the limit at +inf of this */
 static val_t limit_negate_var(val_t expr, val_t var) {
     return sx_simplify(sx_substitute(expr, var, sx_neg(var)));
+}
+
+/* The limit as sx_series needs it: see LIMIT_LEGACY_DIR. */
+static val_t sx_limit_legacy(val_t expr, val_t var, val_t point) {
+    return sx_limit_inner(expr, var, point, LIMIT_LEGACY_DIR, 0);
 }
 
 val_t sx_limit(val_t expr, val_t var, val_t point, int dir) {
@@ -4479,12 +4505,7 @@ val_t sx_series(val_t expr, val_t var, val_t point, int n) {
                 _subst_ok = true;
             }, { (void)0; });
             if (!_subst_ok) {
-                ck = sx_limit(fk, var, point, 0);
-                /* The substitution raised: a pole (or worse). Before the limit code
-                 * handled poles this raised; a coefficient of inf or an unevaluated
-                 * limit is not a Taylor coefficient (#690). */
-                if ((vis_flonum(ck) && !isfinite(num_to_double(ck))) || limit_holds_unevaluated(ck))
-                    scm_raise(V_FALSE, "series: the function or a derivative has a pole at the point (use laurent)");
+                ck = sx_limit_legacy(fk, var, point);
             } else if (vis_symexpr(ck) && as_symexpr(ck)->op == SX_DIV) {
                 /* 0/0: check if denominator is zero at point, guarding against poles */
                 bool _denom_zero = false;
@@ -4493,7 +4514,7 @@ val_t sx_series(val_t expr, val_t var, val_t point, int n) {
                     _denom_zero = num_is_zero(sx_simplify(
                         sx_substitute(as_symexpr(ck)->args[1], var, point)));
                 }, { (void)0; });
-                if (_denom_zero) ck = sx_limit(fk, var, point, 0);
+                if (_denom_zero) ck = sx_limit_legacy(fk, var, point);
             }
         }
         if (vis_number(ck) && num_is_zero(ck)) continue;
