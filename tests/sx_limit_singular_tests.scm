@@ -199,6 +199,31 @@
 (check "sin x at infinity over a constant stays unevaluated" (unevaluated? (lim (/ (sin x) 2) +inf.0)) #t)
 (check "x sin x / x at +inf" (unevaluated? (lim (* x (/ (sin x) x)) +inf.0)) #t)
 
+;; #718: a negative integer power at an exact point is a pole or a quotient, not a division by zero
+(check "x^-2 at 0" (lim (expt x -2) 0) +inf.0)
+(check "x^-1 at 0 from the right" (lim (expt x -1) 0 'right) +inf.0)
+(check "x^-1 at 0 from the left" (lim (expt x -1) 0 'left) -inf.0)
+(check "x^-1 at 0 both sides is unevaluated" (unevaluated? (lim (expt x -1) 0)) #t)
+(check "x^-1 at 0 keeps its own form when unevaluated"
+       (let ((p (open-output-string))) (write (lim (expt x -1) 0) p) (get-output-string p)) "(limit (expt x -1) x 0)")
+(check "x^-1 at infinity" (lim (expt x -1) +inf.0) 0)
+(check "(1 - cos x) / x^2 as a product at 0" (lim (* (expt x -2) (- 1 (cos x))) 0) 0.5)
+(check "sin(x) x^-1 at 0 from the right" (lim (* (expt x -1) (sin x)) 0 'right) 1.0)
+(check "(x - sin x) x^-3 at 0" (< (abs (- (lim (* (expt x -3) (- x (sin x))) 0) 1/6)) 1e-9) #t)
+(check "3 sin(x) x^-1 at 0" (lim (* 3 (expt x -1) (sin x)) 0) 3.0)
+(check "x x^-1 at 0" (lim (* x (expt x -1)) 0) 1)
+(check "(x + 1)^-2 x at 0" (lim (* (expt (+ x 1) -2) x) 0) 0)
+(check "x^-2 e^x at 0" (lim (* (expt x -2) (exp x)) 0) +inf.0)
+(check "x^-1 e^-x at infinity" (lim (* (expt x -1) (exp (- x))) +inf.0) 0)
+(check "(x - 1)^-1 (x^2 - 1) at 1" (lim (* (expt (- x 1) -1) (- (* x x) 1)) 1) 2)
+
+;; #717: a complex constant times a vanishing factor over an infinite one
+(check "x (i/x) at infinity" (lim (* x (/ +i x)) +inf.0) +i)
+(check "x ((2+i)/x) at infinity" (lim (* x (/ 2+i x)) +inf.0) 2+i)
+(check "i x at 2" (lim (* +i x) 2) +2i)
+(check "i / x at infinity" (lim (/ +i x) +inf.0) 0)
+(check "3i x / x at infinity" (lim (/ (* +3i x) x) +inf.0) +3i)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
