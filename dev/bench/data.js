@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797375802344,
+  "lastUpdate": 1797376204693,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32598,6 +32598,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 71.921,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "94b2245d694e833c6d661d2ff6f8501d29071db3",
+          "message": "Merge pull request #734 from deconstructo/fix/724-limit-complex-infinite\n\nlimit: a complex constant times an infinity stays unevaluated (#724)",
+          "timestamp": "2026-12-16T10:09:30+11:00",
+          "tree_id": "8f8f3d59136748020c77017a7f4e798d4362b31c",
+          "url": "https://github.com/deconstructo/curry/commit/94b2245d694e833c6d661d2ff6f8501d29071db3"
+        },
+        "date": 1797376203026,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.119,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.146,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 100.08,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 98.878,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 37.744,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 52.572,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 47.731,
             "unit": "ms"
           }
         ]
