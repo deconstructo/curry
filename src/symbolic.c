@@ -24,7 +24,7 @@ val_t SX_INTEGRATE, SX_CONJ, SX_REAL, SX_IMAG;
 val_t SX_FRACDIFF, SX_FRACINT;
 val_t SX_SINH, SX_COSH, SX_TANH;
 val_t SX_ASIN, SX_ACOS, SX_ATAN;
-val_t SX_ASINH, SX_ACOSH, SX_ATANH;
+val_t SX_ASINH, SX_ACOSH, SX_ATANH, SX_ATAN2;
 val_t SX_COT, SX_SEC, SX_CSC;
 val_t SX_LIMIT;
 val_t SX_SIGN;
@@ -65,6 +65,7 @@ void symbolic_init(void) {
     SX_ASINH     = sym_intern_cstr("asinh");
     SX_ACOSH     = sym_intern_cstr("acosh");
     SX_ATANH     = sym_intern_cstr("atanh");
+    SX_ATAN2     = sym_intern_cstr("atan2");
     SX_COT       = sym_intern_cstr("cot");
     SX_SEC       = sym_intern_cstr("sec");
     SX_CSC       = sym_intern_cstr("csc");
@@ -1295,6 +1296,9 @@ static val_t sx_simplify_impl(val_t expr) {
         }
     }
 
+    /* ---- atan2 of two constants ---- */
+    if (op == SX_ATAN2 && n == 2 && num_count == 2) return num_atan2(sa[0], sa[1]);
+
     /* ---- Transcendentals on constants ---- */
     if (n == 1 && num_count == 1) {
         if (op == SX_SIN)  return num_sin(sa[0]);
@@ -1874,6 +1878,11 @@ SX_UNARY_NUM(tanh,  SX_TANH,  num_tanh)
 SX_UNARY_NUM(asin,  SX_ASIN,  num_asin)
 SX_UNARY_NUM(acos,  SX_ACOS,  num_acos)
 SX_UNARY_NUM(atan,  SX_ATAN,  num_atan)
+val_t sx_atan2(val_t y, val_t x) {
+    check_c_stack_depth("symbolic");
+    if (vis_number(y) && vis_number(x)) return num_atan2(y, x);
+    return sx_simplify(sx_expr2(SX_ATAN2, y, x));
+}
 SX_UNARY_NUM(asinh, SX_ASINH, num_asinh)
 SX_UNARY_NUM(acosh, SX_ACOSH, num_acosh)
 SX_UNARY_NUM(atanh, SX_ATANH, num_atanh)
@@ -2127,6 +2136,10 @@ val_t sx_diff(val_t expr, val_t var) {
     if (op == SX_ATAN && n == 1)
         return sx_div(sx_diff(args[0], var),
                       sx_add(vfix(1), sx_expt(args[0], vfix(2))));
+    /* atan2(y, x): (x dy - y dx) / (x^2 + y^2) (#692) */
+    if (op == SX_ATAN2 && n == 2)
+        return sx_div(sx_sub(sx_mul(args[1], sx_diff(args[0], var)), sx_mul(args[0], sx_diff(args[1], var))),
+                      sx_add(sx_expt(args[1], vfix(2)), sx_expt(args[0], vfix(2))));
 
     if (op == SX_ASINH && n == 1)
         return sx_div(sx_diff(args[0], var),
