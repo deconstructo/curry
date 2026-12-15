@@ -1549,6 +1549,65 @@ val_t num_sqrt(val_t v) {
     return num_make_float(sqrt(x));
 }
 
+/* ---- Arguments beyond the range of a double (#708) ---- */
+
+/* v = m * 2^e with 0.5 <= |m| < 1 (m = 0 for 0), for a real number of any size. */
+static void huge_frexp(val_t v, double *m, long *e) {
+    if (vis_fixnum(v) || vis_flonum(v)) {
+        int k; *m = frexp(num_to_double(v), &k); *e = k;
+    } else if (vis_bignum(v)) {
+        long k; *m = mpz_get_d_2exp(&k, as_big(v)->z); *e = k;
+    } else if (vis_rational(v)) {
+        long kn, kd; int k;
+        double mn = mpz_get_d_2exp(&kn, mpq_numref(as_rat(v)->q));
+        double md = mpz_get_d_2exp(&kd, mpq_denref(as_rat(v)->q));
+        *m = frexp(mn / md, &k); *e = kn - kd + k;
+    } else { *m = 0.0; *e = 0; }
+}
+
+/* An exact number too large for a double: num_to_double gives an infinity. */
+static bool huge_part(val_t v) {
+    return (vis_bignum(v) || vis_rational(v)) && !isfinite(num_to_double(v));
+}
+
+/* asin, acos, acosh and atanh of re + im i when a part is beyond the range of a
+ * double (the libm functions would see an infinity). |z| is above 1e308, so the
+ * large-argument forms are exact to double precision (the error is O(1/|z|)):
+ *   ln(2|z|) and arg z come from the parts scaled by a common power of 2;
+ *   acosh z = ln(2z);  atanh z = +-i pi/2 (the real part x/|z|^2 underflows);
+ *   asin z = (pi/2 + theta) - i ln(2|z|) in the lower right quadrant, theta the
+ *   (negative) angle, and by asin(conj z) = conj(asin z), asin(-z) = -asin(z)
+ *   elsewhere; acos z = pi/2 - asin z. The cuts are those of the real functions:
+ *   a zero imaginary part takes the lower side for asin of x > 0 (#700). */
+typedef enum { CI_ASIN, CI_ACOS, CI_ACOSH, CI_ATANH } cinv_t;
+static val_t real_domain_complex(double re, double im);
+static val_t huge_inverse(cinv_t which, val_t re, val_t im) {
+    double mx, my; long ex, ey;
+    huge_frexp(re, &mx, &ex); huge_frexp(im, &my, &ey);
+    long E = mx == 0.0 ? ey : my == 0.0 ? ex : (ex > ey ? ex : ey);
+    double xs = (mx == 0.0 || ex - E < -4000) ? 0.0 : ldexp(mx, (int)(ex - E));
+    double ys = (my == 0.0 || ey - E < -4000) ? 0.0 : ldexp(my, (int)(ey - E));
+    double L = (double)E * M_LN2 + log(hypot(xs, ys)) + M_LN2;   /* ln(2|z|) */
+    switch (which) {
+    case CI_ACOSH:
+        if (my == 0.0 && xs > 0.0) return num_make_float(L);     /* a real x above 1 */
+        return real_domain_complex(L, atan2(ys, xs));            /* ln(2z) */
+    case CI_ATANH:
+        return real_domain_complex(0.0, my < 0.0 ? -M_PI / 2 : M_PI / 2);
+    default: {
+        /* The signs come from the parts, not from xs and ys: a part a power of 2
+         * smaller than the other underflows to 0.0 when scaled, and keeps its sign. */
+        bool neg = mx < 0.0;
+        bool y_eff_pos = neg ? my < 0.0 : my > 0.0;              /* the mirrored point z' = x < 0 ? -z : z */
+        double re_a = M_PI / 2 - atan2(fabs(ys), fabs(xs)), im_a = -L;
+        if (y_eff_pos) im_a = -im_a;                             /* upper half plane: the conjugate */
+        if (neg) { re_a = -re_a; im_a = -im_a; }
+        if (which == CI_ACOS) { re_a = M_PI / 2 - re_a; im_a = -im_a; }
+        return real_domain_complex(re_a, im_a);
+    }
+    }
+}
+
 /* asin, acos, acosh and atanh of a complex argument (#700). The formulas with
  * the log and square root of a complex number lose accuracy near the real axis
  * (a 4e-16 real part where 0.0 is exact) and (acosh z) for a negative real part
@@ -1557,9 +1616,15 @@ val_t num_sqrt(val_t v) {
  * value. A zero imaginary part is on the cut where the function leaves the real
  * axis, and takes the same value as the real argument (asin 2), (atanh 2), so
  * (atanh 2) and (atanh 2+0.i) agree. */
-typedef enum { CI_ASIN, CI_ACOS, CI_ACOSH, CI_ATANH } cinv_t;
 static val_t complex_inverse(val_t v, cinv_t which) {
-    double x = num_to_double(as_cpx(v)->real), y = num_to_double(as_cpx(v)->imag);
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    /* A surreal part would be reduced to its standard part and lose its
+     * infinitesimal part without a word (#708). */
+    if (vis_surreal(re) || vis_surreal(im))
+        scm_raise(V_FALSE, "%s: a complex number with a surreal part is not supported",
+                  which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh");
+    if (huge_part(re) || huge_part(im)) return huge_inverse(which, re, im);
+    double x = num_to_double(re), y = num_to_double(im);
     if (y == 0.0 && isfinite(x)) {
         val_t xr = num_make_float(x);
         val_t w = which == CI_ASIN ? num_asin(xr) : which == CI_ACOS ? num_acos(xr)
@@ -1593,6 +1658,7 @@ val_t num_asin(val_t v) {
     }
     if (vis_complex(v)) return complex_inverse(v, CI_ASIN);
     double d = num_to_double(v);
+    if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ASIN, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && fabs(d) > 1.0) {   /* asin x = -i ln(ix + sqrt(1-x^2)) */
         double s = d > 0 ? 1.0 : -1.0, a = acosh(fabs(d));
         return real_domain_complex(s * M_PI / 2, -s * a);
@@ -1615,6 +1681,7 @@ val_t num_acos(val_t v) {
     }
     if (vis_complex(v)) return complex_inverse(v, CI_ACOS);
     double d = num_to_double(v);
+    if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOS, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && fabs(d) > 1.0) {   /* acos x = pi/2 - asin x */
         double a = acosh(fabs(d));
         return d > 0 ? real_domain_complex(0.0, a) : real_domain_complex(M_PI, -a);
@@ -1831,6 +1898,7 @@ val_t num_acosh(val_t v) {
         return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
     }
     double d = num_to_double(v);
+    if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOSH, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && d < 1.0) {   /* below -1: acosh|x| + i pi; from -1 to 1: i acos x */
         if (d < -1.0) return real_domain_complex(acosh(-d), M_PI);
         return real_domain_complex(0.0, acos(d));
@@ -1849,6 +1917,7 @@ val_t num_atanh(val_t v) {
                        num_log(num_div(num_add(vfix(1), v),
                                       num_sub(vfix(1), v))));
     double d = num_to_double(v);
+    if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ATANH, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && fabs(d) > 1.0)   /* atanh x = (1/2) ln((1+x)/(1-x)), the log of a negative number */
         return real_domain_complex(0.5 * log(fabs((1.0 + d) / (1.0 - d))), M_PI / 2);
     return num_make_float(atanh(d));
