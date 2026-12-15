@@ -3807,6 +3807,9 @@ static bool limit_bounded_factor(val_t e) {
     return as_symexpr(e)->nargs == 1 && (op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH);
 }
 
+/* Negative powers below this are not rewritten: -n must not wrap around (the most negative fixnum). */
+#define LIMIT_MAX_NEGPOW 1000000
+
 /* The argument g of a factor that is asymptotically g where g -> 0: log(1+g), sin g,
  * atan g, tanh g. In a product f * h with h ~ g, f * h and f * g have the same limit, so
  * a 0 * inf product whose vanishing factor is one of these can be rewritten (#690).
@@ -3863,6 +3866,26 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
         /* p/q — handle 0/0 and ∞/∞ via L'Hôpital */
         if (op == SX_DIV && n == 2) {
             val_t p = args[0], q = args[1];
+            /* A constant factor of the numerator comes out: (i x) / x is i * (x / x). A complex
+             * constant times an infinity is no number, so L'Hopital cannot see (i x) as infinite
+             * (#717). */
+            if (!limit_legacy(dir) && vis_symexpr(p) && as_symexpr(p)->op == SX_MUL && as_symexpr(p)->nargs >= 2) {
+                SymExpr *pm = as_symexpr(p);
+                val_t *dep = (val_t *)gc_alloc_raw_pinned((size_t)pm->nargs * sizeof(val_t));
+                int nd = 0;
+                val_t coef = vfix(1);
+                for (int i = 0; i < pm->nargs; i++) {
+                    if (!sx_depends_on(pm->args[i], var) && vis_number(pm->args[i])) coef = sx_mul(coef, pm->args[i]);
+                    else dep[nd++] = pm->args[i];
+                }
+                if (nd > 0 && nd < pm->nargs && vis_number(coef) && !num_is_zero(coef)) {
+                    val_t qq[2] = { nd == 1 ? dep[0] : sx_make_expr(SX_MUL, nd, dep), q };
+                    val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, qq), var, point, dir, depth + 1);
+                    bool infr = vis_flonum(r) && isinf(num_to_double(r));
+                    if (limit_is_num(r) && !(infr && vis_complex(coef)) && !(vis_flonum(r) && isnan(num_to_double(r))))
+                        return sx_simplify(sx_mul(coef, r));
+                }
+            }
             val_t pv = limit_value(p, var, point, dir, depth);
             val_t qv = limit_value(q, var, point, dir, depth);
 
@@ -3914,6 +3937,18 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
         }
 
         /* EXPT: handle indeterminate power forms 1^∞, 0^0, ∞^0 */
+        /* A negative integer power is the quotient 1 / b^n, which the quotient rules (poles, the
+         * sign beside the point, L'Hopital) decide: x^-2 at 0 is a pole, and num_expt of 0 and a
+         * negative power raises "division by zero" (#718). Not simplified: that would turn it back
+         * into the negative power. */
+        if (!limit_legacy(dir) && op == SX_EXPT && n == 2 && vis_fixnum(args[1]) && vunfix(args[1]) < 0 &&
+            vunfix(args[1]) > -LIMIT_MAX_NEGPOW && sx_depends_on(args[0], var)) {
+            val_t den[2] = { args[0], vfix(-vunfix(args[1])) };
+            val_t q[2] = { vfix(1), sx_make_expr(SX_EXPT, 2, den) };
+            val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, q), var, point, dir, depth);
+            /* the quotient rules could not decide: the rules below may (1 - cos x)^-1 at 0 */
+            if (!limit_holds_unevaluated(r)) return r;
+        }
         if (op == SX_EXPT && n == 2) {
             val_t base = args[0], expo = args[1];
             val_t bv = limit_value(base, var, point, dir, depth);
@@ -3942,6 +3977,10 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 if (!limit_legacy(dir)) return sx_limit_unevaluated(expr, var, point);
             }
             /* Non-indeterminate: both limits are determinate numbers */
+            /* an exact 0 to a negative power is a pole, not a number: num_expt would raise (#718) */
+            if (!limit_legacy(dir) && limit_is_num(bv) && !vis_complex(bv) && vis_exact(bv) && num_is_zero(bv) &&
+                limit_is_num(ev) && !vis_complex(ev) && num_to_double(ev) < 0.0)
+                return sx_limit_unevaluated(expr, var, point);
             if ((limit_legacy(dir) ? vis_number(bv) && vis_number(ev) : limit_is_num(bv) && limit_is_num(ev)) &&
                 !(vis_flonum(bv) && isnan(num_to_double(bv))) &&
                 !(vis_flonum(ev) && isnan(num_to_double(ev))))
@@ -3972,6 +4011,37 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
         if (op == SX_NEG && n == 1)
             return sx_simplify(sx_neg(sx_limit_inner(args[0], var, point, dir, depth)));
         if (op == SX_MUL) {
+            /* Negative integer powers of something that depends on var go under the other factors:
+             * x^-2 sin(x)^2 is sin(x)^2 / x^2, a quotient the L'Hopital and pole rules decide,
+             * where a 0 * inf product has no such rule (#718). Not simplified, which would
+             * bring the negative power back. */
+            if (!limit_legacy(dir)) {
+                int nneg = 0;
+                for (int i = 0; i < n; i++)
+                    if (vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXPT && as_symexpr(args[i])->nargs == 2 &&
+                        vis_fixnum(as_symexpr(args[i])->args[1]) && vunfix(as_symexpr(args[i])->args[1]) < 0 &&
+                        vunfix(as_symexpr(args[i])->args[1]) > -LIMIT_MAX_NEGPOW &&
+                        sx_depends_on(as_symexpr(args[i])->args[0], var))
+                        nneg++;
+                if (nneg > 0) {
+                    val_t *num = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+                    val_t *den = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+                    int nn = 0, nd = 0;
+                    for (int i = 0; i < n; i++) {
+                        SymExpr *a = vis_symexpr(args[i]) ? as_symexpr(args[i]) : NULL;
+                        if (a && a->op == SX_EXPT && a->nargs == 2 && vis_fixnum(a->args[1]) && vunfix(a->args[1]) < 0 &&
+                            vunfix(a->args[1]) > -LIMIT_MAX_NEGPOW && sx_depends_on(a->args[0], var)) {
+                            val_t pw[2] = { a->args[0], vfix(-vunfix(a->args[1])) };
+                            den[nd++] = sx_make_expr(SX_EXPT, 2, pw);
+                        } else num[nn++] = args[i];
+                    }
+                    val_t qn[2];
+                    qn[0] = nn == 0 ? vfix(1) : nn == 1 ? num[0] : sx_make_expr(SX_MUL, nn, num);
+                    qn[1] = nd == 1 ? den[0] : sx_make_expr(SX_MUL, nd, den);
+                    val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, qn), var, point, dir, depth);
+                    if (!limit_holds_unevaluated(r)) return r;   /* else the product rules below */
+                }
+            }
             val_t *la = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
             /* A bounded factor (sin 1/x) times factors that all have a finite limit,
              * one of them 0, is 0: its own limit need not exist (#690). */
