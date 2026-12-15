@@ -1348,6 +1348,15 @@ val_t num_round(val_t v) {
 }
 
 /* ---- Transcendentals ---- */
+/* A real argument outside the real domain of asin, acos, acosh, atanh or
+ * expt has a complex value (R7RS 6.2.6); libm answers NaN (#679). These are
+ * the principal values of the R7RS formulas written out for a real argument,
+ * so the real or imaginary part that is exactly zero is exactly 0.0 and
+ * nothing is lost to the log of a complex number. */
+static val_t real_domain_complex(double re, double im) {
+    return num_make_complex(num_make_float(re), num_make_float(im));
+}
+
 val_t num_expt(val_t base, val_t exp) {
     if (vis_symbolic(base) || vis_symbolic(exp)) return sx_expt(base, exp);
     if (vis_surreal(exp) && sur_finite_p(exp)) {   /* b^(x0 + d) = exp((x0 + d)·log b) (#438) */
@@ -1400,7 +1409,23 @@ val_t num_expt(val_t base, val_t exp) {
         }
         return result;
     }
-    return num_make_float(pow(num_to_double(base), num_to_double(exp)));
+    double b = num_to_double(base), e = num_to_double(exp);
+    double r = pow(b, e);
+    /* A negative base to a non-integer power: b^e = |b|^e (cos(pi e) + i sin(pi e)),
+     * the principal value exp(e log b). The square root keeps its exact form. */
+    if (isnan(r) && b < 0 && isfinite(b) && isfinite(e)) {
+        if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0)
+            return num_sqrt(base);
+        /* fmod is exact, so the phase is computed from e mod 2 and not from
+         * pi*e, which is off by ~1e-13 for a large e and then multiplied by
+         * |b|^e. A half-integer exponent has an exactly zero real part. */
+        double m = pow(-b, e), k = fmod(e, 2.0), c, s;
+        if (fabs(k) == 0.5)      { c = 0.0; s = k > 0 ? 1.0 : -1.0; }
+        else if (fabs(k) == 1.5) { c = 0.0; s = k > 0 ? -1.0 : 1.0; }
+        else                     { c = cos(M_PI * k); s = sin(M_PI * k); }
+        return real_domain_complex(c == 0.0 ? 0.0 : m * c, m * s);
+    }
+    return num_make_float(r);
 }
 
 /* Rebuild a quaternion with the same unit-pure direction as q, but with the given
@@ -1483,7 +1508,12 @@ val_t num_asin(val_t v) {
         return num_mul(ni, num_log(num_add(num_mul(i, v),
                         num_sqrt(num_sub(vfix(1), num_mul(v, v))))));
     }
-    return num_make_float(asin(num_to_double(v)));
+    double d = num_to_double(v);
+    if (isfinite(d) && fabs(d) > 1.0) {   /* asin x = -i ln(ix + sqrt(1-x^2)) */
+        double s = d > 0 ? 1.0 : -1.0, a = acosh(fabs(d));
+        return real_domain_complex(s * M_PI / 2, -s * a);
+    }
+    return num_make_float(asin(d));
 }
 val_t num_acos(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
@@ -1505,7 +1535,12 @@ val_t num_acos(val_t v) {
         return num_mul(ni, num_log(num_add(v,
                         num_mul(i, num_sqrt(num_sub(vfix(1), num_mul(v, v)))))));
     }
-    return num_make_float(acos(num_to_double(v)));
+    double d = num_to_double(v);
+    if (isfinite(d) && fabs(d) > 1.0) {   /* acos x = pi/2 - asin x */
+        double a = acosh(fabs(d));
+        return d > 0 ? real_domain_complex(0.0, a) : real_domain_complex(M_PI, -a);
+    }
+    return num_make_float(acos(d));
 }
 val_t num_atan(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
@@ -1698,7 +1733,12 @@ val_t num_acosh(val_t v) {
     if (vis_quat(v) || vis_complex(v))
         /* acosh(q) = ln(q + √(q²−1)) */
         return num_log(num_add(v, num_sqrt(num_sub(num_mul(v, v), vfix(1)))));
-    return num_make_float(acosh(num_to_double(v)));
+    double d = num_to_double(v);
+    if (isfinite(d) && d < 1.0) {   /* below -1: acosh|x| + i pi; from -1 to 1: i acos x */
+        if (d < -1.0) return real_domain_complex(acosh(-d), M_PI);
+        return real_domain_complex(0.0, acos(d));
+    }
+    return num_make_float(acosh(d));
 }
 val_t num_atanh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "atanh", num_atanh, d_atanh);
@@ -1709,7 +1749,10 @@ val_t num_atanh(val_t v) {
         return num_mul(num_make_float(0.5),
                        num_log(num_div(num_add(vfix(1), v),
                                       num_sub(vfix(1), v))));
-    return num_make_float(atanh(num_to_double(v)));
+    double d = num_to_double(v);
+    if (isfinite(d) && fabs(d) > 1.0)   /* atanh x = (1/2) ln((1+x)/(1-x)), the log of a negative number */
+        return real_domain_complex(0.5 * log(fabs((1.0 + d) / (1.0 - d))), M_PI / 2);
+    return num_make_float(atanh(d));
 }
 val_t num_cot(val_t v) {
     if (vis_symbolic(v)) return sx_cot(v);
