@@ -1478,6 +1478,15 @@ For concrete functions, numerical approximations are available:
 (quad (lambda (x) (exp (- (* x x)))) 0 10)   ; ≈ 0.8862...  (half of √π)
 ```
 
+A bound may be infinite. The interval is then mapped to a finite one (`x = a + t/(1-t)` for `[a, +inf)`, `x = b - t/(1-t)` for `(-inf, b]`, `x = t/(1-t²)` for the whole line) and integrated there:
+
+```scheme
+(quad (lambda (t) (exp (- (* t t)))) -inf.0 +inf.0)   ; => 1.7724538509055... (√π)
+(quad (lambda (t) (exp (- t))) 0 +inf.0)              ; => 1.0
+```
+
+`quad` raises an error when pieces of the interval are still above the tolerance after the evaluation budget (150000 evaluations) is spent. The integral may not exist (`1/t` on `[1, +inf)`, a constant on `[0, +inf)`, `1/t` on `[-1, 1]` across the pole), or the rule may be unable to reach the tolerance (`sin(t)/t` on `[1, +inf)`, which converges only conditionally, or a very rough integrand such as `|sin 1000t|`). The message gives the error estimate and the value so far; a larger fourth argument accepts the answer (`(quad (lambda (t) (/ 1 (sqrt (abs t)))) -1 1 1e-4)` is 3.95; the true value is 4). The tolerance must be a positive finite number. An integrable endpoint singularity such as `1/sqrt(t)` on `[0, 1]` converges slowly and is accepted (about 8 digits). A narrow peak far from the origin on an infinite interval can be missed, as with any fixed rule, and a very slowly convergent integral (`1/(t ln² t)` on `[2, +inf)`) is accepted with an error of a few percent. Swapping the bounds negates the result, and equal bounds give 0.0.
+
 `quad` works for any callable `f`; it does not require symbolic expressions. Use it when a closed-form antiderivative does not exist or when the integrand is only available as data.
 
 ## Output formatting
