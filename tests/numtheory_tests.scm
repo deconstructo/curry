@@ -83,9 +83,16 @@
 (check "abundant? 12"    (abundant? 12) #t)
 (check "deficient? 10"   (deficient? 10) #t)
 
-(check "omega 12"        (omega 12)     2)
-(check "omega 30"        (omega 30)     3)
+(check "little-omega 12" (little-omega 12) 2)
+(check "little-omega 30" (little-omega 30) 3)
 (check "big-omega 12"    (big-omega 12) 3)
+;; omega is the surreal constant, not this function (#683): the two were
+;; defined under one name and the function won.
+(check "omega is a surreal" (surreal? omega) #t)
+(check "omega + 3 is a surreal" (surreal? (+ omega 3)) #t)
+(check "omega * epsilon is 1" (= (* omega epsilon) 1) #t)
+(check "omega is greater than any integer" (> omega 1000000000) #t)
+(check "the function is not named omega" (procedure? omega) #f)
 (check "big-omega 360"   (big-omega 360) 6)
 
 (check "carmichael 7"    (carmichael 7)  6)
