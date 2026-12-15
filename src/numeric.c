@@ -1541,10 +1541,7 @@ val_t num_expt(val_t base, val_t exp) {
             if (vis_exact(base)) scm_raise(V_FALSE, "expt: zero to a power whose real part is not positive");
             return num_make_complex(num_make_float(NAN), num_make_float(NAN));
         }
-        /* sqrt squares its parts, which overflows above 1e154 (#707): the general form below
-         * does not */
-        if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0 && vis_complex(base) &&
-            fabs(num_to_double(as_cpx(base)->real)) < 1e150 && fabs(num_to_double(as_cpx(base)->imag)) < 1e150)
+        if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0 && vis_complex(base))
             return num_sqrt(base);
         /* a real exponent with an integer value: repeated multiplication, which is exact where
          * the parts are (1+i)^2.0 is 2.0i and not 1.2e-16 + 2.0i */
@@ -1581,11 +1578,20 @@ val_t num_expt(val_t base, val_t exp) {
    pure result lands on the canonical +i axis so the principal root is well-defined. */
 static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
     double b = q->b, c = q->c, d = q->d;
-    double vnorm2 = b*b + c*c + d*d;
-    if (vnorm2 < 1e-300)
+    double vnorm = hypot(hypot(b, c), d);   /* the squares overflow above 1e154 and underflow below 1e-154 (#702) */
+    if (isinf(vnorm)) {
+        /* infinite parts: the direction is that of the infinite ones (inf / inf is NaN) */
+        b = isinf(b) ? copysign(1.0, b) : copysign(0.0, b);
+        c = isinf(c) ? copysign(1.0, c) : copysign(0.0, c);
+        d = isinf(d) ? copysign(1.0, d) : copysign(0.0, d);
+        vnorm = hypot(hypot(b, c), d);
+    }
+    if (vnorm == 0.0)
         return num_make_quat(scalar, vscale, 0.0, 0.0);
-    double s = vscale / sqrt(vnorm2);
-    return num_make_quat(scalar, b*s, c*s, d*s);
+    /* b / vnorm is at most 1: vscale / vnorm first would overflow for a subnormal vnorm */
+#define QA_PART(x) ((x) == 0.0 ? (x) : (x) / vnorm * vscale)   /* a zero part stays 0 where vscale is infinite */
+    return num_make_quat(scalar, QA_PART(b), QA_PART(c), QA_PART(d));
+#undef QA_PART
 }
 
 /* A function of an octonion: a real part a and a vector part of length n
@@ -1634,15 +1640,20 @@ val_t num_sqrt(val_t v) {
     }
     if (vis_quat(v)) {
         /* sqrt(q) = sqrt((|q|+a)/2) + v̂·sqrt((|q|−a)/2)  (principal root) */
+        /* the complex square root of a + |v| i, with the imaginary part along v / |v|: csqrt
+         * has no overflow, underflow or cancellation (#702, #707) */
         Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double r = sqrt(a*a + b*b + c*c + d*d);
-        return quat_assemble(q, sqrt((r + a) * 0.5), sqrt((r - a) * 0.5));
+        double a = q->a, n = hypot(hypot(q->b, q->c), q->d);
+        double _Complex r = csqrt(CMPLX(a, n));
+        return quat_assemble(q, creal(r), cimag(r));
     }
     if (vis_complex(v)) {
+        /* csqrt, not sqrt|z| and cos/sin of arg z / 2: the squares of the parts overflow above
+         * 1e154 and underflow below 1e-154 (#702, #707), and for an argument near pi the
+         * cosine is a rounding error where the real part is tiny, not 0 */
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        double r = sqrt(sqrt(a*a + b*b)), theta = atan2(b, a) / 2.0;
-        return num_make_complex(num_make_float(r * cos(theta)), num_make_float(r * sin(theta)));
+        double _Complex r = csqrt(CMPLX(a, b));
+        return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
     }
     if (vis_exact(v)) {
         /* Try exact integer sqrt */
@@ -1917,13 +1928,16 @@ val_t num_exp(val_t v) {
         /* exp(q) = e^a · (cos‖v‖ + v̂·sin‖v‖) */
         Quaternion *q = as_quat(v);
         double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
+        double vnorm = hypot(hypot(b, c), d);
         double ea = exp(a);
+        if (vnorm == 0.0) return quat_assemble(q, ea, 0.0);   /* inf * sin(0) is NaN (#707) */
         return quat_assemble(q, ea * cos(vnorm), ea * sin(vnorm));
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         double ea = exp(a);
+        /* a zero imaginary part stays 0 with its sign: inf * sin(0) is NaN (#707) */
+        if (b == 0.0) return num_make_complex(num_make_float(ea), num_make_float(b));
         return num_make_complex(num_make_float(ea * cos(b)), num_make_float(ea * sin(b)));
     }
     return num_make_float(exp(num_to_double(v)));
@@ -2007,6 +2021,7 @@ val_t num_tan(val_t v) {
     return num_make_float(tan(num_to_double(v)));
 }
 val_t num_atan2(val_t y, val_t x) {
+    if (vis_symbolic(y) || vis_symbolic(x)) return sx_atan2(y, x);
     if (vis_surreal(y) || vis_surreal(x)) {
         /* atan2(y0 + dy, x0 + dx) = atan2(y0, x0) + (x0·dy − y0·dx) / (x0² + y0²) (#438) */
         val_t y0, dy, x0, dx;
