@@ -168,6 +168,15 @@
 (check "a finite limit over an infinite one is 0 only for a number"
        (let ((v (lim (/ (* x x x x x (log (+ 1 (/ 1 (* x x)))) (log (+ 1 (/ 1 (* x x))))) x) +inf.0))) (not (eqv? v 0))) #t)
 
+;; a vanishing log(1+g), sin g, atan g next to an infinite factor is replaced by g
+(check "x^2 log(1+1/x^2) at infinity is 1" (lim (* (* x x) (log (+ 1 (/ 1 (* x x))))) +inf.0) 1)
+(check "x log(1+2/x) at infinity is 2" (lim (* x (log (+ 1 (/ 2 x)))) +inf.0) 2)
+(check "x atan(1/x) at infinity is 1" (lim (* x (atan (/ 1 x))) +inf.0) 1)
+(check "x^2 sin(1/x) at infinity is +inf" (lim (* (* x x) (sin (/ 1 x))) +inf.0) +inf.0)
+(check "x^3 log(1+1/x^2) at infinity is +inf" (lim (* (* x x x) (log (+ 1 (/ 1 (* x x))))) +inf.0) +inf.0)
+(check "x^4 log(1+1/x^2)^2 at infinity is 1" (lim (* (* x x x x) (expt (log (+ 1 (/ 1 (* x x)))) 2)) +inf.0) 1)
+(check "x^2 log(1+1/x^3) at infinity is 0" (lim (* (* x x) (log (+ 1 (/ 1 (* x x x))))) +inf.0) 0)
+
 ;; review: 1^inf forms are not 1.0 when the exponent limit cannot be taken
 (define (not-one? v) (not (and (number? v) (not (sym-expr? v)) (= v 1))))
 (check "((x+1)/x)^x is not 1" (not-one? (lim (expt (/ (+ x 1) x) x) +inf.0)) #t)
