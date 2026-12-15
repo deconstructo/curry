@@ -42,6 +42,14 @@
 (check "exact 0 to a power with real part <= 0 is refused" (raises? (lambda () (expt 0 +i))) #t)
 (check "0.0 to a power with real part < 0 is nan" (nan? (real-part (expt 0.0 -1+i))) #t)
 
+;; zero exponent, and exponents a + 0.0i
+(check "0.0+0.0i ^ 0.0 is 1.0" (expt 0.0+0.0i 0.0) 1.0)
+(check "0 ^ (0+0.0i) is 1.0" (expt 0 0+0.0i) 1.0)
+(check-near "(expt 1+i 2+0.0i) is the real exponent" (expt 1+i 2+0.0i) 0.0+2.0i)
+(check "its real part is exactly 0.0" (real-part (expt 1+i 2+0.0i)) 0.0)
+(check "(expt 1+i 1+0.0i)" (expt 1+i 1+0.0i) 1.0+1.0i)
+(check-near "(expt 1e300+1e300i 1/2) does not overflow" (expt 1e300+1e300i 1/2) 1.0986841134678098e150+4.550898605622261e149i)
+
 ;; parts above 1e154 do not overflow in the log (hypot)
 (check-near "log of 1e200+1e200i" (log 1.0e200+1.0e200i) 460.8635921890891+0.7853981633974483i)
 (check-near "(expt 1e200+1e200i 0.5)" (expt 1.0e200+1.0e200i 0.5) 1.098684113467807e+100+4.550898605622261e+99i)
