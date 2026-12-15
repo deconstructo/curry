@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797292944723,
+  "lastUpdate": 1797293925458,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31064,6 +31064,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 87.316,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e1aecafba1e54e2eb4cccc492f13ebfc240b25fd",
+          "message": "Merge pull request #676 from deconstructo/fix/675-complex-real-zero-sign\n\nA real and a complex number keep the sign of a zero part in + * / (#675)",
+          "timestamp": "2026-12-15T11:17:51+11:00",
+          "tree_id": "676ee60c53c0893e346166314d69735979c3b38e",
+          "url": "https://github.com/deconstructo/curry/commit/e1aecafba1e54e2eb4cccc492f13ebfc240b25fd"
+        },
+        "date": 1797293923306,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 17.208,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.947,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 153.923,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 150.806,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.712,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 84.077,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 75.68,
             "unit": "ms"
           }
         ]
