@@ -2007,6 +2007,7 @@ val_t num_tan(val_t v) {
     return num_make_float(tan(num_to_double(v)));
 }
 val_t num_atan2(val_t y, val_t x) {
+    if (vis_symbolic(y) || vis_symbolic(x)) return sx_atan2(y, x);
     if (vis_surreal(y) || vis_surreal(x)) {
         /* atan2(y0 + dy, x0 + dx) = atan2(y0, x0) + (x0·dy − y0·dx) / (x0² + y0²) (#438) */
         val_t y0, dy, x0, dx;
