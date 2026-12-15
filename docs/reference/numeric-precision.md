@@ -159,7 +159,7 @@ the remaining composite cofactors.
 (divisor-count n)        ; τ(n)
 (divisor-sum   n)        ; σ(n)
 (perfect?   n) (abundant? n) (deficient? n)
-(omega n)                ; # distinct primes
+(little-omega n)         ; # distinct primes (omega is the surreal ω)
 (big-omega n)            ; # primes with multiplicity
 ```
 
