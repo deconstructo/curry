@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797365195873,
+  "lastUpdate": 1797370218897,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32185,6 +32185,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 45.294,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd52a4815bc5ed07e5a5edbfbf8e9dea684baf4e",
+          "message": "Merge pull request #722 from deconstructo/fix/706-expt-complex-base\n\nexpt with a complex base or exponent is exp(e log b) (#706)",
+          "timestamp": "2026-12-16T08:29:37+11:00",
+          "tree_id": "5afb7e3073efeb285abaff1eeb0ccc536614ad28",
+          "url": "https://github.com/deconstructo/curry/commit/bd52a4815bc5ed07e5a5edbfbf8e9dea684baf4e"
+        },
+        "date": 1797370217248,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.882,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.113,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 191.183,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 185.942,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 56.657,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 98.636,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 86.292,
             "unit": "ms"
           }
         ]
