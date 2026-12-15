@@ -1474,6 +1474,15 @@ For concrete functions, numerical approximations are available:
 (quad (lambda (x) (exp (- (* x x)))) 0 10)   ; ≈ 0.8862...  (half of √π)
 ```
 
+A bound may be infinite. The interval is then mapped to a finite one (`x = a + t/(1-t)` for `[a, +inf)`, `x = b - t/(1-t)` for `(-inf, b]`, `x = t/(1-t²)` for the whole line) and integrated there:
+
+```scheme
+(quad (lambda (t) (exp (- (* t t)))) -inf.0 +inf.0)   ; => 1.7724538509055... (√π)
+(quad (lambda (t) (exp (- t))) 0 +inf.0)              ; => 1.0
+```
+
+`quad` raises an error, "the integral does not converge", when pieces of the interval are still above the tolerance after the evaluation budget (150000 evaluations) is spent: an integral that diverges (`1/t` on `[1, +inf)`, a constant on `[0, +inf)`), or a pole inside the interval (`1/t` on `[-1, 1]`). An integrable endpoint singularity such as `1/sqrt(t)` on `[0, 1]` converges slowly and is accepted (2 to about 8 digits). Swapping the bounds negates the result, and equal bounds give 0.0.
+
 `quad` works for any callable `f`; it does not require symbolic expressions. Use it when a closed-form antiderivative does not exist or when the integrand is only available as data.
 
 ## Output formatting
