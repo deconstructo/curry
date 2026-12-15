@@ -567,16 +567,25 @@ static val_t sx_operand(val_t v, const char *who) {
     return v;
 }
 
+static inline bool has_signed_zeros(val_t v) {
+    return vis_mpfr(v) || vis_complex(v) || vis_quat(v) || vis_oct(v);
+}
+
 val_t num_add(val_t a, val_t b) {
     /* Fast paths: fixnum check is a single tag-bit test (no memory dereference);
      * flonum check requires loading the type header — so fixnum always goes first. */
     if (vis_fixnum(a)) {
         if (vis_fixnum(b)) return add_fix(vunfix(a), vunfix(b));
-        if (vis_flonum(b)) return num_make_float((double)vunfix(a) + vfloat(b));
+        /* An exact 0 is the additive identity (#650): converting it to 0.0
+         * first would turn -0.0 into 0.0. */
+        if (vis_flonum(b)) return a == vfix(0) ? b : num_make_float((double)vunfix(a) + vfloat(b));
     } else if (vis_flonum(a)) {
-        if (vis_fixnum(b)) return num_make_float(vfloat(a) + (double)vunfix(b));
+        if (vis_fixnum(b)) return b == vfix(0) ? a : num_make_float(vfloat(a) + (double)vunfix(b));
         if (vis_flonum(b)) return num_make_float(vfloat(a) + vfloat(b));
     }
+    /* The same for the other types that have signed zeros inside (#650). */
+    if (a == vfix(0) && has_signed_zeros(b)) return b;
+    if (b == vfix(0) && has_signed_zeros(a)) return a;
     if (MPFR_PAIR(a, b)) return mpfr_num_add(a, b);
     /* Tuple addition distributes before symbolic so that 0+tuple and tuple+0
        work correctly when the zero is symbolic (e.g. from variadic accumulator). */
@@ -600,6 +609,10 @@ val_t num_add(val_t a, val_t b) {
         val_t br = vis_complex(b) ? as_cpx(b)->real : b;
         val_t bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A real addend has no imaginary part to add: -0.0 + exact 0 is 0.0,
+         * so (+ -0.0-0.0i 0.0) lost the sign of its imaginary part (#675). */
+        if (!vis_complex(a)) return num_make_complex(num_add(ar, br), bi);
+        if (!vis_complex(b)) return num_make_complex(num_add(ar, br), ai);
         return num_make_complex(num_add(ar, br), num_add(ai, bi));
     }
     if (vis_oct(a) || vis_oct(b)) {
@@ -624,6 +637,24 @@ val_t num_neg(val_t a) {
     if (vis_surreal(a))  return sur_neg(a);
     if (vis_tuple(a))    return tuple_unop(a, num_neg);
     if (vis_mpfr(a))     return mpfr_num_neg(a);
+    /* Negate an inexact value directly. 0 - x converts the exact 0 to 0.0, and
+     * 0.0 - 0.0 is +0.0, so (- 0.0) was 0.0 instead of -0.0, and the same for
+     * every zero part of a complex, quaternion or octonion (#672). */
+    if (vis_flonum(a))   return num_make_float(-vfloat(a));
+    if (vis_oct(a)) {
+        double e[8];
+        oct_unpack(a, e);
+        for (int i = 0; i < 8; i++) e[i] = -e[i];
+        return num_make_oct(e);
+    }
+    if (vis_quat(a)) {
+        Quaternion *q = as_quat(a);
+        return num_make_quat(-q->a, -q->b, -q->c, -q->d);
+    }
+    if (vis_complex(a)) {
+        check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        return num_make_complex(num_neg(as_cpx(a)->real), num_neg(as_cpx(a)->imag));
+    }
     return num_sub(vfix(0), a);
 }
 
@@ -774,6 +805,11 @@ val_t num_mul(val_t a, val_t b) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A real times a complex scales each part. The full formula treats the
+         * real as r+0i, and the terms with its made-up 0 turn a -0.0 into 0.0:
+         * (* -1 0.0+0.0i) had the imaginary part 0.0 (#675). */
+        if (!vis_complex(a)) return num_make_complex(num_mul(a, br), num_mul(a, bi));
+        if (!vis_complex(b)) return num_make_complex(num_mul(ar, b), num_mul(ai, b));
         return num_make_complex(
             num_sub(num_mul(ar,br), num_mul(ai,bi)),
             num_add(num_mul(ar,bi), num_mul(ai,br))
@@ -838,7 +874,16 @@ val_t num_div(val_t a, val_t b) {
         val_t ar = vis_complex(a) ? as_cpx(a)->real : a, ai = vis_complex(a) ? as_cpx(a)->imag : vfix(0);
         val_t br = vis_complex(b) ? as_cpx(b)->real : b, bi = vis_complex(b) ? as_cpx(b)->imag : vfix(0);
         check_c_stack_depth("number");   /* parts may be complex, nested deeply */
+        /* A complex divided by a real divides each part, as in num_mul (#675). */
+        if (!vis_complex(b)) return num_make_complex(num_div(ar, b), num_div(ai, b));
         val_t denom = num_add(num_mul(br, br), num_mul(bi, bi));
+        /* A real divided by a complex: the made-up 0 imaginary part of the real
+         * must not be added to the products. -1 * x is -x for a flonum zero. */
+        if (!vis_complex(a))
+            return num_make_complex(
+                num_div(num_mul(ar, br), denom),
+                num_div(num_mul(vfix(-1), num_mul(ar, bi)), denom)
+            );
         return num_make_complex(
             num_div(num_add(num_mul(ar, br), num_mul(ai, bi)), denom),
             num_div(num_sub(num_mul(ai, br), num_mul(ar, bi)), denom)
@@ -897,6 +942,32 @@ void num_check_ordered_fail(const char *who) {
     scm_raise(V_FALSE, "%s: no ordering on complex, quaternion or octonion numbers", who);
 }
 
+/* Compare an exact number (fixnum, bignum or rational) with a flonum by
+ * their exact values, not by rounding the exact one to a double (#678).
+ * Rounding made = non-transitive: 2^53+1 = 2^53.0 and 2^53 = 2^53.0, but
+ * 2^53+1 != 2^53. A NaN answers 0, the "unordered" value the num_unordered
+ * check in the predicates expects. */
+static int num_cmp_exact_flonum(val_t exact, double d) {
+    if (isnan(d)) return 0;
+    if (isinf(d)) return d > 0 ? -1 : 1;
+    if (vis_fixnum(exact)) {
+        intptr_t n = vunfix(exact);
+        /* Every integer of magnitude up to 2^53 is a double, so the fast
+         * comparison is exact there. */
+        const intptr_t lim = (intptr_t)1 << 53;
+        if (n >= -lim && n <= lim) {
+            double dn = (double)n;
+            return dn < d ? -1 : dn > d ? 1 : 0;
+        }
+    }
+    mpq_t qa, qd; mpq_init(qa); mpq_init(qd);
+    to_mpq(qa, exact);
+    mpq_set_d(qd, d);          /* exact: every finite double is a rational */
+    int r = mpq_cmp(qa, qd);
+    mpq_clear(qa); mpq_clear(qd);
+    return r < 0 ? -1 : r > 0 ? 1 : 0;
+}
+
 int num_cmp(val_t a, val_t b) {
     if ((vis_complex(a) || vis_complex(b)) && !vis_quat(a) && !vis_quat(b) &&
         !vis_oct(a) && !vis_oct(b))
@@ -917,16 +988,14 @@ int num_cmp(val_t a, val_t b) {
         intptr_t ia = vunfix(a), ib = vunfix(b);
         return ia < ib ? -1 : ia > ib ? 1 : 0;
     }
-    if (vis_fixnum(a) && vis_flonum(b)) {
-        double da = (double)vunfix(a), db = vfloat(b);
-        return da < db ? -1 : da > db ? 1 : 0;
-    }
-    if (vis_flonum(a) && vis_fixnum(b)) {
-        double da = vfloat(a), db = (double)vunfix(b);
-        return da < db ? -1 : da > db ? 1 : 0;
-    }
+    if (vis_fixnum(a) && vis_flonum(b)) return num_cmp_exact_flonum(a, vfloat(b));
+    if (vis_flonum(a) && vis_fixnum(b)) return -num_cmp_exact_flonum(b, vfloat(a));
     if (vis_surreal(a) || vis_surreal(b)) return sur_compare(a, b);
     if (MPFR_PAIR(a, b)) return mpfr_num_cmp(a, b);
+    if (vis_flonum(a) && (vis_bignum(b) || vis_rational(b)))
+        return -num_cmp_exact_flonum(b, vfloat(a));
+    if (vis_flonum(b) && (vis_bignum(a) || vis_rational(a)))
+        return num_cmp_exact_flonum(a, vfloat(b));
     if (vis_flonum(a) || vis_flonum(b)) {
         double da = num_to_double(a), db = num_to_double(b);
         return da < db ? -1 : da > db ? 1 : 0;
@@ -1182,7 +1251,9 @@ val_t num_round(val_t v) {
         /* Break tie: round to even */
         if (fabs(d - rounded) == 0.5 && fmod(rounded, 2.0) != 0.0)
             rounded -= (rounded > d) ? 1.0 : -1.0;
-        return num_make_float(rounded);
+        /* -1.0 - -1.0 is +0.0, so (round -0.5) lost its sign (#682). A
+         * result that rounds to zero keeps the sign of the argument. */
+        return num_make_float(copysign(rounded, d));
     }
     if (vis_rational(v)) {
         /* Banker's rounding: compute floor(n/d), then check remainder * 2 vs d */

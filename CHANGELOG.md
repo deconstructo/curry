@@ -1,5 +1,11 @@
 # Changelog
 
+### Unreleased
+
+**Fixed: definite integrals with a singular integrand (#689).** `(∫ f x a b)` was `F(b) − F(a)` with no check, so a pole in `[a, b]` gave a wrong finite number: `1/x²` over `[-1, 1]` was `-2`, `1/x` over `[-1, 1]` was `0`, `tan` over `[0, π]` was `0`, and `log` over `[0, 1]` was `+nan.0`. The integrand is now scanned for the points where it is undefined or unbounded and the interval is split there. A divergent integral is `+inf.0` or `-inf.0` when the integrand keeps its sign and an error when the two sides cancel (a principal value is not computed); an integrable singularity at an end (`log`, `x log x`, `x^-0.5`) gives its value. `(∫ f x a b)` with no closed-form antiderivative raises an error that points at `quad` instead of returning `∫ 1 d1 - ∫ 1 d-1`. Regular integrals are unchanged and stay exact. See "Definite integrals when the integrand is singular" in `docs/reference/symbolic.md`.
+
+**Changed: an exact `0` is the additive identity (#650).** `(+ -0.0 0)` and `(+ 0 -0.0)` are `-0.0`; they were `0.0`. The same holds for the zeros inside complex, MPFR, quaternion and octonion numbers, and for the imaginary part when a real is added to a complex number: `(+ 1.0-0.0i 2.0)` is `3.0-0.0i`.
+
 ### 1.39.0 - 2026-12-13
 
 **New: `(curry sdl3)` (#648).** Windows, 2D rendering (colours, blending, rectangles, lines, points, debug text), events, keyboard and mouse state, and timing through SDL3, written in Scheme on top of `(curry ffi)`. SDL3 3.2 or later is loaded when you import the module, so the only build flag is `BUILD_FFI=ON`. Textures, surfaces, audio, gamepads and joysticks, the clipboard, dialogs, and SDL3_image and SDL3_ttf are not ported yet; SDL's GPU API is left out on purpose, because `(curry qt6)` already has the `gpu-*` layer. See `docs/reference/module-sdl3.md` and `examples/sdl3-demo.scm`. Tested on macOS, including the demo in a real window (keyboard and mouse input were not exercised there). The test suite runs on SDL's dummy video driver and skips when SDL3 is not installed, so CI does not run it.

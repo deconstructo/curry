@@ -533,6 +533,16 @@ void main() {
 (define ignore-scrub #f)
 
 (define ticks 0)
+;; The equations label and the time slider are Qt widgets, and each call on one
+;; costs more than the picture does. Setting the label's rich text lays it out
+;; again several times (about 30 ms on an M1 Max), and a slider move repaints
+;; it, whatever the frame rate is. So the label is set 4 times a second, the
+;; slider and the banner 10 times a second, and a widget is touched only when
+;; what it shows has changed.
+(define ui-ms 0.0)                 ; time since the slider and banner were last updated
+(define eq-ms 0.0)                 ; time since the equations label was last set
+(define eq-shown #f)               ; the text the label now holds
+(define scrub-shown -1)            ; the slider's whole-number position
 (define (mark-wl-dirty!) (set! wl-dirty #t) (set! wl-dirty-tick ticks))
 
 (define spin-slider
@@ -705,18 +715,29 @@ void main() {
       ;; looping: rest on the last frame for about 1.5 s, then start again
       (when (and loop? at-end end-tick (>= (- ticks end-tick) 90))
         (set! tau-cur 0.0) (set! playing #t) (set! at-end #f))
-      (when (= (remainder ticks 5) 0)
-        (label-set-text! eq-label (equations-html (current-sample)))
+      (set! ui-ms (+ ui-ms dt))
+      (set! eq-ms (+ eq-ms dt))
+      (when (>= eq-ms 250.0)
+        (set! eq-ms 0.0)
+        (let ((text (equations-html (current-sample))))
+          (unless (equal? text eq-shown)
+            (set! eq-shown text)
+            (label-set-text! eq-label text))))
+      (when (>= ui-ms 100.0)
+        (set! ui-ms 0.0)
         (let ((c (last-crossing tau-cur)))
           (cond (at-end
                  (set-banner! 'end (string-append "<b>" (ending-message) "</b>") "#ffd8e0" "#3a1020"))
                 (c (set-banner! (cadr c) (string-append "<b>" (cadr c) "</b>") "#ffffff" "#1c2a3e"
                                 (caddr c)))
-                (else (widget-set-visible! banner #f) (set! banner-key #f)))))
-      (when (and playing (= (remainder ticks 3) 0))
-        (set! ignore-scrub #t)
-        (slider-set-value! scrub (* 1000.0 (/ tau-cur tau-end)))
-        (set! ignore-scrub #f))
+                (else (widget-set-visible! banner #f) (set! banner-key #f))))
+        (when playing
+          (let ((pos (inexact->exact (round (* 1000.0 (/ tau-cur tau-end))))))
+            (unless (= pos scrub-shown)
+              (set! scrub-shown pos)
+              (set! ignore-scrub #t)
+              (slider-set-value! scrub pos)
+              (set! ignore-scrub #f)))))
       (gpu-canvas-redraw! canvas)
       (when (and snapshot (= ticks 30))
         (display (equations-html (current-sample))) (newline)

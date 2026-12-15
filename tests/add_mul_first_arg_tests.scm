@@ -7,8 +7,9 @@
 ;;; that must not change (every numeric type, mixed types, three or more
 ;;; arguments, the errors for a non-number in any position, one and no
 ;;; arguments) and the results that do change: (+ -0.0 -0.0) is -0.0, as IEEE
-;;; says, where 0 + -0.0 had made it 0.0, and so is the one-argument (+ -0.0)
-;;; (#650).
+;;; says, where 0 + -0.0 had made it 0.0, and so are the one-argument (+ -0.0)
+;;; and (+ -0.0 0): an exact 0 is the additive identity (#650). (- 0.0) is -0.0
+;;; as well: (- x) negates a flonum directly, it is not 0 - x (#672).
 
 (import (scheme base) (scheme write) (scheme inexact) (scheme complex) (scheme process-context))
 
@@ -93,6 +94,34 @@
        (let ((z (+ (make-rectangular -0.0 1.0)))) (list (neg-zero? (real-part z)) (imag-part z)))
        '(#t 1.0))
 (check "(+ 'a) and (+ \"x\") still raise" (list (errors? (+ 'a)) (errors? (+ "x"))) '(#t #t))
+;; negation: (- x) negates an inexact value directly, it is not 0 - x (#672)
+(check "(- 0.0)" (neg-zero? (- 0.0)) #t)
+(check "(- -0.0) is +0.0" (neg-zero? (- -0.0)) #f)
+(check "(- 1.5) (- -1.5)" (list (- 1.5) (- -1.5)) '(-1.5 1.5))
+(check "(- 0) is exact 0" (eqv? (- 0) 0) #t)
+(check "(- 5) (- 1/2)" (list (- 5) (- 1/2)) '(-5 -1/2))
+(check "(- 0.0+1.0i) keeps the sign of its zero real part"
+       (let ((z (- (make-rectangular 0.0 1.0)))) (list (neg-zero? (real-part z)) (imag-part z)))
+       '(#t -1.0))
+(check "(- 1.0+0.0i) negates the zero imaginary part"
+       (let ((z (- (make-rectangular 1.0 0.0)))) (list (real-part z) (neg-zero? (imag-part z))))
+       '(-1.0 #t))
+(check "(- 'a) still raises" (errors? (- 'a)) #t)
+
+;; an exact 0 is the additive identity, on either side (#650)
+(define (both-parts z) (list (neg-zero? (real-part z)) (neg-zero? (imag-part z))))
+(check "(+ -0.0 0)" (neg-zero? (+ -0.0 0)) #t)
+(check "(+ 0 -0.0)" (neg-zero? (+ 0 -0.0)) #t)
+(check "(+ 0 -0.0 0)" (neg-zero? (+ 0 -0.0 0)) #t)
+(check "(+ 1 -1 -0.0): the exact 0 of an exact sum" (neg-zero? (+ 1 -1 -0.0)) #t)
+(check "(+ -0.0 0.0) is still +0.0" (neg-zero? (+ -0.0 0.0)) #f)
+(check "complex + 0" (both-parts (+ (make-rectangular -0.0 -0.0) 0)) '(#t #t))
+(check "0 + complex" (both-parts (+ 0 (make-rectangular -0.0 -0.0))) '(#t #t))
+(check "a real added to a complex keeps the sign of the imaginary zero"
+       (both-parts (+ (make-rectangular 1.0 -0.0) 2.0)) '(#f #t))
+(check "mpfr + 0" (let ((m (+ (mpfr -0.0) 0))) (list (eqv? m (mpfr -0.0)) (eqv? m (mpfr 0.0)))) '(#t #f))
+(check "0 + mpfr keeps the precision"
+       (mpfr-precision (+ 0 (mpfr 1.5 200))) 200)
 
 ;; the same through a procedure the compiler cannot open-code
 (define (add2 a b) (+ a b))
