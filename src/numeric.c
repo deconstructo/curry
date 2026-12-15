@@ -1068,11 +1068,52 @@ val_t num_max(val_t a, val_t b) {
 }
 
 /* ---- Integer division ---- */
+/* R7RS 6.2.6: quotient, remainder, modulo and the floor and truncate families
+ * take an inexact integer such as 7.0 and give an inexact result (#680).
+ * When an operand is a flonum, both are turned into exact integers (a flonum
+ * must be finite and have no fractional part), the exact operation runs, and
+ * the result goes back to a flonum, so a large operand loses nothing on the
+ * way. Returns false, and leaves the operands alone, when neither is a
+ * flonum. */
+static bool int_div_flonum_operands(val_t a, val_t b, const char *who,
+                                    val_t *ea, val_t *eb) {
+    if (!vis_flonum(a) && !vis_flonum(b)) return false;
+    val_t in[2] = { a, b }, out[2];
+    for (int i = 0; i < 2; i++) {
+        if (vis_flonum(in[i])) {
+            double d = vfloat(in[i]);
+            if (!isfinite(d) || d != floor(d))
+                scm_raise(V_FALSE, "%s: integer required, got %s", who,
+                          isfinite(d) ? "non-integer real" : "non-finite real");
+            out[i] = num_exact(in[i]);
+        } else {
+            out[i] = in[i];
+        }
+    }
+    *ea = out[0]; *eb = out[1];
+    return true;
+}
+
+/* The exact integer result as a flonum. `sign_of` gives the sign a zero
+ * result carries (-0.0 when it is negative), as C's fmod and IEEE division
+ * would; a result that is not zero keeps its own sign. */
+static val_t int_div_flonum_result(val_t exact, double sign_of) {
+    double d = num_to_double(exact);
+    if (d == 0.0) d = copysign(0.0, sign_of);
+    return num_make_float(d);
+}
+
 val_t num_quotient(val_t a, val_t b) {
     if (vis_fixnum(a) && vis_fixnum(b)) {
         intptr_t ia = vunfix(a), ib = vunfix(b);
         if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "quotient: division by zero");
         return vfix(ia / ib);  /* C11 truncation towards zero */
+    }
+    val_t ea, eb;
+    if (int_div_flonum_operands(a, b, "quotient", &ea, &eb)) {
+        /* the sign of a quotient that is zero: that of a/b */
+        double sa = copysign(1.0, num_to_double(a)), sb = copysign(1.0, num_to_double(b));
+        return int_div_flonum_result(num_quotient(ea, eb), sa * sb);
     }
     if (num_is_zero(b)) scm_raise_code(EC_DIVISION_BY_ZERO, "quotient: division by zero");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
@@ -1086,6 +1127,9 @@ val_t num_remainder(val_t a, val_t b) {
         if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
         return vfix(vunfix(a) % ib);
     }
+    val_t ea, eb;
+    if (int_div_flonum_operands(a, b, "remainder", &ea, &eb))
+        return int_div_flonum_result(num_remainder(ea, eb), num_to_double(a));
     if (num_is_zero(b)) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b); mpz_tdiv_r(zr,za,zb);
@@ -1102,12 +1146,41 @@ val_t num_modulo(val_t a, val_t b) {
         if (r != 0 && ((r < 0) != (ib < 0))) r += ib;
         return vfix(r);
     }
+    val_t ea, eb;
+    if (int_div_flonum_operands(a, b, "modulo", &ea, &eb))
+        return int_div_flonum_result(num_modulo(ea, eb), 1.0);
     /* Modulo has the same sign as b */
     val_t r = num_remainder(a, b);
     if (!num_is_zero(r) && (num_is_negative(r) != num_is_negative(b)))
         r = num_add(r, b);
     return r;
 }
+
+/* floor-quotient and floor-remainder: the quotient rounded toward minus
+ * infinity, and the remainder that goes with it, which is modulo. Exact
+ * integers go through mpz; an integer flonum is handled as above. */
+val_t num_floor_quotient(val_t a, val_t b) {
+    val_t ea, eb;
+    if (int_div_flonum_operands(a, b, "floor-quotient", &ea, &eb)) {
+        double sa = copysign(1.0, num_to_double(a)), sb = copysign(1.0, num_to_double(b));
+        return int_div_flonum_result(num_floor_quotient(ea, eb), sa * sb);
+    }
+    if (vis_fixnum(a) && vis_fixnum(b)) {
+        intptr_t ia = vunfix(a), ib = vunfix(b);
+        if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "floor-quotient: division by zero");
+        if (ib != -1) {   /* FIXNUM_MIN / -1 is not a fixnum: mpz below */
+            intptr_t q = ia / ib;
+            if (ia % ib != 0 && ((ia < 0) != (ib < 0))) q--;
+            return vfix(q);
+        }
+    }
+    if (num_is_zero(b)) scm_raise_code(EC_DIVISION_BY_ZERO, "floor-quotient: division by zero");
+    mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
+    to_mpz(za,a); to_mpz(zb,b); mpz_fdiv_q(zr,za,zb);
+    val_t r=make_big_from_mpz(zr); mpz_clear(za); mpz_clear(zb); mpz_clear(zr); return r;
+}
+
+val_t num_floor_remainder(val_t a, val_t b) { return num_modulo(a, b); }
 
 /* Euclid on machine words, for gcd and lcm of two fixnums (#646). The
  * magnitude of the smallest fixnum is 2^61, which is not a fixnum: a result
