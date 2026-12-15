@@ -1107,7 +1107,10 @@ val_t num_quotient(val_t a, val_t b) {
     if (vis_fixnum(a) && vis_fixnum(b)) {
         intptr_t ia = vunfix(a), ib = vunfix(b);
         if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "quotient: division by zero");
-        return vfix(ia / ib);  /* C11 truncation towards zero */
+        /* FIXNUM_MIN / -1 is one past FIXNUM_MAX: vfix would wrap it to the
+         * wrong sign (#697), so that one pair takes the mpz path below. */
+        if (!(ib == -1 && ia == FIXNUM_MIN))
+            return vfix(ia / ib);  /* C11 truncation towards zero */
     }
     val_t ea, eb;
     if (int_div_flonum_operands(a, b, "quotient", &ea, &eb)) {
