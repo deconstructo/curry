@@ -1840,7 +1840,7 @@ static long mp_cancel(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr d, mpfr_prec_t p
 }
 
 static long mpfr_cinv_compute(cinv_t which, mpfr_srcptr x, mpfr_srcptr y, mpfr_prec_t P,
-                              mpfr_ptr ore, mpfr_ptr oim) {
+                              bool x_rounded, mpfr_ptr ore, mpfr_ptr oim) {
     mpfr_t one, xp1, xm1, r, s, A, ax, t, u, w;
     mpfr_inits2(P, one, xp1, xm1, r, s, A, ax, t, u, w, (mpfr_ptr)0);
     mpfr_set_ui(one, 1, MPFR_RNDN);
@@ -1849,6 +1849,9 @@ static long mpfr_cinv_compute(cinv_t which, mpfr_srcptr x, mpfr_srcptr y, mpfr_p
      * difference is exact (Sterbenz), and an exact zero (x = 1) is a true zero. */
     mpfr_add(xp1, x, one, MPFR_RNDN);
     mpfr_sub(xm1, x, one, MPFR_RNDN);
+    /* ... unless x was rounded to P bits (an exact rational or bignum): then its distance from
+     * +-1 carries the rounding error of x, relative to that distance */
+    if (x_rounded) { lost += mp_cancel(x, one, xp1, P); lost += mp_cancel(x, one, xm1, P); }
     int sy = mpfr_sgn(y);
     if (which == CI_ATANH) {
         mpfr_sqr(t, xm1, MPFR_RNDN); mpfr_sqr(u, y, MPFR_RNDN); mpfr_add(w, t, u, MPFR_RNDN);   /* D = (1-x)^2 + y^2 */
@@ -1889,6 +1892,9 @@ static long mpfr_cinv_compute(cinv_t which, mpfr_srcptr x, mpfr_srcptr y, mpfr_p
             }
         }
     }
+    /* an overflow or underflow at the end of the exponent range (y^2 = 0, A = inf) leaves a
+     * result that is not a number for finite arguments: not an answer */
+    if (!mpfr_number_p(ore) || !mpfr_number_p(oim)) lost = (long)P;
     mpfr_clears(one, xp1, xm1, r, s, A, ax, t, u, w, (mpfr_ptr)0);
     return lost;
 }
@@ -1898,18 +1904,22 @@ static void mp_load(mpfr_ptr dst, val_t v) {
     mpfr_set(dst, as_mpfr(m)->x, MPFR_RNDN);
 }
 
+#define MPFR_CINV_MAX_PREC ((mpfr_prec_t)1 << 22)
+
 static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im) {
     mpfr_prec_t p = tl_mpfr_prec > 0 ? tl_mpfr_prec : 0;
     if (vis_mpfr(re) && mpfr_val_prec(re) > p) p = mpfr_val_prec(re);
     if (vis_mpfr(im) && mpfr_val_prec(im) > p) p = mpfr_val_prec(im);
     mpfr_rnd_t rnd = tl_mpfr_rnd;
     mpfr_prec_t P = p + 64;
+    /* an exact rational or bignum real part is rounded to P bits when loaded */
+    bool x_rounded = !(vis_mpfr(re) || vis_flonum(re) || vis_fixnum(re));
     for (int attempt = 0; attempt < 24; attempt++) {
         mpfr_t x, y, ore, oim;
         mpfr_inits2(P, x, y, ore, oim, (mpfr_ptr)0);
         mp_load(x, re); mp_load(y, im);
-        long lost = mpfr_cinv_compute(which, x, y, P, ore, oim);
-        bool enough = (long)P - lost >= (long)p + 16 || P > (mpfr_prec_t)1 << 22;
+        long lost = mpfr_cinv_compute(which, x, y, P, x_rounded, ore, oim);
+        bool enough = (long)P - lost >= (long)p + 16;
         val_t rv = V_VOID, iv = V_VOID;
         if (enough) {
             rv = mpfr_make(p); iv = mpfr_make(p);
@@ -1919,9 +1929,18 @@ static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im) {
         if (enough) return num_make_complex(rv, iv);
         /* a measured loss: the bits it needs; a total loss (a difference that rounded to 0, or the
          * wrong sign) says only "more": double */
+        mpfr_prec_t tried = P;
         P = lost >= (long)P ? 2 * P : p + (mpfr_prec_t)lost + 64;
+        if (P > MPFR_CINV_MAX_PREC) {      /* one last try at the limit itself */
+            if (tried >= MPFR_CINV_MAX_PREC) break;
+            P = MPFR_CINV_MAX_PREC;
+        }
     }
-    return num_make_complex(num_make_float(NAN), num_make_float(NAN));   /* not reached */
+    /* a result at the cap would be 0 or a wrong number: refuse it */
+    scm_raise(V_FALSE, "%s: the precision needed (more than %ld bits) is beyond the limit; the "
+              "imaginary part is too close to 0, or the parts too large",
+              which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh",
+              (long)MPFR_CINV_MAX_PREC);
 }
 
 /* asin, acos, acosh and atanh of a complex argument (#700). The formulas with

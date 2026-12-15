@@ -86,6 +86,20 @@
   (check "10^400 + (mpfr 5) i is finite" (nan? (real-part r)) #f)
   (check "its imaginary part is ln(2 |z|)" (< (abs (- (imag-part r) (mpfr 921727184378178218916613813995203859608516095585869445/1000000000000000000000000000000000000000000000000000 128))) (mpfr 1/10000000000000000000000000000000 128)) #t))
 
+;; an exact x within 2^-64 of 1 is rounded when loaded: its distance from 1 needs the extra bits (atanh).
+;; Expected from an independent computation at 4000 bits, for the exact x (not rounded to 200 bits).
+(let ((r (atanh (make-rectangular (+ 1 (/ 1 (expt 10 30))) (m (/ 1 (expt 10 30)))))))
+  (check "exact x = 1 + 1e-30, y = 1e-30: real part"
+         (< (abs (- (real-part r) (m 3471206319005067158762417985063025725603539736302165845403/100000000000000000000000000000000000000000000000000000000)))
+            (m 1/100000000000000000000000000000000000000)) #t)
+  (check "exact x = 1 + 1e-30, y = 1e-30: imaginary part is 3 pi / 8"
+         (< (abs (- (imag-part r) (m 1178097245096172464423491268730063581573/1000000000000000000000000000000000000000)))
+            (m 1/100000000000000000000000000000000000000)) #t))
+
+;; extreme exponents: an error, not 0
+(check "y = 1e-1000000 is refused, not 0"
+       (guard (e (#t 'error)) (asin (make-rectangular (m 3/2) (/ 1 (expt 10 1000000))))) 'error)
+
 ;; a zero imaginary part is the real function of the real part, at its precision
 (let ((r (asin (make-rectangular (m 3/2) 0.0))))
   (check "asin 3/2 + 0.0i: real part pi/2" (close? (real-part r) (m 157079632679489661923132169163975144209858469968755291048747/100000000000000000000000000000000000000000000000000000000000)) #t)
