@@ -3882,7 +3882,11 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     val_t qq[2] = { nd == 1 ? dep[0] : sx_make_expr(SX_MUL, nd, dep), q };
                     val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, qq), var, point, dir, depth + 1);
                     bool infr = vis_flonum(r) && isinf(num_to_double(r));
-                    if (limit_is_num(r) && !(infr && vis_complex(coef)) && !(vis_flonum(r) && isnan(num_to_double(r))))
+                    /* a complex constant times an infinity has no value as a number (+inf.0 * i is
+                     * not +inf.0i): the limit stays unevaluated, where the rules below would fold
+                     * the quotient to 0 (#724) */
+                    if (infr && vis_complex(coef)) return sx_limit_unevaluated(expr, var, point);
+                    if (limit_is_num(r) && !(vis_flonum(r) && isnan(num_to_double(r))))
                         return sx_simplify(sx_mul(coef, r));
                 }
             }
@@ -4145,6 +4149,16 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (vis_flonum(la[i]) && isinf(num_to_double(la[i]))) any_i = true;
                 }
                 if (any_z && any_i) return sx_limit_unevaluated(expr, var, point);
+            }
+            /* A complex factor with a nonzero limit times an infinite one: no number is that limit
+             * (inf * i is NaN + inf i), so it stays unevaluated (#724). */
+            if (use_new) {
+                bool any_c = false, any_inf = false;
+                for (int i = 0; i < n; i++) {
+                    if (limit_is_num(la[i]) && vis_complex(la[i]) && !num_is_zero(la[i])) any_c = true;
+                    if (vis_flonum(la[i]) && isinf(num_to_double(la[i]))) any_inf = true;
+                }
+                if (any_c && any_inf) return sx_limit_unevaluated(expr, var, point);
             }
             return sx_simplify(sx_make_expr(SX_MUL, n, la));
         }

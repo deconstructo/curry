@@ -243,6 +243,20 @@
 (check "i / x at infinity" (lim (/ +i x) +inf.0) 0)
 (check "3i x / x at infinity" (lim (/ (* +3i x) x) +inf.0) +3i)
 
+;; #724: a complex constant times an infinite limit has no value as a number
+(check "i x^2 / x at infinity is not 0" (unevaluated? (lim (/ (* +i x x) x) +inf.0)) #t)
+(check "0.0+1.0i x^2 / x at infinity" (unevaluated? (lim (/ (* 0.0+1.0i x x) x) +inf.0)) #t)
+(check "i x^3 / x at -infinity" (unevaluated? (lim (/ (* +i x x x) x) -inf.0)) #t)
+(check "i x^2 at infinity is not NaN + inf i" (unevaluated? (lim (* +i x x) +inf.0)) #t)
+(check "(2+i) e^x at infinity" (unevaluated? (lim (* 2+i (exp x)) +inf.0)) #t)
+(check "i x / 3 at infinity" (unevaluated? (lim (/ (* +i x) 3) +inf.0)) #t)
+(check "i x^2 / 2x at infinity" (unevaluated? (lim (/ (* +i x x) (* 2 x)) +inf.0)) #t)
+(check "i x / x^2 at infinity is 0" (lim (/ (* +i x) (* x x)) +inf.0) 0)
+(check "i / x at infinity is 0" (lim (* +i (/ 1 x)) +inf.0) 0)
+(check "i x / x at infinity is i" (lim (/ (* +i x) x) +inf.0) +i)
+(check "a real constant times an infinity is still infinite" (lim (/ (* 3 x x) x) +inf.0) +inf.0)
+(check "i x^2 / x at 0 is 0" (lim (/ (* +i x x) x) 0) 0)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
