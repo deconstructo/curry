@@ -94,6 +94,7 @@ add_test(NAME c_stack_audit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME r7rs_gaps COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_gaps_tests.scm)
 add_test(NAME hash_equivalence COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/hash_equivalence_tests.scm)
 add_test(NAME auto_diff_atan2 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/auto_diff_atan2_tests.scm)
+add_test(NAME surreal_equal COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/surreal_equal_tests.scm)
 add_test(NAME complex_expt COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/complex_expt_tests.scm)
 add_test(NAME core_frame COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/core_frame_tests.scm)
 add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_own_names_tests.scm)
