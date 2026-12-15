@@ -854,6 +854,40 @@ typedef struct { double a, b, val, err; } QInterval;
 
 #define QUAD_STACK_MAX 2048
 
+/* Adaptive G7K15 on [a, b] (in the mapped coordinate) with at most `budget` evaluations.
+ * The error estimate of the pieces that were given up on is added to *unconverged. */
+static double quad_run(const QuadCtx *q, double a, double b, double tol, int budget,
+                       double *unconverged, int *evals_out) {
+    QInterval *stk = (QInterval *)gc_alloc_raw_pinned(QUAD_STACK_MAX * sizeof(QInterval));
+    int top = 0;
+    double err0;
+    double v0 = gk15(q, a, b, &err0);
+    stk[top++] = (QInterval){a, b, v0, err0};
+
+    double total = 0.0;
+    *unconverged = 0.0;
+    int evals = 15;
+
+    while (top > 0) {
+        QInterval cur = stk[--top];
+        if (cur.err <= tol * fabs(cur.b - cur.a) / fabs(b - a)) { total += cur.val; continue; }
+        if (top >= QUAD_STACK_MAX - 2 || evals >= budget) {
+            total += cur.val;
+            *unconverged += cur.err;
+            continue;
+        }
+        double m = (cur.a + cur.b) / 2.0;
+        double e1, e2;
+        double v1 = gk15(q, cur.a, m, &e1);
+        double v2 = gk15(q, m, cur.b, &e2);
+        evals += 30;
+        stk[top++] = (QInterval){cur.a, m, v1, e1};
+        stk[top++] = (QInterval){m, cur.b, v2, e2};
+    }
+    *evals_out = evals;
+    return total;
+}
+
 static val_t prim_quad(int ac, val_t *av, void *ud) {
     (void)ud;
     QuadCtx q = { av[0], QUAD_FINITE, 0.0 };
@@ -862,6 +896,8 @@ static val_t prim_quad(int ac, val_t *av, void *ud) {
     double tol = (ac > 3) ? num_to_double(av[3]) : 1e-8;
     double sign = 1.0;
 
+    if (!(tol > 0.0) || !isfinite(tol))
+        scm_raise(V_FALSE, "quad: the tolerance must be a positive finite number");
     if (isnan(a) || isnan(b)) return num_make_float(NAN);
     if (a == b) return num_make_float(0.0);
     if (a > b) { double t = a; a = b; b = t; sign = -1.0; }   /* reversed limits */
@@ -870,38 +906,19 @@ static val_t prim_quad(int ac, val_t *av, void *ud) {
     else if (isinf(b))        { q.mode = QUAD_UP;   q.c = a; a = 0.0; b = 1.0; }
     else if (isinf(a))        { q.mode = QUAD_DOWN; q.c = b; a = 0.0; b = 1.0; }
 
-    QInterval *stk = (QInterval *)gc_alloc_raw_pinned(QUAD_STACK_MAX * sizeof(QInterval));
-    int top = 0;
-    double err0;
-    double v0 = gk15(&q, a, b, &err0);
-    stk[top++] = (QInterval){a, b, v0, err0};
+    double unconverged;
+    int evals;
+    double total = quad_run(&q, a, b, tol, 150000, &unconverged, &evals);
 
-    double total = 0.0;
-    double unconverged = 0.0;   /* the error estimate of the pieces given up on */
-    int evals = 15;
-
-    while (top > 0) {
-        QInterval cur = stk[--top];
-        bool small = cur.err <= tol * fabs(cur.b - cur.a) / fabs(b - a);
-        if (small) { total += cur.val; continue; }
-        if (top >= QUAD_STACK_MAX - 2 || evals >= 150000) {
-            total += cur.val;
-            unconverged += cur.err;
-            continue;
-        }
-        double m = (cur.a + cur.b) / 2.0;
-        double e1, e2;
-        double v1 = gk15(&q, cur.a, m, &e1);
-        double v2 = gk15(&q, m, cur.b, &e2);
-        evals += 30;
-        stk[top++] = (QInterval){cur.a, m, v1, e1};
-        stk[top++] = (QInterval){m, cur.b, v2, e2};
-    }
-    /* Pieces that were given up on with an error estimate far above the tolerance mean the
-     * integral does not exist, or too singular for the rule (1/t across 0, 1/t to infinity):
-     * an answer would look like a number (#691). A NaN integrand stays a NaN. */
-    if (!isnan(total) && !isnan(unconverged) && unconverged > 1000.0 * tol * fmax(1.0, fabs(total)))
-        scm_raise(V_FALSE, "quad: the integral does not converge (error estimate %g after %d evaluations)", unconverged, evals);
+    /* Pieces given up on with an error estimate far above the tolerance: the integral does not
+     * exist (1/t to infinity, 1/t across 0), or the rule cannot reach the tolerance in the
+     * evaluation budget (sin(t)/t to infinity, a very rough integrand). Either way the number
+     * would be wrong by more than the tolerance and look like an answer (#691); a looser
+     * tolerance argument accepts it. A NaN integrand stays a NaN. */
+    double floor_tol = fmax(tol, 1e-12);
+    if (!isnan(total) && !isnan(unconverged) && unconverged > 1000.0 * floor_tol * fmax(1.0, fabs(total)))
+        scm_raise(V_FALSE, "quad: no convergence to the tolerance in %d evaluations (error estimate %g, value so far %g); "
+                  "the integral may diverge, or a larger tolerance argument is needed", evals, unconverged, sign * total);
     return num_make_float(sign * total);
 }
 

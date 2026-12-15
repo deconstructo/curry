@@ -41,6 +41,17 @@
 (check "1/t^2 across 0" (raises? (lambda () (quad (lambda (t) (/ 1 (* t t))) -1 1))) #t)
 (check "1/t from 0" (raises? (lambda () (quad (lambda (t) (/ 1 t)) 0 1))) #t)
 
+;; the rule cannot reach the tolerance: an error, and a larger tolerance accepts the answer
+(check "sin(t)/t to infinity is refused" (raises? (lambda () (quad (lambda (t) (/ (sin t) t)) 1 +inf.0))) #t)
+(check "1/sqrt|t| across 0 is refused at the default tolerance" (raises? (lambda () (quad (lambda (t) (/ 1 (sqrt (abs t)))) -1 1))) #t)
+(check-close "1/sqrt|t| across 0 with tolerance 1e-4" (quad (lambda (t) (/ 1 (sqrt (abs t)))) -1 1 1e-4) 4.0 0.1)
+
+;; the tolerance must be positive and finite
+(check "tolerance 0" (raises? (lambda () (quad (lambda (t) (* t t)) 0 1 0))) #t)
+(check "negative tolerance" (raises? (lambda () (quad (lambda (t) (* t t)) 0 1 -1e-8))) #t)
+(check "NaN tolerance" (raises? (lambda () (quad (lambda (t) (* t t)) 0 1 +nan.0))) #t)
+(check "infinite tolerance" (raises? (lambda () (quad (lambda (t) (* t t)) 0 1 +inf.0))) #t)
+
 ;; finite intervals are unchanged
 (check "x^2 over [0, 3]" (quad (lambda (t) (* t t)) 0 3) 9.0)
 (check-close "sin over [0, pi]" (quad sin 0 pi) 2.0 1e-12)
