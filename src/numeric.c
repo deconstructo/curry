@@ -1579,10 +1579,19 @@ val_t num_expt(val_t base, val_t exp) {
 static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
     double b = q->b, c = q->c, d = q->d;
     double vnorm = hypot(hypot(b, c), d);   /* the squares overflow above 1e154 and underflow below 1e-154 (#702) */
+    if (isinf(vnorm)) {
+        /* infinite parts: the direction is that of the infinite ones (inf / inf is NaN) */
+        b = isinf(b) ? copysign(1.0, b) : copysign(0.0, b);
+        c = isinf(c) ? copysign(1.0, c) : copysign(0.0, c);
+        d = isinf(d) ? copysign(1.0, d) : copysign(0.0, d);
+        vnorm = hypot(hypot(b, c), d);
+    }
     if (vnorm == 0.0)
         return num_make_quat(scalar, vscale, 0.0, 0.0);
-    double s = vscale / vnorm;
-    return num_make_quat(scalar, b*s, c*s, d*s);
+    /* b / vnorm is at most 1: vscale / vnorm first would overflow for a subnormal vnorm */
+#define QA_PART(x) ((x) == 0.0 ? (x) : (x) / vnorm * vscale)   /* a zero part stays 0 where vscale is infinite */
+    return num_make_quat(scalar, QA_PART(b), QA_PART(c), QA_PART(d));
+#undef QA_PART
 }
 
 /* A function of an octonion: a real part a and a vector part of length n

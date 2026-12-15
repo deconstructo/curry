@@ -61,6 +61,18 @@
 (let* ((q (make-quaternion 1 2 3 4)) (r (sqrt q)) (rr (* r r)))
   (check "squares back" (< (magnitude (- rr q)) 1e-12) #t))
 
+;; a subnormal vector part: the direction is kept, with no inf or NaN
+(let ((r (sqrt (make-quaternion -4 1e-310 0 0))))
+  (check "subnormal vector: scalar is 1e-310 / 4" (< (quaternion-w r) 1e-300) #t)
+  (check-rel "subnormal vector: vector" (quaternion-x r) 2.0)
+  (check "subnormal vector: no NaN" (nan? (quaternion-y r)) #f))
+(let ((r (log (make-quaternion -4.0 1e-310 0 0))))
+  (check "log, subnormal vector" (nan? (quaternion-y r)) #f)
+  (check-rel "log, subnormal vector: scalar" (quaternion-w r) 1.3862943611198906))
+(let ((r (sqrt (make-quaternion 1 +inf.0 0 0))))
+  (check "an infinite vector part: no NaN" (nan? (quaternion-y r)) #f)
+  (check "an infinite vector part: scalar" (quaternion-w r) +inf.0))
+
 ;; exp of an infinite real part and a zero imaginary part
 (check "exp +inf+0i" (exp (make-rectangular +inf.0 0.0)) +inf.0+0.0i)
 (check "exp +inf-0i" (exp (make-rectangular +inf.0 -0.0)) +inf.0-0.0i)
