@@ -793,6 +793,22 @@ val_t num_mul(val_t a, val_t b) {
         return vis_quantum(a) ? quantum_mul_scalar(a, b) : quantum_mul_scalar(b, a);
     }
     if (vis_surreal(a) || vis_surreal(b)) return sur_mul(a, b);
+    /* A real times a quaternion or an octonion scales each part. The full
+     * formula treats the real as (r, 0, 0, 0), and the terms with its made-up
+     * zeros turn a -0.0 into 0.0 and the reverse: (* -1 (make-quaternion 0.0
+     * 0.0 0.0 0.0)) had parts -0.0 0.0 0.0 0.0 (#685, as #675 for a complex). */
+    if ((vis_quat(a) || vis_oct(a)) && !vis_quat(b) && !vis_oct(b) && !vis_complex(b) && vis_number(b)) {
+        double r = num_to_double(b);
+        if (vis_quat(a)) { Quaternion *q = as_quat(a); return num_make_quat(q->a * r, q->b * r, q->c * r, q->d * r); }
+        double e[8]; for (int i = 0; i < 8; i++) e[i] = as_oct(a)->e[i] * r;
+        return num_make_oct(e);
+    }
+    if ((vis_quat(b) || vis_oct(b)) && !vis_quat(a) && !vis_oct(a) && !vis_complex(a) && vis_number(a)) {
+        double r = num_to_double(a);
+        if (vis_quat(b)) { Quaternion *q = as_quat(b); return num_make_quat(r * q->a, r * q->b, r * q->c, r * q->d); }
+        double e[8]; for (int i = 0; i < 8; i++) e[i] = r * as_oct(b)->e[i];
+        return num_make_oct(e);
+    }
     /* Quaternion multiplication (non-commutative: Hamilton product) */
     if ((vis_quat(a) || vis_quat(b)) && !vis_oct(a) && !vis_oct(b)) {
         double a0=0,a1=0,a2=0,a3=0, b0=0,b1=0,b2=0,b3=0;
