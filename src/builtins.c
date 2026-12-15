@@ -959,17 +959,28 @@ static val_t mpfr_ratio_part(val_t v, bool want_den, const char *who) {
         if (!want_den) mpfr_setsign(as_mpfr(r)->x, as_mpfr(r)->x, mpfr_signbit(x), MPFR_RNDN);   /* keeps -0 */
         return r;
     }
-    mpfr_exp_t e = mpfr_get_z_2exp(z, x);                  /* x = z * 2^e */
-    if (e > 10000000 || e < -10000000) {
-        mpz_clear(z);
-        scm_raise(V_FALSE, "%s: the MPFR value is too large or too small", who);
+    /* x = z * 2^e with z odd, after the trailing zero bits of the mantissa move into e
+     * (the mantissa has `prec` bits, so e alone says nothing about the size of x). */
+    mpfr_exp_t e = mpfr_get_z_2exp(z, x);
+    mp_bitcnt_t tz = mpz_scan1(z, 0);
+    mpz_tdiv_q_2exp(z, z, tz);
+    e += (mpfr_exp_t)tz;
+    val_t r;
+    if (e >= 0) {
+        /* an integer: the numerator is x and the denominator is 1 */
+        mpz_set_ui(z, 1);
+        r = want_den ? mpfr_make_from_z(z, p) : mpfr_make_copy(v, p);
+    } else if (!want_den) {
+        r = mpfr_make_from_z(z, p);                       /* the odd mantissa: at most prec bits, exact */
+    } else {
+        r = mpfr_make(p);
+        mpfr_set_ui_2exp(as_mpfr(r)->x, 1, -e, MPFR_RNDN);   /* the denominator 2^-e, a power of 2: exact */
+        if (mpfr_inf_p(as_mpfr(r)->x)) {
+            mpz_clear(z);
+            scm_raise(V_FALSE, "%s: the denominator is beyond the exponent range of MPFR", who);
+        }
     }
-    mpq_t q; mpq_init(q);
-    mpq_set_z(q, z);
-    if (e >= 0) mpq_mul_2exp(q, q, (mp_bitcnt_t)e); else mpq_div_2exp(q, q, (mp_bitcnt_t)(-e));
-    mpq_canonicalize(q);
-    val_t r = mpfr_make_from_z(want_den ? mpq_denref(q) : mpq_numref(q), p);
-    mpq_clear(q); mpz_clear(z);
+    mpz_clear(z);
     return r;
 }
 static val_t prim_numerator(int ac, val_t *av, void *ud) {

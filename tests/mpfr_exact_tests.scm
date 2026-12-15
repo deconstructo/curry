@@ -103,6 +103,15 @@
 (check "an integer has denominator 1" (p200 (list (= (numerator (mpfr 6)) 6) (= (denominator (mpfr 6)) 1))) '(#t #t))
 (check "numerator / denominator is the value" (p200 (let ((x (mpfr 1/3))) (= (/ (numerator x) (denominator x)) x))) #t)
 (check "the numerator of -0 keeps its sign" (p200 (let ((n (numerator (mpfr -0.0)))) (list (zero? n) (< (/ 1 n) 0)))) '(#t #t))
+;; the size of the value, not the working precision, decides (review): no guard on a large precision
+(check "denominator of an integer at a large precision"
+       (with-precision 2000000 (let ((d (denominator (mpfr 3))) (n (numerator (mpfr 3)))) (list (mpfr? d) (= d 1) (= n 3)))) '(#t #t #t))
+(check "denominator of 1e-5 at a large precision" (with-precision 2000000 (mpfr? (denominator (mpfr 1e-5)))) #t)
+(check "denominator of 2^-100000000 is 2^100000000"
+       (with-precision 100 (let ((d (denominator (expt (mpfr 2) -100000000)))) (list (mpfr? d) (= d (expt (mpfr 2) 100000000))))) '(#t #t))
+(check "numerator of 2^100000000 is itself"
+       (with-precision 100 (let ((n (numerator (expt (mpfr 2) 100000000)))) (list (mpfr? n) (= n (expt (mpfr 2) 100000000))))) '(#t #t))
+(check "3/32 at precision 2" (with-precision 2 (list (= (numerator (mpfr 3/32)) 3) (= (denominator (mpfr 3/32)) 32))) '(#t #t))
 (check "numerator of infinity and NaN raises" (p200 (list (raises? (numerator (mpfr +inf.0))) (raises? (denominator (mpfr +nan.0))))) '(error error))
 
 (newline)
