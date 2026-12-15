@@ -1727,20 +1727,21 @@ static val_t huge_inverse(cinv_t which, val_t re, val_t im) {
  *   acosh x = acosh(-x) + i pi (x < -1),  0 + i acos x (-1 <= x < 1)
  *   atanh x = (1/2) ln|(1+x)/(1-x)| + i pi/2         for |x| > 1
  * Inside the domain, and for a NaN or an infinity, the MPFR function itself. */
+static val_t mpfr_plain(cinv_t which, val_t v) {
+    switch (which) {
+        case CI_ASIN:  return mpfr_num_asin(v);
+        case CI_ACOS:  return mpfr_num_acos(v);
+        case CI_ACOSH: return mpfr_num_acosh(v);
+        default:       return mpfr_num_atanh(v);
+    }
+}
 static val_t mpfr_inverse(cinv_t which, val_t v) {
     mpfr_srcptr x = as_mpfr(v)->x;
-    val_t plain;
-    switch (which) {
-        case CI_ASIN:  plain = mpfr_num_asin(v);  break;
-        case CI_ACOS:  plain = mpfr_num_acos(v);  break;
-        case CI_ACOSH: plain = mpfr_num_acosh(v); break;
-        default:       plain = mpfr_num_atanh(v); break;
-    }
-    if (!mpfr_number_p(x)) return plain;
+    if (!mpfr_number_p(x)) return mpfr_plain(which, v);
     int sg = mpfr_sgn(x);
     bool outside = which == CI_ACOSH ? mpfr_cmp_si(x, 1) < 0
                                      : (mpfr_cmp_si(x, 1) > 0 || mpfr_cmp_si(x, -1) < 0);
-    if (!outside) return plain;
+    if (!outside) return mpfr_plain(which, v);
     mpfr_prec_t p = mpfr_val_prec(v);
     if (tl_mpfr_prec > p) p = tl_mpfr_prec;
     mpfr_rnd_t rnd = tl_mpfr_rnd;
@@ -1765,15 +1766,12 @@ static val_t mpfr_inverse(cinv_t which, val_t v) {
     case CI_ACOSH:
         if (mpfr_cmp_si(x, -1) < 0) return num_make_complex(mpfr_num_acosh(ax), pi);
         return num_make_complex(num_make_float(0.0), mpfr_num_acos(v));   /* -1 <= x < 1 */
-    default: {                                         /* atanh: (1/2) ln|(1+x)/(1-x)| + i pi/2 */
-        val_t one = mpfr_make(p), num = mpfr_make(p), den = mpfr_make(p), q = mpfr_make(p);
-        mpfr_set_ui(as_mpfr(one)->x, 1, rnd);
-        mpfr_add(as_mpfr(num)->x, as_mpfr(one)->x, x, rnd);
-        mpfr_sub(as_mpfr(den)->x, as_mpfr(one)->x, x, rnd);
-        mpfr_div(as_mpfr(q)->x, as_mpfr(num)->x, as_mpfr(den)->x, rnd);
-        mpfr_abs(as_mpfr(q)->x, as_mpfr(q)->x, rnd);
-        re = mpfr_num_log(q);
-        mpfr_div_2ui(as_mpfr(re)->x, as_mpfr(re)->x, 1, rnd);
+    default: {                                         /* atanh: atanh(1/x) + i pi/2 */
+        /* (1/2) ln|(1+x)/(1-x)| = atanh(1/x): the quotient is near -1 for a large |x| and
+         * rounding it first leaves nothing of the real part (it was 0 at 1e300) */
+        val_t r = mpfr_make(p);
+        mpfr_ui_div(as_mpfr(r)->x, 1, x, rnd);
+        re = mpfr_num_atanh(r);
         im = mpfr_make(p);
         mpfr_div_2ui(as_mpfr(im)->x, as_mpfr(pi)->x, 1, rnd);
         return num_make_complex(re, im);
@@ -2088,7 +2086,7 @@ val_t num_atanh(val_t v) {
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ATANH, v, vfix(0));   /* beyond a double (#708) */
     if (isfinite(d) && fabs(d) > 1.0)   /* atanh x = (1/2) ln((1+x)/(1-x)), the log of a negative number */
-        return real_domain_complex(0.5 * log(fabs((1.0 + d) / (1.0 - d))), M_PI / 2);
+        return real_domain_complex(atanh(1.0 / d), M_PI / 2);   /* = (1/2) ln|(1+x)/(1-x)| without the cancellation for a large |x| */
     return num_make_float(atanh(d));
 }
 val_t num_cot(val_t v) {

@@ -77,6 +77,16 @@
 (check "tanh (atanh 2)" (p200 (near? (tanh (atanh (mpfr 2))) 2)) #t)
 (check "asin 2 + acos 2 = pi/2" (p200 (near? (+ (asin (mpfr 2)) (acos (mpfr 2))) 1.5707963267948966)) #t)
 
+;; review: the real part of atanh x for a large |x| is atanh(1/x), with no cancellation
+(define (rel a b) (/ (abs (- a b)) (abs b)))
+(check "atanh 1e30 real part is 1/x to 200 bits" (p200 (< (rel (real-part (atanh (mpfr 1e30))) (/ (mpfr 1) (mpfr 1e30))) (mpfr 1e-50))) #t)
+(check "atanh 1e60 real part" (p200 (< (rel (real-part (atanh (mpfr 1e60))) (mpfr 1e-60)) (mpfr 1e-12))) #t)
+(check "atanh 1e300 real part is not 0" (p200 (let ((r (real-part (atanh (mpfr 1e300))))) (list (zero? r) (< (rel r (mpfr 1e-300)) (mpfr 1e-12))))) '(#f #t))
+(check "atanh -1e300 real part" (p200 (let ((r (real-part (atanh (mpfr -1e300))))) (list (< r 0) (< (rel (- r) (mpfr 1e-300)) (mpfr 1e-12))))) '(#t #t))
+(check "atanh is odd in its real part" (p200 (= (real-part (atanh (mpfr 1e10))) (- (real-part (atanh (mpfr -1e10)))))) #t)
+(check "the flonum atanh 1e10 real part is 1e-10" (real-part (atanh 1e10)) 1e-10)
+(check "the flonum atanh -1e10 real part is -1e-10" (real-part (atanh -1e10)) -1e-10)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
