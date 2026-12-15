@@ -1560,7 +1560,7 @@ val_t num_sqrt(val_t v) {
 typedef enum { CI_ASIN, CI_ACOS, CI_ACOSH, CI_ATANH } cinv_t;
 static val_t complex_inverse(val_t v, cinv_t which) {
     double x = num_to_double(as_cpx(v)->real), y = num_to_double(as_cpx(v)->imag);
-    if (y == 0.0) {
+    if (y == 0.0 && isfinite(x)) {
         val_t xr = num_make_float(x);
         val_t w = which == CI_ASIN ? num_asin(xr) : which == CI_ACOS ? num_acos(xr)
                 : which == CI_ACOSH ? num_acosh(xr) : num_atanh(xr);
@@ -1821,9 +1821,15 @@ val_t num_acosh(val_t v) {
     if (vis_symbolic(v)) return sx_acosh(v);
     if (vis_mpfr(v)) return mpfr_num_acosh(v);
     if (vis_complex(v)) return complex_inverse(v, CI_ACOSH);
-    if (vis_quat(v))
-        /* acosh(q) = ln(q + √(q²−1)) */
-        return num_log(num_add(v, num_sqrt(num_sub(num_mul(v, v), vfix(1)))));
+    if (vis_quat(v)) {
+        /* Project to the complex plane of q, apply the complex acosh, rebuild:
+         * ln(q + sqrt(q^2 - 1)) is the other root when Re q < 0 (#700). */
+        Quaternion *q = as_quat(v);
+        double b = q->b, c = q->c, d = q->d;
+        val_t z = num_make_complex(num_make_float(q->a), num_make_float(sqrt(b*b + c*c + d*d)));
+        val_t w = num_acosh(z);
+        return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+    }
     double d = num_to_double(v);
     if (isfinite(d) && d < 1.0) {   /* below -1: acosh|x| + i pi; from -1 to 1: i acos x */
         if (d < -1.0) return real_domain_complex(acosh(-d), M_PI);

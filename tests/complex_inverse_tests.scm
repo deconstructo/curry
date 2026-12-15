@@ -73,6 +73,30 @@
               (close? (/ (imag-part-k r) (imag-part-i r)) 2.0)))
        #t)
 
+;; review findings: quaternion acosh, an infinite real part, exactness of the cut
+(check "acosh of a quaternion has Re >= 0"
+       (let ((r (acosh (make-quaternion -2.0 0 1 0))))
+         (and (close? (quaternion-w r) 1.4693517443681852) (close? (quaternion-y r) 2.6342363503726487)
+              (close? (quaternion-x r) 0.0) (close? (quaternion-z r) 0.0)))
+       #t)
+(check "acosh of a negative real quaternion"
+       (let ((r (acosh (make-quaternion -2.0 0 0 0)))) (and (close? (quaternion-w r) acosh2) (close? (quaternion-x r) pi)))
+       #t)
+(check "acosh of a quaternion agrees with the complex acosh"
+       (let ((r (acosh (make-quaternion -2.0 0 1 0))) (c (acosh (make-rectangular -2.0 1))))
+         (and (close? (quaternion-w r) (real-part c)) (close? (quaternion-y r) (imag-part c))))
+       #t)
+(check "cosh (acosh q) = q"
+       (let* ((q (make-quaternion 2.0 1 2 3)) (r (cosh (acosh q))))
+         (and (close? (quaternion-w r) 2.0) (close? (quaternion-x r) 1.0) (close? (quaternion-y r) 2.0) (close? (quaternion-z r) 3.0)))
+       #t)
+(check "acos +inf.0+0.0i" (list (real-part (acos +inf.0+0.0i)) (imag-part (acos +inf.0+0.0i))) (list 0.0 -inf.0))
+(check "asin +inf.0+0.0i" (list (real-part (asin +inf.0+0.0i)) (imag-part (asin +inf.0+0.0i))) (list pi/2 +inf.0))
+(check "acosh -inf.0+0.0i" (list (real-part (acosh -inf.0+0.0i)) (imag-part (acosh -inf.0+0.0i))) (list +inf.0 pi))
+(check "atanh +inf.0+0.0i" (list (real-part (atanh +inf.0+0.0i)) (imag-part (atanh +inf.0+0.0i))) (list 0.0 pi/2))
+(check "the sign of a zero imaginary part is ignored"
+       (same? (asin (make-rectangular 2.0 -0.0)) (asin (make-rectangular 2.0 0.0))) #t)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
