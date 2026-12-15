@@ -3644,6 +3644,11 @@ static val_t sx_limit_unevaluated(val_t expr, val_t var, val_t point) {
 static inline bool limit_legacy(int dir) { return dir >= 8; }
 static inline int  limit_dir(int dir)    { return dir >= 8 ? dir - LIMIT_LEGACY_DIR : dir; }
 
+/* A value that is a number. vis_number is also true for a symbolic expression, so an
+ * unevaluated (limit ...) counted as a finite number, and "finite over infinity" gave 0. */
+static inline bool limit_is_num(val_t v) { return vis_number(v) && !vis_symbolic(v); }
+static bool limit_holds_unevaluated(val_t e);
+
 /* expr at point by substitution, or false when the substitution raises: an
  * exact point makes 1/x at 0 raise "division by zero" before the limit code
  * can treat it as a pole. */
@@ -3661,8 +3666,19 @@ static bool limit_try_subst(val_t expr, val_t var, val_t point, val_t *out) {
 static val_t limit_value(val_t expr, val_t var, val_t point, int dir, int depth) {
     val_t v;
     if (limit_legacy(dir)) return sx_simplify(sx_substitute(expr, var, point));   /* raises on a pole */
+    /* The limit of the part itself, not its substitution: a product of a factor that tends to
+     * 0.0 and one that tends to infinity is folded to an exact 0 by the simplifier when the
+     * point is substituted, and "0 over infinity" then gives a wrong 0 (x^4 log(1+1/x^2)^2 / x
+     * at infinity). The limit code treats that product as indeterminate (#690). The same
+     * depth: the part is smaller than the expression. */
+    val_t lim = sx_limit_inner(expr, var, point, dir, depth);
+    if (vis_number(lim) && !(vis_flonum(lim) && isnan(num_to_double(lim)))) return lim;
+    /* A limit that could not be taken stays that: substituting the point instead is the
+     * unsound fold above, and every rule that reads this value treats a non-number as
+     * "unknown". */
+    if (limit_holds_unevaluated(lim)) return lim;
     if (limit_try_subst(expr, var, point, &v)) return v;
-    return sx_limit_inner(expr, var, point, dir, depth + 1);
+    return lim;   /* the substitution raised (a pole): the limit above is the best there is */
 }
 
 /* The sign of expr (a function of var) just beside the point on one side
@@ -3736,6 +3752,53 @@ static bool limit_holds_unevaluated(val_t e) {
     return false;
 }
 
+/* An expression that stays between fixed bounds as var varies: a number, sin, cos, atan
+ * or tanh of anything, and sums, differences and products of those. A bounded numerator
+ * over a denominator that tends to infinity tends to 0 whether or not it has a limit
+ * (sin x / x at infinity) (#690). */
+static bool limit_bounded_factor(val_t e);
+static bool limit_bounded_expr(val_t e, val_t var) {
+    if (!sx_depends_on(e, var)) return vis_number(e) && !vis_symbolic(e) && !vis_complex(e) && isfinite(num_to_double(e));
+    if (!vis_symexpr(e)) return false;
+    check_c_stack_depth("symbolic");
+    SymExpr *se = as_symexpr(e);
+    val_t op = se->op;
+    if (limit_bounded_factor(e)) return true;
+    if (op == SX_ADD || op == SX_SUB || op == SX_MUL || op == SX_NEG) {
+        for (uint32_t i = 0; i < se->nargs; i++)
+            if (!limit_bounded_expr(se->args[i], var)) return false;
+        return true;
+    }
+    return false;
+}
+
+/* Whether expr is a positive real number at points beside `point` on the side(s) asked
+ * for: the condition under which log(A) - log(B) is log(A/B) with no change of the
+ * imaginary part (log of a negative number is log|x| + i pi, which do not cancel). */
+static bool limit_positive_near(val_t expr, val_t var, val_t point, int dir) {
+    double pt = vis_number(point) && !vis_complex(point) ? num_to_double(point) : 0.0;
+    double xs[6]; int n = 0;
+    if (isinf(pt)) {
+        double sg = pt > 0 ? 1.0 : -1.0;
+        xs[n++] = sg * 1e3; xs[n++] = sg * 1e6; xs[n++] = sg * 1e9;
+    } else {
+        double h = 1e-3 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
+        int d = limit_dir(dir);
+        for (int side = -1; side <= 1; side += 2) {
+            if (d != 0 && d != side) continue;
+            xs[n++] = pt + side * h; xs[n++] = pt + side * h * 0.01; xs[n++] = pt + side * h * 0.0001;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        val_t v;
+        if (!limit_try_subst(expr, var, num_make_float(xs[i]), &v)) return false;
+        if (!limit_is_num(v) || vis_complex(v)) return false;
+        double d = num_to_double(v);
+        if (!(d > 0.0) || !isfinite(d)) return false;
+    }
+    return true;
+}
+
 /* A factor that stays between fixed bounds, so that a factor tending to 0
  * makes the product tend to 0. */
 static bool limit_bounded_factor(val_t e) {
@@ -3771,12 +3834,17 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             val_t pv = limit_value(p, var, point, dir, depth);
             val_t qv = limit_value(q, var, point, dir, depth);
 
-            bool p_zero  = vis_number(pv) && num_is_zero(pv);
-            bool q_zero  = vis_number(qv) && num_is_zero(qv);
+            const bool nl = !limit_legacy(dir);               /* legacy mode keeps the old tests */
+            bool p_num   = nl ? limit_is_num(pv) : vis_number(pv);
+            bool q_num   = nl ? limit_is_num(qv) : vis_number(qv);
+            bool p_zero  = p_num && num_is_zero(pv);
+            bool q_zero  = q_num && num_is_zero(qv);
             bool p_inf   = vis_flonum(pv) && isinf(num_to_double(pv));
             bool q_inf   = vis_flonum(qv) && isinf(num_to_double(qv));
-            bool p_fin   = vis_number(pv) && !p_inf;
-            bool q_fin   = vis_number(qv) && !q_inf;
+            bool p_nan   = vis_flonum(pv) && isnan(num_to_double(pv));
+            bool q_nan   = vis_flonum(qv) && isnan(num_to_double(qv));
+            bool p_fin   = p_num && !p_inf && !(nl && p_nan);
+            bool q_fin   = q_num && !q_inf && !(nl && q_nan);
 
             if (p_zero && q_zero) {
                 /* 0/0: L'Hôpital */
@@ -3792,6 +3860,13 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             }
             if (p_fin && q_inf)
                 return vfix(0);  /* finite/∞ = 0 */
+            /* a bounded numerator that has no limit (sin x / x at infinity) over an infinite
+             * denominator tends to 0; an infinite numerator over a finite nonzero number is
+             * infinite, with the sign of the quotient (e^x / 2 after l'Hopital) (#690) */
+            if (nl && q_inf && !p_inf && limit_bounded_expr(p, var))
+                return vfix(0);
+            if (nl && p_inf && q_fin && !q_zero && !vis_complex(qv))
+                return num_make_float((num_to_double(pv) > 0) == (num_to_double(qv) > 0) ? INFINITY : -INFINITY);
             if (p_zero && q_fin && !q_zero)
                 return vfix(0);
             if (p_fin && q_fin && !q_zero)
@@ -3830,15 +3905,29 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     }
                     return res;
                 }
+                /* 1^inf, 0^0, inf^0 whose exponent limit could not be taken: unknown. It must not
+                 * fall to the plain power below, which gives 1^inf = 1 ((1+1/x)^(x^2) is +inf). */
+                if (!limit_legacy(dir)) return sx_limit_unevaluated(expr, var, point);
             }
             /* Non-indeterminate: both limits are determinate numbers */
-            if (vis_number(bv) && vis_number(ev) &&
+            if ((limit_legacy(dir) ? vis_number(bv) && vis_number(ev) : limit_is_num(bv) && limit_is_num(ev)) &&
                 !(vis_flonum(bv) && isnan(num_to_double(bv))) &&
                 !(vis_flonum(ev) && isnan(num_to_double(ev))))
                 return sx_simplify(num_expt(bv, ev));
         }
 
         /* ADD/SUB/MUL/NEG: substitute into each subterm and reassemble */
+        /* log(A) - log(B) = log(A / B) where both are real: the two limits are often infinite
+         * (log(x+1) - log(x) at infinity), but the quotient has one (#690). */
+        if (op == SX_SUB && n == 2 && !limit_legacy(dir) &&
+            vis_symexpr(args[0]) && as_symexpr(args[0])->op == SX_LOG && as_symexpr(args[0])->nargs == 1 &&
+            vis_symexpr(args[1]) && as_symexpr(args[1])->op == SX_LOG && as_symexpr(args[1])->nargs == 1 && depth < LHOPITAL_MAX &&
+            limit_positive_near(as_symexpr(args[0])->args[0], var, point, dir) &&
+            limit_positive_near(as_symexpr(args[1])->args[0], var, point, dir)) {
+            val_t q = sx_div(as_symexpr(args[0])->args[0], as_symexpr(args[1])->args[0]);
+            val_t r = sx_limit_inner(sx_log(q), var, point, dir, depth + 1);
+            if (!limit_holds_unevaluated(r) && !sx_depends_on(r, var)) return r;
+        }
         if (op == SX_ADD) {
             val_t *la = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
             for (int i = 0; i < n; i++)
@@ -3897,11 +3986,69 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     return sx_limit_inner(rewritten, var, point, dir, depth + 1);
                 }
             }
+            /* More than two factors: a zero limit next to an infinite one is 0 * inf, not 0
+             * (x * x * log(1 + 1/x^2) at infinity is 1). Take the vanishing factor against the
+             * product of all the others, which is infinite or not as a whole (#690). */
+            if (use_new && n > 2) {
+                for (int i = 0; i < n; i++) {
+                    bool li_zero = vis_number(la[i]) && !vis_complex(la[i]) && num_is_zero(la[i]);
+                    if (!li_zero) continue;
+                    bool other_inf = false;
+                    for (int j = 0; j < n; j++)
+                        if (j != i && vis_flonum(la[j]) && isinf(num_to_double(la[j]))) other_inf = true;
+                    if (!other_inf) continue;
+                    val_t *rest = (val_t *)gc_alloc_raw_pinned((size_t)(n - 1) * sizeof(val_t));
+                    int m = 0;
+                    for (int j = 0; j < n; j++) if (j != i) rest[m++] = args[j];
+                    val_t g = sx_make_expr(SX_MUL, n - 1, rest);
+                    val_t rewritten = (vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXP && as_symexpr(args[i])->nargs == 1)
+                        ? sx_div(g, sx_exp(sx_neg(as_symexpr(args[i])->args[0])))
+                        : sx_div(g, sx_div(vfix(1), args[i]));
+                    return sx_limit_inner(rewritten, var, point, dir, depth + 1);
+                }
+            }
+            /* A zero factor next to an infinite one that no rule above resolved is 0 * inf: the
+             * simplifier would fold the product to 0, which is wrong (x^4 log(1+1/x^2)^2 at
+             * infinity is not 0 by that); leave it unevaluated (#690). */
+            if (use_new) {
+                bool any_z = false, any_i = false;
+                for (int i = 0; i < n; i++) {
+                    if (vis_number(la[i]) && !vis_complex(la[i]) && num_is_zero(la[i])) any_z = true;
+                    if (vis_flonum(la[i]) && isinf(num_to_double(la[i]))) any_i = true;
+                }
+                if (any_z && any_i) return sx_limit_unevaluated(expr, var, point);
+            }
             return sx_simplify(sx_make_expr(SX_MUL, n, la));
+        }
+        /* A continuous function of an expression whose limit exists is the function of the
+         * limit: log(sin x / x) at 0 is log(1) (#690). Only where the function is continuous
+         * at that value; the others (log at 0, sin at infinity) fall through. */
+        if (!limit_legacy(dir) && n == 1 &&
+            (op == SX_LOG || op == SX_EXP || op == SX_SQRT || op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH)) {
+            val_t g = sx_limit_inner(args[0], var, point, dir, depth + 1);
+            if (vis_number(g) && !vis_complex(g) && !limit_holds_unevaluated(g)) {
+                double gd = num_to_double(g);
+                bool fin = isfinite(gd), nan_g = isnan(gd);
+                bool ok = false;
+                if (!nan_g) {
+                    if (fin) ok = (op == SX_LOG || op == SX_SQRT) ? gd > 0.0 : true;    /* log, sqrt: inside the open domain */
+                    else if (gd > 0.0) ok = (op == SX_LOG || op == SX_SQRT || op == SX_EXP || op == SX_ATAN || op == SX_TANH);
+                    else               ok = (op == SX_EXP || op == SX_ATAN || op == SX_TANH);
+                }
+                if (ok) {
+                    val_t r = sx_simplify(sx_make_expr(op, 1, &g));
+                    if (vis_number(r) && !(vis_flonum(r) && isnan(num_to_double(r)))) return r;
+                }
+            }
         }
     }
 
     /* Direct substitution fallback; a pole that raises is left unevaluated */
+    /* A quotient that reaches here is one that none of the quotient rules decided: a part of
+     * it is unknown (an unevaluated limit). Substituting the point would fold an inf * 0.0 in
+     * that part to 0 and answer "0 over infinity" (x^4 log(1+1/x^2)^2 / x at infinity). */
+    if (!limit_legacy(dir) && vis_symexpr(expr) && as_symexpr(expr)->op == SX_DIV)
+        return sx_limit_unevaluated(expr, var, point);
     val_t sub;
     if (limit_legacy(dir)) sub = sx_simplify(sx_substitute(expr, var, point));   /* raises on a pole */
     else if (!limit_try_subst(expr, var, point, &sub)) return sx_limit_unevaluated(expr, var, point);
@@ -3977,13 +4124,14 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
         /* sqrt(P1) - sqrt(P2) = (P1 - P2) / (sqrt(P1) + sqrt(P2)) */
         val_t Qc[LIM_MAXDEG + 1];
         int dQ;
-        if (!limit_poly_coeffs(as_symexpr(a)->args[0], var, Pc, &dP) || dP < 0 || (dP % 2) != 0) return V_VOID;
-        if (!limit_poly_coeffs(as_symexpr(b)->args[0], var, Qc, &dQ) || dQ < 0 || (dQ % 2) != 0) return V_VOID;
+        if (!limit_poly_coeffs(as_symexpr(a)->args[0], var, Pc, &dP) || dP < 0) return V_VOID;
+        if (!limit_poly_coeffs(as_symexpr(b)->args[0], var, Qc, &dQ) || dQ < 0) return V_VOID;
         if (limit_num_sign(Pc[dP]) <= 0 || limit_num_sign(Qc[dQ]) <= 0) return V_VOID;
-        int k1 = dP / 2, k2 = dQ / 2;
+        /* sqrt(P) grows like x^(deg P / 2): degrees are compared doubled, so an odd
+         * degree (sqrt(x) - sqrt(x+1)) is a half-integer power and needs no special case. */
         val_t s1 = num_sqrt(Pc[dP]), s2 = num_sqrt(Qc[dQ]);
-        int e = k1 > k2 ? k1 : k2;                                   /* D = sqrt(P1) + sqrt(P2) */
-        val_t d = k1 > k2 ? s1 : k2 > k1 ? s2 : num_add(s1, s2);
+        int e = dP > dQ ? dP : dQ;                                   /* doubled degree of D = sqrt(P1) + sqrt(P2) */
+        val_t d = dP > dQ ? s1 : dQ > dP ? s2 : num_add(s1, s2);
         val_t N[LIM_MAXDEG + 1];
         int nN = dP > dQ ? dP : dQ, dN = -1;
         double sc = 1.0;
@@ -3995,8 +4143,8 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
             if (!num_is_zero(N[i])) dN = i;
         }
         if (dN < 0) return vfix(0);
-        if (dN < e) return vfix(0);
-        if (dN == e) return num_div(N[dN], d);
+        if (2 * dN < e) return vfix(0);
+        if (2 * dN == e) return num_div(N[dN], d);
         return num_make_float(limit_num_sign(N[dN]) > 0 ? INFINITY : -INFINITY);
     }
     if (op == SX_SUB || op == SX_ADD) {
@@ -4006,20 +4154,19 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
         if (limit_is_sqrt(a) && !limit_is_sqrt(b))      { sq = a; pol = b; sgn_s = 1;  sgn_B = op == SX_SUB ? -1 : 1; }
         else if (limit_is_sqrt(b) && !limit_is_sqrt(a)) { sq = b; pol = a; sgn_s = op == SX_SUB ? -1 : 1; sgn_B = 1; }
         else return V_VOID;
-        if (!limit_poly_coeffs(as_symexpr(sq)->args[0], var, Pc, &dP) || dP < 0 || (dP % 2) != 0) return V_VOID;
+        if (!limit_poly_coeffs(as_symexpr(sq)->args[0], var, Pc, &dP) || dP < 1) return V_VOID;   /* not a constant radicand */
         if (!limit_poly_coeffs(pol, var, Bc, &dB)) return V_VOID;
         val_t lcP = Pc[dP];
         if (limit_num_sign(lcP) <= 0) return V_VOID;
-        int k = dP / 2, sB = sgn_s * sgn_B;
-        if (k < 1) return V_VOID;                       /* sqrt of a constant */
+        int k = dP / 2, sB = sgn_s * sgn_B;             /* k is only used when dP is even, below */
         for (int i = 0; i <= dB; i++) Bc[i] = num_mul(vfix(sB), Bc[i]);   /* B' */
         val_t sa = num_sqrt(lcP), r;
         val_t inf_pos = num_make_float(INFINITY), inf_neg = num_make_float(-INFINITY);
         /* G = sqrt(P) + B'. Its leading term is read off directly unless the two
          * leading terms cancel (dB == k and b' = -sqrt(a)): then the conjugate
          * (P - B'^2) / (sqrt(P) - B'), whose denominator ~ 2 sqrt(a) x^k, gives it. */
-        if (dB > k)       r = limit_num_sign(Bc[dB]) > 0 ? inf_pos : inf_neg;
-        else if (dB < k)  r = inf_pos;
+        if (2 * dB > dP)       r = limit_num_sign(Bc[dB]) > 0 ? inf_pos : inf_neg;   /* B' of a higher degree than sqrt(P) */
+        else if (2 * dB < dP)  r = inf_pos;                                           /* sqrt(P) dominates (also odd dP) */
         else {
             val_t lead = num_add(sa, Bc[dB]);
             if (limit_roundoff_zero(lead, limit_abs(sa) + limit_abs(Bc[dB]))) return V_VOID;
@@ -4047,13 +4194,13 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
         bool num_is_sq = limit_is_sqrt(a), den_is_sq = limit_is_sqrt(b);
         if (num_is_sq == den_is_sq) return V_VOID;
         val_t sq = num_is_sq ? a : b, pol = num_is_sq ? b : a;
-        if (!limit_poly_coeffs(as_symexpr(sq)->args[0], var, Pc, &dP) || dP < 0 || (dP % 2) != 0) return V_VOID;
+        if (!limit_poly_coeffs(as_symexpr(sq)->args[0], var, Pc, &dP) || dP < 0) return V_VOID;
         if (!limit_poly_coeffs(pol, var, Bc, &dB) || dB < 0) return V_VOID;
         if (limit_num_sign(Pc[dP]) <= 0) return V_VOID;
-        int k = dP / 2;
         val_t sa = num_sqrt(Pc[dP]), c = Bc[dB];
-        /* poly / sqrt(P) ~ c x^dB / (sa x^k);  sqrt(P) / poly ~ sa x^k / (c x^dB) */
-        int dn = num_is_sq ? k : dB, dd = num_is_sq ? dB : k;
+        /* poly / sqrt(P) ~ c x^dB / (sa x^(dP/2));  sqrt(P) / poly ~ sa x^(dP/2) / (c x^dB);
+         * degrees doubled, so an odd dP (x / sqrt(x)) is a half-integer power */
+        int dn = num_is_sq ? dP : 2 * dB, dd = num_is_sq ? 2 * dB : dP;
         val_t cn = num_is_sq ? sa : c, cd = num_is_sq ? c : sa;
         if (dn < dd) return vfix(0);
         if (dn == dd) return num_div(cn, cd);
