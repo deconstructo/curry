@@ -34,6 +34,22 @@
 (check "(atan +i 1) is refused" (raises? (lambda () (atan +i 1))) #t)
 (check "(atan 0 0+0.0i) is the real (0, 0)" (atan 0 0+0.0i) 0.0)
 
+;; large and tiny arguments: the squares neither overflow nor underflow
+(check "1e100+0.0i, 1" (atan (make-rectangular 1e100 0.0) 1) (atan 1e100 1))
+(check "1e154+0.0i, 1" (atan (make-rectangular 1e154 0.0) 1) (atan 1e154 1))
+(check "1e100+1e100i, 1 is finite" (nan? (real-part (atan 1e100+1e100i 1))) #f)
+(check-close "1e200+1e200i, 1e200+1e200i is pi/4" (atan 1e200+1e200i 1e200+1e200i) (/ pi 4))
+(check "tiny: 1e-200+1e-200i, 1e-200 does not raise" (nan? (real-part (atan 1e-200+1e-200i 1e-200))) #f)
+(check-close "tiny: (1e-200+1e-200i, 1e-200+1e-200i) is pi/4" (atan 1e-200+1e-200i 1e-200+1e-200i) (/ pi 4))
+(check-close "scale invariant" (atan 3e100+4e100i 2e100) (atan 3+4i 2))
+
+;; no imaginary part on either side: the real angle, and a real result
+(check "(atan -1.0+0.0i -1.0) is real" (atan -1.0+0.0i -1.0) -2.356194490192345)
+(check "(atan 1.0+0.0i 1.0) is real" (atan 1.0+0.0i 1.0) 0.7853981633974483)
+(check "(atan 0.0+0.0i 1) is real" (atan 0.0+0.0i 1) 0.0)
+(check "(atan -0.0 -1.0+0.0i) keeps the sign of zero" (atan -0.0 -1.0+0.0i) (atan -0.0 -1.0))
+(check "(atan -0.0+0.0i -1.0) keeps the sign of zero" (atan -0.0+0.0i -1.0) (atan -0.0 -1.0))
+
 ;; real arguments are unchanged
 (check "(atan 1 1)" (atan 1 1) 0.7853981633974483)
 (check "(atan 2 -3)" (atan 2 -3) 2.5535900500422257)
