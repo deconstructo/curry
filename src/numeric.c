@@ -1718,6 +1718,69 @@ static val_t huge_inverse(cinv_t which, val_t re, val_t im) {
     }
 }
 
+/* asin, acos, acosh and atanh of an MPFR value outside the real domain (#715). MPFR
+ * answers NaN there; R7RS defines a complex value. The principal values, as for the
+ * flonums (#679, #701), with MPFR parts at the working precision and an exactly zero
+ * real part where there is one:
+ *   asin x = sign(x) (pi/2 - i acosh|x|)              for |x| > 1
+ *   acos x = 0 + i acosh x (x > 1),  pi - i acosh(-x) (x < -1)
+ *   acosh x = acosh(-x) + i pi (x < -1),  0 + i acos x (-1 <= x < 1)
+ *   atanh x = (1/2) ln|(1+x)/(1-x)| + i pi/2         for |x| > 1
+ * Inside the domain, and for a NaN or an infinity, the MPFR function itself. */
+static val_t mpfr_inverse(cinv_t which, val_t v) {
+    mpfr_srcptr x = as_mpfr(v)->x;
+    val_t plain;
+    switch (which) {
+        case CI_ASIN:  plain = mpfr_num_asin(v);  break;
+        case CI_ACOS:  plain = mpfr_num_acos(v);  break;
+        case CI_ACOSH: plain = mpfr_num_acosh(v); break;
+        default:       plain = mpfr_num_atanh(v); break;
+    }
+    if (!mpfr_number_p(x)) return plain;
+    int sg = mpfr_sgn(x);
+    bool outside = which == CI_ACOSH ? mpfr_cmp_si(x, 1) < 0
+                                     : (mpfr_cmp_si(x, 1) > 0 || mpfr_cmp_si(x, -1) < 0);
+    if (!outside) return plain;
+    mpfr_prec_t p = mpfr_val_prec(v);
+    if (tl_mpfr_prec > p) p = tl_mpfr_prec;
+    mpfr_rnd_t rnd = tl_mpfr_rnd;
+    val_t ax = mpfr_num_abs(v);                        /* |x| */
+    val_t pi = mpfr_c_pi(p), re, im;
+    switch (which) {
+    case CI_ASIN: {                                    /* sign(x) (pi/2 - i acosh|x|) */
+        val_t a = mpfr_num_acosh(ax), hp = mpfr_make(p);
+        mpfr_div_2ui(as_mpfr(hp)->x, as_mpfr(pi)->x, 1, rnd);
+        re = mpfr_make(p); im = mpfr_make(p);
+        if (sg > 0) { mpfr_set(as_mpfr(re)->x, as_mpfr(hp)->x, rnd); mpfr_neg(as_mpfr(im)->x, as_mpfr(a)->x, rnd); }
+        else        { mpfr_neg(as_mpfr(re)->x, as_mpfr(hp)->x, rnd); mpfr_set(as_mpfr(im)->x, as_mpfr(a)->x, rnd); }
+        return num_make_complex(re, im);
+    }
+    case CI_ACOS: {
+        val_t a = mpfr_num_acosh(ax);
+        if (sg > 0) return num_make_complex(num_make_float(0.0), a);
+        im = mpfr_make(p);
+        mpfr_neg(as_mpfr(im)->x, as_mpfr(a)->x, rnd);
+        return num_make_complex(pi, im);
+    }
+    case CI_ACOSH:
+        if (mpfr_cmp_si(x, -1) < 0) return num_make_complex(mpfr_num_acosh(ax), pi);
+        return num_make_complex(num_make_float(0.0), mpfr_num_acos(v));   /* -1 <= x < 1 */
+    default: {                                         /* atanh: (1/2) ln|(1+x)/(1-x)| + i pi/2 */
+        val_t one = mpfr_make(p), num = mpfr_make(p), den = mpfr_make(p), q = mpfr_make(p);
+        mpfr_set_ui(as_mpfr(one)->x, 1, rnd);
+        mpfr_add(as_mpfr(num)->x, as_mpfr(one)->x, x, rnd);
+        mpfr_sub(as_mpfr(den)->x, as_mpfr(one)->x, x, rnd);
+        mpfr_div(as_mpfr(q)->x, as_mpfr(num)->x, as_mpfr(den)->x, rnd);
+        mpfr_abs(as_mpfr(q)->x, as_mpfr(q)->x, rnd);
+        re = mpfr_num_log(q);
+        mpfr_div_2ui(as_mpfr(re)->x, as_mpfr(re)->x, 1, rnd);
+        im = mpfr_make(p);
+        mpfr_div_2ui(as_mpfr(im)->x, as_mpfr(pi)->x, 1, rnd);
+        return num_make_complex(re, im);
+    }
+    }
+}
+
 /* asin, acos, acosh and atanh of a complex argument (#700). The formulas with
  * the log and square root of a complex number lose accuracy near the real axis
  * (a 4e-16 real part where 0.0 is exact) and (acosh z) for a negative real part
@@ -1748,7 +1811,7 @@ val_t num_asin(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_asin);
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
     if (vis_symbolic(v)) return sx_asin(v);
-    if (vis_mpfr(v)) return mpfr_num_asin(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ASIN, v);
     if (vis_quat(v)) {
         /* Project to complex plane of q, apply complex asin, reconstruct. */
         Quaternion *q = as_quat(v);
@@ -1772,7 +1835,7 @@ val_t num_acos(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_acos);
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
     if (vis_symbolic(v)) return sx_acos(v);
-    if (vis_mpfr(v)) return mpfr_num_acos(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ACOS, v);
     if (vis_quat(v)) {
         Quaternion *q = as_quat(v);
         double b = q->b, c = q->c, d = q->d;
@@ -1992,7 +2055,7 @@ val_t num_acosh(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_acosh);
     if (vis_surreal(v)) return sur_lift(v, "acosh", num_acosh, d_acosh);
     if (vis_symbolic(v)) return sx_acosh(v);
-    if (vis_mpfr(v)) return mpfr_num_acosh(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ACOSH, v);
     if (vis_complex(v)) return complex_inverse(v, CI_ACOSH);
     if (vis_quat(v)) {
         /* Project to the complex plane of q, apply the complex acosh, rebuild:
@@ -2015,7 +2078,7 @@ val_t num_atanh(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_atanh);
     if (vis_surreal(v)) return sur_lift(v, "atanh", num_atanh, d_atanh);
     if (vis_symbolic(v)) return sx_atanh(v);
-    if (vis_mpfr(v)) return mpfr_num_atanh(v);
+    if (vis_mpfr(v)) return mpfr_inverse(CI_ATANH, v);
     if (vis_complex(v)) return complex_inverse(v, CI_ATANH);
     if (vis_quat(v))
         /* atanh(q) = (1/2) · ln((1+q)/(1−q)) */
