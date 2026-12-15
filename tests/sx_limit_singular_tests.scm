@@ -82,10 +82,13 @@
 (check "x log x at 0.0 from the right" (lim (* x (log x)) 0.0 'right) -0.0)
 (check "series of sin x / x still works" (equal? (series (/ (sin x) x) x 0 4) (series (/ (sin x) x) x 0 4)) #t)
 
-;; review findings: a vanishing factor times a limit that cannot be taken is not 0
-(check "x e^(1/x) at 0 from the right is not 0" (unevaluated? (lim (* x (exp (/ 1 x))) 0 'right)) #t)
-(check "x tan(1/x) at 0 from the right" (unevaluated? (lim (* x (tan (/ 1 x))) 0 'right)) #t)
-(check "(x-1) e^(1/(x-1)) at 1 from the right" (unevaluated? (lim (* (- x 1) (exp (/ 1 (- x 1)))) 1 'right)) #t)
+;; review findings: a vanishing factor times an unbounded one is decided, not folded to 0
+;; (these were unevaluated until the limit of a composition was taken, and are the true limits)
+(check "x e^(1/x) at 0 from the right is +inf" (lim (* x (exp (/ 1 x))) 0 'right) +inf.0)
+(check "x e^(1/x) at 0 from the left is 0" (lim (* x (exp (/ 1 x))) 0 'left) 0.0)
+(check "x tan(1/x) at 0 from the right has no limit" (unevaluated? (lim (* x (tan (/ 1 x))) 0 'right)) #t)
+(check "(x-1) e^(1/(x-1)) at 1 from the right is +inf" (lim (* (- x 1) (exp (/ 1 (- x 1)))) 1 'right) +inf.0)
+(check "(x-1) e^(1/(x-1)) at 1 from the left is 0" (lim (* (- x 1) (exp (/ 1 (- x 1)))) 1 'left) 0.0)
 (check "x/(x-1) at 0 is still 0" (lim (* x (/ 1 (- x 1))) 0 'right) 0)
 
 ;; series of a function with a pole raises, as it did before limit handled poles
@@ -133,6 +136,37 @@
 (check "1/(e^x - 1) at 0-" (lim (/ 1 (- (exp x) 1)) 0 'left) -inf.0)
 (check "1/(1/log x) at infinity" (lim (/ 1 (/ 1 (log x))) +inf.0) +inf.0)
 (check "1/(x^2 - 4) at 2+" (lim (/ 1 (- (* x x) 4)) 2 'right) +inf.0)
+
+;; the limit of a continuous function of an expression is the function of its limit
+(check "log(sin x / x) at 0" (lim (log (/ (sin x) x)) 0) 0.0)
+(check "sqrt(sin x / x) at 0" (lim (sqrt (/ (sin x) x)) 0) 1.0)
+(check "cos(sin x / x) at 0" (< (abs (- (lim (cos (/ (sin x) x)) 0) 0.5403023058681398)) 1e-12) #t)
+(check "atan(1/x) at 0+" (lim (atan (/ 1 x)) 0 'right) 1.5707963267948966)
+(check "atan(1/x) at 0-" (lim (atan (/ 1 x)) 0 'left) -1.5707963267948966)
+(check "exp(-1/x) at infinity" (lim (exp (/ -1 x)) +inf.0) 1.0)
+(check "log at 0 is not decided" (unevaluated? (lim (log (* x x)) 0)) #f)
+(check "sqrt of a quantity that is 0 is not decided from a side" (unevaluated? (lim (sqrt (- (* x x) (* x x))) 0)) #f)
+(check "sin at infinity stays unevaluated" (unevaluated? (lim (sin x) +inf.0)) #t)
+
+;; a difference of logs is the log of the quotient
+(check "log(x+1) - log(x) at infinity" (lim (- (log (+ x 1)) (log x)) +inf.0) 0.0)
+(check "log(2x) - log(x) at infinity" (< (abs (- (lim (- (log (* 2 x)) (log x)) +inf.0) (log 2))) 1e-9) #t)
+
+;; the square root of a polynomial of odd degree
+(check "sqrt(x) - sqrt(x+1) at infinity" (lim (- (sqrt x) (sqrt (+ x 1))) +inf.0) 0)
+(check "sqrt(x+1) - sqrt(x) at infinity" (lim (- (sqrt (+ x 1)) (sqrt x)) +inf.0) 0)
+(check "sqrt(x) - x at infinity" (lim (- (sqrt x) x) +inf.0) -inf.0)
+(check "sqrt(x^3+x) - x at infinity" (lim (- (sqrt (+ (* x x x) x)) x) +inf.0) +inf.0)
+(check "x / sqrt(x) at infinity" (lim (/ x (sqrt x)) +inf.0) +inf.0)
+(check "sqrt(x) / x at infinity" (lim (/ (sqrt x) x) +inf.0) 0)
+(check "sqrt(x) / sqrt(x+1) at infinity, both odd" (unevaluated? (lim (/ (sqrt x) (sqrt (+ x 1))) +inf.0)) #t)
+
+;; a product of more than two factors with a zero and an infinity is not 0
+(check "x^2 log(1+1/x^2) at infinity is not 0" (let ((v (lim (* (* x x) (log (+ 1 (/ 1 (* x x))))) +inf.0))) (not (eqv? v 0))) #t)
+(check "x log(1+1/x) at infinity" (lim (* x (log (+ 1 (/ 1 x)))) +inf.0) 1)
+(check "x (e^(1/x) - 1) at infinity" (lim (* x (- (exp (/ 1 x)) 1)) +inf.0) 1.0)
+(check "a finite limit over an infinite one is 0 only for a number"
+       (let ((v (lim (/ (* x x x x x (log (+ 1 (/ 1 (* x x)))) (log (+ 1 (/ 1 (* x x))))) x) +inf.0))) (not (eqv? v 0))) #t)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

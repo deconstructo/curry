@@ -894,6 +894,12 @@ The rule: scan the NC factor list left-to-right for the smallest contiguous bloc
 ; A bounded factor times a vanishing one
 (limit (* x (sin (/ 1 x))) x 0)   ; => 0
 
+; a continuous function of a limit, and a difference of logs
+(limit (log (/ (sin x) x)) x 0)               ; => 0.0
+(limit (- (log (+ x 1)) (log x)) x +inf.0)    ; => 0.0
+(limit (* x (exp (/ 1 x))) x 0 'right)        ; => +inf.0
+(limit (- (sqrt x) (sqrt (+ x 1))) x +inf.0)  ; => 0
+
 ; sqrt of a polynomial at infinity: the limit comes from the degrees
 (limit (- (sqrt (+ (* x x) x)) x) x +inf.0)   ; => 1/2
 (limit (- x (sqrt (- (* x x) 1))) x +inf.0)   ; => 0
@@ -923,8 +929,9 @@ The rule: scan the NC factor list left-to-right for the smallest contiguous bloc
 5. **Infinity** — handles `finite/∞ = 0` directly.
 6. **Poles** — when `f = p/q`, `q(a) = 0` and `p(a)` is not 0, the limit is `+inf.0` or `-inf.0`: the sign comes from `p(a)` and from the sign of `q` just beside `a` on the side asked for (sampled at two distances, which must agree). A two-sided limit whose sides differ stays unevaluated. An exact point is handled like an inexact one: a quotient that raises "division by zero" when `a` is substituted is treated through its own limit.
 7. **A bounded factor** — a product of `sin`, `cos`, `atan` or `tanh` of anything with factors that all have a finite limit, one of them 0, is 0, even when the limit of the bounded factor does not exist (`x·sin(1/x)` at 0).
-8. **sqrt of a polynomial at ±∞** — for `sqrt(P) ± B`, `sqrt(P1) - sqrt(P2)`, `B/sqrt(P)` and `sqrt(P)/B` with polynomials of real coefficients and `P` of even degree with a positive leading coefficient, the limit follows from the degrees and leading coefficients (through the conjugate when the leading terms cancel). This runs only when the rules above give no answer.
-9. **Fallback** — returns an unevaluated `(limit f x a)` node. A result of NaN, which is what `∞ - ∞` gives, is not a limit and is also returned unevaluated.
+8. **A continuous function of a limit** — `log`, `sqrt`, `exp`, `sin`, `cos`, `atan` and `tanh` of an expression whose limit exists is the function of that limit, where the function is continuous there: `log(sin x / x)` at 0 is `0`, `atan(1/x)` at `0+` is `π/2`. `log` and `sqrt` need a positive limit; `log(A) - log(B)` is taken as `log(A/B)`, so `log(x+1) - log(x)` at infinity is `0`.
+9. **sqrt of a polynomial at ±∞** — for `sqrt(P) ± B`, `sqrt(P1) - sqrt(P2)`, `B/sqrt(P)` and `sqrt(P)/B` with polynomials of real coefficients and `P` of even degree with a positive leading coefficient, the limit follows from the degrees and leading coefficients (through the conjugate when the leading terms cancel). This runs only when the rules above give no answer.
+10. **Fallback** — returns an unevaluated `(limit f x a)` node. A result of NaN, which is what `∞ - ∞` gives, is not a limit and is also returned unevaluated.
 
 ## Taylor series
 
