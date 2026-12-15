@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797318459370,
+  "lastUpdate": 1797319583890,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31949,6 +31949,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 55.912,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8bff5f7a3c1a71c7b66e5b0d354f834373b40e0",
+          "message": "Merge pull request #711 from deconstructo/fix/690-limit-singular-point\n\nlimit: poles with a direction, exact points, bounded factors, sqrt at infinity (#690, partly)",
+          "timestamp": "2026-12-15T18:25:38+11:00",
+          "tree_id": "b2c2a8c60d4d7141a5cbd0087d41bb1b64c40fa6",
+          "url": "https://github.com/deconstructo/curry/commit/c8bff5f7a3c1a71c7b66e5b0d354f834373b40e0"
+        },
+        "date": 1797319581682,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.53,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.834,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 164.656,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 152.503,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.06,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 82.146,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 73.328,
             "unit": "ms"
           }
         ]
