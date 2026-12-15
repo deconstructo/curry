@@ -812,11 +812,35 @@ static double quad_call(val_t f, double x) {
     return vis_number(res) ? num_to_double(res) : NAN;
 }
 
+/* How an infinite bound is mapped to a finite interval (#691). The integrand is integrated
+ * over t in [lo, hi] as g(t) = f(x(t)) |dx/dt|:
+ *   QUAD_FINITE   x = t
+ *   QUAD_UP       x = c + t/(1-t),    t in [0, 1)    [c, +inf)
+ *   QUAD_DOWN     x = c - t/(1-t),    t in [0, 1)    (-inf, c]
+ *   QUAD_LINE     x = t/(1-t^2),      t in (-1, 1)   (-inf, +inf)
+ * The nodes of the rule never reach an end of the interval, but t can round to 1 for a
+ * tiny subinterval; there x is not finite and the integrand counts as 0. */
+enum { QUAD_FINITE, QUAD_UP, QUAD_DOWN, QUAD_LINE };
+typedef struct { val_t f; int mode; double c; } QuadCtx;
+
+static double quad_eval(const QuadCtx *q, double t) {
+    double x, w;
+    switch (q->mode) {
+    case QUAD_UP:   { double u = 1.0 - t; if (!(u > 0.0)) return 0.0; x = q->c + t / u; w = 1.0 / (u * u); break; }
+    case QUAD_DOWN: { double u = 1.0 - t; if (!(u > 0.0)) return 0.0; x = q->c - t / u; w = 1.0 / (u * u); break; }
+    case QUAD_LINE: { double d = 1.0 - t * t; if (!(d > 0.0)) return 0.0; x = t / d; w = (1.0 + t * t) / (d * d); break; }
+    default:        return quad_call(q->f, t);
+    }
+    if (!isfinite(x)) return 0.0;
+    double v = quad_call(q->f, x);
+    return v == 0.0 ? 0.0 : v * w;   /* a vanishing integrand times a huge weight is 0, not NaN */
+}
+
 /* Apply G7K15 on [a,b]; store K15 result and error estimate. */
-static double gk15(val_t f, double a, double b, double *err_out) {
+static double gk15(const QuadCtx *q, double a, double b, double *err_out) {
     double mid = (a + b) / 2.0, hw = (b - a) / 2.0;
     double fv[15];
-    for (int i = 0; i < 15; i++) fv[i] = quad_call(f, mid + hw * GK_NODES[i]);
+    for (int i = 0; i < 15; i++) fv[i] = quad_eval(q, mid + hw * GK_NODES[i]);
     double K = 0.0, G = 0.0;
     for (int i = 0; i < 15; i++) K += GK_WK[i] * fv[i];
     for (int i = 0; i < 7;  i++) G += GK_WG[i] * fv[1 + 2*i];
@@ -830,39 +854,72 @@ typedef struct { double a, b, val, err; } QInterval;
 
 #define QUAD_STACK_MAX 2048
 
-static val_t prim_quad(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t f   = av[0];
-    double a  = num_to_double(av[1]);
-    double b  = num_to_double(av[2]);
-    double tol = (ac > 3) ? num_to_double(av[3]) : 1e-8;
-
+/* Adaptive G7K15 on [a, b] (in the mapped coordinate) with at most `budget` evaluations.
+ * The error estimate of the pieces that were given up on is added to *unconverged. */
+static double quad_run(const QuadCtx *q, double a, double b, double tol, int budget,
+                       double *unconverged, int *evals_out) {
     QInterval *stk = (QInterval *)gc_alloc_raw_pinned(QUAD_STACK_MAX * sizeof(QInterval));
     int top = 0;
     double err0;
-    double v0 = gk15(f, a, b, &err0);
+    double v0 = gk15(q, a, b, &err0);
     stk[top++] = (QInterval){a, b, v0, err0};
 
     double total = 0.0;
+    *unconverged = 0.0;
     int evals = 15;
 
     while (top > 0) {
         QInterval cur = stk[--top];
-        if (cur.err <= tol * fabs(cur.b - cur.a) / fabs(b - a)
-                || top >= QUAD_STACK_MAX - 2
-                || evals >= 150000) {
+        if (cur.err <= tol * fabs(cur.b - cur.a) / fabs(b - a)) { total += cur.val; continue; }
+        if (top >= QUAD_STACK_MAX - 2 || evals >= budget) {
             total += cur.val;
+            *unconverged += cur.err;
             continue;
         }
         double m = (cur.a + cur.b) / 2.0;
         double e1, e2;
-        double v1 = gk15(f, cur.a, m, &e1);
-        double v2 = gk15(f, m, cur.b, &e2);
+        double v1 = gk15(q, cur.a, m, &e1);
+        double v2 = gk15(q, m, cur.b, &e2);
         evals += 30;
         stk[top++] = (QInterval){cur.a, m, v1, e1};
         stk[top++] = (QInterval){m, cur.b, v2, e2};
     }
-    return num_make_float(total);
+    *evals_out = evals;
+    return total;
+}
+
+static val_t prim_quad(int ac, val_t *av, void *ud) {
+    (void)ud;
+    QuadCtx q = { av[0], QUAD_FINITE, 0.0 };
+    double a  = num_to_double(av[1]);
+    double b  = num_to_double(av[2]);
+    double tol = (ac > 3) ? num_to_double(av[3]) : 1e-8;
+    double sign = 1.0;
+
+    if (!(tol > 0.0) || !isfinite(tol))
+        scm_raise(V_FALSE, "quad: the tolerance must be a positive finite number");
+    if (isnan(a) || isnan(b)) return num_make_float(NAN);
+    if (a == b) return num_make_float(0.0);
+    if (a > b) { double t = a; a = b; b = t; sign = -1.0; }   /* reversed limits */
+
+    if (isinf(a) && isinf(b)) { q.mode = QUAD_LINE; a = -1.0; b = 1.0; }
+    else if (isinf(b))        { q.mode = QUAD_UP;   q.c = a; a = 0.0; b = 1.0; }
+    else if (isinf(a))        { q.mode = QUAD_DOWN; q.c = b; a = 0.0; b = 1.0; }
+
+    double unconverged;
+    int evals;
+    double total = quad_run(&q, a, b, tol, 150000, &unconverged, &evals);
+
+    /* Pieces given up on with an error estimate far above the tolerance: the integral does not
+     * exist (1/t to infinity, 1/t across 0), or the rule cannot reach the tolerance in the
+     * evaluation budget (sin(t)/t to infinity, a very rough integrand). Either way the number
+     * would be wrong by more than the tolerance and look like an answer (#691); a looser
+     * tolerance argument accepts it. A NaN integrand stays a NaN. */
+    double floor_tol = fmax(tol, 1e-12);
+    if (!isnan(total) && !isnan(unconverged) && unconverged > 1000.0 * floor_tol * fmax(1.0, fabs(total)))
+        scm_raise(V_FALSE, "quad: no convergence to the tolerance in %d evaluations (error estimate %g, value so far %g); "
+                  "the integral may diverge, or a larger tolerance argument is needed", evals, unconverged, sign * total);
+    return num_make_float(sign * total);
 }
 
 /*
