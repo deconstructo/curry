@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797371214947,
+  "lastUpdate": 1797371713615,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32362,6 +32362,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 51.594,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "07a93aaa4ed865e06afdd5f6e06c73e5292b23a3",
+          "message": "Merge pull request #719 from deconstructo/fix/690-limit-remaining\n\nlimit: a vanishing log(1+g), sin g, atan g, tanh g times an infinite factor (#690)",
+          "timestamp": "2026-12-16T08:54:40+11:00",
+          "tree_id": "e9eda85266899bbb16d95d6a85a2ff132af6d043",
+          "url": "https://github.com/deconstructo/curry/commit/07a93aaa4ed865e06afdd5f6e06c73e5292b23a3"
+        },
+        "date": 1797371712078,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.087,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.101,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 100.454,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 99.324,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 39.183,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 54.43,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 48.961,
             "unit": "ms"
           }
         ]
