@@ -3807,6 +3807,38 @@ static bool limit_bounded_factor(val_t e) {
     return as_symexpr(e)->nargs == 1 && (op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH);
 }
 
+/* The argument g of a factor that is asymptotically g where g -> 0: log(1+g), sin g,
+ * atan g, tanh g. In a product f * h with h ~ g, f * h and f * g have the same limit, so
+ * a 0 * inf product whose vanishing factor is one of these can be rewritten (#690).
+ * V_VOID when the factor is not of that form or g does not tend to 0. */
+static val_t limit_vanishing_equiv(val_t f, val_t var, val_t point, int dir, int depth) {
+    /* h^k with k a positive integer: h ~ g gives h^k ~ g^k */
+    if (vis_symexpr(f) && as_symexpr(f)->op == SX_EXPT && as_symexpr(f)->nargs == 2 &&
+        vis_fixnum(as_symexpr(f)->args[1]) && vunfix(as_symexpr(f)->args[1]) > 0) {   /* signed: a tagged fixnum compares as unsigned */
+        val_t g = limit_vanishing_equiv(as_symexpr(f)->args[0], var, point, dir, depth);
+        if (g == V_VOID) return V_VOID;
+        /* (b^a)^k = b^(a k) for an integer k; the simplifier keeps nested powers apart, which
+         * the equation solver relies on, so the limit code folds them itself */
+        if (vis_symexpr(g) && as_symexpr(g)->op == SX_EXPT && as_symexpr(g)->nargs == 2)
+            return sx_expt(as_symexpr(g)->args[0], sx_simplify(sx_mul(as_symexpr(g)->args[1], as_symexpr(f)->args[1])));
+        if (vis_symexpr(g) && as_symexpr(g)->op == SX_DIV && as_symexpr(g)->nargs == 2 && as_symexpr(g)->args[0] == vfix(1))
+            return sx_div(vfix(1), sx_expt(as_symexpr(g)->args[1], as_symexpr(f)->args[1]));
+        return sx_expt(g, as_symexpr(f)->args[1]);
+    }
+    if (!vis_symexpr(f) || as_symexpr(f)->nargs != 1) return V_VOID;
+    val_t op = as_symexpr(f)->op, a = as_symexpr(f)->args[0], g = V_VOID;
+    if (op == SX_SIN || op == SX_ATAN || op == SX_TANH) g = a;
+    else if (op == SX_LOG && vis_symexpr(a) && as_symexpr(a)->op == SX_ADD && as_symexpr(a)->nargs == 2) {
+        val_t *t = as_symexpr(a)->args;
+        if (t[0] == vfix(1)) g = t[1];
+        else if (t[1] == vfix(1)) g = t[0];
+    }
+    if (g == V_VOID) return V_VOID;
+    val_t lg = sx_limit_inner(g, var, point, dir, depth + 1);
+    if (vis_number(lg) && !vis_complex(lg) && num_is_zero(lg)) return g;
+    return V_VOID;
+}
+
 static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int depth) {
     /* LHOPITAL_MAX below only bounds the L'Hopital-iteration count
      * (depth+1 calls); the separate tree-structural recursion into each
@@ -3957,6 +3989,32 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (limit_bounded_factor(args[i]))
                         la[i] = sx_limit_inner(args[i], var, point, dir, depth);
             }
+            /* A vanishing factor equivalent to its argument (log(1+g), sin g, ...) next to an
+             * infinite one: replace it by the argument (x^2 log(1+1/x^2) at infinity is 1). */
+            if (use_new)
+                for (int i = 0; i < n; i++) {
+                    if (la[i] == V_VOID) continue;
+                    bool other_inf = false;
+                    for (int j = 0; j < n; j++)
+                        if (j != i && vis_flonum(la[j]) && isinf(num_to_double(la[j]))) other_inf = true;
+                    if (!other_inf) continue;
+                    val_t g = limit_vanishing_equiv(args[i], var, point, dir, depth);
+                    if (g == V_VOID) continue;
+                    /* constant factors come out first: the simplifier does not cancel x * 1/x in
+                     * 2 * x * 1/x, and c * lim(rest) is the limit anyway */
+                    val_t *rep = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+                    int m = 0;
+                    val_t coef = vfix(1);
+                    for (int j = 0; j < n; j++) {
+                        val_t f = (j == i) ? g : args[j];
+                        if (!sx_depends_on(f, var)) coef = sx_mul(coef, f);
+                        else rep[m++] = f;
+                    }
+                    val_t rest = m == 1 ? rep[0] : sx_simplify(sx_make_expr(SX_MUL, m, rep));
+                    val_t r = sx_limit_inner(rest, var, point, dir, depth + 1);
+                    if (limit_holds_unevaluated(r)) return sx_limit_unevaluated(expr, var, point);
+                    return sx_simplify(sx_mul(coef, r));
+                }
             /* 0 times a limit that could not be taken is not 0 (x exp(1/x) at 0+ is
              * +inf): leave the product unevaluated instead of letting it fold. */
             if (use_new)
