@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797314054861,
+  "lastUpdate": 1797317426193,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31831,6 +31831,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 90.489,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "301eb282faee2f63ecdc7f1ab96f03c73bacadb0",
+          "message": "Merge pull request #709 from deconstructo/fix/685-multi-component-real-zero-sign\n\nA quaternion or octonion times a real keeps the sign of a zero part (#685)",
+          "timestamp": "2026-12-15T17:49:41+11:00",
+          "tree_id": "bd4cbbe26712d121f5faed97313c8f5a35ec1ee8",
+          "url": "https://github.com/deconstructo/curry/commit/301eb282faee2f63ecdc7f1ab96f03c73bacadb0"
+        },
+        "date": 1797317424506,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 17.302,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.105,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 170.628,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 155.326,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.965,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 86.351,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 76.782,
             "unit": "ms"
           }
         ]
