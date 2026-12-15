@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797311821910,
+  "lastUpdate": 1797312843540,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31654,6 +31654,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 73.093,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b9f680cfc4ec7edf51074b2068dd8b0000dcec59",
+          "message": "Merge pull request #703 from deconstructo/fix/684-octonion-ops\n\nOctonions: conjugate, magnitude, abs, zero?, =, /, expt and the functions (#684)",
+          "timestamp": "2026-12-15T16:33:08+11:00",
+          "tree_id": "febd17601669821320f6e8119db420ad6a35aa14",
+          "url": "https://github.com/deconstructo/curry/commit/b9f680cfc4ec7edf51074b2068dd8b0000dcec59"
+        },
+        "date": 1797312842027,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.815,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.71,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 111.602,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 117.747,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 36.809,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 61.249,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.221,
             "unit": "ms"
           }
         ]
