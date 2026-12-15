@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797322357160,
+  "lastUpdate": 1797365195873,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32126,6 +32126,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 49.041,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ac0208d0d377bfde1c4634410d2aa115e519cf5",
+          "message": "Merge pull request #714 from deconstructo/fix/690-limit-composition\n\nlimit: continuous functions of a limit, odd radicands, log differences, and four wrong answers (#690)",
+          "timestamp": "2026-12-16T07:06:02+11:00",
+          "tree_id": "f7f72d5a5a828791c6432d7eb8b8c444b4c2cd2a",
+          "url": "https://github.com/deconstructo/curry/commit/4ac0208d0d377bfde1c4634410d2aa115e519cf5"
+        },
+        "date": 1797365194361,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.792,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 2.932,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 92.942,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 95.618,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 36.171,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 50.768,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 45.294,
             "unit": "ms"
           }
         ]
