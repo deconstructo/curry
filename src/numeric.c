@@ -316,6 +316,7 @@ bool num_is_zero(val_t v) {
     if (vis_complex(v)) {  /* parts may be complex (make-rectangular), nested deeply */
         check_c_stack_depth("number"); return num_is_zero(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag); }
     if (vis_quat(v))    { Quaternion *q = as_quat(v); return q->a==0.0 && q->b==0.0 && q->c==0.0 && q->d==0.0; }
+    if (vis_oct(v))     { const double *e = as_oct(v)->e; for (int i = 0; i < 8; i++) if (e[i] != 0.0) return false; return true; }
     if (vis_surreal(v))  return sur_is_zero(v);
     if (vis_mpfr(v))     return mpfr_is_zero(v);
     return false;
@@ -329,6 +330,7 @@ bool num_is_one(val_t v) {
     if (vis_complex(v)) {
         check_c_stack_depth("number"); return num_is_one(as_cpx(v)->real) && num_is_zero(as_cpx(v)->imag); }
     if (vis_quat(v))    { Quaternion *q = as_quat(v); return q->a==1.0 && q->b==0.0 && q->c==0.0 && q->d==0.0; }
+    if (vis_oct(v))     { const double *e = as_oct(v)->e; if (e[0] != 1.0) return false; for (int i = 1; i < 8; i++) if (e[i] != 0.0) return false; return true; }
     return false;
 }
 
@@ -856,6 +858,19 @@ val_t num_div(val_t a, val_t b) {
         scm_raise(V_FALSE, "cannot divide by a quantum value");
     }
     if (vis_surreal(a) || vis_surreal(b)) return sur_div(a, b);
+    /* Octonion division: a/b = a · b⁻¹, with b⁻¹ = conj(b) / ‖b‖². An octonion
+     * is alternative, so the inverse on the right is unambiguous. A real
+     * divisor divides each part, which keeps the sign of a zero part. */
+    if (vis_oct(a) || vis_oct(b)) {
+        if (!vis_oct(b) && !vis_quat(b) && !vis_complex(b)) {
+            double x[8], e[8], d = num_to_double(b);
+            oct_unpack(a, x);
+            for (int i = 0; i < 8; i++) e[i] = x[i] / d;
+            return num_make_oct(e);
+        }
+        double y[8]; oct_unpack(b, y);
+        return num_mul(a, num_oct_inverse(num_make_oct(y)));
+    }
     /* Quaternion division: a/b = a · conj(b) / ‖b‖² */
     if (vis_quat(a) || vis_quat(b)) {
         double a0=0,a1=0,a2=0,a3=0, b0=0,b1=0,b2=0,b3=0;
@@ -920,6 +935,7 @@ val_t num_abs(val_t a) {
         Quaternion *q = as_quat(a);
         return num_make_float(sqrt(q->a*q->a + q->b*q->b + q->c*q->c + q->d*q->d));
     }
+    if (vis_oct(a)) return num_oct_norm(a);
     return a;
 }
 
@@ -972,6 +988,13 @@ int num_cmp(val_t a, val_t b) {
     if ((vis_complex(a) || vis_complex(b)) && !vis_quat(a) && !vis_quat(b) &&
         !vis_oct(a) && !vis_oct(b))
         return num_cmp_complex(a, b);
+    /* Octonions have no order either: all eight parts equal, or not (#684) */
+    if (vis_oct(a) || vis_oct(b)) {
+        double x[8], y[8];
+        oct_unpack(a, x); oct_unpack(b, y);
+        for (int i = 0; i < 8; i++) if (x[i] != y[i]) return 1;   /* a NaN part is never equal */
+        return 0;
+    }
     /* Quaternions have no total order — only equality is meaningful */
     if (vis_quat(a) || vis_quat(b)) {
         double a0=0,a1=0,a2=0,a3=0, b0=0,b1=0,b2=0,b3=0;
@@ -1397,6 +1420,9 @@ val_t num_expt(val_t base, val_t exp) {
         }
         return result;
     }
+    /* An octonion to a real power: exp(e log b), in the subalgebra b generates (#684) */
+    if (vis_oct(base) && !vis_complex(exp) && !vis_oct(exp) && !vis_quat(exp))
+        return num_exp(num_mul(exp, num_log(base)));
     return num_make_float(pow(num_to_double(base), num_to_double(exp)));
 }
 
@@ -1412,7 +1438,27 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
     return num_make_quat(scalar, b*s, c*s, d*s);
 }
 
+/* A function of an octonion: a real part a and a vector part of length n
+ * generate a copy of the complex numbers, since one octonion lies in an
+ * associative subalgebra, so f(a + v) = Re f(a + n i) + (v/n) Im f(a + n i).
+ * The same rule as for a quaternion. A real octonion (n = 0) puts the
+ * imaginary part on e1, as quat_assemble does (#684). */
+static val_t oct_apply(val_t v, val_t (*cf)(val_t)) {
+    const double *e = as_oct(v)->e;
+    double n2 = 0.0;
+    for (int i = 1; i < 8; i++) n2 += e[i] * e[i];
+    double n = sqrt(n2);
+    val_t w = cf(num_make_complex(num_make_float(e[0]), num_make_float(n)));
+    double re = num_to_double(num_real_part(w)), im = num_to_double(num_imag_part(w));
+    double r[8] = {0};
+    r[0] = re;
+    if (n < 1e-300) r[1] = im;
+    else for (int i = 1; i < 8; i++) r[i] = e[i] / n * im;
+    return num_make_oct(r);
+}
+
 val_t num_sqrt(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_sqrt);
     if (vis_symbolic(v)) return sx_sqrt(v);
     if (vis_surreal(v)) {
         /* x0 + d with a nonzero standard part and nothing infinite: carry d (#438). */
@@ -1460,6 +1506,7 @@ val_t num_sqrt(val_t v) {
 }
 
 val_t num_asin(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_asin);
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
     if (vis_symbolic(v)) return sx_asin(v);
     if (vis_mpfr(v)) return mpfr_num_asin(v);
@@ -1483,6 +1530,7 @@ val_t num_asin(val_t v) {
     return num_make_float(asin(num_to_double(v)));
 }
 val_t num_acos(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_acos);
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
     if (vis_symbolic(v)) return sx_acos(v);
     if (vis_mpfr(v)) return mpfr_num_acos(v);
@@ -1505,6 +1553,7 @@ val_t num_acos(val_t v) {
     return num_make_float(acos(num_to_double(v)));
 }
 val_t num_atan(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_atan);
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
     if (vis_symbolic(v)) return sx_atan(v);
     if (vis_mpfr(v)) return mpfr_num_atan(v);
@@ -1530,6 +1579,7 @@ val_t num_atan(val_t v) {
 
 /* Complex-aware transcendentals */
 val_t num_exp(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_exp);
     if (vis_surreal(v)) return sur_lift(v, "exp", num_exp, d_exp);
     if (vis_symbolic(v)) return sx_exp(v);
     if (vis_mpfr(v)) return mpfr_num_exp(v);
@@ -1549,6 +1599,7 @@ val_t num_exp(val_t v) {
     return num_make_float(exp(num_to_double(v)));
 }
 val_t num_log(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_log);
     if (vis_surreal(v)) return sur_lift(v, "log", num_log, d_log);
     if (vis_symbolic(v)) return sx_log(v);
     if (vis_mpfr(v)) {
@@ -1575,6 +1626,7 @@ val_t num_log(val_t v) {
     return num_make_float(log(x));
 }
 val_t num_sin(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_sin);
     if (vis_surreal(v)) return sur_lift(v, "sin", num_sin, d_sin);
     if (vis_symbolic(v)) return sx_sin(v);
     if (vis_mpfr(v)) return mpfr_num_sin(v);
@@ -1592,6 +1644,7 @@ val_t num_sin(val_t v) {
     return num_make_float(sin(num_to_double(v)));
 }
 val_t num_cos(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_cos);
     if (vis_surreal(v)) return sur_lift(v, "cos", num_cos, d_cos);
     if (vis_symbolic(v)) return sx_cos(v);
     if (vis_mpfr(v)) return mpfr_num_cos(v);
@@ -1609,6 +1662,7 @@ val_t num_cos(val_t v) {
     return num_make_float(cos(num_to_double(v)));
 }
 val_t num_tan(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_tan);
     if (vis_surreal(v)) return sur_lift(v, "tan", num_tan, d_tan);
     if (vis_symbolic(v)) return sx_tan(v);
     if (vis_mpfr(v)) return mpfr_num_tan(v);
@@ -1633,6 +1687,7 @@ val_t num_atan2(val_t y, val_t x) {
 }
 
 val_t num_sinh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_sinh);
     if (vis_surreal(v)) return sur_lift(v, "sinh", num_sinh, d_sinh);
     if (vis_symbolic(v)) return sx_sinh(v);
     if (vis_mpfr(v)) return mpfr_num_sinh(v);
@@ -1650,6 +1705,7 @@ val_t num_sinh(val_t v) {
     return num_make_float(sinh(num_to_double(v)));
 }
 val_t num_cosh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_cosh);
     if (vis_surreal(v)) return sur_lift(v, "cosh", num_cosh, d_cosh);
     if (vis_symbolic(v)) return sx_cosh(v);
     if (vis_mpfr(v)) return mpfr_num_cosh(v);
@@ -1667,6 +1723,7 @@ val_t num_cosh(val_t v) {
     return num_make_float(cosh(num_to_double(v)));
 }
 val_t num_tanh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_tanh);
     if (vis_surreal(v)) return sur_lift(v, "tanh", num_tanh, d_tanh);
     if (vis_symbolic(v)) return sx_tanh(v);
     if (vis_mpfr(v)) return mpfr_num_tanh(v);
@@ -1680,6 +1737,7 @@ val_t num_tanh(val_t v) {
     return num_make_float(tanh(num_to_double(v)));
 }
 val_t num_asinh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_asinh);
     if (vis_surreal(v)) return sur_lift(v, "asinh", num_asinh, d_asinh);
     if (vis_symbolic(v)) return sx_asinh(v);
     if (vis_mpfr(v)) return mpfr_num_asinh(v);
@@ -1689,6 +1747,7 @@ val_t num_asinh(val_t v) {
     return num_make_float(asinh(num_to_double(v)));
 }
 val_t num_acosh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_acosh);
     if (vis_surreal(v)) return sur_lift(v, "acosh", num_acosh, d_acosh);
     if (vis_symbolic(v)) return sx_acosh(v);
     if (vis_mpfr(v)) return mpfr_num_acosh(v);
@@ -1698,6 +1757,7 @@ val_t num_acosh(val_t v) {
     return num_make_float(acosh(num_to_double(v)));
 }
 val_t num_atanh(val_t v) {
+    if (vis_oct(v)) return oct_apply(v, num_atanh);
     if (vis_surreal(v)) return sur_lift(v, "atanh", num_atanh, d_atanh);
     if (vis_symbolic(v)) return sx_atanh(v);
     if (vis_mpfr(v)) return mpfr_num_atanh(v);
@@ -1799,6 +1859,7 @@ val_t num_angle(val_t v) {
 val_t num_conjugate(val_t v) {
     if (vis_symbolic(v)) return sx_conj(v);
     if (vis_quat(v)) return num_quat_conjugate(v);
+    if (vis_oct(v)) return num_oct_conjugate(v);
     if (!vis_complex(v)) return v;
     return num_make_complex(as_cpx(v)->real, num_neg(as_cpx(v)->imag));
 }
