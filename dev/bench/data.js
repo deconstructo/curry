@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797313552394,
+  "lastUpdate": 1797314054861,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31772,6 +31772,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 48.59,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "752d3b7e56e680c7f1b265dc104954d49e1ae79d",
+          "message": "Merge pull request #705 from deconstructo/fix/683-omega-name-clash\n\nThe number-theory function omega is little-omega; omega is the surreal ω (#683)",
+          "timestamp": "2026-12-15T16:53:27+11:00",
+          "tree_id": "6566dc9db295b6cfff78e306254072c57c4fa3fe",
+          "url": "https://github.com/deconstructo/curry/commit/752d3b7e56e680c7f1b265dc104954d49e1ae79d"
+        },
+        "date": 1797314053032,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.901,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.124,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 196.954,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 187.696,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 56.226,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 101.834,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 90.489,
             "unit": "ms"
           }
         ]
