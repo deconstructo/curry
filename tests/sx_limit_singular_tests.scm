@@ -256,6 +256,12 @@
 (check "i x / x at infinity is i" (lim (/ (* +i x) x) +inf.0) +i)
 (check "a real constant times an infinity is still infinite" (lim (/ (* 3 x x) x) +inf.0) +inf.0)
 (check "i x^2 / x at 0 is 0" (lim (/ (* +i x x) x) 0) 0)
+(check "i x e^-x at infinity is 0" (lim (* +i x (exp (- x))) +inf.0) 0)
+(check "(x - x) i x at infinity is 0" (lim (* (- x x) +i x) +inf.0) 0)
+(check "2 i x/(x+1) at infinity is 2i" (lim (* 2 +i (/ x (+ x 1))) +inf.0) +2i)
+(check "i x / (2+i) x is a finite complex limit" (lim (/ (* +i x) (* 2+i x)) +inf.0) 1/5+2/5i)
+(check "i x at -infinity" (unevaluated? (lim (* +i x) -inf.0)) #t)
+(check "i log x at infinity" (unevaluated? (lim (* +i (log x)) +inf.0)) #t)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
