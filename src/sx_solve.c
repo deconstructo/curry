@@ -189,6 +189,11 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out, long *budget) {
             val_t root;
             if (!(vis_fixnum(e) && vunfix(e) > 0 && exact_int_root(rhs, vunfix(e), &root)))
                 root = sx_expt(rhs, sx_div(vfix(1), e));
+            /* A negative number to a non-integer power is now complex, not NaN
+             * (#679). It used to be refused as "no finite real value"; it still
+             * is, unless the right side was complex to start with. */
+            if (vis_complex(root) && vis_number(rhs) && !vis_complex(rhs))
+                scm_raise(V_FALSE, "isolate: %s has no finite real value here", var_name(var));
             peel(a[0], root, var, out, budget);
             /* An even integer power has the negative root too. Each nested
              * even power doubles the values, so a deep nest is capped. */
