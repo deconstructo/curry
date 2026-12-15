@@ -1,0 +1,51 @@
+;;; numerator and denominator of a flonum are flonums (#681, R7RS 6.2.6).
+;;;
+;;; Both used to return the argument and exact 1 for anything that was not
+;;; an exact rational: (numerator 0.5) was 0.5 and (denominator 0.5) was 1.
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+(define-syntax raises?
+  (syntax-rules () ((_ e) (guard (c (#t 'error)) e))))
+(define (neg-zero? x) (and (zero? x) (eqv? (/ 1.0 x) -inf.0)))
+
+(check "numerator 0.5" (numerator 0.5) 1.0)
+(check "denominator 0.5" (denominator 0.5) 2.0)
+(check "numerator 0.75" (numerator 0.75) 3.0)
+(check "denominator 0.75" (denominator 0.75) 4.0)
+(check "numerator -0.75" (numerator -0.75) -3.0)
+(check "denominator -0.75 is positive" (denominator -0.75) 4.0)
+(check "numerator 6.0" (numerator 6.0) 6.0)
+(check "denominator 6.0" (denominator 6.0) 1.0)
+(check "denominator 0.0" (denominator 0.0) 1.0)
+(check "numerator 0.0" (numerator 0.0) 0.0)
+(check "numerator -0.0 keeps its sign" (neg-zero? (numerator -0.0)) #t)
+(check "denominator -0.0" (denominator -0.0) 1.0)
+(check "0.1 is not 1/10" (list (numerator 0.1) (denominator 0.1))
+       '(3602879701896397.0 36028797018963968.0))
+(check "a large flonum" (list (numerator 1e300) (denominator 1e300)) (list 1e300 1.0))
+(check "the result is a flonum" (list (inexact? (numerator 0.5)) (inexact? (denominator 0.5))) '(#t #t))
+(check "denominator of a tiny subnormal overflows to +inf.0" (denominator 5e-324) +inf.0)
+(check "numerator of a tiny subnormal" (numerator 5e-324) 1.0)
+(check "denominator 2^-1022" (denominator 2.2250738585072014e-308) (expt 2.0 1022))
+(check "numerator / denominator give the value" (/ (numerator 0.1) (denominator 0.1)) 0.1)
+(check "NaN raises" (raises? (numerator +nan.0)) 'error)
+(check "+inf.0 raises" (raises? (denominator +inf.0)) 'error)
+(check "-inf.0 raises" (raises? (numerator -inf.0)) 'error)
+;; exact arguments are unchanged
+(check "exact rational" (list (numerator 6/4) (denominator 6/4)) '(3 2))
+(check "negative exact rational" (list (numerator -6/4) (denominator -6/4)) '(-3 2))
+(check "exact integer" (list (numerator 5) (denominator 5)) '(5 1))
+(check "bignum" (list (numerator (expt 10 30)) (denominator (expt 10 30))) (list (expt 10 30) 1))
+
+(newline)
+(display pass) (display " passed, ") (display fail) (display " failed")
+(newline)
+(if (> fail 0) (exit 1) (exit 0))

@@ -916,13 +916,37 @@ static val_t prim_floor_remainder(int ac, val_t *av, void *ud) {
     check_exact_integer(av[1], "floor-remainder");
     return num_sub(av[0],num_mul(prim_floor_quotient(ac,av,ud),av[1]));
 }
+/* numerator and denominator of a flonum are flonums: (numerator 0.5) is 1.0,
+ * (denominator 0.5) is 2.0 (R7RS 6.2.6, #681). Every finite double is an
+ * exact rational, so take it apart exactly and convert the part back. The
+ * numerator is below 2^53 and always fits; the denominator is a power of two
+ * and does not fit a double for a value below about 2^-1022 (5e-324 has
+ * denominator 2^1074), which gives +inf.0 as an overflowing result does.
+ * NaN and the infinities have no numerator and raise. */
+static val_t flonum_ratio_part(double d, bool want_den, const char *who) {
+    if (!isfinite(d))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a finite number", who);
+    mpq_t q; mpq_init(q);
+    mpq_set_d(q, d);
+    double r;
+    if (want_den) {
+        mpz_srcptr z = mpq_denref(q);
+        r = mpz_sizeinbase(z, 2) > 1024 ? INFINITY : mpz_get_d(z);
+    } else {
+        r = copysign(mpz_get_d(mpq_numref(q)), d);   /* keeps -0.0 */
+    }
+    mpq_clear(q);
+    return num_make_float(r);
+}
 static val_t prim_numerator(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
+    if (vis_flonum(av[0])) return flonum_ratio_part(vfloat(av[0]), false, "numerator");
     if (vis_rational(av[0])) { mpz_t z; mpz_init_set(z, mpq_numref(as_rat(av[0])->q)); val_t r=make_big_from_mpz(z); mpz_clear(z); return r; }
     return av[0];
 }
 static val_t prim_denominator(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
+    if (vis_flonum(av[0])) return flonum_ratio_part(vfloat(av[0]), true, "denominator");
     if (vis_rational(av[0])) { mpz_t z; mpz_init_set(z, mpq_denref(as_rat(av[0])->q)); val_t r=make_big_from_mpz(z); mpz_clear(z); return r; }
     return vfix(1);
 }
