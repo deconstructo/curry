@@ -168,6 +168,37 @@
 (check "a finite limit over an infinite one is 0 only for a number"
        (let ((v (lim (/ (* x x x x x (log (+ 1 (/ 1 (* x x)))) (log (+ 1 (/ 1 (* x x))))) x) +inf.0))) (not (eqv? v 0))) #t)
 
+;; review: 1^inf forms are not 1.0 when the exponent limit cannot be taken
+(define (not-one? v) (not (and (number? v) (not (sym-expr? v)) (= v 1))))
+(check "((x+1)/x)^x is not 1" (not-one? (lim (expt (/ (+ x 1) x) x) +inf.0)) #t)
+(check "((x+1)/x)^(2x) is not 1" (not-one? (lim (expt (/ (+ x 1) x) (* 2 x)) +inf.0)) #t)
+(check "((x+1)/x)^(x^2) is not 1 (it is +inf)" (not-one? (lim (expt (/ (+ x 1) x) (* x x)) +inf.0)) #t)
+(check "((x+1)/x)^(-x) is not 1" (not-one? (lim (expt (/ (+ x 1) x) (- x)) +inf.0)) #t)
+(check "(1+1/x)^(x^2) is not 1 (it is +inf)" (not-one? (lim (expt (+ 1 (/ 1 x)) (* x x)) +inf.0)) #t)
+(check "(sin x / x)^(1/x^3) at 0+ is not 1" (not-one? (lim (expt (/ (sin x) x) (/ 1 (* x x x))) 0 'right)) #t)
+(check "(1+1/x)^x is still e" (< (abs (- (lim (expt (+ 1 (/ 1 x)) x) +inf.0) 2.718281828459045)) 1e-9) #t)
+
+;; review: log A - log B is log(A/B) only where both are positive (else the imaginary part is -i pi)
+(check "log x - log(-x) at 1 has imaginary part -pi"
+       (let ((v (lim (- (log x) (log (- x))) 1))) (and (not (real? v)) (< (abs (+ (imag-part v) 3.141592653589793)) 1e-9)))  #t)
+(check "log(x+1) - log(x-1) at 0 has imaginary part -pi"
+       (let ((v (lim (- (log (+ x 1)) (log (- x 1))) 0))) (and (not (real? v)) (< (abs (+ (imag-part v) 3.141592653589793)) 1e-9))) #t)
+(check "log(x) - log(x+1) at 1 is -log 2" (< (abs (+ (lim (- (log x) (log (+ x 1))) 1) 0.6931471805599453)) 1e-9) #t)
+(check "log(2x) - log(x) at infinity is log 2" (< (abs (- (lim (- (log (* 2 x)) (log x)) +inf.0) 0.6931471805599453)) 1e-9) #t)
+
+;; review: bounded over infinite is 0, infinite over a finite number is infinite
+(check "sin x / x at +inf" (lim (/ (sin x) x) +inf.0) 0)
+(check "sin x / x at -inf" (lim (/ (sin x) x) -inf.0) 0)
+(check "cos x / x at +inf" (lim (/ (cos x) x) +inf.0) 0)
+(check "(2 + sin x) / x at +inf" (lim (/ (+ 2 (sin x)) x) +inf.0) 0)
+(check "sin(x^2) / x at +inf" (lim (/ (sin (* x x)) x) +inf.0) 0)
+(check "sin x / e^x at +inf" (lim (/ (sin x) (exp x)) +inf.0) 0)
+(check "e^x / x^2 at +inf" (lim (/ (exp x) (* x x)) +inf.0) +inf.0)
+(check "e^x / x at +inf" (lim (/ (exp x) x) +inf.0) +inf.0)
+(check "x / e^x at +inf" (lim (/ x (exp x)) +inf.0) 0)
+(check "sin x at infinity over a constant stays unevaluated" (unevaluated? (lim (/ (sin x) 2) +inf.0)) #t)
+(check "x sin x / x at +inf" (unevaluated? (lim (* x (/ (sin x) x)) +inf.0)) #t)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

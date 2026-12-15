@@ -3678,7 +3678,7 @@ static val_t limit_value(val_t expr, val_t var, val_t point, int dir, int depth)
      * "unknown". */
     if (limit_holds_unevaluated(lim)) return lim;
     if (limit_try_subst(expr, var, point, &v)) return v;
-    return sx_limit_inner(expr, var, point, dir, depth + 1);
+    return lim;   /* the substitution raised (a pole): the limit above is the best there is */
 }
 
 /* The sign of expr (a function of var) just beside the point on one side
@@ -3752,6 +3752,53 @@ static bool limit_holds_unevaluated(val_t e) {
     return false;
 }
 
+/* An expression that stays between fixed bounds as var varies: a number, sin, cos, atan
+ * or tanh of anything, and sums, differences and products of those. A bounded numerator
+ * over a denominator that tends to infinity tends to 0 whether or not it has a limit
+ * (sin x / x at infinity) (#690). */
+static bool limit_bounded_factor(val_t e);
+static bool limit_bounded_expr(val_t e, val_t var) {
+    if (!sx_depends_on(e, var)) return vis_number(e) && !vis_symbolic(e) && !vis_complex(e) && isfinite(num_to_double(e));
+    if (!vis_symexpr(e)) return false;
+    check_c_stack_depth("symbolic");
+    SymExpr *se = as_symexpr(e);
+    val_t op = se->op;
+    if (limit_bounded_factor(e)) return true;
+    if (op == SX_ADD || op == SX_SUB || op == SX_MUL || op == SX_NEG) {
+        for (uint32_t i = 0; i < se->nargs; i++)
+            if (!limit_bounded_expr(se->args[i], var)) return false;
+        return true;
+    }
+    return false;
+}
+
+/* Whether expr is a positive real number at points beside `point` on the side(s) asked
+ * for: the condition under which log(A) - log(B) is log(A/B) with no change of the
+ * imaginary part (log of a negative number is log|x| + i pi, which do not cancel). */
+static bool limit_positive_near(val_t expr, val_t var, val_t point, int dir) {
+    double pt = vis_number(point) && !vis_complex(point) ? num_to_double(point) : 0.0;
+    double xs[6]; int n = 0;
+    if (isinf(pt)) {
+        double sg = pt > 0 ? 1.0 : -1.0;
+        xs[n++] = sg * 1e3; xs[n++] = sg * 1e6; xs[n++] = sg * 1e9;
+    } else {
+        double h = 1e-3 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
+        int d = limit_dir(dir);
+        for (int side = -1; side <= 1; side += 2) {
+            if (d != 0 && d != side) continue;
+            xs[n++] = pt + side * h; xs[n++] = pt + side * h * 0.01; xs[n++] = pt + side * h * 0.0001;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        val_t v;
+        if (!limit_try_subst(expr, var, num_make_float(xs[i]), &v)) return false;
+        if (!limit_is_num(v) || vis_complex(v)) return false;
+        double d = num_to_double(v);
+        if (!(d > 0.0) || !isfinite(d)) return false;
+    }
+    return true;
+}
+
 /* A factor that stays between fixed bounds, so that a factor tending to 0
  * makes the product tend to 0. */
 static bool limit_bounded_factor(val_t e) {
@@ -3813,6 +3860,13 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             }
             if (p_fin && q_inf)
                 return vfix(0);  /* finite/∞ = 0 */
+            /* a bounded numerator that has no limit (sin x / x at infinity) over an infinite
+             * denominator tends to 0; an infinite numerator over a finite nonzero number is
+             * infinite, with the sign of the quotient (e^x / 2 after l'Hopital) (#690) */
+            if (nl && q_inf && !p_inf && limit_bounded_expr(p, var))
+                return vfix(0);
+            if (nl && p_inf && q_fin && !q_zero && !vis_complex(qv))
+                return num_make_float((num_to_double(pv) > 0) == (num_to_double(qv) > 0) ? INFINITY : -INFINITY);
             if (p_zero && q_fin && !q_zero)
                 return vfix(0);
             if (p_fin && q_fin && !q_zero)
@@ -3851,6 +3905,9 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     }
                     return res;
                 }
+                /* 1^inf, 0^0, inf^0 whose exponent limit could not be taken: unknown. It must not
+                 * fall to the plain power below, which gives 1^inf = 1 ((1+1/x)^(x^2) is +inf). */
+                if (!limit_legacy(dir)) return sx_limit_unevaluated(expr, var, point);
             }
             /* Non-indeterminate: both limits are determinate numbers */
             if ((limit_legacy(dir) ? vis_number(bv) && vis_number(ev) : limit_is_num(bv) && limit_is_num(ev)) &&
@@ -3864,7 +3921,9 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
          * (log(x+1) - log(x) at infinity), but the quotient has one (#690). */
         if (op == SX_SUB && n == 2 && !limit_legacy(dir) &&
             vis_symexpr(args[0]) && as_symexpr(args[0])->op == SX_LOG && as_symexpr(args[0])->nargs == 1 &&
-            vis_symexpr(args[1]) && as_symexpr(args[1])->op == SX_LOG && as_symexpr(args[1])->nargs == 1 && depth < LHOPITAL_MAX) {
+            vis_symexpr(args[1]) && as_symexpr(args[1])->op == SX_LOG && as_symexpr(args[1])->nargs == 1 && depth < LHOPITAL_MAX &&
+            limit_positive_near(as_symexpr(args[0])->args[0], var, point, dir) &&
+            limit_positive_near(as_symexpr(args[1])->args[0], var, point, dir)) {
             val_t q = sx_div(as_symexpr(args[0])->args[0], as_symexpr(args[1])->args[0]);
             val_t r = sx_limit_inner(sx_log(q), var, point, dir, depth + 1);
             if (!limit_holds_unevaluated(r) && !sx_depends_on(r, var)) return r;
