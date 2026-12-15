@@ -54,6 +54,19 @@ static bool same_double(double x, double y) {
     return memcmp(&x, &y, sizeof x) == 0;
 }
 
+/* A surreal with no term, or only a term of exponent 0, is an ordinary number that happens
+ * to carry the surreal type (w - w is 0, (w + 1) - w is 1): eqv? and hashing see the number
+ * (#688). Anything else is returned as it is. */
+static val_t sur_plain(val_t v) {
+    for (;;) {
+        if (!vis_surreal(v)) return v;
+        Surreal *s = as_surreal(v);
+        if (s->nterms == 0) return vfix(0);
+        if (s->nterms == 1 && vis_number(s->data[0]) && num_is_zero(s->data[0])) v = s->data[1];   /* a coefficient may itself be a surreal */
+        else return v;
+    }
+}
+
 /* Everything scm_eqv below does not settle itself. */
 static __attribute__((noinline)) bool eqv_slow(val_t a, val_t b) {
     /* Same-type numeric comparisons */
@@ -81,6 +94,20 @@ static __attribute__((noinline)) bool eqv_slow(val_t a, val_t b) {
     if (vis_oct(a) && vis_oct(b)) {       /* as the quaternion case: all eight parts */
         for (int i = 0; i < 8; i++)
             if (!same_double(as_oct(a)->e[i], as_oct(b)->e[i])) return false;
+        return true;
+    }
+    if (vis_surreal(a) || vis_surreal(b)) {
+        val_t pa = sur_plain(a), pb = sur_plain(b);
+        if (pa != a || pb != b) return scm_eqv(pa, pb);
+    }
+    /* Two surreals are eqv? when their terms are: the terms are kept sorted and merged, so
+     * equal values have equal term lists (#688). */
+    if (vis_surreal(a) && vis_surreal(b)) {
+        Surreal *sa = as_surreal(a), *sb = as_surreal(b);
+        if (sa->nterms != sb->nterms) return false;
+        check_c_stack_depth("eqv?");
+        for (int i = 0; i < 2 * sa->nterms; i++)
+            if (!scm_eqv(sa->data[i], sb->data[i])) return false;
         return true;
     }
     if (vis_char(a) && vis_char(b)) return vunchr(a) == vunchr(b);
@@ -407,6 +434,15 @@ static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
                                               hash_mpz(mpq_denref(as_rat(v)->q)));
     if (vis_complex(v))  return hash_combine(hash_walk(as_cpx(v)->real, cmp_type, budget, depth + 1),
                                               hash_walk(as_cpx(v)->imag, cmp_type, budget, depth + 1));
+    if (vis_surreal(v) && sur_plain(v) != v) return hash_walk(sur_plain(v), cmp_type, budget, depth + 1);
+    if (vis_surreal(v)) {    /* by term, as scm_eqv compares them */
+        Surreal *sv = as_surreal(v);
+        check_c_stack_depth("hash");   /* a coefficient may be a surreal, nested deeply */
+        uint32_t h = hash_u64((uint64_t)sv->nterms);
+        for (int i = 0; i < 2 * sv->nterms; i++)
+            h = hash_combine(h, hash_walk(sv->data[i], cmp_type, budget, depth + 1));
+        return h;
+    }
     if (vis_oct(v)) {
         uint64_t bits;
         memcpy(&bits, &as_oct(v)->e[0], 8);
