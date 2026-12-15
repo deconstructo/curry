@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797375254218,
+  "lastUpdate": 1797375802344,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32539,6 +32539,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 94.841,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c82e68b0343aae36ab7ac6e889d84f619aaac720",
+          "message": "Merge pull request #732 from deconstructo/fix/707-702-complex-sqrt\n\nComplex and quaternion sqrt without overflow, underflow or cancellation; exp of inf + 0i (#702, #707)",
+          "timestamp": "2026-12-16T10:02:25+11:00",
+          "tree_id": "b8b87e8caf2fa99fc712cab3c1afb4695650fea2",
+          "url": "https://github.com/deconstructo/curry/commit/c82e68b0343aae36ab7ac6e889d84f619aaac720"
+        },
+        "date": 1797375800271,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 18.583,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.853,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 150.316,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 155.943,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.448,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 81.788,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.921,
             "unit": "ms"
           }
         ]
