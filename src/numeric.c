@@ -2033,6 +2033,35 @@ val_t num_atan2(val_t y, val_t x) {
         val_t num = sur_sub(sur_mul(sur_from_val(x0), dy), sur_mul(sur_from_val(y0), dx));
         return sur_add(sur_from_val(f), sur_div(num, sur_from_val(r2)));
     }
+    if (vis_complex(y) || vis_complex(x)) {
+        /* A complex argument: atan2(y, x) = -i log((x + i y) / sqrt(x^2 + y^2)), the angle whose
+         * tangent is y/x. The parts of a complex argument were dropped to doubles and the
+         * imaginary ones ignored (#730). */
+        val_t xi = vis_complex(x) ? num_imag_part(x) : vfix(0);
+        val_t yi = vis_complex(y) ? num_imag_part(y) : vfix(0);
+        /* No imaginary part on either side (0.0i): the real angle, with the signs of zero */
+        if (num_is_zero(xi) && num_is_zero(yi))
+            return num_atan2(vis_complex(y) ? num_real_part(y) : y, vis_complex(x) ? num_real_part(x) : x);
+        if (num_is_zero(x) && num_is_zero(y)) return num_make_float(0.0);   /* (0, 0) as for real arguments */
+        /* scale both by a power of two so that the squares neither overflow nor underflow (the
+         * angle does not change, and a power of two is exact) */
+        double mx = fmax(fmax(fabs(num_to_double(num_real_part(x))), fabs(num_to_double(xi))),
+                         fmax(fabs(num_to_double(num_real_part(y))), fabs(num_to_double(yi))));
+        if (mx > 0.0 && isfinite(mx)) {
+            int e;
+            frexp(mx, &e);
+            val_t f = num_make_float(ldexp(1.0, -e));
+            x = num_mul(x, f);
+            y = num_mul(y, f);
+        }
+        val_t r2 = num_add(num_mul(x, x), num_mul(y, y));
+        if (num_is_zero(r2))
+            scm_raise(V_FALSE, "atan: undefined for x^2 + y^2 = 0");
+        val_t i = num_make_complex(vfix(0), vfix(1));
+        val_t z = num_add(x, num_mul(i, y));
+        val_t w = num_log(num_div(z, num_sqrt(r2)));
+        return num_mul(num_make_complex(vfix(0), vfix(-1)), w);
+    }
     if (vis_mpfr(y) || vis_mpfr(x)) return mpfr_num_atan2(y, x);
     return num_make_float(atan2(num_to_double(y), num_to_double(x)));
 }
