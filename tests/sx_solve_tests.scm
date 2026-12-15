@@ -123,6 +123,15 @@
   (raises-with? (lambda () (isolate (equation (expt x 2) -4) x)) "no finite real value"))
 (assert-true "exp(x) = 0 is refused, not -inf"
   (raises-with? (lambda () (isolate (equation (exp x) 0) x)) "no finite real value"))
+;; A negative number to a non-integer power is complex now, not NaN (#679);
+;; it is still refused. Log of a negative number was complex before and is
+;; still accepted.
+(assert-true "x^3 = -9 is refused"
+  (raises-with? (lambda () (isolate (equation (expt x 3) -9) x)) "no finite real value"))
+(assert-true "x^(3/2) = -4 is refused"
+  (raises-with? (lambda () (isolate (equation (expt x 3/2) -4) x)) "no finite real value"))
+(assert-equal "exp(x) = -1 still gives the principal log"
+  (length (isolate (equation (exp x) -1) x)) 1)
 ;; Outside the range of the function being undone there is no value.
 (assert-equal "sqrt(x) = -2 has no value" (isolate (equation (sqrt x) -2) x) '())
 (assert-equal "asin(x) = 5 has no value" (isolate (equation (asin x) 5) x) '())
