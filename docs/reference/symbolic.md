@@ -932,7 +932,8 @@ The rule: scan the NC factor list left-to-right for the smallest contiguous bloc
 7. **A bounded factor** — a product of `sin`, `cos`, `atan` or `tanh` of anything with factors that all have a finite limit, one of them 0, is 0, even when the limit of the bounded factor does not exist (`x·sin(1/x)` at 0).
 8. **A continuous function of a limit** — `log`, `sqrt`, `exp`, `sin`, `cos`, `atan` and `tanh` of an expression whose limit exists is the function of that limit, where the function is continuous there: `log(sin x / x)` at 0 is `0`, `atan(1/x)` at `0+` is `π/2`. `log` and `sqrt` need a positive limit; `log(A) - log(B)` is taken as `log(A/B)`, so `log(x+1) - log(x)` at infinity is `0`.
 9. **sqrt of a polynomial at ±∞** — for `sqrt(P) ± B`, `sqrt(P1) - sqrt(P2)`, `B/sqrt(P)` and `sqrt(P)/B` with polynomials of real coefficients and `P` of even degree with a positive leading coefficient, the limit follows from the degrees and leading coefficients (through the conjugate when the leading terms cancel). This runs only when the rules above give no answer.
-10. **Fallback** — returns an unevaluated `(limit f x a)` node. A result of NaN, which is what `∞ - ∞` gives, is not a limit and is also returned unevaluated.
+10. **An equivalent factor** — in a product with an infinite factor, a factor `log(1+g)`, `sin g`, `atan g` or `tanh g` (or such a factor to a positive integer power) with `g → 0` is replaced by `g` (`x²·log(1+1/x²)` at ∞ is 1, `x·atan(1/x)` is 1). Replacing a factor by one asymptotically equal to it does not change the limit of a product.
+11. **Fallback** — returns an unevaluated `(limit f x a)` node. A result of NaN, which is what `∞ - ∞` gives, is not a limit and is also returned unevaluated.
 
 ## Taylor series
 
