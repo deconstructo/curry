@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797309646740,
+  "lastUpdate": 1797310570510,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31477,6 +31477,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 42.019,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5cbb095b740993f872a2c20f2b9db1e7f15b839",
+          "message": "Merge pull request #698 from deconstructo/fix/680-integer-flonum-division\n\nInteger division and parity accept an integer flonum (#680)",
+          "timestamp": "2026-12-15T15:55:21+11:00",
+          "tree_id": "1071d9ea7a0f9c2161b3038cb4fd04c0048f0ee6",
+          "url": "https://github.com/deconstructo/curry/commit/a5cbb095b740993f872a2c20f2b9db1e7f15b839"
+        },
+        "date": 1797310568305,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.28,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.006,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 186.742,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 182.641,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.396,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 96.437,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 85.502,
             "unit": "ms"
           }
         ]
