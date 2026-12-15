@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797372164416,
+  "lastUpdate": 1797375254218,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32480,6 +32480,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 53.291,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f89b2ce7254246d082fd2e39708dd7443f68f35b",
+          "message": "Merge pull request #727 from deconstructo/fix/691\n\nquad: infinite bounds by change of variable; a non-convergent integral is an error (#691)",
+          "timestamp": "2026-12-16T09:53:32+11:00",
+          "tree_id": "5ea925be8568f384a3fa096590fc2ff78735c520",
+          "url": "https://github.com/deconstructo/curry/commit/f89b2ce7254246d082fd2e39708dd7443f68f35b"
+        },
+        "date": 1797375252306,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.364,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.312,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 214.326,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 195.482,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.876,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 105.835,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 94.841,
             "unit": "ms"
           }
         ]
