@@ -126,6 +126,7 @@ add_test(NAME complex_compare COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE
 add_test(NAME number_syntax_strict COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/number_syntax_strict_tests.scm)
 add_test(NAME bignum_sign COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/bignum_sign_tests.scm)
 add_test(NAME mpfr_exact COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/mpfr_exact_tests.scm)
+add_test(NAME sx_limit_singular COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sx_limit_singular_tests.scm)
 add_test(NAME quaternion_edge COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/quaternion_edge_tests.scm)
 add_test(NAME multi_component_real_zero COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/multi_component_real_zero_tests.scm)
 add_test(NAME complex_inverse COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/complex_inverse_tests.scm)
