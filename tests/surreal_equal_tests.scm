@@ -47,5 +47,11 @@
 (let ((s (list->set (list w w2 1))))
   (check "a set holds equal surreals once" (set-size s) 2))
 
+;; a surreal nested very deeply as a coefficient is refused, not a crash
+(define (nest n) (let loop ((i 0) (s 1)) (if (= i n) s (loop (+ i 1) (make-surreal (list (cons 1 s)))))))
+(check "hashing a very deep surreal raises"
+       (guard (e (#t 'raised)) (hash-table-set! (make-hash-table equal?) (nest 200000) 1) 'ok) 'raised)
+(check "a surreal wrapped in a surreal is the number" (eqv? (make-surreal (list (cons 0 (make-surreal '((0 . 5)))))) 5) #t)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))

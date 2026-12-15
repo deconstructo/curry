@@ -58,12 +58,13 @@ static bool same_double(double x, double y) {
  * to carry the surreal type (w - w is 0, (w + 1) - w is 1): eqv? and hashing see the number
  * (#688). Anything else is returned as it is. */
 static val_t sur_plain(val_t v) {
-    if (!vis_surreal(v)) return v;
-    Surreal *s = as_surreal(v);
-    if (s->nterms == 0) return vfix(0);
-    if (s->nterms == 1 && vis_number(s->data[0]) && num_is_zero(s->data[0]) && !vis_surreal(s->data[1]))
-        return s->data[1];
-    return v;
+    for (;;) {
+        if (!vis_surreal(v)) return v;
+        Surreal *s = as_surreal(v);
+        if (s->nterms == 0) return vfix(0);
+        if (s->nterms == 1 && vis_number(s->data[0]) && num_is_zero(s->data[0])) v = s->data[1];   /* a coefficient may itself be a surreal */
+        else return v;
+    }
 }
 
 /* Everything scm_eqv below does not settle itself. */
@@ -436,6 +437,7 @@ static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
     if (vis_surreal(v) && sur_plain(v) != v) return hash_walk(sur_plain(v), cmp_type, budget, depth + 1);
     if (vis_surreal(v)) {    /* by term, as scm_eqv compares them */
         Surreal *sv = as_surreal(v);
+        check_c_stack_depth("hash");   /* a coefficient may be a surreal, nested deeply */
         uint32_t h = hash_u64((uint64_t)sv->nterms);
         for (int i = 0; i < 2 * sv->nterms; i++)
             h = hash_combine(h, hash_walk(sv->data[i], cmp_type, budget, depth + 1));
