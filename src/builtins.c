@@ -522,18 +522,34 @@ static val_t prim_raw_bits_flonum(int ac, val_t *av, void *ud) {
     return num_make_float(d);
 }
 static val_t prim_finite_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(num_is_finite(av[0])); }
+/* The parity of an MPFR value holding an integer (#687): 1 odd, 0 even, -1 not an
+ * integer. An integer whose exponent is above its precision is a multiple of 2^k
+ * with k >= 1, so it is even without converting it. */
+static int mpfr_parity(val_t v) {
+    mpfr_srcptr x = as_mpfr(v)->x;
+    if (!mpfr_number_p(x) || !mpfr_integer_p(x)) return -1;
+    if (mpfr_zero_p(x)) return 0;
+    if (mpfr_get_exp(x) > (mpfr_exp_t)mpfr_get_prec(x)) return 0;
+    mpz_t z; mpz_init(z);
+    mpfr_get_z(z, x, MPFR_RNDZ);
+    int odd = mpz_odd_p(z) ? 1 : 0;
+    mpz_clear(z);
+    return odd;
+}
 /* An integer flonum such as 4.0 is even or odd too (R7RS 6.2.6, #680). */
 static val_t prim_odd_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud;
     if (vis_fixnum(av[0])) return vbool(vunfix(av[0]) & 1);
     if (vis_bignum(av[0])) return vbool(mpz_odd_p(as_big(av[0])->z));
     if (vis_flonum(av[0]) && isfinite(vfloat(av[0])) && vfloat(av[0]) == floor(vfloat(av[0])))
         return vbool(fmod(vfloat(av[0]), 2.0) != 0.0);
+    if (vis_mpfr(av[0])) { int r = mpfr_parity(av[0]); if (r >= 0) return vbool(r == 1); }
     scm_raise(V_FALSE, "odd?: not an integer"); }
 static val_t prim_even_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud;
     if (vis_fixnum(av[0])) return vbool(!(vunfix(av[0]) & 1));
     if (vis_bignum(av[0])) return vbool(mpz_even_p(as_big(av[0])->z));
     if (vis_flonum(av[0]) && isfinite(vfloat(av[0])) && vfloat(av[0]) == floor(vfloat(av[0])))
         return vbool(fmod(vfloat(av[0]), 2.0) == 0.0);
+    if (vis_mpfr(av[0])) { int r = mpfr_parity(av[0]); if (r >= 0) return vbool(r == 0); }
     scm_raise(V_FALSE, "even?: not an integer"); }
 
 /* ---- Equivalence ---- */
@@ -927,14 +943,56 @@ static val_t flonum_ratio_part(double d, bool want_den, const char *who) {
     mpq_clear(q);
     return num_make_float(r);
 }
+/* numerator and denominator of an MPFR value, which is m * 2^e exactly: both parts
+ * are exact in MPFR at its precision (the numerator has at most that many bits and
+ * the denominator is a power of 2), so they are MPFR values too (#687). */
+static val_t mpfr_ratio_part(val_t v, bool want_den, const char *who) {
+    mpfr_srcptr x = as_mpfr(v)->x;
+    if (!mpfr_number_p(x))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a finite number", who);
+    mpfr_prec_t p = mpfr_get_prec(x);
+    mpz_t z; mpz_init(z);
+    if (mpfr_zero_p(x)) {
+        mpz_set_ui(z, want_den ? 1 : 0);
+        val_t r = mpfr_make_from_z(z, p);
+        mpz_clear(z);
+        if (!want_den) mpfr_setsign(as_mpfr(r)->x, as_mpfr(r)->x, mpfr_signbit(x), MPFR_RNDN);   /* keeps -0 */
+        return r;
+    }
+    /* x = z * 2^e with z odd, after the trailing zero bits of the mantissa move into e
+     * (the mantissa has `prec` bits, so e alone says nothing about the size of x). */
+    mpfr_exp_t e = mpfr_get_z_2exp(z, x);
+    mp_bitcnt_t tz = mpz_scan1(z, 0);
+    mpz_tdiv_q_2exp(z, z, tz);
+    e += (mpfr_exp_t)tz;
+    val_t r;
+    if (e >= 0) {
+        /* an integer: the numerator is x and the denominator is 1 */
+        mpz_set_ui(z, 1);
+        r = want_den ? mpfr_make_from_z(z, p) : mpfr_make_copy(v, p);
+    } else if (!want_den) {
+        r = mpfr_make_from_z(z, p);                       /* the odd mantissa: at most prec bits, exact */
+    } else {
+        r = mpfr_make(p);
+        mpfr_set_ui_2exp(as_mpfr(r)->x, 1, -e, MPFR_RNDN);   /* the denominator 2^-e, a power of 2: exact */
+        if (mpfr_inf_p(as_mpfr(r)->x)) {
+            mpz_clear(z);
+            scm_raise(V_FALSE, "%s: the denominator is beyond the exponent range of MPFR", who);
+        }
+    }
+    mpz_clear(z);
+    return r;
+}
 static val_t prim_numerator(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
+    if (vis_mpfr(av[0])) return mpfr_ratio_part(av[0], false, "numerator");
     if (vis_flonum(av[0])) return flonum_ratio_part(vfloat(av[0]), false, "numerator");
     if (vis_rational(av[0])) { mpz_t z; mpz_init_set(z, mpq_numref(as_rat(av[0])->q)); val_t r=make_big_from_mpz(z); mpz_clear(z); return r; }
     return av[0];
 }
 static val_t prim_denominator(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
+    if (vis_mpfr(av[0])) return mpfr_ratio_part(av[0], true, "denominator");
     if (vis_flonum(av[0])) return flonum_ratio_part(vfloat(av[0]), true, "denominator");
     if (vis_rational(av[0])) { mpz_t z; mpz_init_set(z, mpq_denref(as_rat(av[0])->q)); val_t r=make_big_from_mpz(z); mpz_clear(z); return r; }
     return vfix(1);
