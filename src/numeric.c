@@ -1562,12 +1562,20 @@ static void huge_frexp(val_t v, double *m, long *e) {
         double mn = mpz_get_d_2exp(&kn, mpq_numref(as_rat(v)->q));
         double md = mpz_get_d_2exp(&kd, mpq_denref(as_rat(v)->q));
         *m = frexp(mn / md, &k); *e = kn - kd + k;
+    } else if (vis_mpfr(v)) {
+        long k; *m = mpfr_get_d_2exp(&k, as_mpfr(v)->x, MPFR_RNDN); *e = k;   /* finite: see part_nonfinite */
     } else { *m = 0.0; *e = 0; }
 }
 
-/* An exact number too large for a double: num_to_double gives an infinity. */
+/* A part that is an infinity or a NaN (a flonum or an MPFR value). */
+static bool part_nonfinite(val_t v) {
+    return (vis_flonum(v) && !isfinite(vfloat(v))) || (vis_mpfr(v) && !mpfr_number_p(as_mpfr(v)->x));
+}
+
+/* A number too large for a double: num_to_double gives an infinity. An exact
+ * integer or rational, or an MPFR value (whose exponent range is far larger). */
 static bool huge_part(val_t v) {
-    return (vis_bignum(v) || vis_rational(v)) && !isfinite(num_to_double(v));
+    return (vis_bignum(v) || vis_rational(v) || vis_mpfr(v)) && !part_nonfinite(v) && !isfinite(num_to_double(v));
 }
 
 /* asin, acos, acosh and atanh of re + im i when a part is beyond the range of a
@@ -1581,12 +1589,30 @@ static bool huge_part(val_t v) {
  *   a zero imaginary part takes the lower side for asin of x > 0 (#700). */
 typedef enum { CI_ASIN, CI_ACOS, CI_ACOSH, CI_ATANH } cinv_t;
 static val_t real_domain_complex(double re, double im);
+/* casin, cacos, cacosh or catanh of x + yi, which may be infinite or NaN. */
+static val_t complex_libm(cinv_t which, double x, double y) {
+    double _Complex z = CMPLX(x, y), r;
+    switch (which) {
+        case CI_ASIN:  r = casin(z);  break;
+        case CI_ACOS:  r = cacos(z);  break;
+        case CI_ACOSH: r = cacosh(z); break;
+        default:       r = catanh(z); break;
+    }
+    return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
+}
+
 static val_t huge_inverse(cinv_t which, val_t re, val_t im) {
+    /* An infinite or NaN part with a huge partner: libm defines these, and the
+     * huge part is an infinity of its own sign to it (the scaling below would
+     * clamp the infinite part away and give a finite answer). */
+    if (part_nonfinite(re) || part_nonfinite(im))
+        return complex_libm(which, num_to_double(re), num_to_double(im));
     double mx, my; long ex, ey;
     huge_frexp(re, &mx, &ex); huge_frexp(im, &my, &ey);
     long E = mx == 0.0 ? ey : my == 0.0 ? ex : (ex > ey ? ex : ey);
-    double xs = (mx == 0.0 || ex - E < -4000) ? 0.0 : ldexp(mx, (int)(ex - E));
-    double ys = (my == 0.0 || ey - E < -4000) ? 0.0 : ldexp(my, (int)(ey - E));
+    /* a part more than 2^4000 below the other is 0.0 with its own sign (atan2 reads it) */
+    double xs = mx == 0.0 ? 0.0 : ex - E < -4000 ? copysign(0.0, mx) : ldexp(mx, (int)(ex - E));
+    double ys = my == 0.0 ? 0.0 : ey - E < -4000 ? copysign(0.0, my) : ldexp(my, (int)(ey - E));
     double L = (double)E * M_LN2 + log(hypot(xs, ys)) + M_LN2;   /* ln(2|z|) */
     switch (which) {
     case CI_ACOSH:
@@ -1631,14 +1657,7 @@ static val_t complex_inverse(val_t v, cinv_t which) {
                 : which == CI_ACOSH ? num_acosh(xr) : num_atanh(xr);
         return vis_complex(w) ? w : num_make_complex(w, num_make_float(0.0));
     }
-    double _Complex z = CMPLX(x, y), r;
-    switch (which) {
-        case CI_ASIN:  r = casin(z);  break;
-        case CI_ACOS:  r = cacos(z);  break;
-        case CI_ACOSH: r = cacosh(z); break;
-        default:       r = catanh(z); break;
-    }
-    return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
+    return complex_libm(which, x, y);
 }
 
 val_t num_asin(val_t v) {

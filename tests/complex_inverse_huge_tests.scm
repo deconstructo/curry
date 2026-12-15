@@ -75,6 +75,25 @@
 (cclose "asin 2+1e300i" (asin (make-rectangular 2 1e300)) 0.0 691.4686750787736)
 (check "an ordinary exact complex" (< (abs (- (real-part (acosh 3+4i)) 2.305509031243477)) 1e-9) #t)
 
+;; review findings: the sign of a part far below the other, an infinite part, an MPFR part
+(define tiny (/ 1 (expt 2 5000)))
+(cclose "acosh -10^400 - tiny i has the imaginary part -pi" (acosh (make-rectangular (- big) (- tiny))) L400 (- pi))
+(cclose "acosh -10^400 + tiny i has the imaginary part +pi" (acosh (make-rectangular (- big) tiny)) L400 pi)
+(check "acosh 10^400 - tiny i has a negative zero imaginary part"
+       (let ((z (acosh (make-rectangular big (- tiny))))) (list (close? (real-part z) L400) (eqv? (imag-part z) -0.0))) '(#t #t))
+(cclose "asin 10^400 + tiny i" (asin (make-rectangular big tiny)) pi/2 L400)
+(check "asin with an infinite part and a huge one is infinite"
+       (let ((z (asin (make-rectangular (expt 2 100000) +inf.0)))) (list (infinite? (imag-part z)) (close? (real-part z) 0.7853981633974483))) '(#t #t))
+(check "acosh with an infinite part and a huge one is infinite"
+       (infinite? (real-part (acosh (make-rectangular (- (expt 2 100000)) -inf.0)))) #t)
+(check "a NaN part and a huge one is NaN" (nan? (real-part (atanh (make-rectangular big +nan.0)))) #t)
+(cclose "asin 10^400 + (mpfr 5) i" (asin (make-rectangular big (mpfr 5))) pi/2 L400)
+(cclose "asin 10^400 + (mpfr -5) i" (asin (make-rectangular big (mpfr -5))) pi/2 (- L400))
+(cclose "acosh (mpfr 5) + 10^400 i" (acosh (make-rectangular (mpfr 5) big)) L400 pi/2)
+(check "an MPFR part agrees with the exact one"
+       (let ((a (asin (make-rectangular big (mpfr 5)))) (b (asin (make-rectangular big 5))))
+         (and (close? (real-part a) (real-part b)) (close? (imag-part a) (imag-part b)))) #t)
+
 ;; a surreal part is not silently reduced to its standard part
 (check "asin with a surreal part raises" (raises? (asin (make-rectangular epsilon 1))) 'error)
 (check "atanh with a surreal part raises" (raises? (atanh (make-rectangular 1 omega))) 'error)
