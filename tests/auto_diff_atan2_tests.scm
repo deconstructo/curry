@@ -22,6 +22,9 @@
 (check "-sqrt(t) at 0" (auto-diff (lambda (t) (- (sqrt t))) 0) -inf.0)
 (check "2 sqrt(t) at 0" (auto-diff (lambda (t) (* 2 (sqrt t))) 0) +inf.0)
 
+(check "complex coefficient of an infinite slope" (raises? (lambda () (auto-diff (lambda (t) (* +i (sqrt t))) 0))) #t)
+(check "NaN coefficient of an infinite slope" (nan? (auto-diff (lambda (t) (* +nan.0 (sqrt t))) 0)) #t)
+
 ;; an infinite value: no derivative
 (check "1/t at 0" (raises? (lambda () (auto-diff (lambda (t) (/ 1 t)) 0))) #t)
 (check "t^-1 at 0" (raises? (lambda () (auto-diff (lambda (t) (expt t -1)) 0))) #t)

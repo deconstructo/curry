@@ -947,7 +947,11 @@ static val_t prim_auto_diff(int ac, val_t *av, void *ud) {
             if (num_cmp(e, vfix(0)) > 0)
                 scm_raise(V_FALSE, "auto-diff: the function is not finite at this point");
             if (num_cmp(e, vfix(-1)) > 0 && num_cmp(e, vfix(0)) < 0)
-                return num_make_float(!vis_complex(c) && num_cmp(c, vfix(0)) < 0 ? -INFINITY : INFINITY);
+            {
+                if (vis_complex(c)) scm_raise(V_FALSE, "auto-diff: the slope is infinite and not real at this point");
+                if (num_is_nan(c)) return num_make_float(NAN);
+                return num_make_float(num_cmp(c, vfix(0)) < 0 ? -INFINITY : INFINITY);
+            }
         }
         return sur_epsilon_part(fval);
     }
