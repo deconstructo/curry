@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797303837511,
+  "lastUpdate": 1797304640537,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31359,6 +31359,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 48.263,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba02c598d7a3d20ed3abb711d4bc051e86060bed",
+          "message": "Merge pull request #695 from deconstructo/fix/682-round-negative-half\n\nround keeps the sign of a zero result: (round -0.5) is -0.0 (#682)",
+          "timestamp": "2026-12-15T14:16:40+11:00",
+          "tree_id": "d8bce84265df906f5953c913ce1ee7af4d5c2a76",
+          "url": "https://github.com/deconstructo/curry/commit/ba02c598d7a3d20ed3abb711d4bc051e86060bed"
+        },
+        "date": 1797304638874,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.727,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.137,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 191.491,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 187.793,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.876,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 99.409,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 86.678,
             "unit": "ms"
           }
         ]
