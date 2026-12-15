@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797376204693,
+  "lastUpdate": 1797377013535,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32657,6 +32657,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 47.731,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4f783d8fdf7c7c2880ff8c7025ad0fba5ad619d4",
+          "message": "Merge pull request #735 from deconstructo/fix/730-atan2-complex\n\natan with a complex argument is the complex angle (#730)",
+          "timestamp": "2026-12-16T10:22:57+11:00",
+          "tree_id": "2969e880332a19661ff832aad40a2ce82f4fd930",
+          "url": "https://github.com/deconstructo/curry/commit/4f783d8fdf7c7c2880ff8c7025ad0fba5ad619d4"
+        },
+        "date": 1797377012123,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.083,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.443,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 146.389,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 143.589,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.237,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 75.721,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 66.195,
             "unit": "ms"
           }
         ]
