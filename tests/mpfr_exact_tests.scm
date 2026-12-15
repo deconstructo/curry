@@ -77,6 +77,34 @@
        (list (= (with-precision 53 (mpfr 0.5)) (with-precision 200 (mpfr 0.5))) (< (with-precision 53 (mpfr 1/3)) (with-precision 200 (mpfr 1/3))))
        '(#t #t))
 
+;; an MPFR value holding an integer, as for a flonum (#680, #681)
+(define-syntax raises?
+  (syntax-rules () ((_ e) (guard (c (#t 'error)) e))))
+(check "even? and odd? of an MPFR integer"
+       (p200 (list (even? (mpfr 2)) (even? (mpfr 3)) (even? (mpfr 0)) (even? (mpfr -4)) (odd? (mpfr -3)) (odd? (mpfr 2))))
+       '(#t #f #t #t #t #f))
+(check "a huge MPFR integer is even" (p200 (even? (mpfr 1e300))) #t)
+(check "parity of 2^200+1 at 300 bits" (with-precision 300 (list (even? (mpfr (+ (expt 2 200) 1))) (odd? (mpfr (+ (expt 2 200) 1))))) '(#f #t))
+(check "even? of a non-integer, NaN and infinity raises"
+       (p200 (list (raises? (even? (mpfr 2.5))) (raises? (odd? (mpfr +nan.0))) (raises? (even? (mpfr +inf.0))))) '(error error error))
+(check "quotient, remainder, modulo of an MPFR integer"
+       (p200 (list (quotient (mpfr 7) 2) (remainder (mpfr -7) 2) (modulo (mpfr -7) 2) (floor-quotient (mpfr -7) 2) (truncate-quotient (mpfr -7) 2))) 
+       (p200 (list (mpfr 3) (mpfr -1) (mpfr 1) (mpfr -4) (mpfr -3))))
+(check "the result is MPFR" (p200 (list (mpfr? (quotient (mpfr 7) 2)) (mpfr? (modulo 7 (mpfr 2))) (mpfr? (remainder (mpfr 7) 2.0)))) '(#t #t #t))
+(check "floor/ and truncate/" (p200 (list (call-with-values (lambda () (floor/ (mpfr -7) 2)) list) (call-with-values (lambda () (truncate/ (mpfr -7) 2)) list)))
+       (p200 (list (list (mpfr -4) (mpfr 1)) (list (mpfr -3) (mpfr -1)))))
+(check "a large MPFR integer divides exactly" (p200 (= (quotient (mpfr (expt 2 300)) 3) (mpfr (quotient (expt 2 300) 3)))) #t)
+(check "the sign of a zero remainder" (p200 (let ((r (remainder (mpfr -4) 2))) (< (/ 1 r) 0))) #t)
+(check "modulo of a non-integer, an infinity, a zero divisor raises"
+       (p200 (list (raises? (modulo (mpfr 7.5) 2)) (raises? (quotient (mpfr +inf.0) 2)) (raises? (modulo (mpfr 7) 0)))) '(error error error))
+(check "numerator and denominator are MPFR" (p200 (list (mpfr? (numerator (mpfr 0.75))) (mpfr? (denominator (mpfr 0.75))))) '(#t #t))
+(check "numerator and denominator of 0.75 and -0.75"
+       (p200 (list (= (numerator (mpfr 0.75)) 3) (= (denominator (mpfr 0.75)) 4) (= (numerator (mpfr -0.75)) -3) (= (denominator (mpfr -0.75)) 4))) '(#t #t #t #t))
+(check "an integer has denominator 1" (p200 (list (= (numerator (mpfr 6)) 6) (= (denominator (mpfr 6)) 1))) '(#t #t))
+(check "numerator / denominator is the value" (p200 (let ((x (mpfr 1/3))) (= (/ (numerator x) (denominator x)) x))) #t)
+(check "the numerator of -0 keeps its sign" (p200 (let ((n (numerator (mpfr -0.0)))) (list (zero? n) (< (/ 1 n) 0)))) '(#t #t))
+(check "numerator of infinity and NaN raises" (p200 (list (raises? (numerator (mpfr +inf.0))) (raises? (denominator (mpfr +nan.0))))) '(error error))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

@@ -1123,8 +1123,9 @@ val_t num_max(val_t a, val_t b) {
  * way. Returns false, and leaves the operands alone, when neither is a
  * flonum. */
 static bool int_div_flonum_operands(val_t a, val_t b, const char *who,
-                                    val_t *ea, val_t *eb) {
-    if (!vis_flonum(a) && !vis_flonum(b)) return false;
+                                    val_t *ea, val_t *eb, mpfr_prec_t *prec) {
+    *prec = 0;
+    if (!vis_flonum(a) && !vis_flonum(b) && !vis_mpfr(a) && !vis_mpfr(b)) return false;
     val_t in[2] = { a, b }, out[2];
     for (int i = 0; i < 2; i++) {
         if (vis_flonum(in[i])) {
@@ -1133,10 +1134,25 @@ static bool int_div_flonum_operands(val_t a, val_t b, const char *who,
                 scm_raise(V_FALSE, "%s: integer required, got %s", who,
                           isfinite(d) ? "non-integer real" : "non-finite real");
             out[i] = num_exact(in[i]);
+        } else if (vis_mpfr(in[i])) {
+            /* An MPFR value holding an integer is that exact integer (#687). */
+            mpfr_srcptr x = as_mpfr(in[i])->x;
+            if (!mpfr_number_p(x) || !mpfr_integer_p(x))
+                scm_raise(V_FALSE, "%s: integer required, got %s", who,
+                          mpfr_number_p(x) ? "non-integer real" : "non-finite real");
+            if (mpfr_get_exp(x) > 10000000)
+                scm_raise(V_FALSE, "%s: the MPFR integer is too large to divide", who);
+            mpz_t z; mpz_init(z);
+            mpfr_get_z(z, x, MPFR_RNDZ);
+            out[i] = make_big_from_mpz(z);
+            mpz_clear(z);
+            mpfr_prec_t pi = mpfr_get_prec(x);
+            if (pi > *prec) *prec = pi;
         } else {
             out[i] = in[i];
         }
     }
+    if (*prec > 0) { mpfr_prec_t pc = tl_mpfr_prec > 0 ? tl_mpfr_prec : MPFR_DEFAULT_PREC; if (pc > *prec) *prec = pc; }
     *ea = out[0]; *eb = out[1];
     return true;
 }
@@ -1144,7 +1160,12 @@ static bool int_div_flonum_operands(val_t a, val_t b, const char *who,
 /* The exact integer result as a flonum. `sign_of` gives the sign a zero
  * result carries (-0.0 when it is negative), as C's fmod and IEEE division
  * would; a result that is not zero keeps its own sign. */
-static val_t int_div_flonum_result(val_t exact, double sign_of) {
+static val_t int_div_flonum_result(val_t exact, double sign_of, mpfr_prec_t prec) {
+    if (prec > 0) {   /* an MPFR operand: the result is MPFR at the working precision */
+        val_t r = mpfr_coerce(exact, prec);
+        if (mpfr_zero_p(as_mpfr(r)->x)) mpfr_setsign(as_mpfr(r)->x, as_mpfr(r)->x, signbit(sign_of) != 0, MPFR_RNDN);
+        return r;
+    }
     double d = num_to_double(exact);
     if (d == 0.0) d = copysign(0.0, sign_of);
     return num_make_float(d);
@@ -1159,11 +1180,11 @@ val_t num_quotient(val_t a, val_t b) {
         if (!(ib == -1 && ia == FIXNUM_MIN))
             return vfix(ia / ib);  /* C11 truncation towards zero */
     }
-    val_t ea, eb;
-    if (int_div_flonum_operands(a, b, "quotient", &ea, &eb)) {
+    val_t ea, eb; mpfr_prec_t pr;
+    if (int_div_flonum_operands(a, b, "quotient", &ea, &eb, &pr)) {
         /* the sign of a quotient that is zero: that of a/b */
         double sa = copysign(1.0, num_to_double(a)), sb = copysign(1.0, num_to_double(b));
-        return int_div_flonum_result(num_quotient(ea, eb), sa * sb);
+        return int_div_flonum_result(num_quotient(ea, eb), sa * sb, pr);
     }
     if (num_is_zero(b)) scm_raise_code(EC_DIVISION_BY_ZERO, "quotient: division by zero");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
@@ -1177,9 +1198,9 @@ val_t num_remainder(val_t a, val_t b) {
         if (ib == 0) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
         return vfix(vunfix(a) % ib);
     }
-    val_t ea, eb;
-    if (int_div_flonum_operands(a, b, "remainder", &ea, &eb))
-        return int_div_flonum_result(num_remainder(ea, eb), num_to_double(a));
+    val_t ea, eb; mpfr_prec_t pr;
+    if (int_div_flonum_operands(a, b, "remainder", &ea, &eb, &pr))
+        return int_div_flonum_result(num_remainder(ea, eb), num_to_double(a), pr);
     if (num_is_zero(b)) scm_raise_code(EC_DIVISION_BY_ZERO, "remainder: division by zero");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b); mpz_tdiv_r(zr,za,zb);
@@ -1196,9 +1217,9 @@ val_t num_modulo(val_t a, val_t b) {
         if (r != 0 && ((r < 0) != (ib < 0))) r += ib;
         return vfix(r);
     }
-    val_t ea, eb;
-    if (int_div_flonum_operands(a, b, "modulo", &ea, &eb))
-        return int_div_flonum_result(num_modulo(ea, eb), 1.0);
+    val_t ea, eb; mpfr_prec_t pr;
+    if (int_div_flonum_operands(a, b, "modulo", &ea, &eb, &pr))
+        return int_div_flonum_result(num_modulo(ea, eb), 1.0, pr);
     /* Modulo has the same sign as b */
     val_t r = num_remainder(a, b);
     if (!num_is_zero(r) && (num_is_negative(r) != num_is_negative(b)))
@@ -1210,10 +1231,10 @@ val_t num_modulo(val_t a, val_t b) {
  * infinity, and the remainder that goes with it, which is modulo. Exact
  * integers go through mpz; an integer flonum is handled as above. */
 val_t num_floor_quotient(val_t a, val_t b) {
-    val_t ea, eb;
-    if (int_div_flonum_operands(a, b, "floor-quotient", &ea, &eb)) {
+    val_t ea, eb; mpfr_prec_t pr;
+    if (int_div_flonum_operands(a, b, "floor-quotient", &ea, &eb, &pr)) {
         double sa = copysign(1.0, num_to_double(a)), sb = copysign(1.0, num_to_double(b));
-        return int_div_flonum_result(num_floor_quotient(ea, eb), sa * sb);
+        return int_div_flonum_result(num_floor_quotient(ea, eb), sa * sb, pr);
     }
     if (vis_fixnum(a) && vis_fixnum(b)) {
         intptr_t ia = vunfix(a), ib = vunfix(b);
