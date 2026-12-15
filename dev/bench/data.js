@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797293925458,
+  "lastUpdate": 1797298668412,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31123,6 +31123,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 75.68,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5a0689cc49435e1e56789d05066c10b2724f8239",
+          "message": "Merge pull request #673 from deconstructo/fix/650-exact-zero-identity\n\nAn exact 0 is the additive identity: (+ -0.0 0) is -0.0 (#650)",
+          "timestamp": "2026-12-15T12:36:45+11:00",
+          "tree_id": "d73d45ee00ae2a55c492310d2909c556efc75954",
+          "url": "https://github.com/deconstructo/curry/commit/5a0689cc49435e1e56789d05066c10b2724f8239"
+        },
+        "date": 1797298666779,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.172,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.867,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 186.639,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 190.819,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 58.238,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 99.771,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 86.341,
             "unit": "ms"
           }
         ]
