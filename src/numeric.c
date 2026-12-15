@@ -1340,8 +1340,14 @@ val_t num_expt(val_t base, val_t exp) {
     if (isnan(r) && b < 0 && isfinite(b) && isfinite(e)) {
         if (vis_rational(exp) && mpq_cmp_si(as_rat(exp)->q, 1, 2) == 0)
             return num_sqrt(base);
-        double m = pow(-b, e), t = M_PI * e;
-        return real_domain_complex(m * cos(t), m * sin(t));
+        /* fmod is exact, so the phase is computed from e mod 2 and not from
+         * pi*e, which is off by ~1e-13 for a large e and then multiplied by
+         * |b|^e. A half-integer exponent has an exactly zero real part. */
+        double m = pow(-b, e), k = fmod(e, 2.0), c, s;
+        if (fabs(k) == 0.5)      { c = 0.0; s = k > 0 ? 1.0 : -1.0; }
+        else if (fabs(k) == 1.5) { c = 0.0; s = k > 0 ? -1.0 : 1.0; }
+        else                     { c = cos(M_PI * k); s = sin(M_PI * k); }
+        return real_domain_complex(c == 0.0 ? 0.0 : m * c, m * s);
     }
     return num_make_float(r);
 }

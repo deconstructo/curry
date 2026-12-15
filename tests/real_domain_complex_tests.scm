@@ -43,6 +43,14 @@
 (check "acosh -1 is pi i" (acosh -1) (make-rectangular 0.0 pi))
 (cclose "acosh -0.5" (acosh -0.5) 0.0 2.0943951023931957)
 
+;; a half-integer exponent has an exactly zero real part, however large
+(check "expt -4 0.5" (expt -4 0.5) (make-rectangular 0.0 2.0))
+(check "expt -9 3/2" (expt -9 3/2) (make-rectangular 0.0 -27.0))
+(check "expt -4.0 1.5" (expt -4.0 1.5) (make-rectangular 0.0 -8.0))
+(check "expt -1 0.5" (expt -1 0.5) (make-rectangular 0.0 1.0))
+(check "expt -2 1000.5 has no real part" (real-part (expt -2 1000.5)) 0.0)
+(check "expt -2 1000.5 is 2^1000.5 i" (< (abs (- (/ (imag-part (expt -2 1000.5)) (expt 2.0 1000.5)) 1.0)) 1e-12) #t)
+
 ;; the negative base: |b|^e (cos pi e + i sin pi e)
 (cclose "expt -2.5 2.5" (expt -2.5 2.5) 0.0 9.882117688026186)
 (cclose "expt -1 1.5" (expt -1 1.5) 0.0 -1.0)
