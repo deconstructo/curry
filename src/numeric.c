@@ -1251,7 +1251,9 @@ val_t num_round(val_t v) {
         /* Break tie: round to even */
         if (fabs(d - rounded) == 0.5 && fmod(rounded, 2.0) != 0.0)
             rounded -= (rounded > d) ? 1.0 : -1.0;
-        return num_make_float(rounded);
+        /* -1.0 - -1.0 is +0.0, so (round -0.5) lost its sign (#682). A
+         * result that rounds to zero keeps the sign of the argument. */
+        return num_make_float(copysign(rounded, d));
     }
     if (vis_rational(v)) {
         /* Banker's rounding: compute floor(n/d), then check remainder * 2 vs d */
