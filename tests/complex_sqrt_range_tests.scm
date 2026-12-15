@@ -1,0 +1,75 @@
+;;; sqrt of a complex number or quaternion with parts far from 1, and exp of an infinite real
+;;; part with a zero imaginary part (#702, #707).
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got)
+             (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+(define (rel-close? got want) (< (abs (- got want)) (* 1e-13 (abs want))))
+(define (check-rel label got want) (check label (rel-close? got want) #t))
+
+;; large parts: the modulus no longer overflows
+(let ((r (sqrt (make-rectangular 1e300 1.7e300))))
+  (check-rel "sqrt(1e300 + 1.7e300 i), real" (real-part r) 1.2190792206275199e150)
+  (check-rel "sqrt(1e300 + 1.7e300 i), imaginary" (imag-part r) 6.9724755013252e149))
+(let ((r (sqrt (make-rectangular -1e300 1e300))))
+  (check "its square has the right argument" (> (imag-part r) (real-part r)) #t)
+  (check "finite" (< (real-part r) +inf.0) #t))
+
+;; small parts: the modulus no longer underflows
+(let ((r (sqrt (make-rectangular 1e-170 1e-170))))
+  (check-rel "sqrt(1e-170 + 1e-170 i), real" (real-part r) 1.09868411346781e-85)
+  (check-rel "sqrt(1e-170 + 1e-170 i), imaginary" (imag-part r) 4.550898605622273e-86))
+(let ((r (sqrt (make-rectangular 1e-300 -1e-300))))
+  (check "tiny parts keep the sign" (< (imag-part r) 0) #t)
+  (check "tiny parts are not 0" (> (real-part r) 0) #t))
+
+;; near the negative real axis the real part is tiny and exact, not a cosine rounding error
+(let ((r (sqrt (make-rectangular -1.0 3e-200))))
+  (check-rel "real part near the cut" (real-part r) 1.5e-200)
+  (check "imaginary part near the cut" (imag-part r) 1.0))
+(let ((r (sqrt (make-rectangular -1.0 -3e-200))))
+  (check-rel "lower side real part" (real-part r) 1.5e-200)
+  (check "lower side imaginary part" (imag-part r) -1.0))
+
+;; ordinary values are unchanged
+(check "sqrt 3+4i" (sqrt 3+4i) 2.0+1.0i)
+(check "sqrt -4.0+0.0i" (sqrt -4.0+0.0i) 0.0+2.0i)
+(check "sqrt -4.0-0.0i keeps the side" (sqrt -4.0-0.0i) 0.0-2.0i)
+(check-rel "sqrt +i" (real-part (sqrt +i)) 0.7071067811865476)
+(check "sqrt 0.0+0.0i" (sqrt 0.0+0.0i) 0.0+0.0i)
+(check "sqrt of a complex with an infinite part" (sqrt (make-rectangular +inf.0 1.0)) +inf.0+0.0i)
+(check "sqrt of a complex with -inf" (sqrt (make-rectangular -inf.0 1.0)) 0.0+inf.0i)
+(check "NaN part" (nan? (real-part (sqrt (make-rectangular +nan.0 1.0)))) #t)
+(check "expt 1/2 uses it" (expt 1e300+1e300i 1/2) (sqrt 1e300+1e300i))
+
+;; quaternion
+(let ((r (sqrt (make-quaternion 1e-170 1e-170 0 0))))
+  (check-rel "quaternion, small, scalar" (quaternion-w r) 1.09868411346781e-85)
+  (check-rel "quaternion, small, vector" (quaternion-x r) 4.550898605622273e-86)
+  (check "quaternion, small, no NaN" (nan? (quaternion-x r)) #f))
+(let ((r (sqrt (make-quaternion 1e300 1e300 1e300 1e300))))
+  (check-rel "quaternion, large, scalar" (quaternion-w r) 1.2247448713915891e150)
+  (check "quaternion, large, finite" (< (quaternion-x r) +inf.0) #t))
+(check "quaternion 4" (sqrt (make-quaternion 4 0 0 0)) (make-quaternion 2 0 0 0))
+(check "quaternion -4" (sqrt (make-quaternion -4 0 0 0)) (make-quaternion 0 2 0 0))
+(let* ((q (make-quaternion 1 2 3 4)) (r (sqrt q)) (rr (* r r)))
+  (check "squares back" (< (magnitude (- rr q)) 1e-12) #t))
+
+;; exp of an infinite real part and a zero imaginary part
+(check "exp +inf+0i" (exp (make-rectangular +inf.0 0.0)) +inf.0+0.0i)
+(check "exp +inf-0i" (exp (make-rectangular +inf.0 -0.0)) +inf.0-0.0i)
+(check "exp of a quaternion +inf" (exp (make-quaternion +inf.0 0 0 0)) (make-quaternion +inf.0 0 0 0))
+(check "an octonion to a negative power of zero has no NaN"
+       (let ((o (expt (make-octonion 0. 0. 0. 0. 0. 0. 0. 0.) -1.5)))
+         (let loop ((i 0)) (cond ((= i 8) #t) ((nan? (octonion-ref o i)) #f) (else (loop (+ i 1))))))
+       #t)
+(check "exp(-inf + 1i) is 0" (real-part (exp (make-rectangular -inf.0 1.0))) 0.0)
+
+(display pass) (display " passed, ") (display fail) (display " failed") (newline)
+(if (> fail 0) (exit 1) (exit 0))
