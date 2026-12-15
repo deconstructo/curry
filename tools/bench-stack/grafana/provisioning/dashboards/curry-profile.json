@@ -1,0 +1,426 @@
+{
+  "uid": "curry-profile-01",
+  "title": "Curry Profile",
+  "tags": [
+    "curry",
+    "profile"
+  ],
+  "description": "Sampling-profiler reports and process CPU/memory from tools/profile-apps, one run per app label.",
+  "schemaVersion": 38,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "name": "app",
+        "label": "App / run",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "P951FEA4DE68E13C5"
+        },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"benchmarks\", tag: \"app\", predicate: (r) => r._measurement == \"curry_profile\", start: -30d)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Is the process busy, and does the timer keep up?",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "CPU of the whole process (%)",
+      "description": "100 is one core. The sampler cannot tell idle from native work, so this tells them apart: an app that draws 60 frames a second and sits at 20% is waiting, one at 90% is not.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"process\" and r._field == \"cpu_pct\")\n  |> keep(columns: [\"_time\", \"_value\", \"app\"])"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Timer ticks per second",
+      "description": "How many times the 16 ms timer fired in the last second. 62 is the most it can do. Below that, the event loop was busy when the timer was due.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"total\" and r._field == \"ticks\")\n  |> keep(columns: [\"_time\", \"_value\", \"app\"])"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Resident memory",
+      "description": "Resident set size of the process, read with ps once a second.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"process\" and r._field == \"rss_kb\")\n  |> keep(columns: [\"_time\", \"_value\", \"app\"])"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kbytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "What the sampler saw (Scheme frames only)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 6,
+      "type": "bargauge",
+      "title": "Samples in Scheme code, not in the event loop (%)",
+      "description": "Share of samples whose innermost frame is a Scheme procedure other than <toplevel>. <toplevel> is where a Qt program waits in run-event-loop and where Qt and the GPU driver run, so a small number here means Scheme code is not what to speed up.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "a = from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/ and r.event == \"proc\" and r._field == \"self\" and r.proc != \"<toplevel>\")\n  |> group(columns: [\"app\"]) |> sum() |> map(fn: (r) => ({app: r.app, scheme: float(v: r._value)}))\nb = from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/ and r.event == \"total\" and r._field == \"samples\")\n  |> group(columns: [\"app\"]) |> sum() |> map(fn: (r) => ({app: r.app, total: float(v: r._value)}))\njoin(tables: {a: a, b: b}, on: [\"app\"])\n  |> map(fn: (r) => ({app: r.app, _value: r.scheme / r.total * 100.0}))\n  |> group()"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^_value$/",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Busiest Scheme procedures (self samples)",
+      "description": "Samples where the procedure was the innermost frame, summed over the time range. <toplevel> is left out. A sample is 2 ms of one thread.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 10,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"proc\" and r._field == \"self\" and r.proc != \"<toplevel>\")\n  |> group(columns: [\"proc\"]) |> sum()\n  |> group() |> sort(columns: [\"_value\"], desc: true) |> limit(n: 12)\n  |> keep(columns: [\"proc\", \"_value\"])"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^_value$/",
+          "values": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": {
+            "mode": "continuous-BlYlRd"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Self samples per second, by procedure",
+      "description": "Which procedures were running when. A burst at the start is the program starting up; flat lines are steady state.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"proc\" and r._field == \"self\" and r.proc != \"<toplevel>\")\n  |> group(columns: [\"proc\"])\n  |> aggregateWindow(every: 2s, fn: sum, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\", \"proc\"])"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "All procedures: self and inclusive samples",
+      "description": "Inclusive counts a procedure's callees too. Self is only the procedure's own frame. Named let loops that share a name share a row.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P951FEA4DE68E13C5"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P951FEA4DE68E13C5"
+          },
+          "query": "from(bucket: \"benchmarks\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"curry_profile\" and r.app =~ /^${app:regex}$/)\n  |> filter(fn: (r) => r.event == \"proc\" and (r._field == \"self\" or r._field == \"incl\"))\n  |> group(columns: [\"app\", \"proc\", \"_field\"]) |> sum()\n  |> pivot(rowKey: [\"app\", \"proc\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group() |> sort(columns: [\"incl\"], desc: true) |> limit(n: 40)\n  |> keep(columns: [\"app\", \"proc\", \"self\", \"incl\"])"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "incl",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

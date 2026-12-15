@@ -3777,6 +3777,380 @@ val_t sx_limit(val_t expr, val_t var, val_t point, int dir) {
     return sx_limit_inner(expr, var, point, dir, 0);
 }
 
+/* ---- Definite integrals over a real interval (#689) ----
+ *
+ * F(b) - F(a) is only the integral when the integrand is continuous on [a, b].
+ * With a pole inside the interval it silently gives a wrong number: 1/x^2 over
+ * [-1, 1] has the antiderivative -1/x, and -1/1 - (-1/-1) is -2, but the
+ * integral diverges. At an end of the interval the substitution can raise
+ * (1/sqrt(x) at 0) or give NaN (x log x - x at 0, where the limit is 0).
+ *
+ * So for real bounds the integrand is first scanned for the points where it is
+ * undefined or unbounded (di_find_singular). If there are none the answer is
+ * F(b) - F(a) as before, exact where it was exact. Otherwise the interval is
+ * split at those points, and each piece uses the one-sided limits of F at its
+ * ends: a finite limit, or +inf/-inf when F diverges there (di_classify looks
+ * at how F behaves at p +- 10^-2k, k = 1..6). A limit that is infinite on both
+ * sides with opposite signs is a divergent integral and raises an error
+ * (1/x over [-1, 1] has no value; its principal value is not computed). */
+
+typedef enum { DI_OK, DI_BAD, DI_NONNUM } di_status;
+
+/* Evaluate expr at var = x. DI_OK: *re is the real part and *mag the
+ * magnitude (both finite). DI_BAD: evaluating raised an error or gave a
+ * non-finite number. DI_NONNUM: the value is not a number (a free symbol or an
+ * unknown function is left in it). */
+static di_status di_eval(val_t expr, val_t var, double x, double *re, double *mag) {
+    val_t r = V_FALSE;
+    bool ok = false;
+    ExnHandler h;
+    SCM_PROTECT(h, {
+        r = sx_substitute(expr, var, num_make_float(x));
+        if (vis_symexpr(r)) r = sx_simplify(r);
+        ok = true;
+    }, { (void)0; });
+    if (!ok) return DI_BAD;
+    double a, b = 0.0;
+    if (vis_complex(r)) {
+        a = num_to_double(as_cpx(r)->real);
+        b = num_to_double(as_cpx(r)->imag);
+    } else if (vis_fixnum(r) || vis_bignum(r) || vis_rational(r) ||
+               vis_flonum(r) || vis_mpfr(r)) {
+        a = num_to_double(r);
+    } else {
+        return DI_NONNUM;
+    }
+    if (!isfinite(a) || !isfinite(b)) return DI_BAD;
+    *re = a;
+    *mag = hypot(a, b);
+    return DI_OK;
+}
+
+#define DI_GRID   2048   /* samples of the integrand */
+#define DI_MAXPT  16     /* most singular points looked at */
+#define DI_MAXBAD 8      /* more undefined samples than this: not analysed */
+
+/* The point of [lo, hi] for the parameter t in [0, 1]. An infinite end is
+ * reached by t = 1, which the caller skips. */
+static double di_map_x(double lo, double hi, double t) {
+    if (isinf(lo) && isinf(hi)) {
+        double u = 2.0 * t - 1.0;
+        return (u <= -1.0 || u >= 1.0) ? (u < 0 ? -INFINITY : INFINITY) : u / (1.0 - u * u);
+    }
+    if (isinf(hi)) return t >= 1.0 ? INFINITY : lo + t / (1.0 - t);
+    if (isinf(lo)) return t >= 1.0 ? -INFINITY : hi - t / (1.0 - t);
+    if (t <= 0.0) return lo;
+    if (t >= 1.0) return hi;
+    return lo + (hi - lo) * t;
+}
+
+static int di_cmp_double(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/* Golden-section search for the largest |f| on [xl, xr]. Returns true, with
+ * the position in *px, when the integrand is undefined there or becomes much
+ * larger than its typical size (a pole). */
+static bool di_refine(val_t expr, val_t var, double xl, double xr, double scale, double *px) {
+    const double g = 0.3819660112501051;
+    double best_m = 0.0, best_x = 0.5 * (xl + xr);
+    for (int it = 0; it < 90; it++) {
+        double w = xr - xl;
+        if (!(w > 1e-15 * fmax(1.0, fabs(xl)))) break;
+        double c = xl + g * w, d = xr - g * w, re, mc = 0.0, md = 0.0;
+        di_status sc = di_eval(expr, var, c, &re, &mc);
+        di_status sd = di_eval(expr, var, d, &re, &md);
+        if (sc == DI_BAD) { *px = c; return true; }
+        if (sd == DI_BAD) { *px = d; return true; }
+        if (sc != DI_OK || sd != DI_OK) return false;
+        if (mc > best_m) { best_m = mc; best_x = c; }
+        if (md > best_m) { best_m = md; best_x = d; }
+        if (mc < md) xl = c; else xr = d;
+    }
+    *px = best_x;
+    return best_m >= 1e6 && best_m >= 1e3 * scale;
+}
+
+/* The points of [lo, hi] (finite or infinite ends) where the integrand is
+ * undefined or unbounded, sorted, written to pts (at most DI_MAXPT).
+ * Returns their number, or -1 when the integrand cannot be analysed this way:
+ * it has a free symbol or an unknown function in it, or it is undefined at
+ * more than DI_MAXBAD of the sample points. */
+static int di_find_singular(val_t expr, val_t var, double lo, double hi, double *pts) {
+    int n = DI_GRID + 1, npts = 0, result = -1;
+    int nok = 0, nbad = 0, ncand = 0, nidx = 0;
+    int idx[DI_MAXPT];
+    double idxm[DI_MAXPT], scale = 0.0;
+    double cand[DI_MAXPT * 4];
+    double *xs = (double *)malloc((size_t)n * sizeof(double));
+    double *ms = (double *)malloc((size_t)n * sizeof(double));
+    double *sorted = (double *)malloc((size_t)n * sizeof(double));
+    unsigned char *st = (unsigned char *)malloc((size_t)n);
+    if (!xs || !ms || !sorted || !st) goto done;
+
+    for (int i = 0; i < n; i++) {
+        double x = di_map_x(lo, hi, (double)i / (double)DI_GRID), re, mag = 0.0;
+        xs[i] = x;
+        if (!isfinite(x)) { st[i] = 3; ms[i] = 0.0; continue; }
+        di_status s = di_eval(expr, var, x, &re, &mag);
+        if (s == DI_NONNUM) goto done;               /* not numeric: no analysis */
+        if (s == DI_BAD) {
+            st[i] = 1; ms[i] = INFINITY; nbad++;
+            if (nbad > DI_MAXBAD) goto done;
+            if (ncand < DI_MAXPT * 4) cand[ncand++] = x;
+        } else {
+            st[i] = 0; ms[i] = mag; sorted[nok++] = mag;
+        }
+    }
+    if (nok == 0) goto done;
+    qsort(sorted, (size_t)nok, sizeof(double), di_cmp_double);
+    scale = sorted[nok / 2];
+
+    /* Local maxima of |f| that stand out: zoom in on the largest few. idx is
+     * kept sorted, largest first. */
+    for (int i = 1; i < n - 1; i++) {
+        if (st[i - 1] || st[i] || st[i + 1]) continue;
+        if (ms[i] < ms[i - 1] || ms[i] < ms[i + 1]) continue;
+        if (ms[i] < 8.0 * scale || ms[i] <= 0.0) continue;
+        int j;
+        if (nidx < DI_MAXPT) j = nidx++;
+        else if (ms[i] > idxm[DI_MAXPT - 1]) j = DI_MAXPT - 1;
+        else continue;
+        while (j > 0 && idxm[j - 1] < ms[i]) { idx[j] = idx[j - 1]; idxm[j] = idxm[j - 1]; j--; }
+        idx[j] = i; idxm[j] = ms[i];
+    }
+    /* A huge value at an end: the end may be the pole (a double that is the
+     * nearest to pi/2 gives tan = 1.6e16, which is finite). */
+    for (int i = 0; i < n; i += n - 1) {
+        if (st[i] == 0 && ms[i] >= 1e6 && ms[i] >= 1e3 * scale && ncand < DI_MAXPT * 4)
+            cand[ncand++] = xs[i];
+    }
+    for (int k = 0; k < nidx && ncand < DI_MAXPT * 4; k++) {
+        double x;
+        int i = idx[k];
+        if (di_refine(expr, var, xs[i - 1], xs[i + 1], scale, &x)) cand[ncand++] = x;
+    }
+
+    /* sort, merge the points that are the same up to the search accuracy */
+    qsort(cand, (size_t)ncand, sizeof(double), di_cmp_double);
+    for (int i = 0; i < ncand; i++) {
+        if (npts > 0 && fabs(cand[i] - pts[npts - 1]) <= 1e-7 * fmax(1.0, fabs(cand[i]))) continue;
+        if (npts < DI_MAXPT) pts[npts++] = cand[i];
+    }
+    result = npts;
+done:
+    free(xs); free(ms); free(sorted); free(st);
+    return result;
+}
+
+/* A recognisable value for a singular point found as a double: an end of the
+ * interval, an integer or a rational with a small denominator are returned
+ * exactly, so that substituting them into F can be exact. */
+static val_t di_snap(double p, double lo, double hi, val_t vlo, val_t vhi, int *at_end) {
+    double tol = 1e-9 * fmax(1.0, fabs(p));
+    *at_end = 0;
+    if (isfinite(lo) && fabs(p - lo) <= tol) { *at_end = -1; return vlo; }
+    if (isfinite(hi) && fabs(p - hi) <= tol) { *at_end = 1;  return vhi; }
+    for (int q = 1; q <= 12; q++) {
+        double nn = nearbyint(p * (double)q);
+        if (fabs(p * (double)q - nn) <= tol * (double)q && fabs(nn) < 1e15) {
+            if (q == 1) return vfix((intptr_t)nn);
+            return num_div(vfix((intptr_t)nn), vfix(q));
+        }
+    }
+    return num_make_float(p);
+}
+
+typedef enum { DI_CONV, DI_DIV_POS, DI_DIV_NEG, DI_UNKNOWN } di_class;
+
+/* How F behaves as x -> p from one side (side = -1 left, +1 right): converges,
+ * or diverges to +inf or -inf. It looks at the real part of F at
+ * p +- 50*m*10^-2k for k = 1..6, where m limits the distance to the room there
+ * is on that side. The steps of a convergent F shrink at least by a factor
+ * 0.99 each time (x^-0.99 integrates to x^0.01, which does converge); the
+ * steps of a log or a pole do not shrink. For a convergent F, *limit is the
+ * value extrapolated to p and *tail an estimate of how far it still is from
+ * the last sample. */
+static di_class di_classify(val_t F, val_t var, double p, int side, double room,
+                            double *limit, double *tail) {
+    double g[6], mag;
+    /* The distances scale with |p| (a point at 1e-9 is not "near" 0.5), except
+     * at exactly 0, where there is no scale and 1 is used. */
+    double m = fmin(p == 0.0 ? 1.0 : fabs(p), room);
+    for (int k = 0; k < 6; k++) {
+        double delta = 50.0 * m * pow(10.0, -2.0 * (double)(k + 1));
+        if (di_eval(F, var, p + (double)side * delta, &g[k], &mag) != DI_OK) return DI_UNKNOWN;
+    }
+    double d[5];
+    for (int k = 0; k < 5; k++) d[k] = fabs(g[k + 1] - g[k]);
+    double tiny = 1e-9 * (1.0 + fabs(g[5]));
+    *limit = g[5];
+    *tail = 0.0;
+    if (d[4] <= tiny && d[3] <= tiny * 100.0) return DI_CONV;      /* flat: regular point */
+    if (d[3] > 0.0 && d[4] < 0.99 * d[3] && (d[2] <= 0.0 || d[3] < 0.99 * d[2])) {
+        /* The steps shrink by about r each time: what is left after the last
+         * sample is about d4 * r / (1 - r) (a geometric tail). */
+        double r = d[4] / d[3];
+        *tail = d[4] * r / (1.0 - r);
+        *limit = g[5] + (g[5] - g[4]) * r / (1.0 - r);
+        return DI_CONV;
+    }
+    return g[5] >= g[4] ? DI_DIV_POS : DI_DIV_NEG;
+}
+
+static double di_mag(val_t v) {
+    if (vis_complex(v))
+        return hypot(num_to_double(as_cpx(v)->real), num_to_double(as_cpx(v)->imag));
+    return fabs(num_to_double(v));
+}
+
+/* The limit of F at pt from one side, when F converges there. The exact
+ * substitution is used when it is finite and agrees with the extrapolated
+ * value gnum (within the tail still to go), then the limit machinery, and at
+ * last the extrapolated number itself. */
+static val_t di_limit_value(val_t F, val_t var, val_t pt, double p, int side,
+                            double gnum, double tail) {
+    double tol = 1e-3 * (1.0 + fabs(gnum)) + 3.0 * tail;
+    val_t v = V_FALSE;
+    bool ok = false;
+    ExnHandler h;
+    SCM_PROTECT(h, { v = sx_substitute(F, var, pt); ok = true; }, { (void)0; });
+    if (ok && (vis_fixnum(v) || vis_bignum(v) || vis_rational(v) || vis_flonum(v) || vis_complex(v))) {
+        double re = vis_complex(v) ? num_to_double(as_cpx(v)->real) : num_to_double(v);
+        if (isfinite(re) && fabs(re - gnum) <= tol) return v;
+    }
+    ok = false;
+    SCM_PROTECT(h, { v = sx_limit(F, var, num_make_float(p), side); ok = true; }, { (void)0; });
+    if (ok && (vis_fixnum(v) || vis_bignum(v) || vis_rational(v) || vis_flonum(v) || vis_complex(v))) {
+        double re = vis_complex(v) ? num_to_double(as_cpx(v)->real) : num_to_double(v);
+        if (isfinite(re) && fabs(re - gnum) <= tol) return v;
+    }
+    return num_make_float(gnum);
+}
+
+typedef struct { int kind; val_t v; } di_end;   /* kind 0: finite value v; +1/-1: +inf/-inf */
+
+static di_end di_end_of(val_t v) {
+    di_end e = {0, v};
+    if (vis_flonum(v) && isinf(vfloat(v))) e.kind = vfloat(v) > 0 ? 1 : -1;
+    return e;
+}
+
+/* The one-sided limit of F at a singular point pt (the double p). */
+static di_end di_singular_end(val_t F, val_t var, val_t pt, double p, int side, double room) {
+    double gnum = 0.0, tail = 0.0;
+    di_class c = di_classify(F, var, p, side, room, &gnum, &tail);
+    if (c == DI_UNKNOWN)
+        scm_raise(V_FALSE, "∫: the integrand is singular at x = %g and the antiderivative "
+                           "cannot be analysed there", p);
+    di_end e = {0, V_FALSE};
+    if (c == DI_DIV_POS) e.kind = 1;
+    else if (c == DI_DIV_NEG) e.kind = -1;
+    else e.v = di_limit_value(F, var, pt, p, side, gnum, tail);
+    return e;
+}
+
+static bool di_has_integral(val_t e, val_t var) {
+    check_c_stack_depth("symbolic");
+    if (!vis_symexpr(e)) return false;
+    SymExpr *se = as_symexpr(e);
+    if (se->op == SX_INTEGRATE && se->nargs >= 2 && vis_symvar(se->args[1]) &&
+        as_symvar(se->args[1])->name == as_symvar(var)->name) return true;
+    for (uint32_t i = 0; i < se->nargs; i++)
+        if (di_has_integral(se->args[i], var)) return true;
+    return false;
+}
+
+static bool di_real_bound(val_t v) {
+    return vis_fixnum(v) || vis_bignum(v) || vis_rational(v) || vis_flonum(v) || vis_mpfr(v);
+}
+
+val_t sx_definite_integral(val_t expr, val_t var, val_t a, val_t b) {
+    val_t F = sx_integrate(expr, var);
+    if (di_has_integral(F, var))
+        scm_raise(V_FALSE, "∫: no closed-form antiderivative for this integrand "
+                           "(use quad for a numerical value)");
+    if (!di_real_bound(a) || !di_real_bound(b) || !sx_depends_on(expr, var))
+        return sx_sub(sx_substitute(F, var, b), sx_substitute(F, var, a));
+
+    double da = num_to_double(a), db = num_to_double(b);
+    if (isnan(da) || isnan(db))
+        return sx_sub(sx_substitute(F, var, b), sx_substitute(F, var, a));
+    if (da == db) return (vis_flonum(a) || vis_flonum(b)) ? num_make_float(0.0) : vfix(0);   /* an empty interval */
+    bool rev = da > db;
+    double lo = rev ? db : da, hi = rev ? da : db;
+    val_t vlo = rev ? b : a, vhi = rev ? a : b;
+
+    double raw[DI_MAXPT];
+    int nraw = di_find_singular(expr, var, lo, hi, raw);
+    if (nraw <= 0)
+        return sx_sub(sx_substitute(F, var, b), sx_substitute(F, var, a));
+
+    /* The singular points: the ends (if the integrand is singular there) and
+     * the interior ones. */
+    bool lo_sing = false, hi_sing = false;
+    int nint = 0;
+    double pd[DI_MAXPT];
+    val_t pv[DI_MAXPT];
+    for (int i = 0; i < nraw; i++) {
+        int at_end;
+        val_t v = di_snap(raw[i], lo, hi, vlo, vhi, &at_end);
+        if (at_end < 0) lo_sing = true;
+        else if (at_end > 0) hi_sing = true;
+        else { pd[nint] = raw[i]; pv[nint] = v; nint++; }
+    }
+
+    /* An interior point where F is continuous (a removable singularity, or a
+     * peak that is only large) does not split the interval. */
+    int kept = 0;
+    double first_pole = 0.0; bool have_pole = false;
+    di_end lm[DI_MAXPT], rp[DI_MAXPT];
+    for (int i = 0; i < nint; i++) {
+        di_end l = di_singular_end(F, var, pv[i], pd[i], -1, pd[i] - (i ? pd[i - 1] : lo));
+        di_end r = di_singular_end(F, var, pv[i], pd[i], +1, (i + 1 < nint ? pd[i + 1] : hi) - pd[i]);
+        if (l.kind == 0 && r.kind == 0 &&
+            di_mag(num_sub(l.v, r.v)) <= 1e-9 * (1.0 + di_mag(l.v))) continue;
+        if (!have_pole) { have_pole = true; first_pole = pd[i]; }
+        pd[kept] = pd[i]; pv[kept] = pv[i]; lm[kept] = l; rp[kept] = r; kept++;
+    }
+    nint = kept;
+    if (nint == 0 && !lo_sing && !hi_sing)
+        return sx_sub(sx_substitute(F, var, b), sx_substitute(F, var, a));
+
+    /* Add up F(upper end) - F(lower end) over the pieces. */
+    val_t sum = vfix(0);
+    bool pos = false, neg = false;
+    for (int j = 0; j <= nint; j++) {
+        di_end lower, upper;
+        if (j == 0) {
+            lower = lo_sing ? di_singular_end(F, var, vlo, lo, +1, (nint ? pd[0] : hi) - lo)
+                            : di_end_of(sx_substitute(F, var, vlo));
+        } else {
+            lower = rp[j - 1];
+        }
+        if (j == nint) {
+            upper = hi_sing ? di_singular_end(F, var, vhi, hi, -1, hi - (nint ? pd[nint - 1] : lo))
+                            : di_end_of(sx_substitute(F, var, vhi));
+        } else {
+            upper = lm[j];
+        }
+        if (upper.kind == 0) sum = num_add(sum, upper.v); else if (upper.kind > 0) pos = true; else neg = true;
+        if (lower.kind == 0) sum = num_sub(sum, lower.v); else if (lower.kind > 0) neg = true; else pos = true;
+    }
+    val_t result;
+    if (pos && neg) {
+        if (have_pole)
+            scm_raise(V_FALSE, "∫: the integral diverges (the integrand is not integrable near x = %g; "
+                               "a principal value is not computed)", first_pole);
+        scm_raise(V_FALSE, "∫: the integral diverges");
+    }
+    if (pos) result = num_make_float(INFINITY);
+    else if (neg) result = num_make_float(-INFINITY);
+    else result = sum;
+    return rev ? num_neg(result) : result;
+}
+
 /* ---- Taylor series ---- */
 
 /* Coerce a flonum with an integer value to a fixnum so that subsequent
