@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797317426193,
+  "lastUpdate": 1797318459370,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31890,6 +31890,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 76.782,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "814f1b3eeb80aabe06f07d281536525c8539aa84",
+          "message": "Merge pull request #710 from deconstructo/fix/686-quaternion-edge-cases\n\nQuaternions: expt to a real power, log of zero, division by an exact zero (#686)",
+          "timestamp": "2026-12-15T18:06:42+11:00",
+          "tree_id": "0a94e6c572d9a690ce6d255475bdb36fc9569956",
+          "url": "https://github.com/deconstructo/curry/commit/814f1b3eeb80aabe06f07d281536525c8539aa84"
+        },
+        "date": 1797318457752,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.971,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.547,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 109.902,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 109.991,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 42.559,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 60.918,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 55.912,
             "unit": "ms"
           }
         ]
