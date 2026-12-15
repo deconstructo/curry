@@ -567,16 +567,25 @@ static val_t sx_operand(val_t v, const char *who) {
     return v;
 }
 
+static inline bool has_signed_zeros(val_t v) {
+    return vis_mpfr(v) || vis_complex(v) || vis_quat(v) || vis_oct(v);
+}
+
 val_t num_add(val_t a, val_t b) {
     /* Fast paths: fixnum check is a single tag-bit test (no memory dereference);
      * flonum check requires loading the type header — so fixnum always goes first. */
     if (vis_fixnum(a)) {
         if (vis_fixnum(b)) return add_fix(vunfix(a), vunfix(b));
-        if (vis_flonum(b)) return num_make_float((double)vunfix(a) + vfloat(b));
+        /* An exact 0 is the additive identity (#650): converting it to 0.0
+         * first would turn -0.0 into 0.0. */
+        if (vis_flonum(b)) return a == vfix(0) ? b : num_make_float((double)vunfix(a) + vfloat(b));
     } else if (vis_flonum(a)) {
-        if (vis_fixnum(b)) return num_make_float(vfloat(a) + (double)vunfix(b));
+        if (vis_fixnum(b)) return b == vfix(0) ? a : num_make_float(vfloat(a) + (double)vunfix(b));
         if (vis_flonum(b)) return num_make_float(vfloat(a) + vfloat(b));
     }
+    /* The same for the other types that have signed zeros inside (#650). */
+    if (a == vfix(0) && has_signed_zeros(b)) return b;
+    if (b == vfix(0) && has_signed_zeros(a)) return a;
     if (MPFR_PAIR(a, b)) return mpfr_num_add(a, b);
     /* Tuple addition distributes before symbolic so that 0+tuple and tuple+0
        work correctly when the zero is symbolic (e.g. from variadic accumulator). */
