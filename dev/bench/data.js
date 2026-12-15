@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797320373078,
+  "lastUpdate": 1797322357160,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32067,6 +32067,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 48.093,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "deb789902c6c314671f8f3009e5ce758ed0702a0",
+          "message": "Merge pull request #713 from deconstructo/fix/687-mpfr-expt-log-compare\n\nMPFR: expt with a non-integer exponent, log of a negative value, exact comparison, integer functions (#687)",
+          "timestamp": "2026-12-15T19:11:49+11:00",
+          "tree_id": "fc07cbbe5f6931ffb2f9005303a701561287355d",
+          "url": "https://github.com/deconstructo/curry/commit/deb789902c6c314671f8f3009e5ce758ed0702a0"
+        },
+        "date": 1797322355577,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.326,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.153,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 98.456,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 99.975,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 39.188,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 53.574,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 49.041,
             "unit": "ms"
           }
         ]
