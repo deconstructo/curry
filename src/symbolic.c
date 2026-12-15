@@ -4000,9 +4000,20 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (!other_inf) continue;
                     val_t g = limit_vanishing_equiv(args[i], var, point, dir, depth);
                     if (g == V_VOID) continue;
+                    /* constant factors come out first: the simplifier does not cancel x * 1/x in
+                     * 2 * x * 1/x, and c * lim(rest) is the limit anyway */
                     val_t *rep = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
-                    for (int j = 0; j < n; j++) rep[j] = (j == i) ? g : args[j];
-                    return sx_limit_inner(sx_simplify(sx_make_expr(SX_MUL, n, rep)), var, point, dir, depth + 1);
+                    int m = 0;
+                    val_t coef = vfix(1);
+                    for (int j = 0; j < n; j++) {
+                        val_t f = (j == i) ? g : args[j];
+                        if (!sx_depends_on(f, var)) coef = sx_mul(coef, f);
+                        else rep[m++] = f;
+                    }
+                    val_t rest = m == 1 ? rep[0] : sx_simplify(sx_make_expr(SX_MUL, m, rep));
+                    val_t r = sx_limit_inner(rest, var, point, dir, depth + 1);
+                    if (limit_holds_unevaluated(r)) return sx_limit_unevaluated(expr, var, point);
+                    return sx_simplify(sx_mul(coef, r));
                 }
             /* 0 times a limit that could not be taken is not 0 (x exp(1/x) at 0+ is
              * +inf): leave the product unevaluated instead of letting it fold. */

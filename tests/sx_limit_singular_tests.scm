@@ -177,6 +177,12 @@
 (check "x^4 log(1+1/x^2)^2 at infinity is 1" (lim (* (* x x x x) (expt (log (+ 1 (/ 1 (* x x)))) 2)) +inf.0) 1)
 (check "x^2 log(1+1/x^3) at infinity is 0" (lim (* (* x x) (log (+ 1 (/ 1 (* x x x))))) +inf.0) 0)
 
+(check "2 x sin(1/x) at infinity is 2" (lim (* 2 x (sin (/ 1 x))) +inf.0) 2)
+(check "-3 x atan(1/x) at -infinity is -3" (lim (* -3 x (atan (/ 1 x))) -inf.0) -3)
+(check "x sin(1/x) at -infinity is 1" (lim (* x (sin (/ 1 x))) -inf.0) 1)
+(check "x sin(sin(1/x)) at infinity is 1" (lim (* x (sin (sin (/ 1 x)))) +inf.0) 1)
+(check "x sin(sin x / x) at infinity is unevaluated" (unevaluated? (lim (* x (sin (/ (sin x) x))) +inf.0)) #t)
+
 ;; review: 1^inf forms are not 1.0 when the exponent limit cannot be taken
 (define (not-one? v) (not (and (number? v) (not (sym-expr? v)) (= v 1))))
 (check "((x+1)/x)^x is not 1" (not-one? (lim (expt (/ (+ x 1) x) x) +inf.0)) #t)
