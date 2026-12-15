@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797299932415,
+  "lastUpdate": 1797302499458,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31241,6 +31241,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 71.266,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a09084fb418d7db3fe7d23067dd36a1bc80269d",
+          "message": "Merge pull request #693 from deconstructo/fix/689-definite-integral-singularities\n\nDefinite integrals check the integrand for singular points (#689)",
+          "timestamp": "2026-12-15T13:40:46+11:00",
+          "tree_id": "4c8d6967746d008be3bef9adb56eb23ad8579bf2",
+          "url": "https://github.com/deconstructo/curry/commit/4a09084fb418d7db3fe7d23067dd36a1bc80269d"
+        },
+        "date": 1797302497430,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.656,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.096,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 192.432,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 183.959,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.618,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 98.318,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 84.574,
             "unit": "ms"
           }
         ]
