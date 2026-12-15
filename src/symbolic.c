@@ -3660,22 +3660,31 @@ static val_t limit_value(val_t expr, val_t var, val_t point, int dir, int depth)
  * +1, -1, or 0 when it cannot be told: two distances must agree. */
 static int limit_side_sign(val_t expr, val_t var, val_t point, int side) {
     double pt = vis_number(point) && !vis_complex(point) ? num_to_double(point) : 0.0;
-    double xs[2];
-    if (isinf(pt)) { double sg = pt > 0 ? 1.0 : -1.0; xs[0] = sg * 1e6; xs[1] = sg * 1e12; }
-    else {
-        double h = 1e-4 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
-        xs[0] = pt + side * h; xs[1] = pt + side * h * 1e-4;
+    enum { NPROBE = 5 };
+    double xs[NPROBE], vals[NPROBE];
+    if (isinf(pt)) {
+        double sg = pt > 0 ? 1.0 : -1.0, x = 100.0;
+        for (int i = 0; i < NPROBE; i++, x *= 100.0) xs[i] = sg * x;
+    } else {
+        double h = 1e-3 * (fabs(pt) > 1.0 ? fabs(pt) : 1.0);
+        for (int i = 0; i < NPROBE; i++, h *= 0.1) xs[i] = pt + side * h;
     }
+    /* Five distances, each ten times nearer the point: expr must keep one sign
+     * and shrink every step, and be at least ten times smaller at the end. Two
+     * samples could not tell a pole from an oscillation (x cos(1/x)) or from
+     * a function that is only 0 at the point itself (x - floor x at 1). */
     int sgn = 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < NPROBE; i++) {
         val_t v;
         if (!limit_try_subst(expr, var, num_make_float(xs[i]), &v)) return 0;
         if (!vis_number(v) || vis_complex(v)) return 0;
-        double d = num_to_double(v);
-        if (isnan(d) || d == 0.0) return 0;
-        int sg = d > 0 ? 1 : -1;
+        vals[i] = num_to_double(v);
+        if (isnan(vals[i]) || isinf(vals[i]) || vals[i] == 0.0) return 0;
+        int sg = vals[i] > 0 ? 1 : -1;
         if (i == 0) sgn = sg; else if (sg != sgn) return 0;
+        if (i > 0 && !(fabs(vals[i]) < fabs(vals[i - 1]))) return 0;
     }
+    if (!(fabs(vals[NPROBE - 1]) <= 0.1 * fabs(vals[0]))) return 0;
     return sgn;
 }
 
@@ -3696,6 +3705,17 @@ static bool limit_pole(int sign_p, val_t q, val_t var, val_t point, int dir, val
     }
     *out = num_make_float(sign_p * sq > 0 ? INFINITY : -INFINITY);
     return true;
+}
+
+/* Whether e holds an unevaluated (limit ...) node: a limit that could not be taken. */
+static bool limit_holds_unevaluated(val_t e) {
+    if (!vis_symexpr(e)) return false;
+    check_c_stack_depth("symbolic");
+    SymExpr *se = as_symexpr(e);
+    if (se->op == SX_LIMIT) return true;
+    for (uint32_t i = 0; i < se->nargs; i++)
+        if (limit_holds_unevaluated(se->args[i])) return true;
+    return false;
 }
 
 /* A factor that stays between fixed bounds, so that a factor tending to 0
@@ -3829,6 +3849,10 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (limit_bounded_factor(args[i]))
                         la[i] = sx_limit_inner(args[i], var, point, dir, depth);
             }
+            /* 0 times a limit that could not be taken is not 0 (x exp(1/x) at 0+ is
+             * +inf): leave the product unevaluated instead of letting it fold. */
+            for (int i = 0; i < n; i++)
+                if (limit_holds_unevaluated(la[i])) return sx_limit_unevaluated(expr, var, point);
             /* 0·∞: detect after taking individual limits and rewrite as ratio.
              * Heuristic: put the simpler (sym-var) factor in the denominator.
              * If the ∞ factor is a sym-var → use f/(1/g) = 0/0 form (faster convergence).
@@ -3901,6 +3925,16 @@ static bool limit_is_sqrt(val_t e) {
     return vis_symexpr(e) && as_symexpr(e)->op == SX_SQRT && as_symexpr(e)->nargs == 1;
 }
 
+/* A float coefficient that is nonzero but within roundoff of 0 next to numbers of
+ * size `scale`: whether it is a true zero is unknown, so the answer is not given
+ * ((sqrt(0.01 x^2 + x) - 0.1 x) at infinity: 0.1 is not exactly sqrt(0.01)). */
+static bool limit_roundoff_zero(val_t v, double scale) {
+    if (!vis_flonum(v)) return false;
+    double d = fabs(num_to_double(v));
+    return d != 0.0 && d <= 1e-9 * scale;
+}
+static double limit_abs(val_t v) { return fabs(num_to_double(v)); }
+
 /* sign of a real exact or inexact number: 1, -1 (0 for zero) */
 static int limit_num_sign(val_t v) { return num_is_zero(v) ? 0 : num_is_negative(v) ? -1 : 1; }
 
@@ -3931,8 +3965,12 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
         val_t d = k1 > k2 ? s1 : k2 > k1 ? s2 : num_add(s1, s2);
         val_t N[LIM_MAXDEG + 1];
         int nN = dP > dQ ? dP : dQ, dN = -1;
+        double sc = 1.0;
+        for (int i = 0; i <= dP; i++) if (limit_abs(Pc[i]) > sc) sc = limit_abs(Pc[i]);
+        for (int i = 0; i <= dQ; i++) if (limit_abs(Qc[i]) > sc) sc = limit_abs(Qc[i]);
         for (int i = 0; i <= nN; i++) {
             N[i] = num_sub(i <= dP ? Pc[i] : vfix(0), i <= dQ ? Qc[i] : vfix(0));
+            if (limit_roundoff_zero(N[i], sc)) return V_VOID;
             if (!num_is_zero(N[i])) dN = i;
         }
         if (dN < 0) return vfix(0);
@@ -3963,6 +4001,7 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
         else if (dB < k)  r = inf_pos;
         else {
             val_t lead = num_add(sa, Bc[dB]);
+            if (limit_roundoff_zero(lead, limit_abs(sa) + limit_abs(Bc[dB]))) return V_VOID;
             if (!num_is_zero(lead)) r = limit_num_sign(lead) > 0 ? inf_pos : inf_neg;
             else {
                 val_t N[2 * LIM_MAXDEG + 1];                /* N = P - B'^2 */
@@ -3970,6 +4009,10 @@ static val_t limit_inf_sqrt(val_t expr, val_t var) {
                 for (int i = 0; i <= nN; i++) N[i] = i <= dP ? Pc[i] : vfix(0);
                 for (int i = 0; i <= dB; i++)
                     for (int j = 0; j <= dB; j++) N[i + j] = num_sub(N[i + j], num_mul(Bc[i], Bc[j]));
+                double sc = 1.0;
+                for (int i = 0; i <= dP; i++) if (limit_abs(Pc[i]) > sc) sc = limit_abs(Pc[i]);
+                for (int i = 0; i <= dB; i++) if (limit_abs(Bc[i]) * limit_abs(Bc[i]) > sc) sc = limit_abs(Bc[i]) * limit_abs(Bc[i]);
+                for (int i = 0; i <= nN; i++) if (limit_roundoff_zero(N[i], sc)) return V_VOID;
                 for (int i = nN; i >= 0; i--) if (!num_is_zero(N[i])) { dN = i; break; }
                 val_t d = num_mul(vfix(2), sa);
                 if (dN < 0 || dN < k) r = vfix(0);
@@ -4437,6 +4480,11 @@ val_t sx_series(val_t expr, val_t var, val_t point, int n) {
             }, { (void)0; });
             if (!_subst_ok) {
                 ck = sx_limit(fk, var, point, 0);
+                /* The substitution raised: a pole (or worse). Before the limit code
+                 * handled poles this raised; a coefficient of inf or an unevaluated
+                 * limit is not a Taylor coefficient (#690). */
+                if ((vis_flonum(ck) && !isfinite(num_to_double(ck))) || limit_holds_unevaluated(ck))
+                    scm_raise(V_FALSE, "series: the function or a derivative has a pole at the point (use laurent)");
             } else if (vis_symexpr(ck) && as_symexpr(ck)->op == SX_DIV) {
                 /* 0/0: check if denominator is zero at point, guarding against poles */
                 bool _denom_zero = false;

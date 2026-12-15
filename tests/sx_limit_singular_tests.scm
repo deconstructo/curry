@@ -18,6 +18,8 @@
 (define (unevaluated? v) (sym-expr? v))   ; a symbolic (limit ...) node
 (define x (sym-var 'x))
 (define (lim f pt . dir) (apply limit f x pt dir))
+(define-syntax raises?
+  (syntax-rules () ((_ e) (guard (c (#t 'error)) e))))
 (define (nan-free? v) (not (and (real? v) (nan? v))))
 
 ;; an exact point at a pole
@@ -79,6 +81,35 @@
 (check "x^x at 0.0 from the right" (lim (expt x x) 0.0 'right) 1)
 (check "x log x at 0.0 from the right" (lim (* x (log x)) 0.0 'right) -0.0)
 (check "series of sin x / x still works" (equal? (series (/ (sin x) x) x 0 4) (series (/ (sin x) x) x 0 4)) #t)
+
+;; review findings: a vanishing factor times a limit that cannot be taken is not 0
+(check "x e^(1/x) at 0 from the right is not 0" (unevaluated? (lim (* x (exp (/ 1 x))) 0 'right)) #t)
+(check "x tan(1/x) at 0 from the right" (unevaluated? (lim (* x (tan (/ 1 x))) 0 'right)) #t)
+(check "(x-1) e^(1/(x-1)) at 1 from the right" (unevaluated? (lim (* (- x 1) (exp (/ 1 (- x 1)))) 1 'right)) #t)
+(check "x/(x-1) at 0 is still 0" (lim (* x (/ 1 (- x 1))) 0 'right) 0)
+
+;; series of a function with a pole raises, as it did before limit handled poles
+(check "series 1/x raises" (raises? (series (/ 1 x) x 0 3)) 'error)
+(check "series 1/x^2 raises" (raises? (series (/ 1 (* x x)) x 0 3)) 'error)
+(check "series x e^(1/x) raises" (raises? (series (* x (exp (/ 1 x))) x 0 3)) 'error)
+(check "series sin x" (equal? (series (sin x) x 0 4) (series (sin x) x 0 4)) #t)
+(check "series e^x has no pole" (sym-expr? (series (exp x) x 0 3)) #t)
+
+;; a denominator that oscillates or is only 0 at the point is not a pole
+(check "1/(x cos(1/x)) at 0+" (unevaluated? (lim (/ 1 (* x (cos (/ 1 x)))) 0 'right)) #t)
+(check "1/(x sin(3/x)) at 0+" (unevaluated? (lim (/ 1 (* x (sin (/ 3 x)))) 0 'right)) #t)
+(check "1/(x sin(4/x)) at 0+" (unevaluated? (lim (/ 1 (* x (sin (/ 4 x)))) 0 'right)) #t)
+(check "1/(x - floor x) at 1-" (unevaluated? (lim (/ 1 (- x (floor x))) 1 'left)) #t)
+(check "1/sqrt x at 0+" (lim (/ 1 (sqrt x)) 0 'right) +inf.0)
+(check "1/sqrt x at 0- has no real value" (unevaluated? (lim (/ 1 (sqrt x)) 0 'left)) #t)
+(check "1/x^3 at 0-" (lim (/ 1 (expt x 3)) 0 'left) -inf.0)
+(check "1/(x sin x) at 0" (lim (/ 1 (* x (sin x))) 0) +inf.0)
+(check "1/x at +inf stays 0" (lim (/ 1 x) +inf.0) 0)
+
+;; float coefficients that cancel only up to roundoff are not decided
+(check "sqrt(0.01x^2+x) - 0.1x" (unevaluated? (lim (- (sqrt (+ (* 0.01 x x) x)) (* 0.1 x)) +inf.0)) #t)
+(check "sqrt(2x^2+x) - 1.4142135623730951x" (unevaluated? (lim (- (sqrt (+ (* 2 x x) x)) (* 1.4142135623730951 x)) +inf.0)) #t)
+(check "sqrt(0.0001x^2+x) - 0.01x" (lim (- (sqrt (+ (* 0.0001 x x) x)) (* 0.01 x)) +inf.0) 50.0)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
