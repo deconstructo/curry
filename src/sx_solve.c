@@ -125,7 +125,10 @@ static void peel(val_t lhs, val_t rhs, val_t var, val_t *out, long *budget) {
         scm_raise(V_FALSE, "isolate: too many cases for %s (nested even powers)", var_name(var));
 
     if (vis_symvar(lhs)) {                 /* the only occurrence: lhs is var */
-        if (vis_number(rhs) && !num_is_finite(rhs))
+        /* A non-finite value, or a complex one (asin, acosh, expt of a negative
+         * number now return one outside the real domain, #679): isolate gives
+         * real values only. */
+        if (vis_number(rhs) && (vis_complex(rhs) || !num_is_finite(rhs)))
             scm_raise(V_FALSE, "isolate: %s has no finite real value here", var_name(var));
         *out = scm_cons(sx_simplify(rhs), *out);
         return;
