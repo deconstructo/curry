@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797298668412,
+  "lastUpdate": 1797299932415,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -31182,6 +31182,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 86.341,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d95ec4e8ed94501b43f95783efc2c04f37a38fc2",
+          "message": "Merge pull request #677 from deconstructo/docs/671-monitoring-guide\n\nguide-monitoring: use json-stringify and the container addresses (#671)",
+          "timestamp": "2026-12-15T12:57:49+11:00",
+          "tree_id": "c150e24043f988fb4e7d4b292d362779043bba44",
+          "url": "https://github.com/deconstructo/curry/commit/d95ec4e8ed94501b43f95783efc2c04f37a38fc2"
+        },
+        "date": 1797299930710,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.46,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.828,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 151.664,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 156.927,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 51.486,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 84.118,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.266,
             "unit": "ms"
           }
         ]
