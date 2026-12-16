@@ -471,6 +471,15 @@ static val_t prim_mod_expt(int ac, val_t *av, void *ud) {
     load_z(e, av[1], "mod-expt");
     load_z(m, av[2], "mod-expt");
     if (mpz_sgn(m) == 0) { mpz_clears(b,e,m,r,NULL); scm_raise(V_FALSE, "mod-expt: modulus is zero"); }
+    if (mpz_sgn(e) < 0) {
+        /* b^-n is (b^-1)^n, and mpz_powm divides by zero where b has no inverse.
+         * Modulo 1 or -1 everything is 0, and the inverse is not defined. */
+        if (mpz_cmpabs_ui(m, 1) == 0) mpz_set_ui(b, 0);
+        else if (mpz_invert(b, b, m) == 0) {
+            mpz_clears(b,e,m,r,NULL); scm_raise(V_FALSE, "mod-expt: base is not invertible");
+        }
+        mpz_neg(e, e);
+    }
     mpz_powm(r, b, e, m);
     val_t out = z_to_val(r);
     mpz_clears(b, e, m, r, NULL);

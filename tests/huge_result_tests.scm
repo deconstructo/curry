@@ -71,6 +71,15 @@
 (refused "with-precision" (with-precision 4294967296 (lambda () (mpfr 1)))
          "call-with-precision: precision out of range")
 
+(refused "gamma" (gamma 1000000000) "gamma: result too large")
+(refused "gamma half" (gamma 2000000001/2) "gamma: result too large")
+(check "gamma small" (gamma 5) 24)
+
+;; mpz_powm divided by zero for a negative exponent without an inverse
+(refused "mod-expt not invertible" (mod-expt 2 -1 4) "mod-expt: base is not invertible")
+(check "mod-expt inverse" (mod-expt 3 -1 7) 5)
+(check "mod-expt modulo 1" (mod-expt 2 -1 1) 0)
+
 ;; small results from large arguments still work
 (check "1^n" (expt 1 100000000000) 1)
 (check "(-1)^n" (expt -1 100000000001) -1)

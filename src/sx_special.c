@@ -213,6 +213,8 @@ val_t sx_spherical_harmonic(val_t l_v, val_t m_v, val_t theta, val_t phi) {
 /* ========================================================================== */
 
 static val_t exact_factorial(long n) {
+    /* refuse at once, not after hours of multiplying up to the limit (#746) */
+    if (n > 2) num_check_bits((double)n * (log2((double)n) - 1.4427), "gamma");
     val_t r = Q(1);
     for (long k = 2; k <= n; k++) r = num_mul(r, Q(k));
     return r;
@@ -248,6 +250,8 @@ val_t sx_gamma(val_t z) {
         if (den_v == 2 && num_v > 0 && num_v % 2 == 1) {
             /* Γ((2k+1)/2) = (2k-1)!!/(2^k) * √π, where k = (num_v-1)/2 */
             long k = (num_v - 1) / 2;
+            /* (2k-1)!! has about k log2(2k / e) bits */
+            if (k > 2) num_check_bits((double)k * (log2((double)k) - 0.4427), "gamma");
             val_t doublefac = Q(1);
             for (long j = 2*k - 1; j >= 1; j -= 2) doublefac = num_mul(doublefac, Q(j));
             val_t coeff    = num_div(doublefac, num_expt(Q(2), Q(k)));
