@@ -53,8 +53,12 @@ and is always alive. A reply to top-level code therefore works:
 (receive 100)        ; => the message, or #f after 100 ms
 ```
 
-A `(receive)` on the main thread can be interrupted (Ctrl-C at the REPL raises
-`interrupted`); an actor's `receive` cannot. `(exit! reason)` on the main thread
+A `(receive)` on the main thread looks for an interrupt requested through
+`vm_interrupt_request` (the Jupyter kernel's interrupt button) every 100 ms and raises
+`interrupted`; an actor's `receive` cannot be interrupted. The plain REPL has no
+SIGINT handler, so Ctrl-C ends the process there. The identity belongs to the thread
+that initialised the runtime, so an embedder that runs code on another thread (the
+Jupyter kernel may) does not get it: `(self)` is `#f` there and `(receive)` raises. `(exit! reason)` on the main thread
 raises as it does anywhere and does not mark it dead. A thread that is not an
 actor and not the main thread (a work-pool worker) has no identity: `(self)` is
 `#f` and `(receive)` raises.

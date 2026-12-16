@@ -204,11 +204,12 @@ static val_t mailbox_pop_wait(Mailbox *m, long timeout_ms, bool *timed_out) {
  * The main thread gets an actor identity on first use of (self) or (receive), so that
  * `(send! a (self))` has somewhere for the reply to go. It has id 0, the name `main`, a
  * mailbox of its own and is always alive. It is created lazily and only on the thread that
- * ran actors_init (the main thread): another thread that is not an actor (a work-pool
- * worker, an SRFI 18 thread) keeps no identity, as before. */
+ * ran actors_init (the main thread: the plain REPL, scripts and -e run user code there; an
+ * embedder that runs code on another thread, such as the Jupyter kernel, does not get it):
+ * another thread that is not an actor (a work-pool worker) keeps no identity, as before. */
 static pthread_t main_thread;
 static bool      main_thread_known = false;
-static val_t     main_actor_val = 0;   /* static data is scanned by the collector */
+static _Atomic val_t main_actor_val = 0;   /* static data is scanned by the collector; atomic: is_main_actor reads it from actor threads */
 
 static Actor *main_actor_get(void) {
     if (current_actor) return current_actor;
@@ -229,13 +230,15 @@ static Actor *main_actor_get(void) {
     atomic_init(&a->ns_in_body,    0);
     atomic_init(&a->mailbox_depth, 0);
     a->spawn_ns  = mono_ns();
-    main_actor_val = vptr(a);
+    atomic_store_explicit(&main_actor_val, vptr(a), memory_order_release);
     actor_registry_add(a);
     current_actor = a;
     return a;
 }
 
-static bool is_main_actor(Actor *a) { return a && main_actor_val == vptr(a); }
+static bool is_main_actor(Actor *a) {
+    return a && atomic_load_explicit(&main_actor_val, memory_order_acquire) == vptr(a);
+}
 
 /* ---- Actor thread entry ---- */
 
@@ -449,21 +452,30 @@ val_t actor_receive(val_t actor_val, long timeout_ms) {
     Actor *a = vis_actor(actor_val) ? as_actor(actor_val) : main_actor_get();
     if (!a) return V_FALSE;
     if (!is_main_actor(a)) return mailbox_pop_wait(a->mailbox, timeout_ms, NULL);
-    /* The main thread is the one a user interrupts (Ctrl-C at the REPL): wait in slices and
-     * look at the interrupt flag between them, as the VM does at each instruction. An actor's
-     * thread has no such way to be stopped, as before. */
-    long remaining = timeout_ms;
+    /* The main thread is the thread an embedder interrupts through vm_interrupt_request (the
+     * Jupyter kernel does; the plain REPL installs no SIGINT handler): wait in slices and look
+     * at the interrupt flag between them, as the VM does at each instruction. An actor's
+     * thread has no such way to be stopped, as before. The deadline is read from the monotonic
+     * clock, so the slices do not add up to more than the timeout. */
+    uint64_t deadline = timeout_ms >= 0 ? mono_ns() + (uint64_t)timeout_ms * 1000000ULL : 0;
     for (;;) {
-        long slice = (remaining < 0 || remaining > 100) ? 100 : remaining;
+        long slice = 100;
+        if (timeout_ms >= 0) {
+            uint64_t now = mono_ns();
+            if (now >= deadline) {
+                /* a message that is already queued is still taken: a zero wait */
+                bool t0 = false;
+                val_t msg = mailbox_pop_wait(a->mailbox, 0, &t0);
+                return t0 ? V_FALSE : msg;
+            }
+            long left_ms = (long)((deadline - now + 999999ULL) / 1000000ULL);
+            if (left_ms < slice) slice = left_ms;
+        }
         bool timed_out = false;
         val_t msg = mailbox_pop_wait(a->mailbox, slice, &timed_out);
         if (!timed_out) return msg;
         if (vm_interrupt_pending() && vm_interrupt_pending_and_clear())
             scm_raise_code(EC_INTERRUPTED, "interrupted");
-        if (remaining >= 0) {
-            remaining -= slice;
-            if (remaining <= 0) return V_FALSE;
-        }
     }
 }
 
