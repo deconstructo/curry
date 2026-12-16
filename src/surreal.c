@@ -335,8 +335,13 @@ val_t sur_expt(val_t base, val_t exp) {
         intptr_t n = vunfix(exp);
         if (n == 0) return SUR_ONE;
         if (n < 0) return sur_div(SUR_ONE, sur_expt(base, vfix(-n)));
-        val_t r = SUR_ONE;
-        for (intptr_t i = 0; i < n && i < MAX_TERMS; i++) r = sur_mul(r, base);
+        /* by squaring: the loop that multiplied n times stopped at MAX_TERMS, so (expt t 100) was
+         * (expt t 64) (#728) */
+        val_t r = SUR_ONE, bb = base;
+        for (intptr_t k = n; k > 0; k >>= 1) {
+            if (k & 1) r = sur_mul(r, bb);
+            if (k > 1) bb = sur_mul(bb, bb);
+        }
         return r;
     }
 
@@ -426,8 +431,10 @@ val_t sur_epsilon_part(val_t a) { return coeff_at_exp(a, vfix(-1)); }
 /* A nested (auto-diff ...) gives the inner call its own infinitesimal ω^-1000, so that the two
  * do not mix. A function that is lifted to first order (sin, exp, sqrt, ...) drops the product of
  * the two, which is the second derivative: raise rather than answer 0 (#728). */
+CURRY_THREAD_LOCAL int sur_ad_depth = 0;
+
 void sur_check_not_nested(val_t delta, const char *name) {
-    if (!vis_surreal(delta)) return;
+    if (sur_ad_depth < 2 || !vis_surreal(delta)) return;   /* only inside another auto-diff */
     Surreal *s = as_surreal(delta);
     for (int i = 0; i < s->nterms; i++)
         if (num_cmp(s->data[2*i], vfix(-SUR_NESTED_BASE)) <= 0 && !num_is_zero(s->data[2*i+1]))

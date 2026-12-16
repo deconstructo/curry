@@ -988,8 +988,9 @@ static val_t prim_quad_frac_int(int ac, val_t *av, void *ud) {
 /* Auto-differentiation: f'(x) via f(x + ε) */
 /* Each nested (auto-diff ...) has its own infinitesimal, so the derivatives do not mix: ω^-1 at
  * the outer level, ω^-1000 inside one call, ω^-1000000 inside two (#728). The level is the number
- * of calls running on this thread. */
-static CURRY_THREAD_LOCAL int ad_depth = 0;
+ * of calls running on this thread (sur_ad_depth); a cleanup on the wind stack gives it back on a
+ * normal return, an error and a continuation escape alike, and is transparent to raise-continuable. */
+static void ad_depth_restore(void *arg) { sur_ad_depth = (int)(intptr_t)arg; }
 
 /* The derivative carried by a value f(x + e) at the level of `scale`, see prim_auto_diff. */
 static val_t ad_derivative(val_t fval, long scale, val_t x, val_t f) {
@@ -1001,6 +1002,8 @@ static val_t ad_derivative(val_t fval, long scale, val_t x, val_t f) {
     if (vis_symbolic(fval)) {
         /* the function met a symbolic value (a constant like y): differentiate it as an expression
          * of a fresh variable, then put x back */
+        if (scale > 1)
+            scm_raise(V_FALSE, "auto-diff: a symbolic value inside another auto-diff is not supported");
         val_t v = sx_make_var(sym_intern_cstr("%auto-diff-var"));
         val_t expr = apply(f, scm_cons(v, V_NIL));
         if (!vis_symbolic(expr)) return vfix(0);
@@ -1046,29 +1049,18 @@ static val_t prim_auto_diff(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t f = av[0];
     val_t x = av[1];
-    if (ad_depth >= 4)
+    if (sur_ad_depth >= 4)
         scm_raise(V_FALSE, "auto-diff: more than four calls inside one another are not supported");
+    int level = sur_ad_depth;
     long scale = 1;
-    for (int i = 0; i < ad_depth; i++) scale *= SUR_NESTED_BASE;
+    for (int i = 0; i < level; i++) scale *= SUR_NESTED_BASE;
     val_t eps = scale == 1 ? SUR_EPSILON : sur_make_term(vfix((intptr_t)-scale), vfix(1));
     val_t x_eps = sur_add(sur_from_val(x), eps);
-    val_t fval;
-    /* the depth is given back on a normal return and on an error alike */
-    ExnHandler h;
-    h.saved_jit_depth = jit_depth_save();
-    h.handler_proc = V_FALSE;
-    ad_depth++;
-    CTL_LINK_HANDLER(h);
-    if (setjmp(h.jmp) == 0) {
-        fval = apply(f, scm_cons(x_eps, V_NIL));
-        CTL_UNLINK_HANDLER(h);
-        ad_depth--;
-    } else {
-        CTL_UNLINK_HANDLER(h);
-        jit_depth_restore(h.saved_jit_depth);
-        ad_depth--;
-        scm_raise_val(h.exn);
-    }
+    sur_ad_depth = level + 1;
+    WindFrame *wf = wind_push_cleanup(ad_depth_restore, (void *)(intptr_t)level);
+    val_t fval = apply(f, scm_cons(x_eps, V_NIL));
+    ad_depth_restore((void *)(intptr_t)level);   /* the derivative below runs at this level, not inside f */
+    wind_pop_cleanup(wf);
     return ad_derivative(fval, scale, x, f);
 }
 

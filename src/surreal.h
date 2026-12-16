@@ -67,6 +67,7 @@ val_t sur_real_part(val_t a);             /* coefficient of ω⁰ */
 val_t sur_omega_part(val_t a);            /* coefficient of ω¹ */
 val_t sur_epsilon_part(val_t a);          /* coefficient of ω⁻¹ */
 #define SUR_NESTED_BASE 1000              /* the infinitesimal of an inner auto-diff is ω^-1000 (#728) */
+extern CURRY_THREAD_LOCAL int sur_ad_depth;   /* auto-diff calls running on this thread */
 void  sur_check_not_nested(val_t delta, const char *name);   /* raises if delta holds an inner-derivative infinitesimal */
 
 /* ---- Conversion ---- */
