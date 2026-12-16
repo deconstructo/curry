@@ -6,6 +6,7 @@
 #include "port.h"
 #include "symbol.h"
 #include "builtins.h"
+#include "interrupt.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -130,7 +131,8 @@ static void mailbox_push(Mailbox *m, val_t msg, Actor *target) {
     }
 }
 
-static val_t mailbox_pop_wait(Mailbox *m, long timeout_ms) {
+static val_t mailbox_pop_wait(Mailbox *m, long timeout_ms, bool *timed_out) {
+    if (timed_out) *timed_out = false;
     pthread_mutex_lock(&m->mutex);
     /* Issue #223: gc_thread_unpark() may wait for a collector (see
      * mailbox_push). It must never be called while holding m->mutex: a
@@ -175,6 +177,7 @@ static val_t mailbox_pop_wait(Mailbox *m, long timeout_ms) {
             if (rc != 0 && m->q.head == m->q.tail) {
                 pthread_mutex_unlock(&m->mutex);
                 gc_thread_unpark();
+                if (timed_out) *timed_out = true;
                 return V_FALSE;  /* timeout */
             }
         }
@@ -196,6 +199,43 @@ static val_t mailbox_pop_wait(Mailbox *m, long timeout_ms) {
     }
     return msg;
 }
+
+/* ---- The main thread as an actor (#613) ----
+ * The main thread gets an actor identity on first use of (self) or (receive), so that
+ * `(send! a (self))` has somewhere for the reply to go. It has id 0, the name `main`, a
+ * mailbox of its own and is always alive. It is created lazily and only on the thread that
+ * ran actors_init (the main thread): another thread that is not an actor (a work-pool
+ * worker, an SRFI 18 thread) keeps no identity, as before. */
+static pthread_t main_thread;
+static bool      main_thread_known = false;
+static val_t     main_actor_val = 0;   /* static data is scanned by the collector */
+
+static Actor *main_actor_get(void) {
+    if (current_actor) return current_actor;
+    if (!main_thread_known || !pthread_equal(pthread_self(), main_thread)) return NULL;
+    Actor *a = CURRY_NEW_PINNED(Actor);
+    a->hdr.type  = T_ACTOR;
+    a->hdr.flags = 0;
+    a->id        = 0;
+    a->mailbox   = mailbox_new();
+    a->closure   = V_FALSE;
+    a->parent    = NULL;
+    a->name      = sym_intern_cstr("main");
+    a->alive     = true;
+    a->thread    = pthread_self();
+    pthread_mutex_init(&a->lock, NULL);
+    atomic_init(&a->msgs_received, 0);
+    atomic_init(&a->msgs_sent,     0);
+    atomic_init(&a->ns_in_body,    0);
+    atomic_init(&a->mailbox_depth, 0);
+    a->spawn_ns  = mono_ns();
+    main_actor_val = vptr(a);
+    actor_registry_add(a);
+    current_actor = a;
+    return a;
+}
+
+static bool is_main_actor(Actor *a) { return a && main_actor_val == vptr(a); }
 
 /* ---- Actor thread entry ---- */
 
@@ -291,7 +331,10 @@ static void *actor_thread(void *arg) {
 /* ---- Public API ---- */
 
 void actors_init(void) {
-    /* Nothing needed: GC is already thread-safe after gc_init() */
+    /* GC is already thread-safe after gc_init(). The thread that initialises the runtime is
+     * the main thread: it may become an actor on demand (main_actor_get). */
+    main_thread = pthread_self();
+    main_thread_known = true;
 }
 
 val_t actor_spawn(val_t closure, val_t args) {
@@ -403,18 +446,34 @@ void actor_send(val_t actor_val, val_t msg) {
  * request another actor's mailbox here, that assumption breaks; keep
  * this comment and mailbox_pop_wait's own in sync with any such change. */
 val_t actor_receive(val_t actor_val, long timeout_ms) {
-    Actor *a = vis_actor(actor_val) ? as_actor(actor_val) : current_actor;
+    Actor *a = vis_actor(actor_val) ? as_actor(actor_val) : main_actor_get();
     if (!a) return V_FALSE;
-    return mailbox_pop_wait(a->mailbox, timeout_ms);
+    if (!is_main_actor(a)) return mailbox_pop_wait(a->mailbox, timeout_ms, NULL);
+    /* The main thread is the one a user interrupts (Ctrl-C at the REPL): wait in slices and
+     * look at the interrupt flag between them, as the VM does at each instruction. An actor's
+     * thread has no such way to be stopped, as before. */
+    long remaining = timeout_ms;
+    for (;;) {
+        long slice = (remaining < 0 || remaining > 100) ? 100 : remaining;
+        bool timed_out = false;
+        val_t msg = mailbox_pop_wait(a->mailbox, slice, &timed_out);
+        if (!timed_out) return msg;
+        if (vm_interrupt_pending() && vm_interrupt_pending_and_clear())
+            scm_raise_code(EC_INTERRUPTED, "interrupted");
+        if (remaining >= 0) {
+            remaining -= slice;
+            if (remaining <= 0) return V_FALSE;
+        }
+    }
 }
 
 val_t actor_self(void) {
-    if (!current_actor) return V_FALSE;
-    return vptr(current_actor);
+    Actor *a = main_actor_get();
+    return a ? vptr(a) : V_FALSE;
 }
 
 void actor_exit(val_t reason) {
-    if (current_actor) {
+    if (current_actor && !is_main_actor(current_actor)) {
         pthread_mutex_lock(&current_actor->lock);
         current_actor->alive = false;
         pthread_mutex_unlock(&current_actor->lock);

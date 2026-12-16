@@ -1320,7 +1320,7 @@ Actors are lightweight concurrent processes. Each actor runs in its own thread s
 (define msg (receive))
 
 ; Who am I?
-(self)               ; => current actor handle
+(self)               ; => current actor handle (the main thread is an actor: id 0, name main)
 
 ; Check if alive
 (actor-alive? a)

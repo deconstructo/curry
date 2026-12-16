@@ -22,7 +22,7 @@
  *   (send! actor msg)       -> void
  *   (receive)               -> msg       ; blocks until message arrives
  *   (receive timeout-ms)    -> msg or #f ; with timeout
- *   (self)                  -> actor     ; current actor
+ *   (self)                  -> actor     ; current actor; the main thread is one (id 0, name main)
  *   (actor-id actor)        -> fixnum
  *   (actor-alive? actor)    -> bool
  *   (link! actor)           ; link current actor to actor (bidirectional exit notify)
@@ -50,7 +50,8 @@ uint64_t actor_id(val_t actor);
 val_t    actor_stats(val_t actor);   /* alist of profiling counters */
 val_t    actors_list(void);          /* list of all live-or-just-exited actors */
 
-/* Thread-local current actor (NULL in main thread) */
+/* Thread-local current actor: NULL in a thread that is not an actor, and in the main thread
+ * until it first asks for (self) or (receive) (#613) */
 extern CURRY_THREAD_LOCAL Actor *current_actor;
 
 #endif /* CURRY_ACTORS_H */

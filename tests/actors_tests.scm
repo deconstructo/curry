@@ -446,16 +446,15 @@
                (else (loop (+ id 1)))))
        #t)
 
-;;; #552: the main thread is not an actor, so send!/receive there raise
-;;; instead of dropping the message or returning #f at once.
+;;; #552: send! to something that is not an actor raises instead of dropping the message.
 (check "send! to #f raises"
        (guard (e (#t 'raised)) (send! #f 1) 'no-error) 'raised)
 (check "send! to a non-actor raises"
        (guard (e (#t 'raised)) (send! 42 1) 'no-error) 'raised)
-(check "receive on the main thread raises"
-       (guard (e (#t 'raised)) (receive) 'no-error) 'raised)
-(check "receive with a timeout on the main thread raises"
-       (guard (e (#t 'raised)) (receive 10) 'no-error) 'raised)
+;;; #613: the main thread has an actor identity and a mailbox, so (receive 10) on it waits
+;;; and returns #f when nothing came (a bare (receive) would block this test forever).
+(check "receive with a timeout on the main thread returns #f"
+       (receive 10) #f)
 ;;; An actor can still reply to another actor's (self).
 (define r552 (make-semaphore 0))
 (define got552 #f)

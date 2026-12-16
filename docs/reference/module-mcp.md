@@ -371,7 +371,7 @@ Supported `type` values: `"string"`, `"number"`, `"integer"`, `"boolean"`,
   serialised by a mutex (Scheme evaluator is single-threaded); keepalive comments
   sent every 15 s; up to 1 MB per JSON-RPC message.
 - Scheme global state persists across tool calls for the lifetime of the server process.
-- `(self)` is not available from tool handlers (main thread is not an actor).
+- `(self)` is `#f` in a tool handler that runs on a connection thread (only the main thread, and actors, have an identity).
 - Tool exceptions are caught and returned as JSON-RPC error responses
   (`code: -32603`); the server continues running normally.
 - Auth tokens in `self-contained` mode are stored in process memory only.

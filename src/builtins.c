@@ -3465,7 +3465,7 @@ static val_t prim_send(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
 static val_t prim_receive(int ac, val_t *av, void *ud) {(void)ud;
     if (vis_false(actor_self()))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
-                       "receive: not running in an actor (the main thread has no mailbox)");
+                       "receive: not running in an actor or the main thread");
     long timeout = ac>0 ? (long)vunfix(av[0]) : -1;
     return actor_receive(actor_self(), timeout);
 }
