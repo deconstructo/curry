@@ -1248,7 +1248,7 @@ static val_t sx_simplify_impl(val_t expr) {
         if (is_one(b)) return a;
         if (sx_equal(a, b)) return vfix(1);  /* f/f = 1 */
         /* a / (b / c) = (a c) / b: (/ 1 (/ 1 (expt x 2))) is x^2 (#733) */
-        if (vis_symexpr(b) && as_symexpr(b)->op == SX_DIV && as_symexpr(b)->nargs == 2)
+        if (vis_symexpr(b) && as_symexpr(b)->op == SX_DIV && as_symexpr(b)->nargs == 2 && !is_zero(as_symexpr(b)->args[1]))
             return sx_simplify(sx_expr2(SX_DIV, sx_simplify(sx_expr2(SX_MUL, a, as_symexpr(b)->args[1])), as_symexpr(b)->args[0]));
         {   /* common factors: (2 x) / x = 2, x^2 / x = x, (x y) / (x z) = y / z (#723) */
             val_t c = sx_cancel_quotient(a, b);
@@ -3749,6 +3749,18 @@ static val_t sx_ratio_simplify(val_t num, val_t den) {
 
 #define LHOPITAL_MAX 5
 
+/* True when a NaN number (a flonum, or a part of a complex) occurs anywhere in e: substituting an
+ * infinity into a symbolic expression leaves such a hole, e.g. (exp (* +nan.0+inf.0i y)) (#733). */
+static bool limit_has_nan(val_t e) {
+    if (vis_flonum(e)) return isnan(num_to_double(e));
+    if (vis_complex(e)) return limit_has_nan(as_cpx(e)->real) || limit_has_nan(as_cpx(e)->imag);
+    if (!vis_symexpr(e)) return false;
+    check_c_stack_depth("symbolic");
+    SymExpr *se = as_symexpr(e);
+    for (uint32_t i = 0; i < se->nargs; i++) if (limit_has_nan(se->args[i])) return true;
+    return false;
+}
+
 static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int depth);
 
 static val_t sx_limit_unevaluated(val_t expr, val_t var, val_t point) {
@@ -3924,20 +3936,49 @@ static bool limit_positive_near(val_t expr, val_t var, val_t point, int dir) {
 
 /* A factor that stays between fixed bounds, so that a factor tending to 0
  * makes the product tend to 0. */
-/* True when e holds a complex number anywhere. */
-static bool limit_has_complex(val_t e) {
-    if (vis_complex(e)) return true;
+/* The variable of the limit being taken and whether its point is real (a real number or +-inf):
+ * set by sx_limit, so that limit_real_valued can tell a real expression from one that may be
+ * complex (#733). */
+static CURRY_THREAD_LOCAL val_t limit_cur_var = 0;   /* gc-ok: the limit variable, held by the expression being limited */
+static CURRY_THREAD_LOCAL bool  limit_cur_real = false;
+
+/* True when e is known to be real for a real value of the limit variable: real numbers, the
+ * limit variable itself (at a real point), and sums, products, integer powers and the entire
+ * real functions of such. A symbolic constant, sqrt, log, acos... may be complex: not known. */
+static bool limit_real_valued(val_t e) {
+    if (vis_number(e)) return !vis_complex(e) && !vis_symbolic(e) && !vis_surreal(e);
+    if (e == limit_cur_var) return limit_cur_real;
     if (!vis_symexpr(e)) return false;
     check_c_stack_depth("symbolic");
     SymExpr *se = as_symexpr(e);
-    for (uint32_t i = 0; i < se->nargs; i++) if (limit_has_complex(se->args[i])) return true;
+    val_t op = se->op;
+    if (op == SX_ADD || op == SX_SUB || op == SX_MUL || op == SX_NEG) {
+        for (uint32_t i = 0; i < se->nargs; i++) if (!limit_real_valued(se->args[i])) return false;
+        return true;
+    }
+    if (op == SX_EXPT && se->nargs == 2)
+        return vis_fixnum(se->args[1]) && limit_real_valued(se->args[0]);
+    if (se->nargs == 1 && (op == SX_EXP || op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH ||
+                           op == SX_SINH || op == SX_COSH))
+        return limit_real_valued(se->args[0]);
     return false;
 }
 
-/* An exponent i y with y real: a product of one pure imaginary constant, real constants, and
- * factors that hold no complex number. exp(i y) has modulus 1 for a real y (#733). */
+/* An exponent i y with y real: a product of one pure imaginary constant and factors that are real
+ * for a real variable. exp(i y) has modulus 1 for a real y (#733). */
 static bool limit_pure_imaginary(val_t u) {
-    if (!vis_symexpr(u) || as_symexpr(u)->op != SX_MUL) return false;
+    if (vis_complex(u)) {
+        val_t re = as_cpx(u)->real, im = as_cpx(u)->imag;
+        return vis_number(re) && num_is_zero(re) && !num_is_zero(im) && !vis_complex(im);
+    }
+    if (!vis_symexpr(u)) return false;
+    if (as_symexpr(u)->op == SX_NEG && as_symexpr(u)->nargs == 1) return limit_pure_imaginary(as_symexpr(u)->args[0]);
+    if (as_symexpr(u)->op == SX_ADD || as_symexpr(u)->op == SX_SUB) {   /* i a + i b is i (a + b) */
+        for (uint32_t i = 0; i < as_symexpr(u)->nargs; i++)
+            if (!limit_pure_imaginary(as_symexpr(u)->args[i])) return false;
+        return as_symexpr(u)->nargs > 0;
+    }
+    if (as_symexpr(u)->op != SX_MUL) return false;
     SymExpr *m = as_symexpr(u);
     int imag = 0;
     for (uint32_t i = 0; i < m->nargs; i++) {
@@ -3946,7 +3987,7 @@ static bool limit_pure_imaginary(val_t u) {
             val_t re = as_cpx(f)->real, im = as_cpx(f)->imag;
             if (!vis_number(re) || !num_is_zero(re) || num_is_zero(im) || vis_complex(im)) return false;
             imag++;
-        } else if (limit_has_complex(f)) return false;
+        } else if (!limit_real_valued(f)) return false;
     }
     return imag == 1;
 }
@@ -4124,14 +4165,19 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 if (vis_number(bm->args[i]) && !sx_depends_on(bm->args[i], var)) c = num_mul(c, bm->args[i]);
                 else rest[nr++] = bm->args[i];
             }
-            if (nr > 0 && nr < (int)bm->nargs) {
+            if (nr > 0 && nr < (int)bm->nargs && vis_complex(c)) {   /* a real constant: the rules below do it */
                 val_t rb = nr == 1 ? rest[0] : sx_make_expr(SX_MUL, nr, rest);
                 val_t pw[2] = { rb, args[1] };
                 val_t rr = sx_make_expr(SX_EXPT, 2, pw);
                 val_t cc = num_expt(c, args[1]);
-                val_t m2[2] = { cc, rr };
-                val_t r = sx_limit_inner(sx_make_expr(SX_MUL, 2, m2), var, point, dir, depth);
-                if (!limit_holds_unevaluated(r)) return r;
+                /* c^n that underflowed to 0.0 or overflowed makes 0.0 * inf: leave such a power to
+                 * the rules below (they give inf for (1e-200 x)^2) */
+                bool cc_ok = !(vis_flonum(cc) && (num_to_double(cc) == 0.0 || !isfinite(num_to_double(cc))));
+                if (cc_ok) {
+                    val_t m2[2] = { cc, rr };
+                    val_t r = sx_limit_inner(sx_make_expr(SX_MUL, 2, m2), var, point, dir, depth);
+                    if (!limit_holds_unevaluated(r)) return r;
+                }
             }
         }
         if (op == SX_EXPT && n == 2) {
@@ -4331,6 +4377,16 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                 }
                 if (any_z && any_i) return sx_limit_unevaluated(expr, var, point);
             }
+            /* A factor whose limit is NaN (a complex infinity, 0 * inf, ...) is unknown: the simplifier
+             * would fold NaN * 0 to 0 (#733). */
+            if (use_new)
+                for (int i = 0; i < n; i++) {
+                    val_t v = la[i];
+                    bool nanv = (vis_flonum(v) && isnan(num_to_double(v))) ||
+                                (vis_complex(v) && ((vis_flonum(as_cpx(v)->real) && isnan(num_to_double(as_cpx(v)->real))) ||
+                                                    (vis_flonum(as_cpx(v)->imag) && isnan(num_to_double(as_cpx(v)->imag)))));
+                    if (nanv) return sx_limit_unevaluated(expr, var, point);
+                }
             /* A complex factor with a nonzero limit times an infinite one: no number is that limit
              * (inf * i is NaN + inf i), so it stays unevaluated (#724). */
             if (use_new) {
@@ -4381,6 +4437,8 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
         return sub;
     }
     /* Still symbolic after substitution — unevaluated */
+    if (!limit_legacy(dir) && limit_has_nan(sub))
+        return sx_limit_unevaluated(expr, var, point);
     if (!sx_depends_on(sub, var))
         return sub;
     return sx_limit_unevaluated(expr, var, point);
@@ -4546,7 +4604,12 @@ static val_t sx_limit_legacy(val_t expr, val_t var, val_t point) {
 val_t sx_limit(val_t expr, val_t var, val_t point, int dir) {
     if (!vis_symvar(var))
         scm_raise(V_FALSE, "limit: second argument must be a symbolic variable");
-    val_t r = sx_limit_inner(expr, var, point, dir, 0);
+    val_t saved_var = limit_cur_var; bool saved_real = limit_cur_real;
+    limit_cur_var = var;
+    limit_cur_real = vis_number(point) && !vis_complex(point) && !vis_symbolic(point) && !vis_surreal(point);
+    val_t r;
+    r = sx_limit_inner(expr, var, point, dir, 0);
+    limit_cur_var = saved_var; limit_cur_real = saved_real;
     bool nan_r = vis_flonum(r) && isnan(num_to_double(r));
     bool unev  = !vis_number(r);   /* an unevaluated limit, or an expression holding one */
     /* At +inf or -inf, sqrt(P) +- B and B / sqrt(P) with polynomials P and B have

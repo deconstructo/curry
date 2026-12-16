@@ -33,6 +33,20 @@
 (check "(i x)^3 has no limit" (unevaluated? (limit (expt (* +i x) 3) x +inf.0)) #t)
 (check "(i x)^2 at 3 is -9" (limit (expt (* +i x) 2) x 3) -9)
 
+;; a tiny constant: c^n underflows, the power is still infinite
+(check "(1e-200 x)^2 at infinity" (limit (expt (* 1e-200 x) 2) x +inf.0) +inf.0)
+(check "(1e-100 x)^4 at infinity" (limit (expt (* 1e-100 x) 4) x +inf.0) +inf.0)
+(check "(1e-200 x)^64 at -infinity" (limit (expt (* 1e-200 x) 64) x -inf.0) +inf.0)
+(check "(1/1000000 x)^64 at infinity" (limit (expt (* 1/1000000 x) 64) x +inf.0) +inf.0)
+
+;; exp(i y) is bounded only when y is known to be real
+(check "exp(i x y) / x with a symbolic y: not known bounded" (unevaluated? (limit (/ (exp (* +i x y)) x) x +inf.0)) #t)
+(check "exp(i x y) exp(-x) with a symbolic y" (unevaluated? (limit (* (exp (* +i x y)) (exp (- x))) x +inf.0)) #t)
+(check "exp(i x sin(y))/x" (unevaluated? (limit (/ (exp (* +i x (sin y))) x) x +inf.0)) #t)
+(check "exp(i x^2) exp(-x) is bounded times vanishing" (limit (* (exp (* +i x x)) (exp (- x))) x +inf.0) 0)
+(check "exp(i sin x) / x" (limit (* (exp (* +i (sin x))) (/ 1 x)) x +inf.0) 0)
+(check "exp(2 i x + i) exp(-x)" (limit (* (exp (+ (* 2 +i x) +i)) (exp (- x))) x +inf.0) 0)
+
 ;; no complex NaN or infinity as a result
 (check "sqrt(i x) at infinity" (unevaluated? (limit (sqrt (* +i x)) x +inf.0)) #t)
 (check "(1+i) x at infinity" (unevaluated? (limit (* 1+i x) x +inf.0)) #t)
@@ -41,6 +55,7 @@
 (check "(/ 1 (/ 1 (expt x 2)))" (str (simplify (/ 1 (/ 1 (expt x 2))))) "(expt x 2)")
 (check "i x / (1/(1/x^2)) at infinity" (limit (/ (* +i x) (/ 1 (/ 1 (* x x)))) x +inf.0) 0)
 (check "a / (b / c)" (str (simplify (/ x (/ 2 y)))) "(/ (* x y) 2)")
+(check "a / (b / 0) is not reduced to 0" (str (simplify (/ 1 (/ x 0)))) "(/ 1 (/ x 0))")
 
 ;; unchanged
 (check "sin(x) e^-x" (limit (* (sin x) (exp (- x))) x +inf.0) 0)
