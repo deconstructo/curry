@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797377013535,
+  "lastUpdate": 1797389150184,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32716,6 +32716,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 66.195,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a094e261c7738e3783ad27a42bc8bb049bea472b",
+          "message": "Merge pull request #736 from deconstructo/feat/708-mpfr-complex-inverse\n\nasin, acos, acosh, atanh of a complex number with an MPFR part at the working precision (#708)",
+          "timestamp": "2026-12-16T13:45:09+11:00",
+          "tree_id": "a41a994aa733ef85e1d0b54cbb1fc270da61c2d3",
+          "url": "https://github.com/deconstructo/curry/commit/a094e261c7738e3783ad27a42bc8bb049bea472b"
+        },
+        "date": 1797389148475,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.865,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.748,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 187.551,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 189.278,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.919,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 98.001,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 86.249,
             "unit": "ms"
           }
         ]
