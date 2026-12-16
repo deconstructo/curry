@@ -241,6 +241,19 @@ void emit_constop(Compiler *c, uint8_t op, int idx, int line) {
     chunk_emit16(c->chunk, (uint16_t)idx, line);
 }
 
+/* A fused call of the global named by constant idx, in its wide form if
+ * idx does not fit a byte. */
+void emit_call_global(Compiler *c, bool tail, int idx, int argc, int line) {
+    if (idx < 256) {
+        emit_abc(c, tail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
+                 (uint8_t)idx, (uint8_t)argc, line);
+        return;
+    }
+    emit(c, tail ? OP_TAIL_CALL_GLOBAL_W : OP_CALL_GLOBAL_W, line);
+    chunk_emit16(c->chunk, (uint16_t)idx, line);
+    chunk_emit(c->chunk, (uint8_t)argc, line);
+}
+
 /* Opcode + two single-byte operands (e.g. OP_CALL_GLOBAL's const-pool
  * index and argc) */
 void emit_abc(Compiler *c, uint8_t op, uint8_t a, uint8_t b, int line) {

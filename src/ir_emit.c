@@ -694,8 +694,6 @@ void ir_emit(Compiler *c, IRNode *n) {
             if (opencoded) return;
 
             int ci = chunk_add_const(c->chunk, head);
-            /* the fused opcodes index one byte; past it, the ordinary call below */
-            if (ci < 256) {
             /* Tier 2.3: see the self-tail-call branch's own comment above. */
             int saved = c->local_count;
             for (int i = 0; i < argc; i++) {
@@ -703,10 +701,8 @@ void ir_emit(Compiler *c, IRNode *n) {
                 reserve_pending_slot(c);
             }
             release_pending_slots(c, saved);
-            emit_abc(c, ctail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
-                     (uint8_t)ci, (uint8_t)argc, n->line);
+            emit_call_global(c, ctail, ci, argc, n->line);
             return;
-            }
         }
 
         /* Tier 2.3: the callee itself (evaluated first here) is ALSO a

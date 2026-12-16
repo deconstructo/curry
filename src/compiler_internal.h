@@ -232,6 +232,7 @@ void emit(Compiler *c, uint8_t op, int line);
 void emit_const(Compiler *c, val_t v, int line);
 void emit_ab(Compiler *c, uint8_t op, uint8_t a, int line);
 void    emit_constop(Compiler *c, uint8_t op, int idx, int line);
+void    emit_call_global(Compiler *c, bool tail, int idx, int argc, int line);
 void emit_abc(Compiler *c, uint8_t op, uint8_t a, uint8_t b, int line);
 int  emit_jump(Compiler *c, uint8_t op, int line);
 void patch_jump(Compiler *c, int placeholder);

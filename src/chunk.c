@@ -41,6 +41,8 @@ const char *opcode_name[OP_COUNT] = {
     [OP_DEFINED_GLOBAL_W] = "DEFINED_GLOBAL_W",
     [OP_MODULE_FORM_W]  = "MODULE_FORM_W",
     [OP_CLOSURE_W]      = "CLOSURE_W",
+    [OP_CALL_GLOBAL_W]  = "CALL_GLOBAL_W",
+    [OP_TAIL_CALL_GLOBAL_W] = "TAIL_CALL_GLOBAL_W",
     [OP_CONST_W]        = "CONST_W",
     [OP_TRUE]           = "TRUE",
     [OP_FALSE]          = "FALSE",
@@ -369,9 +371,20 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
         fprintf(out, "\n");
         break;
     }
-    case OP_CONST_W:
     case OP_LOAD_GLOBAL_W: case OP_STORE_GLOBAL_W: case OP_DEF_GLOBAL_W:
     case OP_DEFINED_GLOBAL_W: case OP_MODULE_FORM_W:
+    case OP_CALL_GLOBAL_W: case OP_TAIL_CALL_GLOBAL_W: {
+        int ci = c->code[off] | (c->code[off+1] << 8);
+        off += 2;
+        fprintf(out, "%-16s %4d", name, ci);
+        if (op == OP_CALL_GLOBAL_W || op == OP_TAIL_CALL_GLOBAL_W)
+            fprintf(out, " %4d", c->code[off++]);
+        if (ci < c->const_len && vis_symbol(c->constants[ci]))
+            fprintf(out, "  ; %s", as_sym(c->constants[ci])->data);
+        fprintf(out, "\n");
+        break;
+    }
+    case OP_CONST_W:
     case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
     case OP_PUSH_HANDLER: {
         uint16_t b = (uint16_t)(c->code[off] | (c->code[off+1] << 8));

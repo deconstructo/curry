@@ -1175,6 +1175,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
     int entry_depth = vm->frame_count;  /* used to detect return from nested calls */
     int module_ci = 0;                  /* operand of OP_MODULE_FORM(_W) */
+    int global_ci = 0;                  /* callee of OP_(TAIL_)CALL_GLOBAL(_W) */
     if (vm->frame_count >= vm->frames_max)
         { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
     CallFrame *frame  = &vm->frames[vm->frame_count++];
@@ -1215,6 +1216,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         [OP_LOAD_GLOBAL_W] = &&L_OP_LOAD_GLOBAL_W, [OP_STORE_GLOBAL_W] = &&L_OP_STORE_GLOBAL_W,
         [OP_DEF_GLOBAL_W]  = &&L_OP_DEF_GLOBAL_W, [OP_DEFINED_GLOBAL_W] = &&L_OP_DEFINED_GLOBAL_W,
         [OP_MODULE_FORM_W] = &&L_OP_MODULE_FORM_W, [OP_CLOSURE_W]    = &&L_OP_CLOSURE_W,
+        [OP_CALL_GLOBAL_W] = &&L_OP_CALL_GLOBAL_W, [OP_TAIL_CALL_GLOBAL_W] = &&L_OP_TAIL_CALL_GLOBAL_W,
         [OP_CONST]       = &&L_OP_CONST,       [OP_CONST_W]      = &&L_OP_CONST_W,
         [OP_TRUE]        = &&L_OP_TRUE,        [OP_FALSE]        = &&L_OP_FALSE,
         [OP_NIL]         = &&L_OP_NIL,         [OP_VOID]         = &&L_OP_VOID,
@@ -1803,7 +1805,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
+        CASE(OP_CALL_GLOBAL_W) {
+            global_ci = READ_U16();
+            goto call_global;
+        }
         CASE(OP_CALL_GLOBAL) {
+            global_ci = READ_U8();
+        call_global:;
             /* Fused OP_LOAD_GLOBAL + OP_CALL: one dispatch instead of two
              * for the most common call shape (calling a plain top-level
              * function), with NO callee slot pushed at all -- unlike an
@@ -1824,9 +1832,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * documented for a naively-fused call opcode that only
              * dispatched two callee types directly instead of reusing the
              * universal trampoline. */
-            uint8_t ci     = READ_U8();
             uint8_t argc2  = READ_U8();
-            val_t callee   = load_global_cached(frame->closure->chunk, ci);
+            val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
@@ -1859,7 +1866,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
+        CASE(OP_TAIL_CALL_GLOBAL_W) {
+            global_ci = READ_U16();
+            goto tail_call_global;
+        }
         CASE(OP_TAIL_CALL_GLOBAL) {
+            global_ci = READ_U8();
+        tail_call_global:;
             /* Fused OP_LOAD_GLOBAL + OP_TAIL_CALL -- see OP_CALL_GLOBAL's
              * comment just above for the full rationale (no callee slot
              * pushed at all, CallFrame::has_callee_slot lets pop_frame
@@ -1868,9 +1881,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * touches has_callee_slot -- that flag describes how the
              * CURRENT frame was originally entered, unaffected by which
              * opcode later tail-calls within it. */
-            uint8_t ci     = READ_U8();
             uint8_t argc2  = READ_U8();
-            val_t callee   = load_global_cached(frame->closure->chunk, ci);
+            val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);

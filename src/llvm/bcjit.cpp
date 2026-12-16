@@ -160,9 +160,10 @@ std::vector<Insn> decode(const Chunk *ch) {
             break;
 
         case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
-            operands = 2; need(pc + 1, 2);
-            in.a = code[pc + 1];
-            in.b = code[pc + 2];
+            operands = iw + 1;
+            in.a = const_index();
+            need(pc + 1 + iw, 1);
+            in.b = code[pc + 1 + iw];
             check_const(in.a, true);
             break;
 

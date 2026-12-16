@@ -2446,11 +2446,9 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
      * upvalue slot if `head` turns out to resolve as one -- unavoidable
      * and harmless here: that bookkeeping is required regardless of
      * which call opcode ultimately gets emitted. */
-    int ci;
     if (vis_symbol(head) && !is_keyword_symbol(head) &&
-        resolve_local(c, head) < 0 && resolve_upvalue(c, head) < 0 &&
-        /* the fused opcodes index one byte; past it, the ordinary call below */
-        (ci = chunk_add_const(c->chunk, head)) < 256) {
+        resolve_local(c, head) < 0 && resolve_upvalue(c, head) < 0) {
+        int ci = chunk_add_const(c->chunk, head);
         /* Tier 2.3: see the self-tail-call branch's own comment above. */
         {
             int saved = c->local_count;
@@ -2462,8 +2460,7 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
             }
             release_pending_slots(c, saved);
         }
-        emit_abc(c, tail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
-                 (uint8_t)ci, (uint8_t)argc, line);
+        emit_call_global(c, tail, ci, argc, line);
         return;
     }
 

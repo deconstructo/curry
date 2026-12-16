@@ -10,6 +10,8 @@
 #include "set.h"
 #include "object.h"
 #include "compiler.h"
+#include "chunk.h"
+#include "opcode.h"
 #include "vm.h"
 #include "builtins.h"
 #include <stdio.h>
@@ -324,6 +326,22 @@ static void test_guard(void) {
  * everything else (calls, lambda, let, and/or, ...) nested inside those
  * forms -- exercising both the native cases and the fallback composition
  * they need to work with real code. */
+/* A chunk's constants are indexed by at most 2 bytes (#747). The pool is
+ * filled directly: 65536 distinct constants through the compiler take minutes
+ * in a debug build. */
+static void test_constant_pool_limit(void) {
+    Chunk *ch = chunk_new();
+    ch->constants = (val_t *)gc_alloc_raw_pinned(CHUNK_MAX_CONSTS * sizeof(val_t));
+    for (int i = 0; i < CHUNK_MAX_CONSTS; i++) ch->constants[i] = V_VOID;
+    ch->const_len = ch->const_cap = CHUNK_MAX_CONSTS;
+
+    CHECK(chunk_add_const(ch, V_VOID) == 0, "a constant already there is still found when full");
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, { chunk_add_const(ch, vfix(1)); }, { raised = true; });
+    CHECK(raised, "a 65537th constant raises");
+}
+
 static void test_ir_self_check(void) {
     static const char *cases[] = {
         "42",

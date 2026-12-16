@@ -247,16 +247,19 @@ typedef enum {
 
     /* The forms of the constant-index instructions for an index above 255
      * (#747): the operand is 2 bytes (B), and the rest is as for the narrow
-     * opcode. The compiler emits them only for such an index; a call of a
-     * global and the open-coded primitives have no wide form and compile to
-     * OP_LOAD_GLOBAL_W + OP_CALL there. Added at the end so that the numbers
-     * above do not change. */
+     * opcode. The compiler emits them only for such an index. The open-coded
+     * primitives have no wide form: they compile to a wide global call, which,
+     * like them, looks the callee up after the arguments are evaluated, so a
+     * call means the same whatever its index. Added at the end so that the
+     * numbers above do not change. */
     OP_LOAD_GLOBAL_W,
     OP_STORE_GLOBAL_W,
     OP_DEF_GLOBAL_W,
     OP_DEFINED_GLOBAL_W,
     OP_MODULE_FORM_W,
     OP_CLOSURE_W,
+    OP_CALL_GLOBAL_W,      /* B: callee, then 1 byte argc */
+    OP_TAIL_CALL_GLOBAL_W,
 
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;
@@ -273,6 +276,8 @@ static inline int opcode_narrow(int op) {
     case OP_DEFINED_GLOBAL_W: return OP_DEFINED_GLOBAL;
     case OP_MODULE_FORM_W:    return OP_MODULE_FORM;
     case OP_CLOSURE_W:        return OP_CLOSURE;
+    case OP_CALL_GLOBAL_W:    return OP_CALL_GLOBAL;
+    case OP_TAIL_CALL_GLOBAL_W: return OP_TAIL_CALL_GLOBAL;
     default:                  return op;
     }
 }

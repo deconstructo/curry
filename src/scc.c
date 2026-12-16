@@ -929,9 +929,9 @@ static bool verify_stack(const Chunk *c, const int *next) {
         case OP_VALUES:
             pops = a; pushes = 1; break;
         case OP_CALL:             pops = a + 1; pushes = 1; break;
-        case OP_CALL_GLOBAL:      pops = code[pc + 2]; pushes = 1; break;
+        case OP_CALL_GLOBAL:      pops = code[pc + 2 + wide]; pushes = 1; break;
         case OP_TAIL_CALL:        pops = a + 1; falls = false; break;
-        case OP_TAIL_CALL_GLOBAL: pops = code[pc + 2]; falls = false; break;
+        case OP_TAIL_CALL_GLOBAL: pops = code[pc + 2 + wide]; falls = false; break;
         case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY:
             pops = a; falls = false; break;
         case OP_TAIL_CALL_WITH_VALUES: pops = 2; falls = false; break;
@@ -948,6 +948,7 @@ static bool verify_stack(const Chunk *c, const int *next) {
         /* opn is never a wide form */
         case OP_LOAD_GLOBAL_W: case OP_STORE_GLOBAL_W: case OP_DEF_GLOBAL_W:
         case OP_DEFINED_GLOBAL_W: case OP_MODULE_FORM_W: case OP_CLOSURE_W:
+        case OP_CALL_GLOBAL_W: case OP_TAIL_CALL_GLOBAL_W:
             goto done;
         }
         if (h < pops) goto done;
@@ -1059,10 +1060,9 @@ static bool verify_chunk(const Chunk *c) {
             if (ci >= c->const_len || !vis_symbol(c->constants[ci])) goto out;
             break;
         case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
-            operands = 2;
-            if (pc + 2 >= len) goto out;
-            if (code[pc + 1] >= c->const_len ||
-                !vis_symbol(c->constants[code[pc + 1]])) goto out;
+            operands = iw + 1;
+            if (pc + iw + 1 >= len) goto out;
+            if (ci >= c->const_len || !vis_symbol(c->constants[ci])) goto out;
             break;
         case OP_LOAD_UP: case OP_STORE_UP:
             operands = 1;

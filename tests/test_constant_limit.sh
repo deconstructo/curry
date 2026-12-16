@@ -62,6 +62,20 @@ list_of() {
     # a case and a cond with 300 clauses
     echo "(define (pick k) (case k $(seq_of 300 '((@) "c@")') (else \"none\")))"
     echo "(define (pick2 k) (cond $(seq_of 300 '((= k @) "d@")') (else \"none\")))"
+    # A call means the same past index 255: the callee is looked up after the
+    # arguments are evaluated, also for an open-coded primitive redefined there.
+    echo "(define (old x) (list 'old x))"
+    echo "(define (order)"
+    echo "  (define strings $(list_of '"o@"'))"
+    echo "  (define (new x) (list 'new x))"
+    echo "  (set! old-or-new old)"
+    echo "  (check 'order (old-or-new (begin (set! old-or-new new) 1)) '(new 1))"
+    echo "  (check 'redefined (car (begin (set! car cdr) (list 1 2))) '(2)))"
+    echo "(define old-or-new #f)"
+    # DEF_GLOBAL_W and STORE_GLOBAL_W against a library's own environment
+    echo "(define-library (wide lib) (export lib-last) (import (scheme base))"
+    echo "  (begin $(seq_of 300 '(define l@ @)') (set! l300 (+ l300 1)) (define (lib-last) l300)))"
+    echo "(import (wide lib))"
     # MODULE_FORM_W: an import inside a body that already has 300 constants
     echo "(define (late) $(list_of '"m@"') (import (scheme char)) (char-upcase #\\a))"
     echo "(define (run)"
@@ -70,9 +84,11 @@ list_of() {
     echo "  (check 'tail (tail) 2)"
     echo "  (check 'case (list (pick 1) (pick 300) (pick 301)) '(\"c1\" \"c300\" \"none\"))"
     echo "  (check 'cond (list (pick2 1) (pick2 300) (pick2 301)) '(\"d1\" \"d300\" \"none\"))"
-    echo "  (check 'module (late) #\\A))"
+    echo "  (check 'module (late) #\\A)"
+    echo "  (check 'library (lib-last) 301))"
     # often enough to reach the JIT's threshold without CURRY_JIT=force, too
     echo "(do ((i 0 (+ i 1))) ((= i 200)) (run))"
+    echo "(order)"
     echo '(display "done") (newline)'
 } > "$f"
 
