@@ -84,7 +84,9 @@ static double exact_bits(val_t v) {
     return 0;
 }
 
-/* Before a product, or a sum of ratios, whose parts can be as long as both operands' together. */
+/* Before a product, or a sum of ratios, whose parts can be as long as both operands' together.
+ * An upper bound: where the result reduces ((* 1/h h), (lcm h h)) it may refuse operands of
+ * more than 2^30 bits whose result would have fitted. */
 static void check_product(val_t a, val_t b, const char *who) {
     num_check_bits(exact_bits(a) + exact_bits(b) - 1, who);
 }
@@ -1549,6 +1551,10 @@ val_t num_expt(val_t base, val_t exp) {
         return num_exp(num_mul(exp, lb));
     }
     if (vis_surreal(base)) return sur_expt(base, exp);
+    /* The most negative fixnum has no negation: -e wraps to itself and the cases below
+     * would recurse for ever. b^e = b^(e+1) / b. */
+    if (vis_fixnum(exp) && vunfix(exp) == FIXNUM_MIN)
+        return num_div(num_expt(base, vfix(FIXNUM_MIN + 1)), base);
     /* Integer/rational base ^ fixnum exponent: use GMP for efficiency */
     if ((vis_fixnum(base) || vis_bignum(base) || vis_rational(base)) && vis_fixnum(exp)) {
         long e = vunfix(exp);

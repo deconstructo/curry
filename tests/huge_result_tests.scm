@@ -80,6 +80,14 @@
 (check "mod-expt inverse" (mod-expt 3 -1 7) 5)
 (check "mod-expt modulo 1" (mod-expt 2 -1 1) 0)
 
+(define least (- (expt 2 61)))
+(refused "expt least exponent" (expt 2 least) "expt: result too large")
+(check "1^least" (expt 1 least) 1)
+(check "(-1)^least" (expt -1 least) 1)
+(check "2.0^least" (expt 2.0 least) 0.)
+(check "0^least raises" (guard (e (#t 'raised)) (expt 0 least)) 'raised)
+(check "mod-expt negative modulus" (mod-expt 3 -1 -7) 5)
+
 ;; small results from large arguments still work
 (check "1^n" (expt 1 100000000000) 1)
 (check "(-1)^n" (expt -1 100000000001) -1)
