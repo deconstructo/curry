@@ -1513,6 +1513,21 @@ val_t num_expt(val_t base, val_t exp) {
             if (n & 1) result = num_mul(result, b);
             if (n > 1) b = num_mul(b, b);
         }
+        /* A complex flonum base whose power overflows: the product of two infinite parts is
+         * inf - inf, a NaN, where the magnitude is merely too large. Take the polar form, whose
+         * parts are an infinity or 0 of the right sign (#721). */
+        if (vis_complex(result) && (num_is_nan(as_cpx(result)->real) || num_is_nan(as_cpx(result)->imag)) &&
+            vis_complex(base)) {
+            double a = num_to_double(as_cpx(base)->real), bi = num_to_double(as_cpx(base)->imag);
+            if (isfinite(a) && isfinite(bi)) {
+                long double ph = (long double)e * (long double)atan2(bi, a);
+                double r = pow(hypot(a, bi), (double)e), c = (double)cosl(ph), sn = (double)sinl(ph);
+                if (!isinf(r)) return num_make_complex(num_make_float(r * c), num_make_float(r * sn));
+                double tol = fmax(1e-15, fabs((double)ph) * 2.220446049250313e-16);   /* the phase's own error */
+                return num_make_complex(num_make_float(fabs(c) <= tol ? 0.0 : copysign(INFINITY, c)),
+                                        num_make_float(fabs(sn) <= tol ? 0.0 : copysign(INFINITY, sn)));
+            }
+        }
         return result;
     }
     if (MPFR_PAIR(base, exp)) return mpfr_expt_general(base, exp);
@@ -2071,6 +2086,17 @@ val_t num_exp(val_t v) {
         double ea = exp(a);
         /* a zero imaginary part stays 0 with its sign: inf * sin(0) is NaN (#707) */
         if (b == 0.0) return num_make_complex(num_make_float(ea), num_make_float(b));
+        if (isinf(ea) && isfinite(b)) {
+            /* The magnitude overflows. The parts are an infinity with the sign of cos b and
+             * sin b, or 0 where one is exactly 0; but for a phase so large that a double does
+             * not know it to within a radian the signs are not known at all (#721). */
+            if (fabs(b) > 4503599627370496.0)   /* 2^52 */
+                return num_make_complex(num_make_float(NAN), num_make_float(NAN));
+            double c = cos(b), sn = sin(b);
+            double tol = fmax(1e-15, fabs(b) * 2.220446049250313e-16);   /* a cosine within the phase's own error of 0 is 0 */
+            return num_make_complex(num_make_float(fabs(c) <= tol ? 0.0 : copysign(INFINITY, c)),
+                                    num_make_float(fabs(sn) <= tol ? 0.0 : copysign(INFINITY, sn)));
+        }
         return num_make_complex(num_make_float(ea * cos(b)), num_make_float(ea * sin(b)));
     }
     return num_make_float(exp(num_to_double(v)));
