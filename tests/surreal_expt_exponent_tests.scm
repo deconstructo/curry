@@ -40,5 +40,15 @@
 (check "(expt omega 2) is omega^2" (surreal-terms (expt omega 2)) '((2 . 1)))
 (check "(sqrt 4.0 + epsilon) keeps its epsilon part" (< (abs (- (auto-diff sqrt 4.0) 0.25)) 1e-12) #t)
 
+;; printing an exponent that is a long rational (found by the security review: a 32-byte buffer was
+;; written with snprintf and read back with the length it wanted)
+(define (show x) (let ((p (open-output-string))) (write x p) (get-output-string p)))
+(check "a long rational exponent prints in full"
+       (show (expt (expt epsilon 0.123456789012) 0.98765432101))
+       "ω^-10475952065846736/85915902651565415")
+(check "a short one" (show (expt epsilon 0.3)) "ω^-3/10")
+(check "a flonum exponent that stays inexact prints"
+       (show (make-surreal '((0.123456789012345678 . 2)))) "2ω^0.12345678901234568")
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))

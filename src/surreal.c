@@ -497,19 +497,29 @@ void sur_write(val_t a, val_t port) {
                 port_write_string(port, STR_OMEGA, 2);
                 port_write_char(port, '^');
                 char buf[32];
-                int n;
+                int n = 0;
+                bool continue_after_exponent = false;
                 if (vis_fixnum(e)) {
                     n = snprintf(buf, sizeof(buf), "%ld", (long)vunfix(e));
                 } else if (vis_rational(e)) {
-                    /* Print p/q */
+                    /* Print p/q, straight from the string: a numerator and denominator of nine
+                     * digits each, as an exponent made from a flonum power can have, do not fit
+                     * buf, and snprintf returns the length it wanted, not what it wrote */
                     mpq_t q; mpq_init(q); mpq_set(q, as_rat(e)->q);
                     char *s2 = mpq_get_str(NULL, 10, q);
-                    n = snprintf(buf, sizeof(buf), "%s", s2);
+                    port_write_string(port, s2, (uint32_t)strlen(s2));
                     free(s2); mpq_clear(q);
+                    continue_after_exponent = true;
+                } else if (vis_flonum(e)) {
+                    n = snprintf(buf, sizeof(buf), "%.17g", vfloat(e));
                 } else {
                     n = snprintf(buf, sizeof(buf), "?");
                 }
-                port_write_string(port, buf, (uint32_t)n);
+                if (!continue_after_exponent) {
+                    if (n < 0) n = 0;
+                    if ((size_t)n >= sizeof(buf)) n = (int)sizeof(buf) - 1;
+                    port_write_string(port, buf, (uint32_t)n);
+                }
             }
         }
     }
