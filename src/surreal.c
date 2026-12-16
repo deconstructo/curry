@@ -289,25 +289,27 @@ val_t sur_abs(val_t a) {
 
 /* The exponent of a power as an exact number for the ω-exponent, which must add up: ω^0.3 times
  * ω^0.7 has to be ω^1, not ω^0.9999999999999999. A flonum is replaced by the simplest rational
- * within a few ulps of it (0.3 is 3/10, 2.0 is 2), by continued fractions; if there is none with
- * a denominator below 1e9 the exponent is left as it was (#729). */
+ * within four ulps of it (0.3 is 3/10, 2.0 is 2, 1.5 is 3/2), by continued fractions, if that has
+ * a denominator of at most 10^6, which a decimal written by hand has; pi, sqrt 2 or a long decimal
+ * have none and keep their inexact exponent rather than get a made-up exact one (#729). */
 static val_t exponent_exact(val_t e) {
     if (!vis_flonum(e)) return e;
     double x = vfloat(e);
-    if (!isfinite(x) || fabs(x) > 1e9) return e;
-    double a = x;
-    long long p0 = 1, q0 = 0, p1 = (long long)floor(a), q1 = 1;
-    double frac = a - floor(a);
-    double tol = fmax(fabs(x), 1e-300) * 4.440892098500626e-16;   /* 2 ulps */
+    if (!isfinite(x) || fabs(x) > 1e9 || (x != 0.0 && fabs(x) < 1e-6)) return e;
+    if (x == 0.0) return vfix(0);
+    long long p0 = 1, q0 = 0, p1 = (long long)floor(x), q1 = 1;
+    double frac = x - floor(x);
+    double tol = fabs(x) * 8.881784197001252e-16;   /* 4 ulps */
     for (int i = 0; i < 40; i++) {
         if (fabs(x - (double)p1 / (double)q1) <= tol)
             return q1 == 1 ? vfix((intptr_t)p1) : num_make_rational(vfix((intptr_t)p1), vfix((intptr_t)q1));
         if (frac == 0.0) break;
         double inv = 1.0 / frac;
+        if (!(inv < 2e9)) break;                    /* the next term would not give a denominator below the limit */
         long long ai = (long long)floor(inv);
         frac = inv - floor(inv);
         long long p2 = ai * p1 + p0, q2 = ai * q1 + q0;
-        if (q2 > 1000000000LL || q2 < 0) break;
+        if (q2 > 1000000LL || q2 < 0) break;
         p0 = p1; q0 = q1; p1 = p2; q1 = q2;
     }
     return e;

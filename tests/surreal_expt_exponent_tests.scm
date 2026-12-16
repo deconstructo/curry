@@ -44,11 +44,19 @@
 ;; written with snprintf and read back with the length it wanted)
 (define (show x) (let ((p (open-output-string))) (write x p) (get-output-string p)))
 (check "a long rational exponent prints in full"
-       (show (expt (expt epsilon 0.123456789012) 0.98765432101))
-       "ω^-10475952065846736/85915902651565415")
+       (show (make-surreal (list (cons -123456789012345678901/1000000000000000000007 1))))
+       "ω^-123456789012345678901/1000000000000000000007")
 (check "a short one" (show (expt epsilon 0.3)) "ω^-3/10")
 (check "a flonum exponent that stays inexact prints"
        (show (make-surreal '((0.123456789012345678 . 2)))) "2ω^0.12345678901234568")
+
+;; only a simple rational replaces a flonum exponent: a decimal of a few digits, not pi or a long decimal
+(check "pi stays inexact" (inexact? (car (car (surreal-terms (expt omega 3.141592653589793))))) #t)
+(check "a nine-digit decimal stays inexact" (inexact? (car (car (surreal-terms (expt omega 0.123456789))))) #t)
+(check "0.125 is 1/8" (car (car (surreal-terms (expt omega 0.125)))) 1/8)
+(check "0.999999 is 999999/1000000" (car (car (surreal-terms (expt omega 0.999999)))) 999999/1000000)
+(check "a tiny exponent is not 0: omega^5e-324 is above 1" (> (expt omega 5e-324) 1) #t)
+(check "omega^0.0 is 1" (surreal-terms (expt omega 0.0)) '((0 . 1.0)))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
