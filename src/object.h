@@ -232,15 +232,15 @@ typedef struct {
  * String constructor already explicitly zeroes hdr.flags (see the many
  * "s->hdr.flags = 0" call sites across the codebase), so STR_META_VALID
  * starts unset for every freshly allocated string with no further
- * initialization needed — cache_idx/cache_off are only ever read once
- * STR_CURSOR_VALID is set, and that only ever happens after they've been
- * populated, so their own uninitialized value never matters.
+ * initialization needed — the cursor is only ever read once
+ * STR_CURSOR_VALID is set, and that only ever happens after it has been
+ * populated, so its uninitialized value never matters.
  *   STR_META_VALID   — nchars and STR_IS_ASCII (below) are up to date.
- *   STR_IS_ASCII     — every byte is <0x80, so byte offset == char index
+ *   STR_IS_ASCII     — every character is one byte, so byte offset == char index
  *                       directly and no scan/cache is ever needed at all.
- *   STR_CURSOR_VALID — (cache_idx -> cache_off) is a valid resume point for
- *                       a forward scan (only meaningful when META_VALID is
- *                       set and STR_IS_ASCII is NOT — an ASCII string never
+ *   STR_CURSOR_VALID — `cursor` holds a character index and its byte offset,
+ *                       a point to scan from in either direction
+ *                       (only meaningful when META_VALID is set and STR_IS_ASCII is NOT — an ASCII string never
  *                       needs this). Only ever set for non-ASCII strings,
  *                       to make the common "increasing sequence of
  *                       string-ref calls" access pattern (the cursor-based
@@ -274,8 +274,11 @@ typedef struct {
     uint32_t orig_cap; /* inline data[] capacity set at allocation; never shrinks */
     StrExt  *ext;      /* NULL -> use inline data[]; set by string-set! on width change */
     uint32_t nchars;      /* cached codepoint count; valid iff STR_META_VALID */
-    uint32_t cache_idx;   /* last codepoint index looked up; valid iff STR_CURSOR_VALID */
-    uint32_t cache_off;   /* byte offset of cache_idx; valid iff STR_CURSOR_VALID */
+    /* The last character index looked up (low half) and its byte offset (high
+     * half); valid iff STR_CURSOR_VALID. One word, because threads reading the
+     * same string update it: stored apart, one thread's index could be paired
+     * with another's offset (#773). */
+    uint64_t cursor;
     char     data[];   /* original inline storage */
 } String;
 

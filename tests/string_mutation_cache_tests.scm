@@ -73,5 +73,41 @@
 (check "ascii loops" (loops 400000 #\a #\b) #t)
 (check "same width loops" (loops 400000 #\é #\ê) #t)
 
+(let ((f (make-string 400000 #\a)) (src (make-string 1 #\b)))
+  (do ((i 0 (+ i 1))) ((= i 400000)) (string-copy! f i src))
+  (check "string-copy! loop" (string=? f (make-string 400000 #\b)) #t)
+  (do ((i 0 (+ i 1))) ((= i 400000)) (string-fill! f #\c i (+ i 1)))
+  (check "string-fill! loop" (string=? f (make-string 400000 #\c)) #t))
+
+(let ((s (make-string 5 #\é)) (from "a€b𒀭c"))     ; from another string
+  (string-copy! s 1 from 1 4)
+  (check "copy from another" (list s (string-length s) (string-ref s 4)) '("é€b𒀭é" 5 #\é))
+  (string-fill! s #\z)
+  (check "fill without a range" (list s (string-ref s 4)) '("zzzzz" #\z)))
+(let ((e (make-string 0)))
+  (string-fill! e #\é)
+  (string-copy! e 0 "")
+  (check "empty" (list e (string-length e)) '("" 0)))
+
+;; threads that only read a string share its cursor (#773)
+(define shared-length 60)
+(define (expected i) (integer->char (+ 1000 i)))   ; two bytes each
+(define shared (make-string shared-length))
+(do ((i 0 (+ i 1))) ((= i shared-length)) (string-set! shared i (expected i)))
+(define done (make-channel 4))
+(define (wrong-reads rounds x)
+  (let loop ((r 0) (x x) (bad 0))
+    (if (= r rounds)
+        bad
+        (let* ((x (modulo (+ (* x 1103515245) 12345) 2147483648))
+               (i (modulo (quotient x 65536) shared-length)))
+          (loop (+ r 1) x (if (char=? (string-ref shared i) (expected i)) bad (+ bad 1)))))))
+(for-each (lambda (k)
+            (spawn (lambda ()
+                     (channel-send! done (guard (e (#t 'raised)) (wrong-reads 50000 k))))))
+          '(1 2 3 4))
+(check "concurrent readers" (map (lambda (k) (channel-recv! done)) '(1 2 3 4)) '(0 0 0 0))
+(check "after concurrent readers" (wrong-reads 1000 5) 0)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (exit (if (> fail 0) 1 0))

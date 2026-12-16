@@ -1402,21 +1402,24 @@ static void str_invalidate_cache(String *s) {
     __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELEASE);
 }
 
+static inline void str_cursor_store(String *s, uint32_t idx, uint32_t off) {
+    __atomic_store_n(&s->cursor, (uint64_t)off << 32 | idx, __ATOMIC_RELAXED);
+}
+
 /* After characters were replaced one for one, starting at character k and byte
  * offset b of the len bytes at data: rescanning the string here made a loop of
  * string-set! quadratic (#748). The character count is unchanged, so is every
  * offset up to b, and every character is one byte exactly when there are as
  * many bytes as characters. */
 static void str_note_replaced(String *s, const char *data, uint32_t len, uint32_t k, uint32_t b) {
-    /* A string of malformed UTF-8 can start with continuation bytes, where k is
-     * not at b: rescan such a string instead. */
+    /* b is the start of a character; if another thread has changed the string
+     * so that it is not, rescan instead. */
     if (!(s->hdr.flags & STR_META_VALID) || (b < len && ((unsigned char)data[b] & 0xC0) == 0x80)) {
         str_invalidate_cache(s);
         return;
     }
     bool ascii = len == s->nchars;
-    __atomic_store_n(&s->cache_idx, k, __ATOMIC_RELAXED);
-    __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
+    str_cursor_store(s, k, b);
     if (ascii) __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_IS_ASCII, __ATOMIC_RELEASE);
     else       __atomic_fetch_and(&s->hdr.flags, (uint32_t)~STR_IS_ASCII, __ATOMIC_RELEASE);
     __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_CURSOR_VALID, __ATOMIC_RELEASE);
@@ -1430,7 +1433,7 @@ static void str_note_replaced(String *s, const char *data, uint32_t len, uint32_
  *
  * O(1) for an ASCII string (byte offset == char index, always). For a
  * non-ASCII string the scan runs forwards or backwards from the cached
- * (cache_idx, cache_off) position, or from byte 0 if that is nearer, so
+ * cursor, or from byte 0 if that is nearer, so
  * stepping through a string in either direction is O(1) amortized and a
  * random access is O(n). */
 static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n) {
@@ -1440,10 +1443,10 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
     str_ensure_meta(s);
     if (s->hdr.flags & STR_IS_ASCII) { uint32_t r = n < s->nchars ? n : byte_len; return r < byte_len ? r : byte_len; }
     uint32_t i, b;
-    /* Each cache field is read once into a local, then validated: another
-     * thread may rewrite them between a check and a use. */
-    uint32_t ci = __atomic_load_n(&s->cache_idx, __ATOMIC_RELAXED);
-    uint32_t co = __atomic_load_n(&s->cache_off, __ATOMIC_RELAXED);
+    /* Read once into a local, then validated: another thread may rewrite the
+     * cursor between a check and a use. */
+    uint64_t cur = __atomic_load_n(&s->cursor, __ATOMIC_RELAXED);
+    uint32_t ci = (uint32_t)cur, co = (uint32_t)(cur >> 32);
     if ((s->hdr.flags & STR_CURSOR_VALID) && co <= byte_len && (n >= ci || ci - n < n)) {
         i = ci; b = co;
         while (i > n && b > 0) {
@@ -1459,8 +1462,7 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
     }
     /* Advance past continuation bytes when i==n was hit mid-sequence */
     while (b < byte_len && ((unsigned char)data[b] & 0xC0) == 0x80) b++;
-    __atomic_store_n(&s->cache_idx, i, __ATOMIC_RELAXED);
-    __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
+    str_cursor_store(s, i, b);
     __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_CURSOR_VALID, __ATOMIC_RELEASE);
     return b < byte_len ? b : byte_len;
 }
