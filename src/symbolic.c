@@ -1247,6 +1247,9 @@ static val_t sx_simplify_impl(val_t expr) {
         if (is_zero(a)) return vfix(0);
         if (is_one(b)) return a;
         if (sx_equal(a, b)) return vfix(1);  /* f/f = 1 */
+        /* a / (b / c) = (a c) / b: (/ 1 (/ 1 (expt x 2))) is x^2 (#733) */
+        if (vis_symexpr(b) && as_symexpr(b)->op == SX_DIV && as_symexpr(b)->nargs == 2)
+            return sx_simplify(sx_expr2(SX_DIV, sx_simplify(sx_expr2(SX_MUL, a, as_symexpr(b)->args[1])), as_symexpr(b)->args[0]));
         {   /* common factors: (2 x) / x = 2, x^2 / x = x, (x y) / (x z) = y / z (#723) */
             val_t c = sx_cancel_quotient(a, b);
             if (c != V_VOID) return c;
@@ -3921,10 +3924,39 @@ static bool limit_positive_near(val_t expr, val_t var, val_t point, int dir) {
 
 /* A factor that stays between fixed bounds, so that a factor tending to 0
  * makes the product tend to 0. */
+/* True when e holds a complex number anywhere. */
+static bool limit_has_complex(val_t e) {
+    if (vis_complex(e)) return true;
+    if (!vis_symexpr(e)) return false;
+    check_c_stack_depth("symbolic");
+    SymExpr *se = as_symexpr(e);
+    for (uint32_t i = 0; i < se->nargs; i++) if (limit_has_complex(se->args[i])) return true;
+    return false;
+}
+
+/* An exponent i y with y real: a product of one pure imaginary constant, real constants, and
+ * factors that hold no complex number. exp(i y) has modulus 1 for a real y (#733). */
+static bool limit_pure_imaginary(val_t u) {
+    if (!vis_symexpr(u) || as_symexpr(u)->op != SX_MUL) return false;
+    SymExpr *m = as_symexpr(u);
+    int imag = 0;
+    for (uint32_t i = 0; i < m->nargs; i++) {
+        val_t f = m->args[i];
+        if (vis_complex(f)) {
+            val_t re = as_cpx(f)->real, im = as_cpx(f)->imag;
+            if (!vis_number(re) || !num_is_zero(re) || num_is_zero(im) || vis_complex(im)) return false;
+            imag++;
+        } else if (limit_has_complex(f)) return false;
+    }
+    return imag == 1;
+}
+
 static bool limit_bounded_factor(val_t e) {
     if (!vis_symexpr(e)) return false;
     val_t op = as_symexpr(e)->op;
-    return as_symexpr(e)->nargs == 1 && (op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH);
+    if (as_symexpr(e)->nargs != 1) return false;
+    if (op == SX_EXP) return limit_pure_imaginary(as_symexpr(e)->args[0]);   /* |e^(i y)| = 1 */
+    return op == SX_SIN || op == SX_COS || op == SX_ATAN || op == SX_TANH;
 }
 
 /* Negative powers below this are not rewritten: -n must not wrap around (the most negative fixnum). */
@@ -3960,6 +3992,13 @@ static val_t limit_vanishing_equiv(val_t f, val_t var, val_t point, int dir, int
     val_t lg = sx_limit_inner(g, var, point, dir, depth + 1);
     if (vis_number(lg) && !vis_complex(lg) && num_is_zero(lg)) return g;
     return V_VOID;
+}
+
+/* num / den as a node, not simplified: the 0 * inf rewrite f g = g / (1/f) must keep that form
+ * (the simplifier turns g / (1/f) back into f g, which is where it started). */
+static val_t limit_div_raw(val_t num, val_t den) {
+    val_t a[2] = { num, den };
+    return sx_make_expr(SX_DIV, 2, a);
 }
 
 static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int depth) {
@@ -4072,6 +4111,28 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
             val_t r = sx_limit_inner(sx_make_expr(SX_DIV, 2, q), var, point, dir, depth);
             /* the quotient rules could not decide: the rules below may (1 - cos x)^-1 at 0 */
             if (!limit_holds_unevaluated(r)) return r;
+        }
+        /* (c f)^n = c^n f^n for a numeric constant c and a positive integer n: (i x)^2 is -x^2, which
+         * has a limit where i x has none (#733). */
+        if (!limit_legacy(dir) && op == SX_EXPT && n == 2 && vis_fixnum(args[1]) && vunfix(args[1]) > 0 && vunfix(args[1]) <= 64 &&
+            vis_symexpr(args[0]) && as_symexpr(args[0])->op == SX_MUL) {
+            SymExpr *bm = as_symexpr(args[0]);
+            val_t c = vfix(1);
+            val_t *rest = (val_t *)gc_alloc_raw_pinned((size_t)bm->nargs * sizeof(val_t));
+            int nr = 0;
+            for (int i = 0; i < (int)bm->nargs; i++) {
+                if (vis_number(bm->args[i]) && !sx_depends_on(bm->args[i], var)) c = num_mul(c, bm->args[i]);
+                else rest[nr++] = bm->args[i];
+            }
+            if (nr > 0 && nr < (int)bm->nargs) {
+                val_t rb = nr == 1 ? rest[0] : sx_make_expr(SX_MUL, nr, rest);
+                val_t pw[2] = { rb, args[1] };
+                val_t rr = sx_make_expr(SX_EXPT, 2, pw);
+                val_t cc = num_expt(c, args[1]);
+                val_t m2[2] = { cc, rr };
+                val_t r = sx_limit_inner(sx_make_expr(SX_MUL, 2, m2), var, point, dir, depth);
+                if (!limit_holds_unevaluated(r)) return r;
+            }
         }
         if (op == SX_EXPT && n == 2) {
             val_t base = args[0], expo = args[1];
@@ -4226,15 +4287,15 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     val_t rewritten;
                     if (vis_symvar(args[j]))
                         /* ∞ factor is a sym-var: f/(1/g) = 0/0 form */
-                        rewritten = sx_div(args[i], sx_div(vfix(1), args[j]));
+                        rewritten = limit_div_raw(args[i], sx_div(vfix(1), args[j]));
                     else if (!limit_legacy(dir) && vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXP && as_symexpr(args[i])->nargs == 1)
                         /* the vanishing factor is exp(u): 1/exp(u) is exp(-u), which the
                          * simplifier does not do, and the derivative of the quotient
                          * form never reaches a finite value (#690) */
-                        rewritten = sx_div(args[j], sx_exp(sx_neg(as_symexpr(args[i])->args[0])));
+                        rewritten = limit_div_raw(args[j], sx_exp(sx_neg(as_symexpr(args[i])->args[0])));
                     else
                         /* default: g/(1/f) = ∞/∞ form */
-                        rewritten = sx_div(args[j], sx_div(vfix(1), args[i]));
+                        rewritten = limit_div_raw(args[j], sx_div(vfix(1), args[i]));
                     return sx_limit_inner(rewritten, var, point, dir, depth + 1);
                 }
             }
@@ -4254,8 +4315,8 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     for (int j = 0; j < n; j++) if (j != i) rest[m++] = args[j];
                     val_t g = sx_make_expr(SX_MUL, n - 1, rest);
                     val_t rewritten = (vis_symexpr(args[i]) && as_symexpr(args[i])->op == SX_EXP && as_symexpr(args[i])->nargs == 1)
-                        ? sx_div(g, sx_exp(sx_neg(as_symexpr(args[i])->args[0])))
-                        : sx_div(g, sx_div(vfix(1), args[i]));
+                        ? limit_div_raw(g, sx_exp(sx_neg(as_symexpr(args[i])->args[0])))
+                        : limit_div_raw(g, sx_div(vfix(1), args[i]));
                     return sx_limit_inner(rewritten, var, point, dir, depth + 1);
                 }
             }
@@ -4498,6 +4559,17 @@ val_t sx_limit(val_t expr, val_t var, val_t point, int dir) {
     }
     /* inf - inf and the like come out as NaN; that is not the limit (#690) */
     if (nan_r) return sx_limit_unevaluated(expr, var, point);
+    /* a complex result with a NaN or infinite part is no number: exp(i x) at infinity is NaN, and
+     * i x has no limit (#733) */
+    if (vis_complex(r)) {
+        val_t re = as_cpx(r)->real, im = as_cpx(r)->imag;
+        if ((vis_flonum(re) && !isfinite(num_to_double(re))) || (vis_flonum(im) && !isfinite(num_to_double(im))))
+            return sx_limit_unevaluated(expr, var, point);
+    }
+    /* an unevaluated limit of a rewritten expression: report the one that was asked for */
+    if (!limit_legacy(dir) && vis_symexpr(r) && as_symexpr(r)->op == SX_LIMIT && as_symexpr(r)->nargs == 3 &&
+        !sx_equal(as_symexpr(r)->args[0], expr))
+        return sx_limit_unevaluated(expr, var, point);
     return r;
 }
 
