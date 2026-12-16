@@ -683,8 +683,11 @@ static val_t prim_quantum_states(int ac, val_t *av, void *ud) {
     if (!vis_quantum(av[0])) scm_raise(V_FALSE, "quantum-states: not a quantum value");
     return quantum_to_list(av[0]);
 }
-static val_t prim_quantum_n(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return vfix(quantum_n(av[0])); }
+static val_t prim_quantum_n(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    if (!vis_quantum(av[0])) scm_raise(V_FALSE, "quantum-n: not a quantum value");
+    return vfix(quantum_n(av[0]));
+}
 
 /* ---- Surreal primitives ---- */
 

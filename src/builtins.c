@@ -706,22 +706,30 @@ static val_t prim_memv(int ac, val_t *av, void *ud) {
     while (vis_pair(lst)) { if (scm_eqv(vcar(lst),obj)) return lst; lst=vcdr(lst); }
     return V_FALSE;
 }
+/* The entry at the head of an association list. It must be a pair: reading the car of
+ * anything else treats an unrelated object, or a non-pointer, as a pair (#745). */
+static val_t alist_entry(val_t alist, const char *who) {
+    val_t entry = vcar(alist);
+    if (!vis_pair(entry))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the list has an element that is not a pair", who);
+    return entry;
+}
 static val_t prim_assoc(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t key=av[0], alist=av[1];
-    while (vis_pair(alist)) { if (scm_equal(vcar(vcar(alist)),key)) return vcar(alist); alist=vcdr(alist); }
+    while (vis_pair(alist)) { val_t entry = alist_entry(alist, "assoc"); if (scm_equal(vcar(entry),key)) return entry; alist=vcdr(alist); }
     return V_FALSE;
 }
 static val_t prim_assq(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t key=av[0], alist=av[1];
-    while (vis_pair(alist)) { if (scm_eq(vcar(vcar(alist)),key)) return vcar(alist); alist=vcdr(alist); }
+    while (vis_pair(alist)) { val_t entry = alist_entry(alist, "assq"); if (scm_eq(vcar(entry),key)) return entry; alist=vcdr(alist); }
     return V_FALSE;
 }
 static val_t prim_assv(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t key=av[0], alist=av[1];
-    while (vis_pair(alist)) { if (scm_eqv(vcar(vcar(alist)),key)) return vcar(alist); alist=vcdr(alist); }
+    while (vis_pair(alist)) { val_t entry = alist_entry(alist, "assv"); if (scm_eqv(vcar(entry),key)) return entry; alist=vcdr(alist); }
     return V_FALSE;
 }
 
@@ -2071,13 +2079,14 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
     Vector *Rm = as_vec(av[3]);
     if (Rm->len != 9)
         scm_raise(V_FALSE, "vec3-project-batch: R must have exactly 9 elements");
-    double cx   = vfloat(av[4]);
-    double cy   = vfloat(av[5]);
-    double sc   = vfloat(av[6]);
-    double dist = vfloat(av[7]);
-    double r00 = vfloat(Rm->data[0]), r01 = vfloat(Rm->data[1]), r02 = vfloat(Rm->data[2]);
-    double r10 = vfloat(Rm->data[3]), r11 = vfloat(Rm->data[4]), r12 = vfloat(Rm->data[5]);
-    double r20 = vfloat(Rm->data[6]), r21 = vfloat(Rm->data[7]), r22 = vfloat(Rm->data[8]);
+    /* num_to_double: any real number, and an error for anything else (#745) */
+    double cx   = num_to_double(av[4]);
+    double cy   = num_to_double(av[5]);
+    double sc   = num_to_double(av[6]);
+    double dist = num_to_double(av[7]);
+    double r00 = num_to_double(Rm->data[0]), r01 = num_to_double(Rm->data[1]), r02 = num_to_double(Rm->data[2]);
+    double r10 = num_to_double(Rm->data[3]), r11 = num_to_double(Rm->data[4]), r12 = num_to_double(Rm->data[5]);
+    double r20 = num_to_double(Rm->data[6]), r21 = num_to_double(Rm->data[7]), r22 = num_to_double(Rm->data[8]);
     Vector *sx = CURRY_NEW_FLEX(Vector, N);
     sx->hdr.type = T_VECTOR; sx->hdr.flags = 0; sx->len = N;
     Vector *sy = CURRY_NEW_FLEX(Vector, N);
@@ -2098,9 +2107,9 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
     } else {
         Vector *lx = as_vec(av[0]), *ly = as_vec(av[1]), *lz = as_vec(av[2]);
         for (uint32_t i = 0; i < N; i++) {
-            double x = vfloat(lx->data[i]);
-            double y = vfloat(ly->data[i]);
-            double z = vfloat(lz->data[i]);
+            double x = num_to_double(lx->data[i]);
+            double y = num_to_double(ly->data[i]);
+            double z = num_to_double(lz->data[i]);
             double fx = r00*x + r01*y + r02*z;
             double fy = r10*x + r11*y + r12*z;
             double fz = r20*x + r21*y + r22*z;
