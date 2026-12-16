@@ -868,12 +868,14 @@ static bool verify_stack(const Chunk *c, const int *next) {
         int pc = work[--n_work];
         queued[pc] = 0;
         int h = height[pc];
+        const int opn = opcode_narrow(code[pc]), wide = opn != code[pc];
         int a = next[pc] > pc + 1 ? code[pc + 1] : 0;
+        if (wide) a |= code[pc + 2] << 8;
         int pops = 0, pushes = 0;
         bool falls = true;
         uint8_t out[32];
         memcpy(out, captured + (size_t)pc * 32, 32);
-        switch ((OpCode)code[pc]) {
+        switch ((OpCode)opn) {
         case OP_CONST: case OP_CONST_W: case OP_TRUE: case OP_FALSE:
         case OP_NIL: case OP_VOID: case OP_LOAD_GLOBAL: case OP_DEFINED_GLOBAL:
         case OP_LOAD_UP: case OP_MODULE_FORM: case OP_NEWLINE:
@@ -894,10 +896,11 @@ static bool verify_stack(const Chunk *c, const int *next) {
             break;
         case OP_CLOSURE: {
             int n = vunptr(Chunk, c->constants[a])->upval_count;
+            const uint8_t *caps = code + pc + 2 + wide;
             for (int i = 0; i < n; i++) {
-                if (code[pc + 2 + 2 * i] && code[pc + 3 + 2 * i] >= h) goto done;
-                if (code[pc + 2 + 2 * i]) {
-                    int slot = code[pc + 3 + 2 * i];
+                if (caps[2 * i] && caps[2 * i + 1] >= h) goto done;
+                if (caps[2 * i]) {
+                    int slot = caps[2 * i + 1];
                     out[slot >> 3] |= (uint8_t)(1u << (slot & 7));
                 }
             }
@@ -942,13 +945,16 @@ static bool verify_stack(const Chunk *c, const int *next) {
         /* refused by verify_chunk */
         case OP_SETCAR: case OP_SETCDR: case OP_VECREF: case OP_VECSET:
         case OP_VECLEN: case OP_COUNT:
+        /* opn is never a wide form */
+        case OP_LOAD_GLOBAL_W: case OP_STORE_GLOBAL_W: case OP_DEF_GLOBAL_W:
+        case OP_DEFINED_GLOBAL_W: case OP_MODULE_FORM_W: case OP_CLOSURE_W:
             goto done;
         }
         if (h < pops) goto done;
         /* The slots from h - pops up are consumed (and, with a push, the
          * first of them is overwritten): none may still be captured. A
          * return or tail call closes the frame's upvalues itself. */
-        switch ((OpCode)code[pc]) {
+        switch ((OpCode)opn) {
         case OP_RETURN: case OP_HANDLER_RETURNED: case OP_TAIL_CALL:
         case OP_TAIL_CALL_GLOBAL: case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY:
         case OP_TAIL_CALL_WITH_VALUES:
@@ -960,7 +966,7 @@ static bool verify_stack(const Chunk *c, const int *next) {
         }
         int after = h - pops + pushes;
         int depth = handlers[pc], depth_after = depth;
-        switch ((OpCode)code[pc]) {
+        switch ((OpCode)opn) {
         case OP_PUSH_HANDLER: depth_after++; break;
         case OP_POP_HANDLER:
             if (depth == 0) goto done;
@@ -973,7 +979,7 @@ static bool verify_stack(const Chunk *c, const int *next) {
         default: break;
         }
         if (falls) REACH(next[pc], after, depth_after, out);
-        switch ((OpCode)code[pc]) {
+        switch ((OpCode)opn) {
         case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
             REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after, out);
             break;
@@ -1013,19 +1019,22 @@ static bool verify_chunk(const Chunk *c) {
         uint8_t op = code[pc];
         if (op >= OP_COUNT) goto out;
         starts[pc] = 1;
-        last_op = op;
         int operands = 0;
-        switch ((OpCode)op) {
+        /* a wide form is checked as its narrow opcode, with a 2-byte index (#747) */
+        const int opn = opcode_narrow(op), wide = opn != op, iw = wide ? 2 : 1;
+        last_op = opn;
+        int ci = 0;
+        if (pc + iw < len) ci = code[pc + 1] | (wide ? code[pc + 2] << 8 : 0);
+        switch ((OpCode)opn) {
         case OP_CONST:
             operands = 1;
             if (pc + 1 >= len) goto out;
             if (code[pc + 1] >= c->const_len) goto out;
             break;
         case OP_MODULE_FORM:   /* the constant is a form: the VM takes its car and cdr */
-            operands = 1;
-            if (pc + 1 >= len) goto out;
-            if (code[pc + 1] >= c->const_len ||
-                !vis_pair(c->constants[code[pc + 1]])) goto out;
+            operands = iw;
+            if (pc + iw >= len) goto out;
+            if (ci >= c->const_len || !vis_pair(c->constants[ci])) goto out;
             break;
         case OP_APPLY: case OP_TAIL_APPLY:
             operands = 1;
@@ -1045,10 +1054,9 @@ static bool verify_chunk(const Chunk *c) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
         case OP_LT: case OP_LE: case OP_GT: case OP_GE:
         case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
-            operands = 1;
-            if (pc + 1 >= len) goto out;
-            if (code[pc + 1] >= c->const_len ||
-                !vis_symbol(c->constants[code[pc + 1]])) goto out;
+            operands = iw;
+            if (pc + iw >= len) goto out;
+            if (ci >= c->const_len || !vis_symbol(c->constants[ci])) goto out;
             break;
         case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
             operands = 2;
@@ -1073,18 +1081,17 @@ static bool verify_chunk(const Chunk *c) {
             if (pc + 2 >= len) goto out;
             break;   /* targets are checked once every instruction start is known */
         case OP_CLOSURE: {
-            if (pc + 1 >= len) goto out;
-            uint8_t ci = code[pc + 1];
+            if (pc + iw >= len) goto out;
             if (ci >= c->const_len || !vis_type(c->constants[ci], T_CHUNK)) goto out;
             int n = vunptr(Chunk, c->constants[ci])->upval_count;
             if (n < 0 || n > SCC_MAX_UPVALS) goto out;
-            operands = 1 + 2 * n;
+            operands = iw + 2 * n;
             if (pc + operands >= len) goto out;
             /* each capture is (is_local, index); a non-local index names one
              * of this chunk's own upvalues */
             for (int i = 0; i < n; i++) {
-                uint8_t is_local = code[pc + 2 + 2 * i];
-                uint8_t idx      = code[pc + 3 + 2 * i];
+                uint8_t is_local = code[pc + 1 + iw + 2 * i];
+                uint8_t idx      = code[pc + 2 + iw + 2 * i];
                 if (!is_local && idx >= c->upval_count) goto out;
             }
             break;
@@ -1105,35 +1112,12 @@ static bool verify_chunk(const Chunk *c) {
         goto out;
     }
     /* second pass: jump targets */
-    for (pc = 0; pc < len; ) {
+    for (pc = 0; pc < len; pc = next[pc]) {
         uint8_t op = code[pc];
-        int operands = 0;
-        switch ((OpCode)op) {
-        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER: {
+        if (op == OP_JUMP || op == OP_JUMP_FALSE || op == OP_JUMP_TRUE || op == OP_PUSH_HANDLER) {
             int t = code[pc + 1] | (code[pc + 2] << 8);
             if (t >= len || !starts[t]) goto out;
-            operands = 2;
-            break;
         }
-        case OP_CONST_W: case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
-            operands = 2; break;
-        case OP_CLOSURE:
-            operands = 1 + 2 * vunptr(Chunk, c->constants[code[pc + 1]])->upval_count;
-            break;
-        case OP_CONST: case OP_MODULE_FORM:
-        case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_DEFINED_GLOBAL:
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
-        case OP_LT: case OP_LE: case OP_GT: case OP_GE:
-        case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
-        case OP_LOAD_UP: case OP_STORE_UP:
-        case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE:
-        case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
-        case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
-        case OP_APPLY: case OP_TAIL_APPLY: case OP_BOX_LOCAL:
-            operands = 1; break;
-        default: break;
-        }
-        pc += 1 + operands;
     }
     ok = verify_stack(c, next);
 out:

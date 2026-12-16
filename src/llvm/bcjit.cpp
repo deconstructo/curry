@@ -109,7 +109,15 @@ std::vector<Insn> decode(const Chunk *ch) {
         in.pc = pc;
         uint8_t raw = code[pc];
         if (raw >= OP_COUNT) refuse("unknown opcode byte");
-        in.op = (OpCode)raw;
+        /* A wide form is its narrow opcode with a 2-byte index (#747): the rest
+         * of the translator sees only the narrow one. */
+        in.op = (OpCode)opcode_narrow(raw);
+        const bool wide = in.op != (OpCode)raw;
+        const int  iw   = wide ? 2 : 1;          /* bytes of a constant index */
+        auto const_index = [&]() {
+            need(pc + 1, iw);
+            return code[pc + 1] | (wide ? code[pc + 2] << 8 : 0);
+        };
         int operands = 0;
         switch (in.op) {
         case OP_TRUE: case OP_FALSE: case OP_NIL: case OP_VOID:
@@ -133,8 +141,8 @@ std::vector<Insn> decode(const Chunk *ch) {
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
         case OP_LT: case OP_LE: case OP_GT: case OP_GE:
         case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
-            operands = 1; need(pc + 1, 1);
-            in.a = code[pc + 1];
+            operands = iw;
+            in.a = const_index();
             check_const(in.a, true);
             break;
 
@@ -159,14 +167,13 @@ std::vector<Insn> decode(const Chunk *ch) {
             break;
 
         case OP_CLOSURE: {
-            need(pc + 1, 1);
-            in.a = code[pc + 1];
+            in.a = const_index();
             check_const(in.a, false);
             val_t c = ch->constants[in.a];
             if (!vis_type(c, T_CHUNK)) refuse("OP_CLOSURE constant is not a chunk");
             int n = vunptr(Chunk, c)->upval_count;
             if (n < 0 || n > 255) refuse("OP_CLOSURE upvalue count out of range");
-            operands = 1 + 2 * n;
+            operands = iw + 2 * n;
             need(pc + 1, operands);
             in.b = n;
             break;
@@ -274,8 +281,9 @@ Layout analyse(const Chunk *ch) {
         }
         if (in.op == OP_CLOSURE) {
             for (int k = 0; k < in.b; k++) {
-                int is_local = ch->code[in.pc + 2 + 2 * k];
-                int cidx     = ch->code[in.pc + 3 + 2 * k];
+                const int caps = in.next - 2 * in.b;   /* the pairs end the instruction */
+                int is_local = ch->code[caps + 2 * k];
+                int cidx     = ch->code[caps + 1 + 2 * k];
                 if (is_local ? cidx >= h : cidx >= ch->upval_count)
                     refuse("captured variable out of range at offset " + std::to_string(in.pc));
             }

@@ -666,6 +666,7 @@ void ir_emit(Compiler *c, IRNode *n) {
                     if ((uint8_t)argc != open_code_table[oci].arity) continue;
                     if (head != open_code_syms[oci]) continue;
                     int sym_ci = chunk_add_const(c->chunk, head);
+                    if (sym_ci > 255) break;   /* one-byte operand: an ordinary call */
                     if (argc == 1) {
                         ir_emit(c, n->as.call.args[0]);
                     } else {
@@ -693,6 +694,8 @@ void ir_emit(Compiler *c, IRNode *n) {
             if (opencoded) return;
 
             int ci = chunk_add_const(c->chunk, head);
+            /* the fused opcodes index one byte; past it, the ordinary call below */
+            if (ci < 256) {
             /* Tier 2.3: see the self-tail-call branch's own comment above. */
             int saved = c->local_count;
             for (int i = 0; i < argc; i++) {
@@ -703,6 +706,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             emit_abc(c, ctail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
                      (uint8_t)ci, (uint8_t)argc, n->line);
             return;
+            }
         }
 
         /* Tier 2.3: the callee itself (evaluated first here) is ALSO a
@@ -800,7 +804,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         /* In parent: emit OP_CLOSURE followed by upvalue descriptors --
          * matches compile_lambda exactly. */
         int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)ch);
-        emit_ab(c, OP_CLOSURE, (uint8_t)ci, n->line);
+        emit_constop(c, OP_CLOSURE, ci, n->line);
         for (int i = 0; i < child->upval_count; i++) {
             chunk_emit(c->chunk, child->upvals[i].is_local ? 1 : 0, n->line);
             chunk_emit(c->chunk, (uint8_t)child->upvals[i].index,   n->line);
@@ -897,7 +901,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             Chunk *och = end_compiler(outer);
 
             int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)och);
-            emit_ab(c, OP_CLOSURE, (uint8_t)ci, n->line);
+            emit_constop(c, OP_CLOSURE, ci, n->line);
             for (int i = 0; i < outer->upval_count; i++) {
                 chunk_emit(c->chunk, outer->upvals[i].is_local ? 1 : 0, n->line);
                 chunk_emit(c->chunk, (uint8_t)outer->upvals[i].index,   n->line);

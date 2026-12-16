@@ -514,29 +514,17 @@ static void test_ir_self_check(void) {
     }
 
     /* Exception-safety regression: compiler_ir_self_check must not crash
-     * when compile() raises mid-way
-     * (independent security review -- see this function's own
-     * SCM_PROTECT comment in compiler.c). A begin with >256 distinct
-     * symbols overflows chunk_add_const's compiler-limit check, a
-     * reliable, clean compile-time scm_raise. Wrap the call in our own
-     * SCM_PROTECT since compiler_ir_self_check correctly RE-raises (it
-     * is a verification tool, not an error-swallowing one) -- catching
-     * it here just confirms the process is still in a sane, unbalanced-
-     * nothing state afterward. */
-    {
+     * when compile() raises mid-way (independent security review -- see this
+     * function's own SCM_PROTECT comment in compiler.c). A call with more than
+     * 255 arguments is a clean compile-time scm_raise; the check re-raises it
+     * (it is a verification tool, not an error-swallowing one), so catch it.
+     * The same 300 symbols as items of a `begin` compile, with wide constant
+     * indices past 255 (#747), and both compilers must emit the same. */
+    for (int as_call = 0; as_call <= 1; as_call++) {
         char src[8192];
-        /* snprintf's return value is how many bytes WOULD have been
-         * written, not how many actually were -- accumulating it
-         * unchecked into `off` and using `sizeof(src) - off` for the
-         * next call's size argument underflows (size_t is unsigned) the
-         * moment off exceeds sizeof(src), turning "buffer full" into
-         * "here, take this huge size and write past the end" (flagged by
-         * CodeQL). 300 short symbol names comfortably fit in 8192 bytes
-         * in practice, but the pattern itself is the bug, independent of
-         * whether today's fixed inputs happen to avoid it -- clamp `off`
-         * to the buffer size so a future change to the loop bound or
-         * symbol-name length can't silently reintroduce an overflow. */
-        size_t off = (size_t)snprintf(src, sizeof(src), "(begin");
+        /* snprintf returns how many bytes WOULD have been written: clamp `off`
+         * to the buffer size after every call, so it cannot run past it. */
+        size_t off = (size_t)snprintf(src, sizeof(src), as_call ? "(f" : "(begin");
         if (off > sizeof(src)) off = sizeof(src);
         for (int i = 0; i < 300 && off < sizeof(src); i++) {
             int n = snprintf(src + off, sizeof(src) - off, " sym%d", i);
@@ -547,14 +535,19 @@ static void test_ir_self_check(void) {
         val_t port = port_open_input_string(src, (uint32_t)strlen(src));
         val_t expr = scm_read(port);
 
-        ExnHandler h;
-        bool raised = false;
-        SCM_PROTECT(h, {
-            compiler_ir_self_check(expr);
-        }, {
-            raised = true;
-        });
-        CHECK(raised, "ir self-check: >256-constant overflow raises");
+        if (!as_call) {
+            CHECK(compiler_ir_self_check(expr),
+                  "ir self-check: 300 constants compile the same (wide indices)");
+        } else {
+            ExnHandler h;
+            bool raised = false;
+            SCM_PROTECT(h, {
+                compiler_ir_self_check(expr);
+            }, {
+                raised = true;
+            });
+            CHECK(raised, "ir self-check: a compile error mid-way raises");
+        }
     }
 }
 
@@ -1025,8 +1018,8 @@ static void test_ir_wrapper_elision_stress(void) {
  * ordinary closure, on BOTH the classic and IR sides, so
  * compiler_ir_optimize_check itself would re-raise rather than return a
  * bool; this uses its own SCM_PROTECT instead, following the exact same
- * pattern as the `>256-constant overflow raises` case in
- * test_ir_self_check above -- the assertion is that this raises a
+ * pattern as other expected
+ * compile errors -- the assertion is that this raises a
  * catchable, well-formed error
  * rather than corrupting memory or crashing the process.
  *

@@ -245,8 +245,37 @@ typedef enum {
                        contents                                         */
     OP_BOX_SET,     /* [value, box] -> []: store value in the box       */
 
+    /* The forms of the constant-index instructions for an index above 255
+     * (#747): the operand is 2 bytes (B), and the rest is as for the narrow
+     * opcode. The compiler emits them only for such an index; a call of a
+     * global and the open-coded primitives have no wide form and compile to
+     * OP_LOAD_GLOBAL_W + OP_CALL there. Added at the end so that the numbers
+     * above do not change. */
+    OP_LOAD_GLOBAL_W,
+    OP_STORE_GLOBAL_W,
+    OP_DEF_GLOBAL_W,
+    OP_DEFINED_GLOBAL_W,
+    OP_MODULE_FORM_W,
+    OP_CLOSURE_W,
+
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;
+
+/* The most constants a chunk can hold: what a 2-byte operand can index. */
+#define CHUNK_MAX_CONSTS 65536
+
+/* The narrow opcode of a wide one, any other opcode unchanged. */
+static inline int opcode_narrow(int op) {
+    switch (op) {
+    case OP_LOAD_GLOBAL_W:    return OP_LOAD_GLOBAL;
+    case OP_STORE_GLOBAL_W:   return OP_STORE_GLOBAL;
+    case OP_DEF_GLOBAL_W:     return OP_DEF_GLOBAL;
+    case OP_DEFINED_GLOBAL_W: return OP_DEFINED_GLOBAL;
+    case OP_MODULE_FORM_W:    return OP_MODULE_FORM;
+    case OP_CLOSURE_W:        return OP_CLOSURE;
+    default:                  return op;
+    }
+}
 
 /* Human-readable names, indexed by OpCode */
 extern const char *opcode_name[OP_COUNT];
