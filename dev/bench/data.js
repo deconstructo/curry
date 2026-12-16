@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797419156235,
+  "lastUpdate": 1797429084457,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -33247,6 +33247,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 58.908,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ea79d1cc6275a440f54390040e5c3402d27d93a",
+          "message": "Merge pull request #765 from deconstructo/fix/745-wrong-type-segfaults\n\nRaise on wrong-typed arguments instead of crashing",
+          "timestamp": "2026-12-17T00:50:47+11:00",
+          "tree_id": "9b107a1697e80d4f44b1cbadcc0623de7b9568b9",
+          "url": "https://github.com/deconstructo/curry/commit/4ea79d1cc6275a440f54390040e5c3402d27d93a"
+        },
+        "date": 1797429083191,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.09,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.865,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 114.019,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 119.149,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 39.318,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 67.377,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 56.738,
             "unit": "ms"
           }
         ]
