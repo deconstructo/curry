@@ -721,6 +721,16 @@ typedef struct { val_t base[SX_CANCEL_MAX]; long ex[SX_CANCEL_MAX]; int n; val_t
 
 static void sx_factors_add(SxFactors *f, val_t e) {
     if (vis_number(e)) { f->coeff = num_mul(f->coeff, e); return; }
+    /* -u is the coefficient -1 and u: (/ (- x) x) is -1 */
+    if (vis_symexpr(e) && as_symexpr(e)->op == SX_NEG && as_symexpr(e)->nargs == 1) {
+        f->coeff = num_mul(f->coeff, vfix(-1));
+        sx_factors_add(f, as_symexpr(e)->args[0]);
+        return;
+    }
+    if (vis_symexpr(e) && as_symexpr(e)->op == SX_MUL) {   /* a product inside a negation, or a nested one */
+        for (int i = 0; i < (int)as_symexpr(e)->nargs; i++) sx_factors_add(f, as_symexpr(e)->args[i]);
+        return;
+    }
     val_t b = e; long k = 1;
     if (vis_symexpr(e) && as_symexpr(e)->op == SX_EXPT && as_symexpr(e)->nargs == 2 &&
         vis_fixnum(as_symexpr(e)->args[1]) && vunfix(as_symexpr(e)->args[1]) > 0 &&

@@ -37,6 +37,13 @@
 (check "((x+1) y) / (x+1)" (str (simplify (/ (* (+ x 1) y) (+ x 1)))) "y")
 (check "(2 sin x) / sin x" (str (simplify (/ (* 2 (sin x)) (sin x)))) "2")
 
+;; a negation does not hide a base
+(check "(- x) / x" (str (simplify (/ (- x) x))) "-1")
+(check "(- (* 2 x)) / x" (str (simplify (/ (- (* 2 x)) x))) "-2")
+(check "x / (- x)" (str (simplify (/ x (- x)))) "-1")
+(check "(* (- x) (/ 1 x))" (str (simplify (* (- x) (/ 1 x)))) "-1")
+(check "(- (x y)) / (x z)" (str (simplify (/ (- (* x y)) (* x z)))) "(/ (- y) z)")
+
 ;; nothing in common: unchanged
 (check "x / y" (str (simplify (/ x y))) "(/ x y)")
 (check "y (1/x)" (str (simplify (* y (/ 1 x)))) "(/ y x)")
