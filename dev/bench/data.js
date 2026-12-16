@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797391656975,
+  "lastUpdate": 1797392552126,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32893,6 +32893,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 93.997,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7c1639a351445c5e542d69cafd62fe48db78c29f",
+          "message": "Merge pull request #740 from deconstructo/fix/729-surreal-expt\n\nSurreal: exact omega-exponent for a flonum power, exact division by a one-term surreal (#729)",
+          "timestamp": "2026-12-16T14:41:36+11:00",
+          "tree_id": "7a0119e909509f9d7e4410404dc336fb6b2ebc0c",
+          "url": "https://github.com/deconstructo/curry/commit/7c1639a351445c5e542d69cafd62fe48db78c29f"
+        },
+        "date": 1797392550563,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.981,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.007,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 111.445,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 119.458,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 37.627,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 61.016,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.461,
             "unit": "ms"
           }
         ]
