@@ -1820,6 +1820,129 @@ static val_t mpfr_inverse(cinv_t which, val_t v) {
     }
 }
 
+/* asin, acos, acosh and atanh of x + y i with an MPFR part, at the working precision (#708).
+ * y is nonzero and both parts are finite. With A = (|z + 1| + |z - 1|) / 2 (cosh of the
+ * imaginary part of asin z) and w = sqrt((A - |x|)(A + |x|)) (A times the cosine of its real
+ * part), the principal values are
+ *   asin z  = atan2(x, w)  + i sign(y) acosh A
+ *   acos z  = atan2(w, x)  - i sign(y) acosh A
+ *   acosh z = acosh A      + i sign(y) atan2(w, x)
+ *   atanh z = (1/4) log1p(4x / ((1-x)^2 + y^2)) + (i/2) atan2(2y, (1-x)(1+x) - y^2).
+ * Subtractions lose bits near the cuts (A - 1 and A - |x| for a small y, x - 1, 1 - x^2 - y^2
+ * near the unit circle): each is measured, and the caller repeats at a precision raised by
+ * the bits lost. Returns the number of bits lost. */
+static long mp_cancel(mpfr_srcptr a, mpfr_srcptr b, mpfr_srcptr d, mpfr_prec_t prec) {
+    if (mpfr_zero_p(d)) return (mpfr_zero_p(a) && mpfr_zero_p(b)) ? 0 : (long)prec;   /* all of it */
+    long ea = mpfr_zero_p(a) ? -(1L << 40) : mpfr_get_exp(a);
+    long eb = mpfr_zero_p(b) ? -(1L << 40) : mpfr_get_exp(b);
+    long e = (ea > eb ? ea : eb) - mpfr_get_exp(d);
+    return e > 0 ? e : 0;
+}
+
+static long mpfr_cinv_compute(cinv_t which, mpfr_srcptr x, mpfr_srcptr y, mpfr_prec_t P,
+                              bool x_rounded, mpfr_ptr ore, mpfr_ptr oim) {
+    mpfr_t one, xp1, xm1, r, s, A, ax, t, u, w;
+    mpfr_inits2(P, one, xp1, xm1, r, s, A, ax, t, u, w, (mpfr_ptr)0);
+    mpfr_set_ui(one, 1, MPFR_RNDN);
+    long lost = 0;
+    /* x + 1 and x - 1 lose nothing where they cancel: for x within a factor 2 of 1 the
+     * difference is exact (Sterbenz), and an exact zero (x = 1) is a true zero. */
+    mpfr_add(xp1, x, one, MPFR_RNDN);
+    mpfr_sub(xm1, x, one, MPFR_RNDN);
+    /* ... unless x was rounded to P bits (an exact rational or bignum): then its distance from
+     * +-1 carries the rounding error of x, relative to that distance */
+    if (x_rounded) { lost += mp_cancel(x, one, xp1, P); lost += mp_cancel(x, one, xm1, P); }
+    int sy = mpfr_sgn(y);
+    if (which == CI_ATANH) {
+        mpfr_sqr(t, xm1, MPFR_RNDN); mpfr_sqr(u, y, MPFR_RNDN); mpfr_add(w, t, u, MPFR_RNDN);   /* D = (1-x)^2 + y^2 */
+        mpfr_mul_2ui(t, x, 2, MPFR_RNDN); mpfr_div(t, t, w, MPFR_RNDN);                           /* 4x / D = N/D - 1 */
+        if (mpfr_cmpabs(t, one) <= 0 && mpfr_cmp_d(t, 0.5) <= 0 && mpfr_cmp_d(t, -0.5) >= 0) {
+            mpfr_log1p(t, t, MPFR_RNDN);              /* N/D near 1: log1p keeps the small result */
+        } else {
+            mpfr_sqr(t, xp1, MPFR_RNDN); mpfr_add(t, t, u, MPFR_RNDN);                            /* N = (1+x)^2 + y^2 */
+            mpfr_div(t, t, w, MPFR_RNDN); mpfr_log(t, t, MPFR_RNDN);
+        }
+        mpfr_div_2ui(ore, t, 2, MPFR_RNDN);
+        mpfr_mul(t, xm1, xp1, MPFR_RNDN); mpfr_neg(t, t, MPFR_RNDN);                              /* 1 - x^2 */
+        mpfr_sqr(u, y, MPFR_RNDN); mpfr_sub(w, t, u, MPFR_RNDN);                                  /* 1 - x^2 - y^2 */
+        lost += mp_cancel(t, u, w, P);
+        mpfr_mul_2ui(t, y, 1, MPFR_RNDN);
+        mpfr_atan2(oim, t, w, MPFR_RNDN); mpfr_div_2ui(oim, oim, 1, MPFR_RNDN);
+    } else {
+        mpfr_hypot(r, xp1, y, MPFR_RNDN); mpfr_hypot(s, xm1, y, MPFR_RNDN);
+        mpfr_add(A, r, s, MPFR_RNDN); mpfr_div_2ui(A, A, 1, MPFR_RNDN);
+        mpfr_sub(t, A, one, MPFR_RNDN); lost += mp_cancel(A, one, t, P);                          /* A - 1 */
+        mpfr_abs(ax, x, MPFR_RNDN);
+        mpfr_sub(u, A, ax, MPFR_RNDN); lost += mp_cancel(A, ax, u, P);                            /* A - |x| */
+        if (mpfr_cmp(A, one) < 0 || mpfr_sgn(u) <= 0) {   /* rounding put A below 1 or below |x|: more bits */
+            lost = (long)P;
+            mpfr_set_ui(ore, 0, MPFR_RNDN); mpfr_set_ui(oim, 0, MPFR_RNDN);
+        } else {
+            mpfr_add(w, A, ax, MPFR_RNDN); mpfr_mul(w, w, u, MPFR_RNDN); mpfr_sqrt(w, w, MPFR_RNDN);
+            mpfr_acosh(r, A, MPFR_RNDN);                                                          /* acosh A */
+            if (which == CI_ASIN) {
+                mpfr_atan2(ore, x, w, MPFR_RNDN);
+                mpfr_set(oim, r, MPFR_RNDN); if (sy < 0) mpfr_neg(oim, oim, MPFR_RNDN);
+            } else if (which == CI_ACOS) {
+                mpfr_atan2(ore, w, x, MPFR_RNDN);
+                mpfr_set(oim, r, MPFR_RNDN); if (sy > 0) mpfr_neg(oim, oim, MPFR_RNDN);
+            } else {
+                mpfr_set(ore, r, MPFR_RNDN);
+                mpfr_atan2(oim, w, x, MPFR_RNDN); if (sy < 0) mpfr_neg(oim, oim, MPFR_RNDN);
+            }
+        }
+    }
+    /* an overflow or underflow at the end of the exponent range (y^2 = 0, A = inf) leaves a
+     * result that is not a number for finite arguments: not an answer */
+    if (!mpfr_number_p(ore) || !mpfr_number_p(oim)) lost = (long)P;
+    mpfr_clears(one, xp1, xm1, r, s, A, ax, t, u, w, (mpfr_ptr)0);
+    return lost;
+}
+
+static void mp_load(mpfr_ptr dst, val_t v) {
+    val_t m = vis_mpfr(v) ? v : mpfr_coerce(v, mpfr_get_prec(dst));
+    mpfr_set(dst, as_mpfr(m)->x, MPFR_RNDN);
+}
+
+#define MPFR_CINV_MAX_PREC ((mpfr_prec_t)1 << 22)
+
+static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im) {
+    mpfr_prec_t p = tl_mpfr_prec > 0 ? tl_mpfr_prec : 0;
+    if (vis_mpfr(re) && mpfr_val_prec(re) > p) p = mpfr_val_prec(re);
+    if (vis_mpfr(im) && mpfr_val_prec(im) > p) p = mpfr_val_prec(im);
+    mpfr_rnd_t rnd = tl_mpfr_rnd;
+    mpfr_prec_t P = p + 64;
+    /* an exact rational or bignum real part is rounded to P bits when loaded */
+    bool x_rounded = !(vis_mpfr(re) || vis_flonum(re) || vis_fixnum(re));
+    for (int attempt = 0; attempt < 24; attempt++) {
+        mpfr_t x, y, ore, oim;
+        mpfr_inits2(P, x, y, ore, oim, (mpfr_ptr)0);
+        mp_load(x, re); mp_load(y, im);
+        long lost = mpfr_cinv_compute(which, x, y, P, x_rounded, ore, oim);
+        bool enough = (long)P - lost >= (long)p + 16;
+        val_t rv = V_VOID, iv = V_VOID;
+        if (enough) {
+            rv = mpfr_make(p); iv = mpfr_make(p);
+            mpfr_set(as_mpfr(rv)->x, ore, rnd); mpfr_set(as_mpfr(iv)->x, oim, rnd);
+        }
+        mpfr_clears(x, y, ore, oim, (mpfr_ptr)0);
+        if (enough) return num_make_complex(rv, iv);
+        /* a measured loss: the bits it needs; a total loss (a difference that rounded to 0, or the
+         * wrong sign) says only "more": double */
+        mpfr_prec_t tried = P;
+        P = lost >= (long)P ? 2 * P : p + (mpfr_prec_t)lost + 64;
+        if (P > MPFR_CINV_MAX_PREC) {      /* one last try at the limit itself */
+            if (tried >= MPFR_CINV_MAX_PREC) break;
+            P = MPFR_CINV_MAX_PREC;
+        }
+    }
+    /* a result at the cap would be 0 or a wrong number: refuse it */
+    scm_raise(V_FALSE, "%s: the precision needed (more than %ld bits) is beyond the limit; the "
+              "imaginary part is too close to 0, or the parts too large",
+              which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh",
+              (long)MPFR_CINV_MAX_PREC);
+}
+
 /* asin, acos, acosh and atanh of a complex argument (#700). The formulas with
  * the log and square root of a complex number lose accuracy near the real axis
  * (a 4e-16 real part where 0.0 is exact) and (acosh z) for a negative real part
@@ -1835,6 +1958,16 @@ static val_t complex_inverse(val_t v, cinv_t which) {
     if (vis_surreal(re) || vis_surreal(im))
         scm_raise(V_FALSE, "%s: a complex number with a surreal part is not supported",
                   which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh");
+    /* An MPFR part: at its precision, and not through doubles (#708). A part that is not finite,
+     * or a zero imaginary part (the cut: the real function's value), keeps the paths below. */
+    if ((vis_mpfr(re) || vis_mpfr(im)) && !part_nonfinite(re) && !part_nonfinite(im)) {
+        if (!num_is_zero(im)) return mpfr_complex_inverse(which, re, im);
+        if (vis_mpfr(re)) {   /* a zero imaginary part: the MPFR function of the real part, at its precision */
+            val_t w = which == CI_ASIN ? num_asin(re) : which == CI_ACOS ? num_acos(re)
+                    : which == CI_ACOSH ? num_acosh(re) : num_atanh(re);
+            return vis_complex(w) ? w : num_make_complex(w, num_make_float(0.0));
+        }
+    }
     if (huge_part(re) || huge_part(im)) return huge_inverse(which, re, im);
     double x = num_to_double(re), y = num_to_double(im);
     if (y == 0.0 && isfinite(x)) {
