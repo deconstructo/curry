@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797390211029,
+  "lastUpdate": 1797391656975,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32834,6 +32834,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 88.746,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0efb0b95ba1a2f95b29a73b7fa7d6a6a69385a01",
+          "message": "Merge pull request #738 from deconstructo/fix/721-complex-expt-overflow\n\nA complex power or exp whose magnitude overflows: infinities by the phase, not NaN (#721)",
+          "timestamp": "2026-12-16T14:26:53+11:00",
+          "tree_id": "23a4977646ce52076ce2ed61dd4f31ea9ae7972a",
+          "url": "https://github.com/deconstructo/curry/commit/0efb0b95ba1a2f95b29a73b7fa7d6a6a69385a01"
+        },
+        "date": 1797391655092,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.408,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.223,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 201.207,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 197.488,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.014,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 104.736,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 93.997,
             "unit": "ms"
           }
         ]
