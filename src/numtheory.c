@@ -944,10 +944,11 @@ static val_t cf_exact(val_t x) {
 
 /* For inexact (flonum), limit to N terms or until 1/(x - floor(x)) overflows. */
 static val_t cf_flonum(double x, int terms) {
+    if (!isfinite(x)) scm_raise(V_FALSE, "continued-fraction: not a finite number");
     val_t out = V_NIL;
     for (int i = 0; i < terms; i++) {
         double fl = floor(x);
-        out = scm_cons(num_make_bignum_i((long)fl), out);
+        out = scm_cons(num_exact(num_make_float(fl)), out);   /* fl may exceed a long */
         double frac = x - fl;
         if (frac < 1e-14) break;
         x = 1.0 / frac;
@@ -976,6 +977,8 @@ static val_t prim_convergents(int ac, val_t *av, void *ud) {
     /* p_-1 = 1, p_0 = a0;  q_-1 = 0, q_0 = 1.
      * p_n = a_n * p_{n-1} + p_{n-2};  q_n = a_n * q_{n-1} + q_{n-2}. */
     val_t lst = av[0];
+    if (scm_list_length(lst) < 0)
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "convergents: not a list of partial quotients");
     if (vis_nil(lst)) return V_NIL;
     val_t p_prev2 = vfix(1), p_prev1 = vcar(lst);
     val_t q_prev2 = vfix(0), q_prev1 = vfix(1);

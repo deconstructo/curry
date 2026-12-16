@@ -30,7 +30,7 @@
 extern void scm_raise(val_t kind, const char *fmt, ...) __attribute__((noreturn));
 
 static const char *var_name(val_t var) {
-    val_t n = as_symvar(var)->name;
+    val_t n = sx_checked_var_name(var);
     return vis_symbol(n) ? sym_cstr(n) : "?";
 }
 
@@ -53,7 +53,7 @@ val_t sx_make_equation(val_t lhs, val_t rhs) {
 static long count_occ(val_t e, val_t var) {
     check_c_stack_depth("symbolic");
     if (vis_symvar(e))
-        return as_symvar(e)->name == as_symvar(var)->name ? 1 : 0;
+        return as_symvar(e)->name == sx_checked_var_name(var) ? 1 : 0;
     if (vis_symexpr(e)) {
         SymExpr *se = as_symexpr(e);
         long n = 0;

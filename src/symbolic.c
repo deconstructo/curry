@@ -153,6 +153,16 @@ static val_t sx_expr2(val_t op, val_t a, val_t b) {
 /* ---- Accessors ---- */
 
 val_t sx_var_name(val_t v)        { return as_symvar(v)->name; }
+
+/* The name of the variable an operation works with respect to. The caller passed it in, so it
+ * may be anything: (solve x 0) must raise, not read 0 as a SymVar (#745). A compound
+ * expression is a legitimate unknown, matched structurally by the polynomial code
+ * ((solve (- (expt (sin x) 2) 1) (sin x))); it has no name, so V_FALSE, which equals none. */
+val_t sx_checked_var_name(val_t var) {
+    if (vis_symbolic(var) && !vis_symvar(var)) return V_FALSE;
+    if (!vis_symvar(var)) scm_raise(V_FALSE, "expected a symbolic variable");
+    return as_symvar(var)->name;
+}
 val_t sx_expr_op(val_t e)         { return as_symexpr(e)->op; }
 int   sx_expr_nargs(val_t e)      { return (int)as_symexpr(e)->nargs; }
 val_t sx_expr_arg(val_t e, int i) { return as_symexpr(e)->args[i]; }
@@ -2103,7 +2113,7 @@ val_t sx_diff(val_t expr, val_t var) {
 
     /* Symbolic variable */
     if (vis_symvar(expr)) {
-        return (as_symvar(expr)->name == as_symvar(var)->name) ? vfix(1) : vfix(0);
+        return (as_symvar(expr)->name == sx_checked_var_name(var)) ? vfix(1) : vfix(0);
     }
 
     /* Tuple (up/down): differentiate componentwise */
@@ -2333,7 +2343,7 @@ val_t sx_wirtinger(val_t expr, val_t var, bool is_dbar) {
 
     /* Variable: ∂z/∂z=1, ∂z/∂z̄=0 */
     if (vis_symvar(expr)) {
-        return (as_symvar(expr)->name == as_symvar(var)->name)
+        return (as_symvar(expr)->name == sx_checked_var_name(var))
                ? (is_dbar ? vfix(0) : vfix(1))
                : vfix(0);
     }
@@ -2349,7 +2359,7 @@ val_t sx_wirtinger(val_t expr, val_t var, bool is_dbar) {
     if (op == SX_CONJ && n == 1) {
         /* conj(var): ∂conj(z)/∂z = 0,  ∂conj(z)/∂z̄ = 1 */
         if (vis_symvar(args[0]) &&
-            as_symvar(args[0])->name == as_symvar(var)->name)
+            as_symvar(args[0])->name == sx_checked_var_name(var))
             return is_dbar ? vfix(1) : vfix(0);
         /* conj(f): ∂/∂z = conj(∂f/∂z̄),  ∂/∂z̄ = conj(∂f/∂z) */
         return sx_conj(sx_wirtinger(args[0], var, !is_dbar));
@@ -2505,7 +2515,7 @@ val_t sx_substitute(val_t expr, val_t var, val_t val) {
     check_c_stack_depth("symbolic");
     if (vis_number(expr)) return expr;
     if (vis_symvar(expr)) {
-        if (as_symvar(expr)->name == as_symvar(var)->name) return val;
+        if (as_symvar(expr)->name == sx_checked_var_name(var)) return val;
         return expr;
     }
     /* Tuple: substitute componentwise */
@@ -2540,7 +2550,7 @@ bool sx_depends_on(val_t expr, val_t var) {
     check_c_stack_depth("symbolic");
     if (vis_number(expr)) return false;
     if (vis_symvar(expr))
-        return as_symvar(expr)->name == as_symvar(var)->name;
+        return as_symvar(expr)->name == sx_checked_var_name(var);
     if (vis_symfn(expr)) return false;  /* sym-fn is a function object, not a variable */
     if (vis_tuple(expr)) {
         Tuple *t = as_tuple(expr);
@@ -2672,7 +2682,7 @@ long sx_degree_long(val_t expr, val_t var) {
     check_c_stack_depth("symbolic");
     if (vis_number(expr)) return 0;
     if (vis_symvar(expr))
-        return (as_symvar(expr)->name == as_symvar(var)->name) ? 1 : 0;
+        return (as_symvar(expr)->name == sx_checked_var_name(var)) ? 1 : 0;
     if (!vis_symexpr(expr)) return 0;
 
     SymExpr *se = as_symexpr(expr);
@@ -2723,7 +2733,7 @@ static bool decomp_monomial(val_t term, val_t var, val_t *coeff, long *deg) {
     check_c_stack_depth("symbolic");
     if (vis_number(term)) { *coeff = term; *deg = 0; return true; }
     if (vis_symvar(term)) {
-        if (as_symvar(term)->name == as_symvar(var)->name)
+        if (as_symvar(term)->name == sx_checked_var_name(var))
             { *coeff = vfix(1); *deg = 1; }
         else
             { *coeff = term; *deg = 0; }
@@ -2759,7 +2769,7 @@ static bool decomp_monomial(val_t term, val_t var, val_t *coeff, long *deg) {
             if (!sx_depends_on(f, var)) {
                 coeff_acc = sx_mul(coeff_acc, f);
             } else if (vis_symvar(f) &&
-                       as_symvar(f)->name == as_symvar(var)->name) {
+                       as_symvar(f)->name == sx_checked_var_name(var)) {
                 degree += 1;
             } else if (vis_symexpr(f) && as_symexpr(f)->op == SX_EXPT &&
                        (int)as_symexpr(f)->nargs == 2 &&
@@ -2912,7 +2922,7 @@ val_t sx_integrate(val_t expr, val_t var) {
 
     /* ∫x dx = x²/2,   ∫y dx = y*x  (y is constant wrt x) */
     if (vis_symvar(expr)) {
-        if (as_symvar(expr)->name == as_symvar(var)->name)
+        if (as_symvar(expr)->name == sx_checked_var_name(var))
             return sx_div(sx_expt(var, vfix(2)), vfix(2));
         return sx_mul(expr, var);
     }
@@ -3416,14 +3426,14 @@ val_t sx_fracdiff(val_t expr, val_t alpha, val_t var) {
     /* Symbolic variable */
     if (vis_symvar(expr)) {
         /* D^α[x] = power rule with n=1 */
-        if (as_symvar(expr)->name == as_symvar(var)->name && vis_number(alpha)) {
+        if (as_symvar(expr)->name == sx_checked_var_name(var) && vis_number(alpha)) {
             double a = num_to_double(alpha);
             double coeff = tgamma(2.0) / tgamma(2.0 - a);
             val_t new_exp = num_sub(vfix(1), alpha);
             return sx_mul(num_make_float(coeff), sx_expt(var, new_exp));
         }
         /* D^α[y] = 0 for y independent of var */
-        if (as_symvar(expr)->name != as_symvar(var)->name) return vfix(0);
+        if (as_symvar(expr)->name != sx_checked_var_name(var)) return vfix(0);
     }
 
     if (!vis_symexpr(expr)) goto unevaluated;
@@ -3549,14 +3559,14 @@ val_t sx_fracint(val_t expr, val_t alpha, val_t var) {
 
     /* Symbolic variable */
     if (vis_symvar(expr)) {
-        if (as_symvar(expr)->name == as_symvar(var)->name && vis_number(alpha)) {
+        if (as_symvar(expr)->name == sx_checked_var_name(var) && vis_number(alpha)) {
             /* I^α[x] = power rule with n=1 */
             double a  = num_to_double(alpha);
             double coeff = tgamma(2.0) / tgamma(2.0 + a);
             val_t new_exp = num_add(vfix(1), alpha);
             return sx_mul(num_make_float(coeff), sx_expt(var, new_exp));
         }
-        if (as_symvar(expr)->name != as_symvar(var)->name && vis_number(alpha)) {
+        if (as_symvar(expr)->name != sx_checked_var_name(var) && vis_number(alpha)) {
             /* I^α[c] where c is a different variable (treated as constant) */
             double a = num_to_double(alpha);
             double denom = tgamma(a + 1.0);
@@ -4915,7 +4925,7 @@ static bool di_has_integral(val_t e, val_t var) {
     if (!vis_symexpr(e)) return false;
     SymExpr *se = as_symexpr(e);
     if (se->op == SX_INTEGRATE && se->nargs >= 2 && vis_symvar(se->args[1]) &&
-        as_symvar(se->args[1])->name == as_symvar(var)->name) return true;
+        as_symvar(se->args[1])->name == sx_checked_var_name(var)) return true;
     for (uint32_t i = 0; i < se->nargs; i++)
         if (di_has_integral(se->args[i], var)) return true;
     return false;
