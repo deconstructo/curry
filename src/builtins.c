@@ -1368,7 +1368,8 @@ static val_t prim_string_ref(int ac, val_t *av, void *ud) {
  * allocated string always starts with STR_META_VALID unset — no separate
  * initialization of this cache is needed at any allocation site. */
 static void str_ensure_meta(String *s) {
-    if (s->hdr.flags & STR_META_VALID) return;
+    /* acquire: pairs with the release below, so that whoever sees the bit sees nchars */
+    if (__atomic_load_n(&s->hdr.flags, __ATOMIC_ACQUIRE) & STR_META_VALID) return;
     uint32_t byte_len;
     const unsigned char *p = (const unsigned char *)str_view(s, &byte_len);
     uint32_t n = 0;
@@ -1441,13 +1442,17 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
      * can belong to another thread's view of a string being resized, so every
      * offset taken from them is clamped to byte_len (#633). */
     str_ensure_meta(s);
-    if (s->hdr.flags & STR_IS_ASCII) { uint32_t r = n < s->nchars ? n : byte_len; return r < byte_len ? r : byte_len; }
+    /* The flags first, with acquire, then the cursor: read the other way round, a
+     * thread could load a cursor never written and then see another thread's
+     * STR_CURSOR_VALID (#773). */
+    uint32_t flags = __atomic_load_n(&s->hdr.flags, __ATOMIC_ACQUIRE);
+    if (flags & STR_IS_ASCII) { uint32_t r = n < s->nchars ? n : byte_len; return r < byte_len ? r : byte_len; }
     uint32_t i, b;
     /* Read once into a local, then validated: another thread may rewrite the
      * cursor between a check and a use. */
-    uint64_t cur = __atomic_load_n(&s->cursor, __ATOMIC_RELAXED);
+    uint64_t cur = (flags & STR_CURSOR_VALID) ? __atomic_load_n(&s->cursor, __ATOMIC_RELAXED) : 0;
     uint32_t ci = (uint32_t)cur, co = (uint32_t)(cur >> 32);
-    if ((s->hdr.flags & STR_CURSOR_VALID) && co <= byte_len && (n >= ci || ci - n < n)) {
+    if ((flags & STR_CURSOR_VALID) && co <= byte_len && (n >= ci || ci - n < n)) {
         i = ci; b = co;
         while (i > n && b > 0) {
             b--;
