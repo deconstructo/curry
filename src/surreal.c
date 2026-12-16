@@ -244,6 +244,21 @@ val_t sur_div(val_t a, val_t b) {
     val_t *qcoeffs = (val_t *)gc_alloc_raw_pinned(MAX_TERMS * sizeof(val_t));
     int qn = 0;
 
+    /* A divisor of one term divides each term of the dividend, exactly. The long division below
+     * subtracts quotient * divisor and repeats until nothing is left, which with inexact exponents
+     * (w^-0.3 / w^0.7) leaves a rounding residue that never vanishes: 64 equal terms (#729). */
+    if (sb->nterms == 1) {
+        Surreal *sa = as_surreal(a);
+        val_t be1 = sb->data[0], bc1 = sb->data[1];
+        int n = sa->nterms < MAX_TERMS ? sa->nterms : MAX_TERMS;
+        for (int i = 0; i < n; i++) {
+            qexps[qn]   = num_sub(sa->data[2*i], be1);
+            qcoeffs[qn] = num_div(sa->data[2*i+1], bc1);
+            qn++;
+        }
+        return from_arrays(qn, qexps, qcoeffs);
+    }
+
     val_t r = a;
     for (int iter = 0; iter < MAX_TERMS; iter++) {
         Surreal *sr = as_surreal(r);
@@ -272,6 +287,32 @@ val_t sur_abs(val_t a) {
     return sur_is_negative(a) ? sur_neg(a) : a;
 }
 
+/* The exponent of a power as an exact number for the ω-exponent, which must add up: ω^0.3 times
+ * ω^0.7 has to be ω^1, not ω^0.9999999999999999. A flonum is replaced by the simplest rational
+ * within a few ulps of it (0.3 is 3/10, 2.0 is 2), by continued fractions; if there is none with
+ * a denominator below 1e9 the exponent is left as it was (#729). */
+static val_t exponent_exact(val_t e) {
+    if (!vis_flonum(e)) return e;
+    double x = vfloat(e);
+    if (!isfinite(x) || fabs(x) > 1e9) return e;
+    double a = x;
+    long long p0 = 1, q0 = 0, p1 = (long long)floor(a), q1 = 1;
+    double frac = a - floor(a);
+    double tol = fmax(fabs(x), 1e-300) * 4.440892098500626e-16;   /* 2 ulps */
+    for (int i = 0; i < 40; i++) {
+        if (fabs(x - (double)p1 / (double)q1) <= tol)
+            return q1 == 1 ? vfix((intptr_t)p1) : num_make_rational(vfix((intptr_t)p1), vfix((intptr_t)q1));
+        if (frac == 0.0) break;
+        double inv = 1.0 / frac;
+        long long ai = (long long)floor(inv);
+        frac = inv - floor(inv);
+        long long p2 = ai * p1 + p0, q2 = ai * q1 + q0;
+        if (q2 > 1000000000LL || q2 < 0) break;
+        p0 = p1; q0 = q1; p1 = p2; q1 = q2;
+    }
+    return e;
+}
+
 val_t sur_expt(val_t base, val_t exp) {
     check_c_stack_depth("surreal");
     if (!vis_surreal(base)) base = sur_from_val(base);
@@ -281,7 +322,7 @@ val_t sur_expt(val_t base, val_t exp) {
     if (sb->nterms == 1) {
         val_t be = sb->data[0];
         val_t bc = sb->data[1];
-        val_t ne = num_mul(be, exp);       /* new ω-exponent */
+        val_t ne = num_mul(be, exponent_exact(exp));   /* new ω-exponent */
         val_t nc = num_expt(bc, exp);      /* new coefficient */
         return sur_make_term(ne, nc);
     }
