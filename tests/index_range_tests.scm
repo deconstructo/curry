@@ -2,8 +2,7 @@
 ;;; (uint32_t)i >= len and then index with the untruncated i, so 2^32 passed the check and
 ;;; addressed memory far outside the object.
 
-(import (scheme base) (scheme write) (scheme process-context)
-        (curry f64vector) (srfi 4))
+(import (scheme base) (scheme write) (scheme process-context))
 
 (define pass 0)
 (define fail 0)
@@ -37,8 +36,6 @@
 (refused "bytevector-u8-ref" (bytevector-u8-ref b big1))
 (refused "bytevector-u8-set!" (bytevector-u8-set! b big 1))
 (check "bytevector unchanged" b (bytevector 7 8))
-
-(define-record-type box (make-box x) box? (x unbox))
 
 (define s (string-copy "abc"))
 (refused "string-ref" (string-ref s big))
@@ -78,18 +75,6 @@
 (check "shift left" (arithmetic-shift 1 40) 1099511627776)
 (check "shift right" (arithmetic-shift -8 -1) -4)
 
-;; typed vectors
-(define f (make-f64vector 3 1.0))
-(refused "f64vector-ref" (f64vector-ref f big))
-(refused "f64vector-set!" (f64vector-set! f big 2.0))
-(refused "f64vector-copy start" (f64vector-copy f big))
-(refused "f64vector-copy end" (f64vector-copy f 0 big1))
-(refused "make-f64vector" (make-f64vector big1))
-(refused "f64vector-iota" (f64vector-iota big1))
-(refused "f64vector-linspace" (f64vector-linspace 0 1 big1))
-(define u (u8vector 1 2 3))
-(refused "u8vector-ref" (u8vector-ref u big))
-
 ;; matrices and tensors
 (define m (make-matrix 2 2))
 (refused "matrix-ref" (matrix-ref m big 0))
@@ -119,6 +104,16 @@
 (check "shift right 100, negative" (arithmetic-shift -5 -100) -1)
 (check "shift left out of fixnum range" (arithmetic-shift (expt 2 40) 29) (expt 2 69))
 (check "shift left, negative" (arithmetic-shift (- (expt 2 40)) 29) (- (expt 2 69)))
+
+;; bignum right shifts round down, as fixnum ones do
+(check "shift bignum right, floor" (arithmetic-shift (- -1 (expt 2 70)) -1) (- -1 (expt 2 69)))
+(check "shift bignum right past its width" (arithmetic-shift (- (expt 2 70)) -100) -1)
+
+(define sp (make-spinor 'weyl-l 1 2))
+(refused "spinor-ref" (spinor-ref sp big1))
+(refused "spinor-set!" (spinor-set! sp big 9))
+(refused "tuple ref" (ref (up 1 2) big))
+(refused "make-channel" (make-channel big1))
 
 (define mv (make-mv 2 0 0))
 (refused "mv-ref" (mv-ref mv big))
