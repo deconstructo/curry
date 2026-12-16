@@ -178,16 +178,16 @@ static val_t prim_spinor_ref(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
     if (!vis_spinor(av[0])) scm_raise(V_FALSE, "spinor-ref: not a spinor");
     if (!vis_fixnum(av[1]))  scm_raise(V_FALSE, "spinor-ref: index must be integer");
-    Spinor *s = as_spinor(av[0]); int i = (int)vunfix(av[1]);
-    if (i < 0 || i >= s->ncomp) scm_raise(V_FALSE, "spinor-ref: index %d out of range", i);
+    Spinor *s = as_spinor(av[0]); intptr_t i = vunfix(av[1]);
+    if (i < 0 || i >= s->ncomp) scm_raise(V_FALSE, "spinor-ref: index %ld out of range", (long)i);
     return make_cpx(spinor_re(s,i), spinor_im(s,i));
 }
 static val_t prim_spinor_set(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
     if (!vis_spinor(av[0])) scm_raise(V_FALSE, "spinor-set!: not a spinor");
     if (!vis_fixnum(av[1]))  scm_raise(V_FALSE, "spinor-set!: index must be integer");
-    Spinor *s = as_spinor(av[0]); int i = (int)vunfix(av[1]);
-    if (i < 0 || i >= s->ncomp) scm_raise(V_FALSE, "spinor-set!: index %d out of range", i);
+    Spinor *s = as_spinor(av[0]); intptr_t i = vunfix(av[1]);
+    if (i < 0 || i >= s->ncomp) scm_raise(V_FALSE, "spinor-set!: index %ld out of range", (long)i);
     val_to_cpx(av[2], &s->data[2*i], &s->data[2*i+1]);
     return V_VOID;
 }

@@ -668,10 +668,15 @@ if(BUILD_MODULE_RPI AND TARGET curry_rpi)
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
 
+add_test(NAME index_range COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/index_range_tests.scm)
 if(BUILD_MODULE_TYPEDVEC AND TARGET curry_typedvec AND BUILD_MODULE_F64VECTOR AND TARGET curry_f64vector)
     # (srfi 4) imports both (curry typedvec) and (curry f64vector).
     add_test(NAME typedvec COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/typedvec_tests.scm)
     set_tests_properties(typedvec PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    add_test(NAME index_range_typedvec COMMAND curry --clear-cache
+             ${CMAKE_CURRENT_SOURCE_DIR}/index_range_typedvec_tests.scm)
+    set_tests_properties(index_range_typedvec PROPERTIES
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
     # (srfi 160) builds on (srfi 4) in pure Scheme -- same module dependency.
     add_test(NAME srfi_160 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_160_tests.scm)

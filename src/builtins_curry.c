@@ -1128,7 +1128,7 @@ static val_t prim_ref(int argc, val_t *argv, void *ud) {
     if (!vis_fixnum(argv[1])) scm_raise(V_FALSE, "ref: index must be an exact integer");
     Tuple *t = as_tuple(argv[0]);
     intptr_t i = vunfix(argv[1]);
-    if (i < 0 || (uint32_t)i >= t->len)
+    if (i < 0 || (uintptr_t)i >= t->len)
         scm_raise(V_FALSE, "ref: index %ld out of range (tuple length %u)", (long)i, t->len);
     return t->data[(uint32_t)i];
 }
@@ -1194,7 +1194,7 @@ static val_t partial_fn_call(int argc, val_t *argv, void *ud) {
     if (argc == 1 && vis_tuple(argv[0])) {
         Tuple *tup = as_tuple(argv[0]);
         uint32_t n = tup->len;
-        if (i < 0 || (uint32_t)i >= n)
+        if (i < 0 || (uintptr_t)i >= n)
             scm_raise(V_FALSE,
                 "partial: index %ld out of range for tuple of dimension %u", (long)i, n);
         static int partial_tup_ctr = 0;
@@ -1815,6 +1815,7 @@ static val_t prim_make_channel(int ac, val_t *av, void *ud) {
             scm_raise(V_FALSE, "make-channel: capacity must be an exact integer");
         intptr_t n = vunfix(av[0]);
         if (n < 0) scm_raise(V_FALSE, "make-channel: capacity must be >= 0");
+        if (n > (intptr_t)UINT32_MAX) scm_raise(V_FALSE, "make-channel: capacity too large");
         cap = (uint32_t)n;
     }
     return channel_make(cap);

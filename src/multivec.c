@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "multivec.h"
 #include "object.h"
 #include "gc.h"
@@ -54,7 +55,7 @@ int mv_blade_gp(int A, int B, int p, int q, int r, int *out_blade) {
 /* ---- Allocation ---- */
 
 val_t mv_make(int p, int q, int r) {
-    if (p < 0 || q < 0 || r < 0 || p + q + r > 8)
+    if (p < 0 || q < 0 || r < 0 || p > 8 || q > 8 || r > 8 || p + q + r > 8)
         scm_raise(V_FALSE, "make-mv: signature out of range (max n=8, got n=%d)", p+q+r);
     int n   = p + q + r;
     int dim = 1 << n;
@@ -239,13 +240,19 @@ val_t mv_normalize(val_t a) {
     return mv_scale(a, 1.0 / sqrt(fabs(n2)));
 }
 
+/* A fixnum as an int, saturating, so that 2^32 is refused and not read as 0 (#744). */
+static int to_int(val_t v) {
+    intptr_t n = vunfix(v);
+    return n > INT_MAX ? INT_MAX : n < INT_MIN ? INT_MIN : (int)n;
+}
+
 /* ---- Blade index helper ---- */
 
 int mv_blade_index(val_t spec, int n) {
     if (vis_fixnum(spec)) {
-        int b = (int)vunfix(spec);
+        intptr_t b = vunfix(spec);
         if (b < 0 || b >= (1 << n)) return -1;
-        return b;
+        return (int)b;
     }
     if (vis_nil(spec)) return 0;   /* scalar */
     if (vis_pair(spec)) {
@@ -254,8 +261,9 @@ int mv_blade_index(val_t spec, int n) {
         while (vis_pair(p)) {
             val_t idx = vcar(p);
             if (!vis_fixnum(idx)) return -1;
-            int k = (int)vunfix(idx) - 1;   /* 1-based → 0-based */
-            if (k < 0 || k >= n) return -1;
+            intptr_t i1 = vunfix(idx);      /* 1-based */
+            if (i1 < 1 || i1 > n) return -1;
+            int k = (int)i1 - 1;            /* 0-based */
             if (bitmap & (1 << k)) return -1;   /* repeated */
             bitmap |= (1 << k);
             p = vcdr(p);
@@ -314,7 +322,7 @@ static void mv_def(val_t env, const char *name, PrimFn fn, int mn, int mx) {
 
 static val_t prim_make_mv(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
-    return mv_make((int)vunfix(av[0]), (int)vunfix(av[1]), (int)vunfix(av[2]));
+    return mv_make(to_int(av[0]), to_int(av[1]), to_int(av[2]));
 }
 
 static val_t prim_mv_p(int argc, val_t *av, void *ud) {
@@ -433,7 +441,7 @@ static val_t prim_mv_grade(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
     if (!vis_mv(av[0])) scm_raise(V_FALSE, "mv-grade: not a multivector");
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "mv-grade: grade must be an integer");
-    return mv_grade(av[0], (int)vunfix(av[1]));
+    return mv_grade(av[0], to_int(av[1]));
 }
 
 static val_t prim_mv_scalar(int argc, val_t *av, void *ud) {
@@ -464,7 +472,7 @@ static val_t prim_mv_normalize(int argc, val_t *av, void *ud) {
 static val_t prim_mv_e(int argc, val_t *av, void *ud) {
     (void)ud;
     if (argc < 3) scm_raise(V_FALSE, "mv-e: requires at least p q r");
-    int p = (int)vunfix(av[0]), q = (int)vunfix(av[1]), r = (int)vunfix(av[2]);
+    int p = to_int(av[0]), q = to_int(av[1]), r = to_int(av[2]);
     int n = p + q + r;
     val_t mv = mv_make(p, q, r);
     if (argc == 3) { as_mv(mv)->c[0] = 1.0; return mv; }   /* scalar = 1 */
@@ -475,7 +483,7 @@ static val_t prim_mv_e(int argc, val_t *av, void *ud) {
     int bitmap = 0;
     for (int i = 0; i < nidx; i++) {
         if (!vis_fixnum(av[3 + i])) scm_raise(V_FALSE, "mv-e: index must be integer");
-        int k = (int)vunfix(av[3 + i]) - 1;   /* 1-based → 0-based */
+        int k = to_int(av[3 + i]) - 1;   /* 1-based → 0-based */
         if (k < 0 || k >= n) scm_raise(V_FALSE, "mv-e: index %d out of range for n=%d", k+1, n);
         if (bitmap & (1 << k)) scm_raise(V_FALSE, "mv-e: repeated index %d", k+1);
         bitmap   |= (1 << k);
@@ -496,7 +504,7 @@ static val_t prim_mv_e(int argc, val_t *av, void *ud) {
 /* (mv-from-list p q r components) — components is a list of 2^n doubles */
 static val_t prim_mv_from_list(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
-    int p = (int)vunfix(av[0]), q = (int)vunfix(av[1]), r = (int)vunfix(av[2]);
+    int p = to_int(av[0]), q = to_int(av[1]), r = to_int(av[2]);
     val_t mv = mv_make(p, q, r);
     Multivector *m = as_mv(mv);
     uint32_t i = 0;

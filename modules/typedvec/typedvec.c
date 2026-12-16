@@ -66,7 +66,7 @@ static TypedVec *get_tv(val_t v, TVKind kind, const char *ctx) {
 static uint32_t tv_idx(val_t v, uint32_t len, const char *ctx) {
     if (!vis_fixnum(v)) curry_error("%s: expected fixnum index", ctx);
     intptr_t i = vunfix(v);
-    if (i < 0 || (uint32_t)i >= len)
+    if (i < 0 || (uintptr_t)i >= len)
         curry_error("%s: index %ld out of range [0, %u)", ctx, (long)i, (unsigned)len);
     return (uint32_t)i;
 }

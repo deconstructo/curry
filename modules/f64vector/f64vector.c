@@ -43,7 +43,7 @@ static double to_dbl(val_t v, const char *ctx) {
 static uint32_t to_idx(val_t v, uint32_t len, const char *ctx) {
     if (!vis_fixnum(v)) curry_error("%s: expected fixnum index", ctx);
     intptr_t i = vunfix(v);
-    if (i < 0 || (uint32_t)i >= len)
+    if (i < 0 || (uintptr_t)i >= len)
         curry_error("%s: index %ld out of range [0, %u)", ctx, (long)i, (unsigned)len);
     return (uint32_t)i;
 }
@@ -60,6 +60,7 @@ static val_t fn_make_f64vector(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) curry_error("make-f64vector: length must be fixnum");
     intptr_t n = vunfix(av[0]);
     if (n < 0) curry_error("make-f64vector: negative length");
+    if (n > (intptr_t)UINT32_MAX) curry_error("make-f64vector: length too large");
     double fill = ac >= 2 ? to_dbl(av[1], "make-f64vector") : 0.0;
     val_t r = alloc_f64v((uint32_t)n);
     double *d = as_f64v(r)->data;
@@ -82,13 +83,13 @@ static val_t fn_f64vector_copy(int ac, val_t *av, void *ud) {
     if (ac >= 2) {
         if (!vis_fixnum(av[1])) curry_error("f64vector-copy: start must be fixnum");
         intptr_t s = vunfix(av[1]);
-        if (s < 0 || (uint32_t)s > src->len) curry_error("f64vector-copy: start out of range");
+        if (s < 0 || (uintptr_t)s > src->len) curry_error("f64vector-copy: start out of range");
         start = (uint32_t)s;
     }
     if (ac >= 3) {
         if (!vis_fixnum(av[2])) curry_error("f64vector-copy: end must be fixnum");
         intptr_t e = vunfix(av[2]);
-        if ((uint32_t)e < start || (uint32_t)e > src->len)
+        if (e < (intptr_t)start || (uintptr_t)e > src->len)
             curry_error("f64vector-copy: end out of range");
         end = (uint32_t)e;
     }
@@ -104,6 +105,7 @@ static val_t fn_f64vector_iota(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) curry_error("f64vector-iota: count must be fixnum");
     intptr_t n = vunfix(av[0]);
     if (n < 0) curry_error("f64vector-iota: negative count");
+    if (n > (intptr_t)UINT32_MAX) curry_error("f64vector-iota: count too large");
     double start = ac >= 2 ? to_dbl(av[1], "f64vector-iota") : 0.0;
     double step  = ac >= 3 ? to_dbl(av[2], "f64vector-iota") : 1.0;
     val_t r = alloc_f64v((uint32_t)n);
@@ -120,6 +122,7 @@ static val_t fn_f64vector_linspace(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[2])) curry_error("f64vector-linspace: count must be fixnum");
     intptr_t n = vunfix(av[2]);
     if (n < 0) curry_error("f64vector-linspace: negative count");
+    if (n > (intptr_t)UINT32_MAX) curry_error("f64vector-linspace: count too large");
     val_t r = alloc_f64v((uint32_t)n);
     double *d = as_f64v(r)->data;
     if (n <= 1) { if (n == 1) d[0] = lo; return r; }

@@ -98,6 +98,8 @@ Matrices display as `#<matrix RxC [r0c0 r0c1 … | r1c0 …]>`:
 
 ## Tensor
 
+A tensor has at most 32 dimensions and fewer than 2^31 elements; an operation that would exceed either raises an error. A matrix also has fewer than 2^31 elements.
+
 A tensor is an N-dimensional array of `double` values stored in row-major (C) order. The shape is a list of positive integers. Indices are 0-based throughout.
 
 ### Construction

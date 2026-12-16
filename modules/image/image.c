@@ -49,6 +49,14 @@
 
 /* ---- Image value helpers ---- */
 
+/* A count or coordinate argument as a uint32_t, saturating: a negative or too large value
+ * becomes UINT32_MAX, which the size and bounds checks refuse, where a plain cast would wrap it
+ * into range (#744). */
+static uint32_t arg_u32(curry_val v, int pos, const char *who) {
+    intptr_t n = checked_fixnum(v, pos, who);
+    return (n < 0 || (uintptr_t)n >= UINT32_MAX) ? UINT32_MAX : (uint32_t)n;
+}
+
 /* image = #(width height channels bytevector) */
 static curry_val make_image(uint32_t w, uint32_t h, uint32_t ch) {
     if (w == 0 || h == 0 || ch == 0 || ch > 4)
@@ -583,9 +591,9 @@ static curry_val fn_save(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_make(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    uint32_t w  = (uint32_t)checked_fixnum(av[0], 1, "image-make");
-    uint32_t h  = (uint32_t)checked_fixnum(av[1], 2, "image-make");
-    uint32_t ch = (uint32_t)checked_fixnum(av[2], 3, "image-make");
+    uint32_t w  = arg_u32(av[0], 1, "image-make");
+    uint32_t h  = arg_u32(av[1], 2, "image-make");
+    uint32_t ch = arg_u32(av[2], 3, "image-make");
     if (ch != 3 && ch != 4) curry_error("image-make: channels must be 3 or 4");
     return make_image(w, h, ch);
 }
@@ -610,18 +618,18 @@ static curry_val fn_pixels(int ac, curry_val *av, void *ud) {
 static curry_val fn_ref(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     check_image(av[0]);
-    uint32_t x = (uint32_t)checked_fixnum(av[1], 2, "image-ref");
-    uint32_t y = (uint32_t)checked_fixnum(av[2], 3, "image-ref");
-    uint32_t c = (uint32_t)checked_fixnum(av[3], 4, "image-ref");
+    uint32_t x = arg_u32(av[1], 2, "image-ref");
+    uint32_t y = arg_u32(av[2], 3, "image-ref");
+    uint32_t c = arg_u32(av[3], 4, "image-ref");
     return curry_make_fixnum((intptr_t)px_get(av[0], x, y, c));
 }
 
 static curry_val fn_set_px(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     check_image(av[0]);
-    uint32_t x = (uint32_t)checked_fixnum(av[1], 2, "image-set!");
-    uint32_t y = (uint32_t)checked_fixnum(av[2], 3, "image-set!");
-    uint32_t c = (uint32_t)checked_fixnum(av[3], 4, "image-set!");
+    uint32_t x = arg_u32(av[1], 2, "image-set!");
+    uint32_t y = arg_u32(av[2], 3, "image-set!");
+    uint32_t c = arg_u32(av[3], 4, "image-set!");
     uint8_t  v = (uint8_t)checked_fixnum(av[4], 5, "image-set!");
     px_set(av[0], x, y, c, v);
     return curry_void();
@@ -630,11 +638,13 @@ static curry_val fn_set_px(int ac, curry_val *av, void *ud) {
 static curry_val fn_crop(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     check_image(av[0]);
-    uint32_t sx = (uint32_t)checked_fixnum(av[1], 2, "image-crop");
-    uint32_t sy = (uint32_t)checked_fixnum(av[2], 3, "image-crop");
-    uint32_t nw = (uint32_t)checked_fixnum(av[3], 4, "image-crop");
-    uint32_t nh = (uint32_t)checked_fixnum(av[4], 5, "image-crop");
+    uint32_t sx = arg_u32(av[1], 2, "image-crop");
+    uint32_t sy = arg_u32(av[2], 3, "image-crop");
+    uint32_t nw = arg_u32(av[3], 4, "image-crop");
+    uint32_t nh = arg_u32(av[4], 5, "image-crop");
     uint32_t ch = img_ch(av[0]);
+    if ((uint64_t)sx + nw > img_w(av[0]) || (uint64_t)sy + nh > img_h(av[0]))
+        curry_error("image-crop: rectangle outside the image");   /* sx+x must not wrap */
     curry_val out = make_image(nw, nh, ch);
     for (uint32_t y = 0; y < nh; y++)
         for (uint32_t x = 0; x < nw; x++)
@@ -646,8 +656,8 @@ static curry_val fn_crop(int ac, curry_val *av, void *ud) {
 static curry_val fn_scale(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     check_image(av[0]);
-    uint32_t nw = (uint32_t)checked_fixnum(av[1], 2, "image-scale");
-    uint32_t nh = (uint32_t)checked_fixnum(av[2], 3, "image-scale");
+    uint32_t nw = arg_u32(av[1], 2, "image-scale");
+    uint32_t nh = arg_u32(av[2], 3, "image-scale");
     uint32_t sw = img_w(av[0]), sh = img_h(av[0]), ch = img_ch(av[0]);
     curry_val out = make_image(nw, nh, ch);
 

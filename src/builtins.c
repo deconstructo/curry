@@ -116,9 +116,9 @@ void scm_check_list_arg(const char *who, val_t lst) {
  * index past the end of the list, a negative index, or a first argument that
  * is not a list read from a non-pair: a segmentation fault (found by calling
  * every library procedure with a NaN argument, issue #383). */
-val_t scm_list_ref(val_t lst, int n) {
+val_t scm_list_ref(val_t lst, intptr_t n) {
     if (n < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-ref: negative index");
-    for (int i = 0; i < n; i++) {
+    for (intptr_t i = 0; i < n; i++) {
         if (!vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-ref: index out of range");
         lst = vcdr(lst);
     }
@@ -126,9 +126,9 @@ val_t scm_list_ref(val_t lst, int n) {
     return vcar(lst);
 }
 
-val_t scm_list_tail(val_t lst, int n) {
+val_t scm_list_tail(val_t lst, intptr_t n) {
     if (n < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-tail: negative index");
-    for (int i = 0; i < n; i++) {
+    for (intptr_t i = 0; i < n; i++) {
         if (!vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-tail: index out of range");
         lst = vcdr(lst);
     }
@@ -172,6 +172,8 @@ val_t scm_reverse(val_t lst) {
 
 val_t scm_make_string(uint32_t len, int fill) {
     int bytes_per = fill < 0x80 ? 1 : fill < 0x800 ? 2 : fill < 0x10000 ? 3 : 4;
+    if (len > (UINT32_MAX - 1) / (uint32_t)bytes_per)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-string: invalid size");
     uint32_t total = len * (uint32_t)bytes_per;
     String *s = (String *)gc_alloc_atomic(sizeof(String) + total + 1);
     s->hdr.type=T_STRING; s->hdr.flags=0; s->ilen=total; s->hash=0;
@@ -674,8 +676,8 @@ static val_t prim_reverse(int ac, val_t *av, void *ud) {
     if (scm_list_length(av[0]) < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "reverse: not a proper list");
     return scm_reverse(av[0]);
 }
-static val_t prim_list_tail(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_tail(av[0], (int)vunfix(av[1])); }
-static val_t prim_list_ref(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_ref(av[0], (int)vunfix(av[1])); }
+static val_t prim_list_tail(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_tail(av[0], vunfix(av[1])); }
+static val_t prim_list_ref(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_ref(av[0], vunfix(av[1])); }
 static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t lst = av[0], r = V_NIL, *tail = &r;
@@ -1115,7 +1117,21 @@ static val_t prim_bitand(int ac, val_t *av, void *ud) {(void)ud; val_t r=ac?av[0
 static val_t prim_bitor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitor(r,av[i]); return r;}
 static val_t prim_bitxor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitxor(r,av[i]); return r;}
 static val_t prim_bitnot(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_bitnot(av[0]);}
-static val_t prim_shl(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_shl(av[0],(int)vunfix(av[1]));}
+/* A count that does not fit an int is not passed on truncated (#744). Shifting right that far
+ * leaves only the sign; shifting a nonzero value left that far cannot be represented. */
+static val_t prim_shl(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    val_t n = av[1];
+    if (!vis_fixnum(n) && !vis_bignum(n))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: count must be an exact integer");
+    if (vis_fixnum(n) && vunfix(n) >= -INT_MAX && vunfix(n) <= INT_MAX)
+        return num_shl(av[0], (int)vunfix(n));
+    if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: not an exact integer");
+    if (num_is_negative(n)) return vfix(num_is_negative(av[0]) ? -1 : 0);
+    if (num_is_zero(av[0])) return vfix(0);
+    scm_raise_code(EC_INDEX_OUT_OF_RANGE, "arithmetic-shift: result too large");
+}
 
 /* number<->string */
 /* The radix argument of number->string and string->number: an exact integer
@@ -1304,7 +1320,8 @@ static val_t prim_string_ref(int ac, val_t *av, void *ud) {
     String *s = as_str(av[0]); intptr_t idx = vunfix(av[1]);
     /* idx checked against 0 explicitly (not cast to unsigned) so a negative
      * index raises cleanly instead of wrapping to a huge offset. */
-    if (idx < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-ref: index out of range");
+    if (idx < 0 || (uintptr_t)idx > UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-ref: index out of range");
     uint32_t slen;
     const char *sd = str_view(s, &slen);
     const char *end = sd + slen;
@@ -1820,13 +1837,15 @@ static val_t prim_make_vector(int ac, val_t *av, void *ud) {
         k = vunfix(av[0]);
     } else if (vis_flonum(av[0])) {
         double d = vfloat(av[0]);
-        k = (intptr_t)d;
-        if ((double)k != d || k < 0)
+        if (!(d >= 0 && d <= (double)UINT32_MAX && d == (double)(uint32_t)d))
             scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: not an exact non-negative integer");
+        k = (intptr_t)d;
     } else {
         scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: not an exact non-negative integer");
     }
     if (k < 0) scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: negative size");
+    if (k > (intptr_t)UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-vector: invalid size");
     uint32_t n = (uint32_t)k; val_t fill=ac>1?av[1]:V_VOID;
     Vector *v = CURRY_NEW_FLEX(Vector, n);
     v->hdr.type=T_VECTOR; v->hdr.flags=0; v->len=n;
@@ -1846,7 +1865,7 @@ static val_t prim_vector_ref(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "vector-ref: not an exact integer");
     Vector *v = as_vec(av[0]);
     intptr_t i = vunfix(av[1]);
-    if (i < 0 || (uint32_t)i >= v->len)
+    if (i < 0 || (uintptr_t)i >= v->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "vector-ref: index %ld out of bounds (length %u)", (long)i, v->len);
     return v->data[i];
 }
@@ -1856,7 +1875,7 @@ static val_t prim_vector_set(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "vector-set!: not an exact integer");
     Vector *v = as_vec(av[0]);
     intptr_t i = vunfix(av[1]);
-    if (i < 0 || (uint32_t)i >= v->len)
+    if (i < 0 || (uintptr_t)i >= v->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "vector-set!: index %ld out of bounds (length %u)", (long)i, v->len);
     gc_wb_slot(&v->data[i], av[2]);
     return V_VOID;
@@ -1890,7 +1909,7 @@ static val_t prim_vector_to_list(int ac, val_t *av, void *ud) {
     uint32_t s, e;
     validate_index_range(ac, av, 1, v->len, "vector->list", &s, &e);
     val_t r = V_NIL;
-    for (int i = (int)e - 1; i >= (int)s; i--) r = scm_cons(v->data[i], r);
+    for (uint32_t i = e; i > s; i--) r = scm_cons(v->data[i - 1], r);
     return r;
 }
 /* vector->string (R7RS 6.7): every element in [start,end) must be a
@@ -2124,7 +2143,7 @@ static val_t prim_bytes_u8_ref(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "bytevector-u8-ref: not an exact integer");
     Bytevector *b = as_bytes(av[0]);
     intptr_t i = vunfix(av[1]);
-    if (i < 0 || (uint32_t)i >= b->len)
+    if (i < 0 || (uintptr_t)i >= b->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "bytevector-u8-ref: index %ld out of bounds (length %u)", (long)i, b->len);
     return vfix(b->data[i]);
 }
@@ -2135,7 +2154,7 @@ static val_t prim_bytes_u8_set(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[2])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "bytevector-u8-set!: value must be exact integer");
     Bytevector *b = as_bytes(av[0]);
     intptr_t i = vunfix(av[1]);
-    if (i < 0 || (uint32_t)i >= b->len)
+    if (i < 0 || (uintptr_t)i >= b->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "bytevector-u8-set!: index %ld out of bounds (length %u)", (long)i, b->len);
     b->data[i] = (uint8_t)vunfix(av[2]);
     return V_VOID;
@@ -2384,7 +2403,7 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
      * silently corrupting the string (splicing the new character in at
      * the wrong place) rather than erroring. */
     uint32_t nchars = str_nchars(s);
-    if (idx < 0 || (uint32_t)idx >= nchars)
+    if (idx < 0 || (uintptr_t)idx >= nchars)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-set!: index out of range");
     uint32_t k = (uint32_t)idx;
     uint32_t bstart = str_char_offset(s, sd, slen, k);
@@ -2401,6 +2420,8 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
         memcpy(sd + bstart, enc, (size_t)elen);
     } else {
         /* Different width: allocate a new buffer, copy surrounding bytes, redirect. */
+        if ((uint64_t)slen - old_blen + (uint32_t)elen > UINT32_MAX - 1)
+            scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-set!: result too long");
         uint32_t new_len = slen - old_blen + (uint32_t)elen;
         StrExt *ne = strext_new(new_len);
         memcpy(ne->data, sd, bstart);
@@ -2462,6 +2483,8 @@ static val_t prim_string_copy_bang(int ac, val_t *av, void *ud) {
     if (src_bytes == dst_bytes) {
         memmove(tod + at_b, fromd + sb, src_bytes);
     } else {
+        if ((uint64_t)tolen - dst_bytes + src_bytes > UINT32_MAX - 1)
+            scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-copy!: result too long");
         uint32_t new_len = tolen - dst_bytes + src_bytes;
         StrExt *ne = strext_new(new_len);
         memcpy(ne->data, tod, at_b);
@@ -2516,13 +2539,15 @@ static val_t prim_bytes_copy_bang(int ac, val_t *av, void *ud) {
 }
 static val_t prim_bytes_append(int ac, val_t *av, void *ud) {
     (void)ud;
-    uint32_t total = 0;
+    uint64_t total = 0;   /* 64 bits: the sum of the lengths can pass 2^32 (#744) */
     for (int i = 0; i < ac; i++) {
         if (!vis_bytes(av[i])) scm_raise(V_FALSE, "bytevector-append: not a bytevector");
         total += as_bytes(av[i])->len;
     }
-    Bytevector *r = CURRY_NEW_FLEX_ATOM(Bytevector, total);
-    r->hdr.type = T_BYTEVECTOR; r->hdr.flags = 0; r->len = total;
+    if (total > UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "bytevector-append: result too long");
+    Bytevector *r = CURRY_NEW_FLEX_ATOM(Bytevector, (uint32_t)total);
+    r->hdr.type = T_BYTEVECTOR; r->hdr.flags = 0; r->len = (uint32_t)total;
     uint32_t pos = 0;
     for (int i = 0; i < ac; i++) {
         Bytevector *b = as_bytes(av[i]);
@@ -2535,13 +2560,15 @@ static val_t prim_bytes_append(int ac, val_t *av, void *ud) {
 /* Vectors */
 static val_t prim_vector_append(int ac, val_t *av, void *ud) {
     (void)ud;
-    uint32_t total = 0;
+    uint64_t total = 0;   /* 64 bits: the sum of the lengths can pass 2^32 (#744) */
     for (int i = 0; i < ac; i++) {
         if (!vis_vector(av[i])) scm_raise(V_FALSE, "vector-append: not a vector");
         total += as_vec(av[i])->len;
     }
-    Vector *r = CURRY_NEW_FLEX(Vector, total);
-    r->hdr.type = T_VECTOR; r->hdr.flags = 0; r->len = total;
+    if (total > UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "vector-append: result too long");
+    Vector *r = CURRY_NEW_FLEX(Vector, (uint32_t)total);
+    r->hdr.type = T_VECTOR; r->hdr.flags = 0; r->len = (uint32_t)total;
     uint32_t pos = 0;
     for (int i = 0; i < ac; i++) {
         Vector *v = as_vec(av[i]);
@@ -2577,10 +2604,10 @@ static val_t prim_write_u8(int ac, val_t *av, void *ud) {
 static val_t prim_read_string(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "read-string: k must be exact integer");
-    int k = (int)vunfix(av[0]);
+    intptr_t k = vunfix(av[0]);
     val_t port = ac > 1 ? av[1] : PORT_STDIN;
     val_t out = port_open_output_string();
-    int count = 0, cp;
+    intptr_t count = 0; int cp;
     while (count < k && (cp = port_read_char(port)) >= 0) { port_write_char(out, cp); count++; }
     return count == 0 ? V_EOF : port_get_output_string(out);
 }
@@ -3579,7 +3606,7 @@ static val_t prim_record_ref(int ac, val_t *av, void *ud) {
     /* #542: with a record type given, the index counts that type's own
      * fields; the parent's come first in the record. */
     if (i >= 0 && ac >= 3) i += vunptr(RecordType, av[2])->nparent;
-    if (i < 0 || (uint32_t)i >= r->rtd->nfields)
+    if (i < 0 || (uintptr_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-ref: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
     return r->fields[i];
 }
@@ -3594,7 +3621,7 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
                        (vis_rtd(av[3]) && vis_symbol(vunptr(RecordType, av[3])->name)) ? sym_cstr(vunptr(RecordType, av[3])->name) : "?");
     intptr_t i = vunfix(av[1]);
     if (i >= 0 && ac >= 4) i += vunptr(RecordType, av[3])->nparent;   /* #542, as in %record-ref */
-    if (i < 0 || (uint32_t)i >= r->rtd->nfields)
+    if (i < 0 || (uintptr_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
     r->fields[i] = av[2];
     return V_VOID;
@@ -3709,7 +3736,7 @@ static val_t prim_rtd_set_accessor(int ac, val_t *av, void *ud) {
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
     if (idx >= 0) idx += rtd->nparent;   /* #542: counts the type's own fields */
-    if (idx >= 0 && (uint32_t)idx < rtd->nfields) rtd->accessors[idx] = av[2];
+    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) rtd->accessors[idx] = av[2];
     return V_VOID;
 }
 static val_t prim_rtd_set_mutator(int ac, val_t *av, void *ud) {
@@ -3719,7 +3746,7 @@ static val_t prim_rtd_set_mutator(int ac, val_t *av, void *ud) {
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
     if (idx >= 0) idx += rtd->nparent;   /* #542 */
-    if (idx >= 0 && (uint32_t)idx < rtd->nfields) rtd->mutators[idx] = av[2];
+    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) rtd->mutators[idx] = av[2];
     return V_VOID;
 }
 
