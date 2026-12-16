@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797392552126,
+  "lastUpdate": 1797394828444,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -32952,6 +32952,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 53.461,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "48a03609399d8b5a623116d1c979adc7fb0003eb",
+          "message": "Merge pull request #739 from deconstructo/fix/723-simplify-cancel\n\nsimplify: cancel common factors of a quotient and of a product with quotient factors (#723)",
+          "timestamp": "2026-12-16T15:20:00+11:00",
+          "tree_id": "3327648b0f2b1d4966eeb0b05eeca683f50ee26a",
+          "url": "https://github.com/deconstructo/curry/commit/48a03609399d8b5a623116d1c979adc7fb0003eb"
+        },
+        "date": 1797394827115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.065,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 2.84,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 89.963,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 87.999,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 32.772,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 48.377,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 41.854,
             "unit": "ms"
           }
         ]
