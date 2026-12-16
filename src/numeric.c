@@ -63,6 +63,55 @@ static val_t make_rat_from_mpq(mpq_t q) {
 }
 
 /* Coerce any number to mpz (exact integer required) */
+void num_check_bits(double bits, const char *who) {
+    if (!(bits <= NUM_MAX_BITS))
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: result too large", who);
+}
+
+/* Size in bits of an exact number; for a ratio, of its larger part. */
+static double exact_bits(val_t v) {
+    if (vis_fixnum(v)) {
+        intptr_t n = vunfix(v);
+        uint64_t m = n < 0 ? -(uint64_t)n : (uint64_t)n;
+        return m ? 64 - __builtin_clzll(m) : 1;
+    }
+    if (vis_bignum(v)) return (double)mpz_sizeinbase(as_big(v)->z, 2);
+    if (vis_rational(v)) {
+        size_t a = mpz_sizeinbase(mpq_numref(as_rat(v)->q), 2);
+        size_t b = mpz_sizeinbase(mpq_denref(as_rat(v)->q), 2);
+        return (double)(a > b ? a : b);
+    }
+    return 0;
+}
+
+/* Before a product, or a sum of ratios, whose parts can be as long as both operands' together.
+ * An upper bound: where the result reduces ((* 1/h h), (lcm h h)) it may refuse operands of
+ * more than 2^30 bits whose result would have fitted. */
+static void check_product(val_t a, val_t b, const char *who) {
+    num_check_bits(exact_bits(a) + exact_bits(b) - 1, who);
+}
+
+/* log2 |z|, -inf for zero. */
+static double mpz_log2_abs(const mpz_t z) {
+    long ex;
+    double m = mpz_get_d_2exp(&ex, z);
+    return log2(fabs(m)) + (double)ex;
+}
+
+/* Before (expt base e), e > 0: the result has about e * log2|base| bits. Nothing to
+ * refuse for 0, 1 and -1, whose powers stay small however large e is. */
+static void check_power(val_t base, long e) {
+    double lg;
+    if (vis_fixnum(base))      lg = log2(fabs((double)vunfix(base)));
+    else if (vis_bignum(base)) lg = mpz_log2_abs(as_big(base)->z);
+    else {
+        double a = mpz_log2_abs(mpq_numref(as_rat(base)->q));
+        double b = mpz_log2_abs(mpq_denref(as_rat(base)->q));
+        lg = a > b ? a : b;
+    }
+    if (lg > 0) num_check_bits(lg * (double)e + 1, "expt");
+}
+
 static void to_mpz(mpz_t out, val_t v) {
     if (vis_fixnum(v)) { mpz_set_si(out, vunfix(v)); return; }
     if (vis_bignum(v)) { mpz_set(out, as_big(v)->z); return; }
@@ -539,6 +588,7 @@ static val_t add_big(val_t a, val_t b) {
     return r;
 }
 static val_t add_rat(val_t a, val_t b) {
+    check_product(a, b, "+");
     mpq_t qa, qb, qr; mpq_init(qa); mpq_init(qb); mpq_init(qr);
     to_mpq(qa, a); to_mpq(qb, b); mpq_add(qr, qa, qb);
     val_t r = make_rat_from_mpq(qr);
@@ -678,6 +728,7 @@ static val_t sub_big(val_t a, val_t b) {
     val_t r = make_big_from_mpz(zr); mpz_clear(za); mpz_clear(zb); mpz_clear(zr); return r;
 }
 static val_t sub_rat(val_t a, val_t b) {
+    check_product(a, b, "-");
     mpq_t qa,qb,qr; mpq_init(qa); mpq_init(qb); mpq_init(qr);
     to_mpq(qa,a); to_mpq(qb,b); mpq_sub(qr,qa,qb);
     val_t r = make_rat_from_mpq(qr); mpq_clear(qa); mpq_clear(qb); mpq_clear(qr); return r;
@@ -737,11 +788,13 @@ static val_t mul_fix(intptr_t a, intptr_t b) {
     val_t res = make_big_from_mpz(z); mpz_clear(z); return res;
 }
 static val_t mul_big(val_t a, val_t b) {
+    check_product(a, b, "*");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b); mpz_mul(zr,za,zb);
     val_t r = make_big_from_mpz(zr); mpz_clear(za); mpz_clear(zb); mpz_clear(zr); return r;
 }
 static val_t mul_rat(val_t a, val_t b) {
+    check_product(a, b, "*");
     mpq_t qa,qb,qr; mpq_init(qa); mpq_init(qb); mpq_init(qr);
     to_mpq(qa,a); to_mpq(qb,b); mpq_mul(qr,qa,qb);
     val_t r = make_rat_from_mpq(qr); mpq_clear(qa); mpq_clear(qb); mpq_clear(qr); return r;
@@ -934,6 +987,7 @@ val_t num_div(val_t a, val_t b) {
      * undefined behavior (SIGFPE on most platforms) — must check first. */
     if (num_is_zero(b))
         scm_raise_code(EC_DIVISION_BY_ZERO, "/: division by zero");
+    if (vis_rational(a) || vis_rational(b)) check_product(a, b, "/");
     mpq_t qa, qb, qr;
     mpq_init(qa); mpq_init(qb); mpq_init(qr);
     to_mpq(qa, a); to_mpq(qb, b);
@@ -1284,6 +1338,7 @@ val_t num_lcm(val_t a, val_t b) {
         if (!__builtin_mul_overflow(ua / gcd_u64(ua, ub), ub, &l) && l <= (uint64_t)FIXNUM_MAX)
             return vfix((intptr_t)l);
     }
+    check_product(a, b, "lcm");
     mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
     to_mpz(za,a); to_mpz(zb,b);
     mpz_abs(za,za); mpz_abs(zb,zb);
@@ -1496,12 +1551,17 @@ val_t num_expt(val_t base, val_t exp) {
         return num_exp(num_mul(exp, lb));
     }
     if (vis_surreal(base)) return sur_expt(base, exp);
+    /* The most negative fixnum has no negation: -e wraps to itself and the cases below
+     * would recurse for ever. b^e = b^(e+1) / b. */
+    if (vis_fixnum(exp) && vunfix(exp) == FIXNUM_MIN)
+        return num_div(num_expt(base, vfix(FIXNUM_MIN + 1)), base);
     /* Integer/rational base ^ fixnum exponent: use GMP for efficiency */
     if ((vis_fixnum(base) || vis_bignum(base) || vis_rational(base)) && vis_fixnum(exp)) {
         long e = vunfix(exp);
         if (e == 0) return vfix(1);
         if (e == 1) return base;
         if (e > 0) {
+            check_power(base, e);
             if (vis_fixnum(base)) {
                 mpz_t z; mpz_init(z);
                 mpz_set_si(z, vunfix(base));
@@ -2411,6 +2471,8 @@ val_t num_shl(val_t a, int n) {
         intptr_t x = vunfix(a), r = (intptr_t)((uintptr_t)x << n);
         if ((r >> n) == x && in_fixnum_range(r)) return vfix(r);   /* no bits lost */
     }
+    if (vis_fixnum(a) && vunfix(a) == 0) return a;
+    num_check_bits(exact_bits(a) + n, "arithmetic-shift");
     mpz_t z; mpz_init(z); to_mpz(z,a); mpz_mul_2exp(z,z,(mp_bitcnt_t)n);
     val_t r=make_big_from_mpz(z); mpz_clear(z); return r;
 }

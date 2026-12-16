@@ -4307,7 +4307,7 @@ static val_t prim_call_with_precision(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "call-with-precision: precision must be a fixnum");
     long p = (long)vunfix(av[0]);
-    if (p < MPFR_PREC_MIN || p > MPFR_PREC_MAX)
+    if (p < MPFR_PREC_MIN || (double)p > NUM_MAX_BITS)
         scm_raise(V_FALSE, "call-with-precision: precision out of range");
     mpfr_prec_t saved = tl_mpfr_prec;
     tl_mpfr_prec = (mpfr_prec_t)p;

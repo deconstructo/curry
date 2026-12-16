@@ -193,4 +193,11 @@ val_t sex_to_cuneiform(val_t v);
 /* Current number notation global — 0 = decimal, else a symbol */
 extern val_t g_number_notation;
 
+/* The largest exact integer (or MPFR precision) curry will build: 2^31 bits, 256 MiB.
+ * GMP does not report a result it cannot hold or allocate, it kills the process, so the
+ * size is predicted and refused beforehand (#746). */
+#define NUM_MAX_BITS 2147483648.0
+/* Raise "<who>: result too large" unless bits <= NUM_MAX_BITS (also for a NaN). */
+void num_check_bits(double bits, const char *who);
+
 #endif /* CURRY_NUMERIC_H */

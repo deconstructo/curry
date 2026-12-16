@@ -471,6 +471,15 @@ static val_t prim_mod_expt(int ac, val_t *av, void *ud) {
     load_z(e, av[1], "mod-expt");
     load_z(m, av[2], "mod-expt");
     if (mpz_sgn(m) == 0) { mpz_clears(b,e,m,r,NULL); scm_raise(V_FALSE, "mod-expt: modulus is zero"); }
+    if (mpz_sgn(e) < 0) {
+        /* b^-n is (b^-1)^n, and mpz_powm divides by zero where b has no inverse.
+         * Modulo 1 or -1 everything is 0, and the inverse is not defined. */
+        if (mpz_cmpabs_ui(m, 1) == 0) mpz_set_ui(b, 0);
+        else if (mpz_invert(b, b, m) == 0) {
+            mpz_clears(b,e,m,r,NULL); scm_raise(V_FALSE, "mod-expt: base is not invertible");
+        }
+        mpz_neg(e, e);
+    }
     mpz_powm(r, b, e, m);
     val_t out = z_to_val(r);
     mpz_clears(b, e, m, r, NULL);
@@ -604,6 +613,8 @@ static void fib_doubling(unsigned long n, mpz_t f_n, mpz_t f_n1) {
     mpz_clears(a, b, c, d, tmp, NULL);
 }
 
+#define LOG2_PHI 0.6942419136306174   /* bits per Fibonacci or Lucas index */
+
 static val_t prim_fibonacci(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
@@ -613,6 +624,7 @@ static val_t prim_fibonacci(int ac, val_t *av, void *ud) {
     else { if (!mpz_fits_slong_p(as_big(av[0])->z)) scm_raise(V_FALSE, "fibonacci: index too large");
            n = mpz_get_si(as_big(av[0])->z); }
     if (n < 0) scm_raise(V_FALSE, "fibonacci: negative index");
+    num_check_bits((double)n * LOG2_PHI, "fibonacci");
     mpz_t fn, fn1; mpz_inits(fn, fn1, NULL);
     fib_doubling((unsigned long)n, fn, fn1);
     val_t out = z_to_val(fn);
@@ -632,6 +644,7 @@ static val_t prim_lucas(int ac, val_t *av, void *ud) {
     /* L(n) = F(n-1) + F(n+1), and L(0)=2 L(1)=1. */
     if (n == 0) return vfix(2);
     if (n == 1) return vfix(1);
+    num_check_bits((double)n * LOG2_PHI, "lucas");
     mpz_t fn, fn1, L; mpz_inits(fn, fn1, L, NULL);
     fib_doubling((unsigned long)n, fn, fn1);
     /* L(n) = 2*F(n+1) - F(n) */
@@ -642,6 +655,29 @@ static val_t prim_lucas(int ac, val_t *av, void *ud) {
     return out;
 }
 
+/* C(n,k) has at most k log2(e n / k) bits, with k the smaller of k and n - k, and at
+ * most n bits. For a negative n it is, up to sign, C(k - n - 1, k). */
+static void check_binomial(val_t nv, long k) {
+    double n, lg;
+    if (vis_fixnum(nv)) { n = (double)vunfix(nv); lg = log2(fabs(n)); }
+    else {
+        long ex;
+        double m = mpz_get_d_2exp(&ex, as_big(nv)->z);
+        n = ldexp(m, ex > 2000 ? 2000 : (int)ex);   /* may be infinite */
+        lg = log2(fabs(m)) + (double)ex;
+    }
+    if (n < 0) {
+        n = (double)k - n - 1;
+        /* n too large for a double: keep the exact logarithm of |n|, one bit up for the + k */
+        if (isinf(n)) lg += 1;
+        else lg = log2(n > 0 ? n : 1);
+    }
+    double j = (double)k < n - (double)k ? (double)k : n - (double)k;
+    if (j <= 0) return;                             /* 0 or 1 */
+    double bits = j * (lg - log2(j) + 1.4427);
+    num_check_bits(bits < n ? bits : n, "binomial");
+}
+
 static val_t prim_binomial(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
@@ -650,6 +686,7 @@ static val_t prim_binomial(int ac, val_t *av, void *ud) {
         scm_raise(V_FALSE, "binomial: k must be a fixnum");
     long k = (long)vunfix(av[1]);
     if (k < 0) return vfix(0);
+    check_binomial(av[0], k);
     mpz_t n, r; mpz_inits(n, r, NULL);
     load_z(n, av[0], "binomial");
     mpz_bin_ui(r, n, (unsigned long)k);
@@ -664,6 +701,8 @@ static val_t prim_multinomial(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "multinomial: n must be a fixnum");
     long n = (long)vunfix(av[0]);
     val_t ks = av[1];
+    if (n < 0) scm_raise(V_FALSE, "multinomial: negative n");
+    if (n > 2) num_check_bits((double)n * (log2((double)n) - 1.4427), "multinomial");   /* n! */
     mpz_t num, denom, fac, tmp;
     mpz_inits(num, denom, fac, tmp, NULL);
     mpz_fac_ui(num, (unsigned long)n);
@@ -673,6 +712,8 @@ static val_t prim_multinomial(int ac, val_t *av, void *ud) {
         if (!vis_fixnum(vcar(p))) { mpz_clears(num,denom,fac,tmp,NULL); scm_raise(V_FALSE, "multinomial: ks must be fixnums"); }
         long k = (long)vunfix(vcar(p));
         if (k < 0) { mpz_clears(num,denom,fac,tmp,NULL); scm_raise(V_FALSE, "multinomial: negative k"); }
+        /* before k!, which for a k past n is both wrong and possibly huge */
+        if (k > n - sum) { mpz_clears(num,denom,fac,tmp,NULL); scm_raise(V_FALSE, "multinomial: ks must sum to n"); }
         sum += k;
         mpz_fac_ui(fac, (unsigned long)k);
         mpz_mul(denom, denom, fac);
@@ -689,6 +730,7 @@ static val_t prim_catalan(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "catalan: not a fixnum");
     long n = (long)vunfix(av[0]);
     if (n < 0) return vfix(0);
+    num_check_bits(2.0 * (double)n, "catalan");     /* C(n) < 4^n */
     mpz_t bin, r; mpz_inits(bin, r, NULL);
     mpz_set_ui(bin, 1);
     /* C(n) = C(2n, n) / (n+1) */
@@ -800,6 +842,21 @@ static val_t prim_euler_number(int ac, val_t *av, void *ud) {
     return r;
 }
 
+/* The recurrences below hold tables of bignums, so their working memory is limited too:
+ * to TABLE_FACTOR times the size of the largest single number. */
+#define TABLE_FACTOR 4.0
+
+static void check_triangle(long n, const char *who) {
+    double d = (double)n;
+    num_check_bits(d * d * log2(d + 2) / 2.0 / TABLE_FACTOR, who);   /* a row of n numbers */
+}
+
+static void check_table(mpz_t *a, mpz_t *b, const char *who) {
+    if (a && b) return;
+    free(a); free(b);
+    scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: not enough memory", who);
+}
+
 /* Stirling numbers — recurrence tables, O(n*k).  Returned as bignums. */
 static val_t prim_stirling1(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -810,8 +867,10 @@ static val_t prim_stirling1(int ac, val_t *av, void *ud) {
     if (k > n) return vfix(0);
     if (n == 0 && k == 0) return vfix(1);
     /* Row-by-row.  s[n][k] = (n-1)*s[n-1][k] + s[n-1][k-1]. */
+    check_triangle(n, "stirling1");
     mpz_t *prev = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
     mpz_t *cur  = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
+    check_table(prev, cur, "stirling1");
     for (long i = 0; i <= n; i++) { mpz_init(prev[i]); mpz_init(cur[i]); }
     mpz_set_ui(prev[0], 1);
     for (long i = 1; i <= n; i++) {
@@ -839,8 +898,10 @@ static val_t prim_stirling2(int ac, val_t *av, void *ud) {
     if (n < 0 || k < 0) scm_raise(V_FALSE, "stirling2: negative index");
     if (k > n) return vfix(0);
     if (n == 0 && k == 0) return vfix(1);
+    check_triangle(n, "stirling2");
     mpz_t *prev = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
     mpz_t *cur  = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
+    check_table(prev, cur, "stirling2");
     for (long i = 0; i <= n; i++) { mpz_init(prev[i]); mpz_init(cur[i]); }
     mpz_set_ui(prev[0], 1);
     for (long i = 1; i <= n; i++) {
@@ -868,8 +929,10 @@ static val_t prim_bell(int ac, val_t *av, void *ud) {
     if (n < 0) scm_raise(V_FALSE, "bell: negative index");
     if (n == 0) return vfix(1);
     /* B(n) = Σ S(n,k) for k=0..n. */
+    check_triangle(n, "bell");
     mpz_t *prev = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
     mpz_t *cur  = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
+    check_table(prev, cur, "bell");
     for (long i = 0; i <= n; i++) { mpz_init(prev[i]); mpz_init(cur[i]); }
     mpz_set_ui(prev[0], 1);
     for (long i = 1; i <= n; i++) {
@@ -897,7 +960,10 @@ static val_t prim_partition_count(int ac, val_t *av, void *ud) {
     long n = (long)vunfix(av[0]);
     if (n < 0) return vfix(0);
     if (n == 0) return vfix(1);
+    /* p(n) has about 3.7 sqrt(n) bits, and every smaller one is kept */
+    num_check_bits((double)n * 3.7 * sqrt((double)n) * 2.0 / 3.0 / TABLE_FACTOR, "partition-count");
     mpz_t *p = (mpz_t *)calloc((size_t)(n + 1), sizeof(mpz_t));
+    if (!p) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "partition-count: not enough memory");
     for (long i = 0; i <= n; i++) mpz_init(p[i]);
     mpz_set_ui(p[0], 1);
     for (long m = 1; m <= n; m++) {
