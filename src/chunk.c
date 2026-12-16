@@ -35,6 +35,14 @@
 
 const char *opcode_name[OP_COUNT] = {
     [OP_CONST]          = "CONST",
+    [OP_LOAD_GLOBAL_W]  = "LOAD_GLOBAL_W",
+    [OP_STORE_GLOBAL_W] = "STORE_GLOBAL_W",
+    [OP_DEF_GLOBAL_W]   = "DEF_GLOBAL_W",
+    [OP_DEFINED_GLOBAL_W] = "DEFINED_GLOBAL_W",
+    [OP_MODULE_FORM_W]  = "MODULE_FORM_W",
+    [OP_CLOSURE_W]      = "CLOSURE_W",
+    [OP_CALL_GLOBAL_W]  = "CALL_GLOBAL_W",
+    [OP_TAIL_CALL_GLOBAL_W] = "TAIL_CALL_GLOBAL_W",
     [OP_CONST_W]        = "CONST_W",
     [OP_TRUE]           = "TRUE",
     [OP_FALSE]          = "FALSE",
@@ -233,20 +241,10 @@ int chunk_add_const(Chunk *c, val_t v) {
         if (vis_string(e) && vis_string(v) &&
             str_equal(as_str(e), as_str(v))) return i;
     }
-    /* Every bytecode operand indexing into constants[] is a single uint8_t
-     * (OP_LOAD_GLOBAL/OP_STORE_GLOBAL/OP_CALL_GLOBAL/OP_TAIL_CALL_GLOBAL/
-     * OP_MODULE_FORM/emit_const, ...) -- a chunk that accumulates a
-     * 257th DISTINCT constant would silently wrap the returned index back
-     * into uint8_t range and every later use of that index would load or
-     * call the WRONG constant instead of failing loudly. This has always
-     * been possible (emit_load/emit_store hit this same path for every
-     * distinct global reference, pre-dating this check), but is worth a
-     * hard, clear compile-time stop rather than silent misbehavior --
-     * mirrors the existing "cond: too many clauses (compiler limit)"
-     * precedent below for the same category of fixed-width-operand
-     * limit. */
-    if (c->const_len >= 256)
-        scm_raise(V_FALSE, "compiler limit: too many distinct constants in one chunk (max 256)");
+    /* An operand indexes constants[] with at most 2 bytes; a larger index would
+     * wrap and load or call the wrong constant. */
+    if (c->const_len >= CHUNK_MAX_CONSTS)
+        scm_raise(V_FALSE, "compiler limit: too many distinct constants in one chunk (max %d)", CHUNK_MAX_CONSTS);
     if (c->const_len == c->const_cap) {
         int cap = c->const_cap < 8 ? 8 : c->const_cap * 2;
         c->constants = GC_REALLOC(c->constants, (size_t)cap * sizeof(val_t));
@@ -300,8 +298,9 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
      * multi-byte-operand cases read code[off+1] without their own bounds
      * check, relying on this loop having decoded prior instructions
      * correctly to stay in range. */
-    case OP_CLOSURE: {
-        uint8_t ci = c->code[off++];
+    case OP_CLOSURE: case OP_CLOSURE_W: {
+        int ci = c->code[off++];
+        if (op == OP_CLOSURE_W) ci |= c->code[off++] << 8;
         fprintf(out, "%-16s %4d", name, ci);
         /* If the constant at ci isn't actually a chunk (out of range, or
          * present but the wrong type -- a corrupt/hostile .scc file could
@@ -369,6 +368,19 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
                 else if (vis_symbol(v)) fprintf(out, "  ; %s", as_sym(v)->data);
             }
         }
+        fprintf(out, "\n");
+        break;
+    }
+    case OP_LOAD_GLOBAL_W: case OP_STORE_GLOBAL_W: case OP_DEF_GLOBAL_W:
+    case OP_DEFINED_GLOBAL_W: case OP_MODULE_FORM_W:
+    case OP_CALL_GLOBAL_W: case OP_TAIL_CALL_GLOBAL_W: {
+        int ci = c->code[off] | (c->code[off+1] << 8);
+        off += 2;
+        fprintf(out, "%-16s %4d", name, ci);
+        if (op == OP_CALL_GLOBAL_W || op == OP_TAIL_CALL_GLOBAL_W)
+            fprintf(out, " %4d", c->code[off++]);
+        if (ci < c->const_len && vis_symbol(c->constants[ci]))
+            fprintf(out, "  ; %s", as_sym(c->constants[ci])->data);
         fprintf(out, "\n");
         break;
     }

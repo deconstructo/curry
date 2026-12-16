@@ -227,6 +227,33 @@ void emit_ab(Compiler *c, uint8_t op, uint8_t a, int line) {
     chunk_emit(c->chunk, a,  line);
 }
 
+/* `op` (a narrow opcode) with the constant index idx, in its wide form if
+ * idx does not fit a byte. */
+void emit_constop(Compiler *c, uint8_t op, int idx, int line) {
+    if (idx < 256) { emit_ab(c, op, (uint8_t)idx, line); return; }
+    uint8_t wide = op == OP_LOAD_GLOBAL    ? OP_LOAD_GLOBAL_W
+                 : op == OP_STORE_GLOBAL   ? OP_STORE_GLOBAL_W
+                 : op == OP_DEF_GLOBAL     ? OP_DEF_GLOBAL_W
+                 : op == OP_DEFINED_GLOBAL ? OP_DEFINED_GLOBAL_W
+                 : op == OP_MODULE_FORM    ? OP_MODULE_FORM_W
+                 : OP_CLOSURE_W;
+    emit(c, wide, line);
+    chunk_emit16(c->chunk, (uint16_t)idx, line);
+}
+
+/* A fused call of the global named by constant idx, in its wide form if
+ * idx does not fit a byte. */
+void emit_call_global(Compiler *c, bool tail, int idx, int argc, int line) {
+    if (idx < 256) {
+        emit_abc(c, tail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
+                 (uint8_t)idx, (uint8_t)argc, line);
+        return;
+    }
+    emit(c, tail ? OP_TAIL_CALL_GLOBAL_W : OP_CALL_GLOBAL_W, line);
+    chunk_emit16(c->chunk, (uint16_t)idx, line);
+    chunk_emit(c->chunk, (uint8_t)argc, line);
+}
+
 /* Opcode + two single-byte operands (e.g. OP_CALL_GLOBAL's const-pool
  * index and argc) */
 void emit_abc(Compiler *c, uint8_t op, uint8_t a, uint8_t b, int line) {
@@ -816,7 +843,7 @@ void emit_load(Compiler *c, val_t name, int line) {
         return;
     }
     if (dbg_compile_match(name)) dbg_compile_locals(c, "emit_load GLOBAL", name);
-    emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
+    emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, name), line);
 }
 
 void emit_store(Compiler *c, val_t name, int line) {
@@ -841,7 +868,7 @@ void emit_store(Compiler *c, val_t name, int line) {
         }
         return;
     }
-    emit_ab(c, OP_STORE_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
+    emit_constop(c, OP_STORE_GLOBAL, chunk_add_const(c->chunk, name), line);
 }
 
 /* ── Parameter list helpers ───────────────────────────────────────────── */

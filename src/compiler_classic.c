@@ -101,7 +101,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
 
     /* In parent: emit OP_CLOSURE followed by upvalue descriptors */
     int ci = chunk_add_const(parent->chunk, (val_t)(uintptr_t)ch);
-    emit_ab(parent, OP_CLOSURE, (uint8_t)ci, line);
+    emit_constop(parent, OP_CLOSURE, ci, line);
     for (int i = 0; i < c->upval_count; i++) {
         chunk_emit(parent->chunk, c->upvals[i].is_local ? 1 : 0, line);
         chunk_emit(parent->chunk, (uint8_t)c->upvals[i].index,   line);
@@ -136,7 +136,7 @@ static void compile_if(Compiler *c, val_t args, bool tail, int line) {
 void emit_define_store_novoid(Compiler *c, val_t name, int line) {
     if (c->scope_depth == 0) {
         /* Top-level: DEF_GLOBAL */
-        emit_ab(c, OP_DEF_GLOBAL, (uint8_t)chunk_add_const(c->chunk, name), line);
+        emit_constop(c, OP_DEF_GLOBAL, chunk_add_const(c->chunk, name), line);
     } else {
         /* Internal define: check if pre-declared local slot exists */
         int slot = resolve_local(c, name);
@@ -242,7 +242,7 @@ static void compile_define_values(Compiler *c, val_t args, int line) {
          * v256 would overwrite v0's value, v257 v1's, etc., with no
          * error, just wrong bindings (independent security review).
          * Raise a clear compiler-limit error instead, mirroring
-         * chunk_add_const's identical 256-constant bound. */
+         * OP_VALUES_REF's one-byte index. */
         if (count >= 256)
             scm_raise(V_FALSE,
                 "define-values: too many formals (compiler limit: max 256)");
@@ -315,7 +315,7 @@ static void compile_defined_p(Compiler *c, val_t args, int line) {
         return;
     }
     int ci = chunk_add_const(c->chunk, sym);
-    emit_ab(c, OP_DEFINED_GLOBAL, (uint8_t)ci, line);
+    emit_constop(c, OP_DEFINED_GLOBAL, ci, line);
 }
 
 /* (define-record-type name ctor-form pred field-spec...) — R7RS, or
@@ -493,7 +493,7 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
             scm_raise(V_FALSE, "symbolic: expected a symbol, got a non-symbol");
         }
         if (!first) emit(c, OP_POP, line); /* discard previous intermediate OP_VOID */
-        emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, sym_var_sym), line);
+        emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, sym_var_sym), line);
         emit_const(c, name, line);
         emit_ab(c, OP_CALL, 1, line);
         emit_define_store(c, name, line);
@@ -1104,7 +1104,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         Chunk *och = end_compiler(outer);
 
         int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)och);
-        emit_ab(c, OP_CLOSURE, (uint8_t)ci, line);
+        emit_constop(c, OP_CLOSURE, ci, line);
         for (int i = 0; i < outer->upval_count; i++) {
             chunk_emit(c->chunk, outer->upvals[i].is_local ? 1 : 0, line);
             chunk_emit(c->chunk, (uint8_t)outer->upvals[i].index,   line);
@@ -1244,7 +1244,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     Chunk *lch = end_compiler(lc);
 
     int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)lch);
-    emit_ab(c, OP_CLOSURE, (uint8_t)ci, line);
+    emit_constop(c, OP_CLOSURE, ci, line);
     for (int k = 0; k < lc->upval_count; k++) {
         chunk_emit(c->chunk, lc->upvals[k].is_local ? 1 : 0, line);
         chunk_emit(c->chunk, (uint8_t)lc->upvals[k].index, line);
@@ -1646,7 +1646,7 @@ static void compile_when(Compiler *c, val_t args, bool tail, int line) {
  * path happened to still be tree-walked). */
 static void compile_delay(Compiler *c, val_t body, bool is_force, bool tail, int line) {
     val_t prim_sym = sym_intern_cstr(is_force ? "%delay-force-promise" : "%delay-promise");
-    emit_ab(c, OP_LOAD_GLOBAL, (uint8_t)chunk_add_const(c->chunk, prim_sym), line);
+    emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, prim_sym), line);
     compile_lambda(c, V_NIL, body, NULL, line);
     emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
 }
@@ -1766,7 +1766,7 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
 
     Chunk *dch = end_compiler(d);
     int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)dch);
-    emit_ab(c, OP_CLOSURE, (uint8_t)ci, line);
+    emit_constop(c, OP_CLOSURE, ci, line);
     for (int k = 0; k < lc->upval_count; k++) {
         chunk_emit(c->chunk, lc->upvals[k].is_local ? 1 : 0, line);
         chunk_emit(c->chunk, (uint8_t)lc->upvals[k].index, line);
@@ -1967,8 +1967,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
 #define GUARD_APPEND(tail_, v_) do { *(tail_) = scm_cons((v_), V_NIL); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
     /* (%guard-eq %sel i): the dispatch on the picked clause is a cond on the
      * index, not a case, so each clause costs one fixnum constant (shared
-     * with its (set! %sel i)) instead of a quoted datum list of its own; the
-     * constant table of a chunk holds 256. */
+     * with its (set! %sel i)) instead of a quoted datum list of its own. */
 #define GUARD_SEL_IS(i_) kw_cons(S_GUARD_EQ, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL)))
     int ci = 0, ni = 0;
     cl = clauses;
@@ -2461,8 +2460,7 @@ static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int lin
             }
             release_pending_slots(c, saved);
         }
-        emit_abc(c, tail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
-                 (uint8_t)ci, (uint8_t)argc, line);
+        emit_call_global(c, tail, ci, argc, line);
         return;
     }
 
@@ -2936,7 +2934,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
        that always return normally, never altering control flow. */
     case SF_MODULE_FORM: {
         int ci = chunk_add_const(c->chunk, expr);
-        emit_ab(c, OP_MODULE_FORM, (uint8_t)ci, line);
+        emit_constop(c, OP_MODULE_FORM, ci, line);
         return;
     }
 

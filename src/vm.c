@@ -900,7 +900,7 @@ static inline void gcache_lock(Chunk *chunk) {
 static inline void gcache_unlock(Chunk *chunk) {
     atomic_store_explicit((_Atomic int *)&chunk->glob_cache_lock, 0, memory_order_release);
 }
-static inline void gcache_store(Chunk *chunk, uint8_t ci, val_t *slot, uint32_t ver) {
+static inline void gcache_store(Chunk *chunk, int ci, val_t *slot, uint32_t ver) {
     gcache_lock(chunk);
     GlobCacheEntry *e = &chunk->glob_cache[ci];
     atomic_store_explicit((_Atomic(val_t *) *)&e->slot, slot, memory_order_relaxed);
@@ -999,7 +999,7 @@ static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const 
     scm_raise_code(EC_UNBOUND_VARIABLE, "%s: %s", what, sym_cstr(sym));
 }
 
-static inline val_t load_global_cached(Chunk *chunk, uint8_t ci) {
+static inline val_t load_global_cached(Chunk *chunk, int ci) {
     GlobCacheEntry *cache = chunk->glob_cache;
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
     uint32_t root_ver = atomic_load_explicit((_Atomic uint32_t *)&root->version, memory_order_acquire);
@@ -1060,7 +1060,7 @@ static inline val_t vm_make_box(val_t v) {
 }
 
 /* OP_STORE_GLOBAL's body (also bcjit_store_global, for JIT-compiled code). */
-static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
+static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
     GlobCacheEntry *cache = chunk->glob_cache;
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     EnvFrame *root = as_env(target);
@@ -1097,7 +1097,7 @@ static inline void store_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
 }
 
 /* OP_DEF_GLOBAL's body (also bcjit_def_global). */
-static inline void def_global_cached(Chunk *chunk, uint8_t ci, val_t val) {
+static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
     val_t sym = chunk->constants[ci];
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     env_define(target, sym, val);
@@ -1174,6 +1174,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
     (void)vm_exn_handlers; /* suppress unused-var warning if no handlers pushed */
 
     int entry_depth = vm->frame_count;  /* used to detect return from nested calls */
+    int module_ci = 0;                  /* operand of OP_MODULE_FORM(_W) */
+    int global_ci = 0;                  /* callee of OP_(TAIL_)CALL_GLOBAL(_W) */
     if (vm->frame_count >= vm->frames_max)
         { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
     CallFrame *frame  = &vm->frames[vm->frame_count++];
@@ -1211,6 +1213,10 @@ val_t vm_run(BcClosure *top_closure, int argc) {
      * without going through a shared switch discriminator.  ~20% faster
      * on CPU-bound code (better branch-predictor utilisation per site). */
     static const void *const dt[OP_COUNT] = {
+        [OP_LOAD_GLOBAL_W] = &&L_OP_LOAD_GLOBAL_W, [OP_STORE_GLOBAL_W] = &&L_OP_STORE_GLOBAL_W,
+        [OP_DEF_GLOBAL_W]  = &&L_OP_DEF_GLOBAL_W, [OP_DEFINED_GLOBAL_W] = &&L_OP_DEFINED_GLOBAL_W,
+        [OP_MODULE_FORM_W] = &&L_OP_MODULE_FORM_W, [OP_CLOSURE_W]    = &&L_OP_CLOSURE_W,
+        [OP_CALL_GLOBAL_W] = &&L_OP_CALL_GLOBAL_W, [OP_TAIL_CALL_GLOBAL_W] = &&L_OP_TAIL_CALL_GLOBAL_W,
         [OP_CONST]       = &&L_OP_CONST,       [OP_CONST_W]      = &&L_OP_CONST_W,
         [OP_TRUE]        = &&L_OP_TRUE,        [OP_FALSE]        = &&L_OP_FALSE,
         [OP_NIL]         = &&L_OP_NIL,         [OP_VOID]         = &&L_OP_VOID,
@@ -1345,6 +1351,31 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             uint8_t ci = READ_U8();
             val_t val = POP();
             def_global_cached(frame->closure->chunk, ci, val);
+            NEXT;
+        }
+        /* The wide forms (#747): cold, so through the shared helpers. */
+        CASE(OP_LOAD_GLOBAL_W) {
+            int ci = READ_U16();
+            PUSH(load_global_cached(frame->closure->chunk, ci));
+            NEXT;
+        }
+        CASE(OP_STORE_GLOBAL_W) {
+            int ci = READ_U16();
+            val_t val = POP();
+            store_global_cached(frame->closure->chunk, ci, val);
+            NEXT;
+        }
+        CASE(OP_DEF_GLOBAL_W) {
+            int ci = READ_U16();
+            val_t val = POP();
+            def_global_cached(frame->closure->chunk, ci, val);
+            NEXT;
+        }
+        CASE(OP_DEFINED_GLOBAL_W) {
+            val_t sym = CONSTS[READ_U16()];
+            uint32_t ver; bool inherited;
+            val_t *slot = lookup_global_slot_for_load(as_env(TARGET_ENV), sym, &ver, &inherited);
+            PUSH(slot ? V_TRUE : V_FALSE);
             NEXT;
         }
         CASE(OP_DEFINED_GLOBAL) {
@@ -1774,7 +1805,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
+        CASE(OP_CALL_GLOBAL_W) {
+            global_ci = READ_U16();
+            goto call_global;
+        }
         CASE(OP_CALL_GLOBAL) {
+            global_ci = READ_U8();
+        call_global:;
             /* Fused OP_LOAD_GLOBAL + OP_CALL: one dispatch instead of two
              * for the most common call shape (calling a plain top-level
              * function), with NO callee slot pushed at all -- unlike an
@@ -1795,9 +1832,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * documented for a naively-fused call opcode that only
              * dispatched two callee types directly instead of reusing the
              * universal trampoline. */
-            uint8_t ci     = READ_U8();
             uint8_t argc2  = READ_U8();
-            val_t callee   = load_global_cached(frame->closure->chunk, ci);
+            val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
@@ -1830,7 +1866,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
+        CASE(OP_TAIL_CALL_GLOBAL_W) {
+            global_ci = READ_U16();
+            goto tail_call_global;
+        }
         CASE(OP_TAIL_CALL_GLOBAL) {
+            global_ci = READ_U8();
+        tail_call_global:;
             /* Fused OP_LOAD_GLOBAL + OP_TAIL_CALL -- see OP_CALL_GLOBAL's
              * comment just above for the full rationale (no callee slot
              * pushed at all, CallFrame::has_callee_slot lets pop_frame
@@ -1839,9 +1881,8 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * touches has_callee_slot -- that flag describes how the
              * CURRENT frame was originally entered, unaffected by which
              * opcode later tail-calls within it. */
-            uint8_t ci     = READ_U8();
             uint8_t argc2  = READ_U8();
-            val_t callee   = load_global_cached(frame->closure->chunk, ci);
+            val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
@@ -1874,7 +1915,13 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             NEXT;
         }
 
+        CASE(OP_MODULE_FORM_W) {
+            module_ci = READ_U16();
+            goto module_form;
+        }
         CASE(OP_MODULE_FORM) {
+            module_ci = READ_U8();
+        module_form:;
             /* See chunk.h's Chunk::module_form_cache and opcode.h's own
              * comment. Not tail/non-tail-distinguished -- eval()'s
              * dispatch for import/define-library/library always returns
@@ -1905,7 +1952,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * no barrier is needed; if this cache ever holds heap
              * objects, a concurrent collector would need an atomic
              * barrier variant here. */
-            uint8_t ci = READ_U8();
+            int ci = module_ci;
             Chunk *chunk = frame->closure->chunk;
             _Atomic val_t *slot = chunk->module_form_cache
                 ? (_Atomic val_t *)&chunk->module_form_cache[ci] : NULL;
@@ -1932,6 +1979,15 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         /* ── Closures ────────────────────────────────────────────────── */
         CASE(OP_CLOSURE) {
             uint8_t ci  = READ_U8();
+            Chunk *ch   = vunptr(Chunk, CONSTS[ci]);
+            BcClosure *cl = make_closure_capturing(frame->closure, frame->slots, ch, frame->ip);
+            frame->ip += 2 * ch->upval_count;
+            PUSH(vptr(cl));
+            NEXT;
+        }
+
+        CASE(OP_CLOSURE_W) {
+            int ci      = READ_U16();
             Chunk *ch   = vunptr(Chunk, CONSTS[ci]);
             BcClosure *cl = make_closure_capturing(frame->closure, frame->slots, ch, frame->ip);
             frame->ip += 2 * ch->upval_count;
@@ -2507,15 +2563,15 @@ void bcjit_self_tail(BcClosure *self, val_t *slots, int32_t argc, val_t *new_arg
 }
 
 val_t bcjit_load_global(Chunk *ch, int32_t ci) {
-    return load_global_cached(ch, (uint8_t)ci);
+    return load_global_cached(ch, ci);
 }
 
 void bcjit_store_global(Chunk *ch, int32_t ci, val_t v) {
-    store_global_cached(ch, (uint8_t)ci, v);
+    store_global_cached(ch, ci, v);
 }
 
 void bcjit_def_global(Chunk *ch, int32_t ci, val_t v) {
-    def_global_cached(ch, (uint8_t)ci, v);
+    def_global_cached(ch, ci, v);
 }
 
 void bcjit_store_up(BcClosure *self, int32_t i, val_t v) {
@@ -2534,7 +2590,7 @@ val_t bcjit_binary(Chunk *ch, int32_t ci, val_t a, val_t b, int32_t op) {
     case OP_GT:    expected = prim_num_gt; break;
     default:       expected = prim_num_ge; break;   /* OP_GE */
     }
-    return open_coded_binary2(ch, (uint8_t)ci, a, b, expected);
+    return open_coded_binary2(ch, ci, a, b, expected);
 }
 
 val_t bcjit_unary(Chunk *ch, int32_t ci, val_t x, int32_t op) {
@@ -2545,7 +2601,7 @@ val_t bcjit_unary(Chunk *ch, int32_t ci, val_t x, int32_t op) {
     case OP_NULLP: expected = prim_null_p; break;
     default:       expected = prim_pair_p; break;   /* OP_PAIRP */
     }
-    return open_coded_unary1(ch, (uint8_t)ci, x, expected);
+    return open_coded_unary1(ch, ci, x, expected);
 }
 
 void bcjit_box_local(val_t *slot) {
@@ -2563,7 +2619,7 @@ void bcjit_box_set(val_t box, val_t v) {
 }
 
 val_t bcjit_cons(Chunk *ch, int32_t ci, val_t a, val_t b) {
-    return open_coded_cons(ch, (uint8_t)ci, a, b);
+    return open_coded_cons(ch, ci, a, b);
 }
 
 val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
@@ -2580,8 +2636,10 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
 
 val_t bcjit_closure(BcClosure *self, val_t *slots, int32_t pc) {
     const uint8_t *code = self->chunk->code;
-    Chunk *ch = vunptr(Chunk, self->chunk->constants[code[pc + 1]]);
-    return vptr(make_closure_capturing(self, slots, ch, code + pc + 2));
+    int wide = code[pc] == OP_CLOSURE_W;
+    int ci = code[pc + 1] | (wide ? code[pc + 2] << 8 : 0);
+    Chunk *ch = vunptr(Chunk, self->chunk->constants[ci]);
+    return vptr(make_closure_capturing(self, slots, ch, code + pc + 2 + wide));
 }
 
 void bcjit_close_up(val_t *slot) {
