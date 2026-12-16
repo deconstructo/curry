@@ -102,6 +102,12 @@
 (refused "tensor-set!" (tensor-set! t 0 big1 1.0))
 (refused "make-tensor" (make-tensor (list big1 1)))
 
+;; no tensor has more than 32 dimensions, whichever operation makes it (#753)
+(define t32 (make-tensor (make-list 32 1)))
+(define t16 (make-tensor (make-list 16 1)))
+(check "outer up to 32" (tensor-ndim (tensor-outer t16 t16)) 32)
+(refused "tensor-outer past 32" (tensor-outer t32 t16))
+
 (define mv (make-mv 2 0 0))
 (refused "mv-ref" (mv-ref mv big))
 (refused "mv-ref list" (mv-ref mv (list big1)))

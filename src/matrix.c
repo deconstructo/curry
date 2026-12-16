@@ -167,8 +167,14 @@ void mat_write(val_t v, val_t port) {
  * Tensor allocation & helpers
  * ========================================================================= */
 
+/* Every tensor comes through here, so the limit holds for all of them: the index operations
+ * copy into arrays of this size (#753). */
+#define MAX_TENSOR_DIMS 32
+
 val_t tensor_make(uint32_t ndim, const uint32_t *dims) {
     if (ndim == 0) scm_raise(V_FALSE, "make-tensor: ndim must be positive");
+    if (ndim > MAX_TENSOR_DIMS)
+        scm_raise(V_FALSE, "make-tensor: too many dimensions (max %u)", MAX_TENSOR_DIMS);
     uint32_t size = 1;
     for (uint32_t i = 0; i < ndim; i++) {
         if (dims[i] == 0)
@@ -622,8 +628,6 @@ static val_t prim_mat_frobenius(int argc, val_t *av, void *ud) {
 /* =========================================================================
  * Tensor builtins
  * ========================================================================= */
-
-#define MAX_TENSOR_DIMS 32
 
 static val_t prim_make_tensor(int argc, val_t *av, void *ud) {
     (void)ud;
