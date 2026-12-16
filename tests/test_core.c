@@ -1669,6 +1669,7 @@ int main(void) {
     RUN_TEST(test_hash_tables);
     RUN_TEST(test_records);
     RUN_TEST(test_guard);
+    RUN_TEST(test_constant_pool_limit);
     RUN_TEST(test_ir_self_check);
     RUN_TEST(test_ir_optimize_check);
     RUN_TEST(test_ir_inline_fires);
