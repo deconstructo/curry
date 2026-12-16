@@ -93,6 +93,7 @@ add_test(NAME macro_scoping COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME c_stack_audit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/c_stack_audit_tests.scm)
 add_test(NAME r7rs_gaps COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_gaps_tests.scm)
 add_test(NAME hash_equivalence COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/hash_equivalence_tests.scm)
+add_test(NAME limit_complex_infinity COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/limit_complex_infinity_tests.scm)
 add_test(NAME auto_diff_nested COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/auto_diff_nested_tests.scm)
 add_test(NAME simplify_cancel COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/simplify_cancel_tests.scm)
 add_test(NAME surreal_expt_exponent COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/surreal_expt_exponent_tests.scm)
