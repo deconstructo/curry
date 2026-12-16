@@ -27,9 +27,32 @@
 (check "exp of an overflowing real part" (exp (make-rectangular 1000.0 1.0)) +inf.0+inf.0i)
 (check "exp, cosine of the phase negative" (exp (make-rectangular 1000.0 3.0)) -inf.0+inf.0i)
 
-;; a phase beyond 2^52 radians is not known to a double: all NaN
-(check "exp with a phase of 1e20" (nan-part? (exp (make-rectangular 1000.0 1e20))) #t)
-(check "(1+i)^1e300" (nan-part? (expt 1+i 1e300)) #t)
+;; exp: the phase is an exact double, so its cosine and sine are exact; no NaN, and no zero
+;; where the true part overflows (a tiny phase, the double nearest pi)
+(check "exp, tiny phase: both parts overflow" (exp (make-rectangular 1000.0 1e-20)) +inf.0+inf.0i)
+(check "exp, the double nearest pi: sin is 1.2e-16 > 0" (exp (make-rectangular 1000.0 3.141592653589793)) -inf.0+inf.0i)
+(check "exp, a phase of 2^52 is not 0+0i" (nan-part? (exp (make-rectangular 1000.0 4503599627370496.0))) #f)
+(check "exp, a phase of 1e20 is an infinity, not NaN" (nan-part? (exp (make-rectangular 1000.0 1e20))) #f)
+
+;; a power: the phase is e times an argument, rounded: NaN where it is known to under 0.01 radian
+(check "(1+i)^1e300: phase unknown" (nan-part? (expt 1+i 1e300)) #t)
+(check "1.5+0.5i to 4503599627370497: phase unknown" (nan-part? (expt 1.5+0.5i 4503599627370497)) #t)
+(check "1.5+0.5i to a huge exponent: phase unknown" (nan-part? (expt 1.5+0.5i 1152921504606846975)) #t)
+(check "a flonum and an exact exponent agree on a tiny imaginary part"
+       (equal? (expt 1.1+1e-19i 8000.0) (expt 1.1+1e-19i 8000)) #t)
+(check "1.1+1e-19i to 8000: both parts overflow" (expt 1.1+1e-19i 8000) +inf.0+inf.0i)
+
+;; a part that does not overflow although the magnitude does
+(let ((z (expt -4.285171143377745e156-4.2851711433734606e156i 2)))
+  (check "the real part is finite (3.67e301)" (< 3.6e301 (real-part z) 3.7e301) #t)
+  (check "the imaginary part overflows" (imag-part z) +inf.0))
+
+;; negative exponents: 1 / an infinity is 0, 1 / a tiny number is huge
+(check "(1e200+1e200i)^-2 is 0 (a signed zero)" (let ((z (expt 1e200+1e200i -2))) (list (real-part z) (imag-part z))) '(0.0 -0.0))
+(check "(1e-200+1e-200i)^-2 is -inf i" (expt 1e-200+1e-200i -2) 0.0-inf.0i)
+(check "no NaN for (1e300+1e300i)^-3" (nan-part? (expt 1e300+1e300i -3)) #f)
+(check "(1+i)^-2 stays exact" (expt 1+i -2) -1/2i)
+(check "(2+i)^-3 stays exact" (expt 2+i -3) 2/125-11/125i)
 
 ;; results that do not overflow are unchanged
 (check "(1+i)^2" (expt 1+i 2) +2i)
