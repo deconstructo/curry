@@ -1,7 +1,8 @@
 ;;; Wrong-typed arguments raise catchable errors and do not crash (#745). Each of these read a
 ;;; value as a pointer to a type it was not.
 
-(import (scheme base) (scheme write) (scheme process-context) (scheme inexact))
+(import (scheme base) (scheme write) (scheme process-context) (scheme inexact)
+        (curry json))
 
 (define pass 0)
 (define fail 0)
@@ -58,6 +59,31 @@
 (refused "vec3 matrix element"
          (vec3-project-batch (vector 1) (vector 2) (vector 0) (make-vector 9 "x") 0 0 1 1))
 (refused "vec3 scalar" (vec3-project-batch (vector) (vector) (vector) id #t 0 1 1))
+
+;; flushing a string port does nothing; it used to fflush the port's buffer
+(let ((o (open-output-string)))
+  (flush-output-port o)
+  (write-string "abc" o)
+  (flush-output-port o)
+  (check "flush output string port" (get-output-string o) "abc"))
+(let ((o (open-output-bytevector)))
+  (write-u8 7 o)
+  (flush-output-port o)
+  (check "flush output bytevector port" (get-output-bytevector o) (bytevector 7)))
+(flush-output-port (open-input-string "a"))
+
+;; the variable of a symbolic operation that is not one
+(define x (sym-var 'x))
+(refused "solve for a number" (solve x 0))
+(refused "poly-gcd in a number" (poly-gcd (vector 1) x 1))
+(refused "substitute for a port" (substitute x 0 (current-output-port)))
+(check "substitute" (substitute x x 3) 3)
+
+;; module procedures given a non-string
+(refused "json-parse" (json-parse 0))
+(refused "json-load-file" (json-load-file 0))
+(refused "json-dump-file" (json-dump-file 1 2))
+(check "json-parse" (json-parse "1") 1)
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (exit (if (> fail 0) 1 0))

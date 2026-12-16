@@ -207,6 +207,7 @@ val_t sx_fn_params(val_t fn);                            /* params list from T_S
 
 /* ---- Accessors ---- */
 val_t sx_var_name(val_t v);                /* for T_SYMVAR */
+val_t sx_checked_var_name(val_t var);   /* raises unless var is a symbolic variable */
 val_t sx_expr_op(val_t e);                 /* for T_SYMEXPR */
 int   sx_expr_nargs(val_t e);
 val_t sx_expr_arg(val_t e, int i);

@@ -311,6 +311,7 @@ static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap) 
 
 static curry_val fn_json_parse(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
+    if (!curry_is_string(argv[0])) curry_error("json-parse: not a string");
     const char *src = curry_string(argv[0]);
     return json_parse_value(&src);
 }
@@ -372,6 +373,7 @@ static curry_val fn_json_write(int argc, curry_val *argv, void *ud) {
  * finalizer happens to run. */
 static curry_val fn_json_load_file(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
+    if (!curry_is_string(argv[0])) curry_error("json-load-file: not a string");
     const char *path = curry_string(argv[0]);
     FILE *fp = fopen(path, "rb");
     if (!fp) curry_error("json-load-file: cannot open '%s'", path);
@@ -392,6 +394,7 @@ static curry_val fn_json_load_file(int argc, curry_val *argv, void *ud) {
 
 static curry_val fn_json_dump_file(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
+    if (!curry_is_string(argv[1])) curry_error("json-dump-file: not a string");
     const char *path = curry_string(argv[1]);
     FILE *fp = fopen(path, "wb");
     if (!fp) curry_error("json-dump-file: cannot open '%s' for writing", path);

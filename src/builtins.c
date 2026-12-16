@@ -2596,8 +2596,9 @@ static val_t prim_flush_output_port(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t port = ac > 0 ? av[0] : PORT_STDOUT;
     if (!vis_port(port)) scm_raise(V_FALSE, "flush-output-port: not a port");
-    FILE *fp = as_port(port)->u.fp;
-    if (fp) fflush(fp);
+    Port *p = as_port(port);
+    /* A string port has nothing to flush, and its union holds a buffer, not a FILE* (#745). */
+    if (!(p->flags & (PORT_STRING | PORT_CLOSED)) && p->u.fp) fflush(p->u.fp);
     return V_VOID;
 }
 static val_t prim_char_ready_p(int ac, val_t *av, void *ud) {(void)ud; return vbool(port_char_ready(ac>0?av[0]:PORT_STDIN));}
