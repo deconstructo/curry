@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797404514246,
+  "lastUpdate": 1797419156235,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -33188,6 +33188,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 75.476,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1d3e994257d45c17a64a69383e1a22d466aac6d",
+          "message": "Merge pull request #758 from deconstructo/fix/744-index-truncation\n\nFix out-of-bounds reads and writes from truncated indexes and unchecked sizes",
+          "timestamp": "2026-12-16T22:05:07+11:00",
+          "tree_id": "24e93e14c72c913c04196a60cad0aa301f802e36",
+          "url": "https://github.com/deconstructo/curry/commit/b1d3e994257d45c17a64a69383e1a22d466aac6d"
+        },
+        "date": 1797419154171,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.978,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.964,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 119.214,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 126.892,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 44.562,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 68.156,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 58.908,
             "unit": "ms"
           }
         ]
