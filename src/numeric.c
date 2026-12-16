@@ -1315,6 +1315,7 @@ static val_t sur_lift(val_t v, const char *name, val_t (*f)(val_t), val_t (*df)(
     val_t x0, delta;
     sur_split(v, &x0, &delta);
     if (sur_is_zero(delta)) return f(x0);
+    sur_check_not_nested(delta, name);
     val_t fx  = sur_real_or_raise(f(x0), name);
     val_t dfx = sur_real_or_raise(df(x0), name);
     return sur_add(sur_from_val(fx), sur_mul(sur_from_val(dfx), delta));

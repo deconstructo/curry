@@ -1328,6 +1328,8 @@ For a function f(z) = u(x,y) + i·v(x,y) written in terms of real part `u` and i
 (auto-diff (lambda (x) (/ 1 x)) 2)            ; => -1/4 [−1/x² at x=2]
 ```
 
+`auto-diff` calls can be nested, to four levels (`(auto-diff (lambda (t) (auto-diff (lambda (s) (* s s t)) 1)) 2)` is `2`); each level has its own infinitesimal (ω^-1, ω^-1000, ω^-1000000), exact for polynomials and for products of them. A function lifted to first order (`sqrt`, `sin`, `exp`, `log`, a non-integer power, a division by a number with an infinitesimal) raises inside a second `auto-diff`, because the second derivative needs the product of the two infinitesimals it drops. A function that returns a symbolic value (`(* t y)` with a symbolic `y`) is differentiated as an expression: the answer is `y`. A complex result is differentiated part by part.
+
 Where the derivative is not a number the result says so: an infinite slope (`sqrt` at 0, `t^(1/3)` at 0) is `+inf.0` or `-inf.0` by sign, and a function whose value is infinite at the point (`1/t` at 0) raises "the function is not finite at this point". A removable singularity (`sin(t)/t` at 0) gives its derivative, 0.
 
 The transcendental functions carry the ε part too: a surreal `x0 + d`, with `d` infinitesimal, goes to `f(x0) + f'(x0)·d`. Only the first-order (ε) part of the result is correct; the ε² and higher coefficients of a lifted function are not:
