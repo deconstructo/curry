@@ -108,6 +108,18 @@
 (check "outer up to 32" (tensor-ndim (tensor-outer t16 t16)) 32)
 (refused "tensor-outer past 32" (tensor-outer t32 t16))
 
+;; a reshape whose size product wraps past 2^32 to the old size is refused
+(define t1 (make-tensor (list 1)))
+(refused "tensor-reshape wrap" (tensor-reshape t1 (list 641 6700417)))           ; 2^32 + 1
+(refused "tensor-reshape huge dims" (tensor-reshape t1 (list (expt 2 40) (expt 2 40))))
+(check "tensor-reshape" (tensor-shape (tensor-reshape (make-tensor '(2 3)) '(3 2))) '(3 2))
+
+;; shifts past the width of a machine word
+(check "shift right 64" (arithmetic-shift 1 -64) 0)
+(check "shift right 100, negative" (arithmetic-shift -5 -100) -1)
+(check "shift left out of fixnum range" (arithmetic-shift (expt 2 40) 29) (expt 2 69))
+(check "shift left, negative" (arithmetic-shift (- (expt 2 40)) 29) (- (expt 2 69)))
+
 (define mv (make-mv 2 0 0))
 (refused "mv-ref" (mv-ref mv big))
 (refused "mv-ref list" (mv-ref mv (list big1)))

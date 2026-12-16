@@ -97,7 +97,7 @@ val_t port_wrap_fd(int fd, int flags) {
 val_t port_open_input_string(const char *str, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic(len + 1);
+    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, str, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;
@@ -407,7 +407,7 @@ void port_close(val_t v) {
 val_t port_open_input_bytevector(const uint8_t *data, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_BINARY | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic(len + 1);
+    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, data, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;

@@ -284,6 +284,8 @@ val_t tensor_reshape(val_t t, uint32_t ndim, const uint32_t *new_dims) {
     for (uint32_t i = 0; i < ndim; i++) {
         if (new_dims[i] == 0)
             scm_raise(V_FALSE, "tensor-reshape: dimension %u is zero", i);
+        if (new_size > 0x7fffffff / new_dims[i])   /* a wrapped product could match (#744) */
+            scm_raise(V_FALSE, "tensor-reshape: tensor too large");
         new_size *= new_dims[i];
     }
     if (new_size != src->size)

@@ -2392,15 +2392,16 @@ val_t num_bitnot(val_t a) {
 val_t num_shl(val_t a, int n) {
     if (n < 0) return num_shr(a, -n);
     if (vis_fixnum(a) && n < 30) {
-        intptr_t r = vunfix(a) << n;
-        if (in_fixnum_range(r)) return vfix(r);
+        intptr_t x = vunfix(a), r = (intptr_t)((uintptr_t)x << n);
+        if ((r >> n) == x && in_fixnum_range(r)) return vfix(r);   /* no bits lost */
     }
     mpz_t z; mpz_init(z); to_mpz(z,a); mpz_mul_2exp(z,z,(mp_bitcnt_t)n);
     val_t r=make_big_from_mpz(z); mpz_clear(z); return r;
 }
 val_t num_shr(val_t a, int n) {
     if (n < 0) return num_shl(a, -n);
-    if (vis_fixnum(a)) return vfix(vunfix(a) >> n);
+    /* a shift by the word width or more is undefined in C */
+    if (vis_fixnum(a)) return vfix(vunfix(a) >> (n > 63 ? 63 : n));
     mpz_t z; mpz_init(z); to_mpz(z,a); mpz_tdiv_q_2exp(z,z,(mp_bitcnt_t)n);
     val_t r=make_big_from_mpz(z); mpz_clear(z); return r;
 }
