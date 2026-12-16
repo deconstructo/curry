@@ -37,6 +37,17 @@
   (check-rel "lower side real part" (real-part r) 1.5e-200)
   (check "lower side imaginary part" (imag-part r) -1.0))
 
+;; further from 1 on both sides of the cut, and the largest and smallest doubles (#743)
+(let ((r (sqrt (make-rectangular -4.0 1e-300))))
+  (check-rel "near the cut at -4, real" (real-part r) 2.5e-301)
+  (check "near the cut at -4, imaginary" (imag-part r) 2.0))
+(let ((r (sqrt (make-rectangular -1e308 1e308))))
+  (check-rel "near overflow, real" (real-part r) 4.550898605622274e153)
+  (check-rel "near overflow, imaginary" (imag-part r) 1.0986841134678099e154))
+(let ((r (sqrt (make-rectangular 0.0 1e-320))))
+  (check "subnormal imaginary: equal parts" (= (real-part r) (imag-part r)) #t)
+  (check "subnormal imaginary: not 0" (> (real-part r) 0) #t))
+
 ;; ordinary values are unchanged
 (check "sqrt 3+4i" (sqrt 3+4i) 2.0+1.0i)
 (check "sqrt -4.0+0.0i" (sqrt -4.0+0.0i) 0.0+2.0i)

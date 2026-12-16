@@ -1657,6 +1657,22 @@ static val_t oct_apply(val_t v, val_t (*cf)(val_t)) {
     return num_make_oct(r);
 }
 
+/* The principal square root of a + b i. Computed here because libm cannot be relied on: on
+ * macOS 26 csqrt(-1 + 3e-200 i) has a real part of 0 instead of 1.5e-200 (#743). The larger part
+ * of the root is w = sqrt((|a| + |a + b i|) / 2), found with the parts scaled by an even power
+ * of two so nothing overflows or underflows; the smaller part is |b| / 2w, from the unscaled b.
+ * Zero imaginary parts, infinities and NaNs keep the C library's special values. */
+static double _Complex principal_csqrt(double a, double b) {
+    if (b == 0.0 || !isfinite(a) || !isfinite(b)) return csqrt(CMPLX(a, b));
+    int e;
+    (void)frexp(fmax(fabs(a), fabs(b)), &e);
+    e &= ~1;
+    double as = ldexp(a, -e), bs = ldexp(b, -e);
+    double w = ldexp(sqrt((fabs(as) + hypot(as, bs)) * 0.5), e / 2);
+    double other = fabs(b) / w * 0.5;
+    return a >= 0.0 ? CMPLX(w, copysign(other, b)) : CMPLX(other, copysign(w, b));
+}
+
 val_t num_sqrt(val_t v) {
     if (vis_oct(v)) {
         const double *e = as_oct(v)->e;
@@ -1685,19 +1701,19 @@ val_t num_sqrt(val_t v) {
     }
     if (vis_quat(v)) {
         /* sqrt(q) = sqrt((|q|+a)/2) + v̂·sqrt((|q|−a)/2)  (principal root) */
-        /* the complex square root of a + |v| i, with the imaginary part along v / |v|: csqrt
-         * has no overflow, underflow or cancellation (#702, #707) */
+        /* the complex square root of a + |v| i, with the imaginary part along v / |v|:
+         * principal_csqrt has no overflow, underflow or cancellation (#702, #707) */
         Quaternion *q = as_quat(v);
         double a = q->a, n = hypot(hypot(q->b, q->c), q->d);
-        double _Complex r = csqrt(CMPLX(a, n));
+        double _Complex r = principal_csqrt(a, n);
         return quat_assemble(q, creal(r), cimag(r));
     }
     if (vis_complex(v)) {
-        /* csqrt, not sqrt|z| and cos/sin of arg z / 2: the squares of the parts overflow above
+        /* Not sqrt|z| and cos/sin of arg z / 2: the squares of the parts overflow above
          * 1e154 and underflow below 1e-154 (#702, #707), and for an argument near pi the
          * cosine is a rounding error where the real part is tiny, not 0 */
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        double _Complex r = csqrt(CMPLX(a, b));
+        double _Complex r = principal_csqrt(a, b);
         return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
     }
     if (vis_exact(v)) {
