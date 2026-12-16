@@ -37,9 +37,31 @@ via message passing.
 (send! worker "hello")
 (send! worker 42)
 
-(self)             ; => current actor handle (or #f outside an actor)
+(self)             ; => current actor handle; the main thread is one (id 0, name main)
+                   ;    #f on a thread that is neither (a work-pool worker)
 (actor-alive? a)   ; => #t / #f
 ```
+
+The main thread is an actor too, created the first time it calls `(self)` or
+`(receive)`: it has a mailbox, `id` 0 and the name `main`, shows in `(list-actors)`,
+and is always alive. A reply to top-level code therefore works:
+
+```scheme
+(define a (spawn (lambda () (send! (receive) 42))))
+(send! a (self))
+(receive)            ; => 42; blocks until a message arrives
+(receive 100)        ; => the message, or #f after 100 ms
+```
+
+A `(receive)` on the main thread looks for an interrupt requested through
+`vm_interrupt_request` (the Jupyter kernel's interrupt button) every 100 ms and raises
+`interrupted`; an actor's `receive` cannot be interrupted. The plain REPL has no
+SIGINT handler, so Ctrl-C ends the process there. The identity belongs to the thread
+that initialised the runtime, so an embedder that runs code on another thread (the
+Jupyter kernel may) does not get it: `(self)` is `#f` there and `(receive)` raises. `(exit! reason)` on the main thread
+raises as it does anywhere and does not mark it dead. A thread that is not an
+actor and not the main thread (a work-pool worker) has no identity: `(self)` is
+`#f` and `(receive)` raises.
 
 See the [language reference](language.md#actor-model) for the full actor API.
 
