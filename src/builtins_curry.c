@@ -986,33 +986,82 @@ static val_t prim_quad_frac_int(int ac, val_t *av, void *ud) {
 }
 
 /* Auto-differentiation: f'(x) via f(x + ε) */
+/* Each nested (auto-diff ...) has its own infinitesimal, so the derivatives do not mix: ω^-1 at
+ * the outer level, ω^-1000 inside one call, ω^-1000000 inside two (#728). The level is the number
+ * of calls running on this thread (sur_ad_depth); a cleanup on the wind stack gives it back on a
+ * normal return, an error and a continuation escape alike, and is transparent to raise-continuable. */
+static void ad_depth_restore(void *arg) { sur_ad_depth = (int)(intptr_t)arg; }
+
+/* The derivative carried by a value f(x + e) at the level of `scale`, see prim_auto_diff. */
+static val_t ad_derivative(val_t fval, long scale, val_t x, val_t f) {
+    if (vis_complex(fval)) {       /* make-rectangular drops nothing: each part has its own derivative */
+        val_t r = ad_derivative(as_cpx(fval)->real, scale, x, f);
+        val_t i = ad_derivative(as_cpx(fval)->imag, scale, x, f);
+        return num_make_complex(r, i);
+    }
+    if (vis_symbolic(fval)) {
+        /* the function met a symbolic value (a constant like y): differentiate it as an expression
+         * of a fresh variable, then put x back */
+        if (scale > 1)
+            scm_raise(V_FALSE, "auto-diff: a symbolic value inside another auto-diff is not supported");
+        val_t v = sx_make_var(sym_intern_cstr("%auto-diff-var"));
+        val_t expr = apply(f, scm_cons(v, V_NIL));
+        if (!vis_symbolic(expr)) return vfix(0);
+        return sx_substitute(sx_diff(expr, v), v, x);
+    }
+    if (!vis_surreal(fval)) return vfix(0);
+    /* f(x + e) = f(x) + f'(x) e + ... as a Hahn series in w = 1/e. A term of exponent above 0
+     * is an infinite value (1/t at 0: 1/e = w), so there is no derivative. A term between
+     * -1 and 0 is an infinitesimal larger than e (sqrt(t) at 0: e^(1/2)): the slope is infinite,
+     * with the sign of its coefficient (#692). */
+    Surreal *sv = as_surreal(fval);
+    for (int i = 0; i < sv->nterms; i++) {
+        val_t e = sv->data[2*i], c = sv->data[2*i+1];
+        if (num_is_zero(c)) continue;
+        if (num_cmp(e, vfix(0)) > 0)
+            scm_raise(V_FALSE, "auto-diff: the function is not finite at this point");
+        if (num_cmp(e, vfix(-1)) > 0 && num_cmp(e, vfix(0)) < 0) {
+            if (vis_complex(c)) scm_raise(V_FALSE, "auto-diff: the slope is infinite and not real at this point");
+            if (num_is_nan(c)) return num_make_float(NAN);
+            return num_make_float(num_cmp(c, vfix(0)) < 0 ? -INFINITY : INFINITY);
+        }
+    }
+    /* The terms with exactly one factor of this level's infinitesimal: exponent -scale - k for an
+     * integer k >= 0 (the factors of the outer levels), shifted up by scale. At the outer level
+     * (scale 1) that is the coefficient of w^-1. Terms with fractional or smaller exponents are
+     * higher order in e. */
+    val_t *exps = (val_t *)gc_alloc_raw_pinned((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
+    val_t *cs   = (val_t *)gc_alloc_raw_pinned((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
+    int n = 0;
+    for (int i = 0; i < sv->nterms; i++) {
+        val_t e = sv->data[2*i], c = sv->data[2*i+1];
+        val_t shifted = num_add(e, vfix((intptr_t)scale));
+        if (!vis_fixnum(shifted) || vunfix(shifted) > 0) continue;
+        if (scale == 1 ? vunfix(shifted) != 0 : vunfix(shifted) <= -scale) continue;   /* e^2 and higher of this level */
+        exps[n] = shifted; cs[n] = c; n++;
+    }
+    if (n == 0) return vfix(0);
+    if (n == 1 && num_is_zero(exps[0])) return cs[0];
+    return sur_make(n, exps, cs);
+}
+
 static val_t prim_auto_diff(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t f = av[0];
     val_t x = av[1];
-    val_t x_eps = sur_add(sur_from_val(x), SUR_EPSILON);
+    if (sur_ad_depth >= 4)
+        scm_raise(V_FALSE, "auto-diff: more than four calls inside one another are not supported");
+    int level = sur_ad_depth;
+    long scale = 1;
+    for (int i = 0; i < level; i++) scale *= SUR_NESTED_BASE;
+    val_t eps = scale == 1 ? SUR_EPSILON : sur_make_term(vfix((intptr_t)-scale), vfix(1));
+    val_t x_eps = sur_add(sur_from_val(x), eps);
+    sur_ad_depth = level + 1;
+    WindFrame *wf = wind_push_cleanup(ad_depth_restore, (void *)(intptr_t)level);
     val_t fval = apply(f, scm_cons(x_eps, V_NIL));
-    if (vis_surreal(fval)) {
-        /* f(x + e) = f(x) + f'(x) e + ... as a Hahn series in w = 1/e. A term of exponent above 0
-         * is an infinite value (1/t at 0: 1/e = w), so there is no derivative. A term between
-         * -1 and 0 is an infinitesimal larger than e (sqrt(t) at 0: e^(1/2)): the slope is infinite,
-         * with the sign of its coefficient (#692). Terms below -1 are higher order in e. */
-        Surreal *sv = as_surreal(fval);
-        for (int i = 0; i < sv->nterms; i++) {
-            val_t e = sv->data[2*i], c = sv->data[2*i+1];
-            if (num_is_zero(c)) continue;
-            if (num_cmp(e, vfix(0)) > 0)
-                scm_raise(V_FALSE, "auto-diff: the function is not finite at this point");
-            if (num_cmp(e, vfix(-1)) > 0 && num_cmp(e, vfix(0)) < 0)
-            {
-                if (vis_complex(c)) scm_raise(V_FALSE, "auto-diff: the slope is infinite and not real at this point");
-                if (num_is_nan(c)) return num_make_float(NAN);
-                return num_make_float(num_cmp(c, vfix(0)) < 0 ? -INFINITY : INFINITY);
-            }
-        }
-        return sur_epsilon_part(fval);
-    }
-    return vfix(0);
+    ad_depth_restore((void *)(intptr_t)level);   /* the derivative below runs at this level, not inside f */
+    wind_pop_cleanup(wf);
+    return ad_derivative(fval, scale, x, f);
 }
 
 /* ---- Symbolic function objects ---- */
