@@ -22,9 +22,6 @@
 (define big1 4294967297)       ; 2^32 + 1: truncates to 1
 (define huge (expt 2 70))      ; a bignum
 
-(define big 4294967296)        ; 2^32
-(define big1 4294967297)       ; 2^32 + 1
-
 ;; typed vectors
 (define f (make-f64vector 3 1.0))
 (refused "f64vector-ref" (f64vector-ref f big))
