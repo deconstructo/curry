@@ -106,11 +106,13 @@
   (check "asin 3/2 + 0.0i: below the real axis" (< (imag-part r) 0) #t))
 
 ;; non-finite parts are handled by libm, as before
-(check "infinite MPFR part" (real-part (asin (make-rectangular (mpfr +inf.0 100) 1))) 1.5707963267948966)
+(check "infinite MPFR part" (< (abs (- (real-part (asin (make-rectangular (mpfr +inf.0 100) 1))) 1.5707963267948966)) 1e-14) #t)
 (check "NaN imaginary part" (nan? (real-part (asin (make-rectangular (m 1) +nan.0)))) #t)
 
 ;; flonum parts still use libm
-(check "doubles unchanged" (asin (make-rectangular 1.5 0.25)) 1.3546256105463585+0.9937304660372428i)
+;; libm's last digit differs between platforms (1.3546256105463585 on macOS, ...583 on glibc)
+(check "doubles unchanged: not MPFR" (mpfr? (real-part (asin (make-rectangular 1.5 0.25)))) #f)
+(check "doubles unchanged: value" (< (magnitude (- (asin (make-rectangular 1.5 0.25)) 1.3546256105463585+0.9937304660372428i)) 1e-14) #t)
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
