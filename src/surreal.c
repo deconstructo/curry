@@ -259,6 +259,7 @@ val_t sur_div(val_t a, val_t b) {
         return from_arrays(qn, qexps, qcoeffs);
     }
 
+    sur_check_not_nested(b, "/");   /* a series in two infinitesimals needs far more than MAX_TERMS terms */
     val_t r = a;
     for (int iter = 0; iter < MAX_TERMS; iter++) {
         Surreal *sr = as_surreal(r);
@@ -346,6 +347,7 @@ val_t sur_expt(val_t base, val_t exp) {
         val_t x0 = sur_real_part(base);
         if (!num_is_zero(x0)) {
             val_t delta = sur_sub(base, sur_from_val(x0));
+            sur_check_not_nested(delta, "expt");
             val_t f  = num_expt(x0, exp);
             val_t df = num_mul(exp, num_expt(x0, num_sub(exp, vfix(1))));
             if (vis_complex(f) || vis_complex(df) || num_is_nan(f) || num_is_nan(df))
@@ -420,6 +422,18 @@ static val_t coeff_at_exp(val_t a, val_t target_exp) {
 val_t sur_real_part(val_t a)    { return coeff_at_exp(a, vfix(0));  }
 val_t sur_omega_part(val_t a)   { return coeff_at_exp(a, vfix(1));  }
 val_t sur_epsilon_part(val_t a) { return coeff_at_exp(a, vfix(-1)); }
+
+/* A nested (auto-diff ...) gives the inner call its own infinitesimal ω^-1000, so that the two
+ * do not mix. A function that is lifted to first order (sin, exp, sqrt, ...) drops the product of
+ * the two, which is the second derivative: raise rather than answer 0 (#728). */
+void sur_check_not_nested(val_t delta, const char *name) {
+    if (!vis_surreal(delta)) return;
+    Surreal *s = as_surreal(delta);
+    for (int i = 0; i < s->nterms; i++)
+        if (num_cmp(s->data[2*i], vfix(-SUR_NESTED_BASE)) <= 0 && !num_is_zero(s->data[2*i+1]))
+            scm_raise(V_FALSE, "%s: the derivative of this function inside another auto-diff is not supported "
+                      "(it is lifted to first order)", name);
+}
 
 /* ---- Conversion ---- */
 
