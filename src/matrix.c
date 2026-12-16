@@ -35,6 +35,9 @@ static inline double *tensor_data(Tensor *t) {
 val_t mat_make(uint32_t rows, uint32_t cols) {
     if (rows == 0 || cols == 0)
         scm_raise(V_FALSE, "make-matrix: dimensions must be positive (got %ux%u)", rows, cols);
+    /* Elements are addressed as i * cols + j in 32 bits. */
+    if (rows > 0x7fffffffu / cols)
+        scm_raise(V_FALSE, "make-matrix: matrix too large");
     Matrix *m = (Matrix *)gc_alloc_atomic(sizeof(Matrix) + (size_t)rows * cols * sizeof(double));
     m->hdr.type  = T_MATRIX;
     m->hdr.flags = 0;
@@ -346,6 +349,14 @@ static void mat_def(val_t env, const char *name, PrimFn fn, int mn, int mx) {
     env_define(env, sym_intern_cstr(name), vptr(p));
 }
 
+/* A fixnum as a uint32_t, saturating: a negative or too large value becomes UINT32_MAX, which
+ * every index, axis and dimension check refuses, where a plain cast would wrap it into range
+ * (#744). */
+static uint32_t to_u32(val_t v) {
+    intptr_t n = vunfix(v);
+    return (n < 0 || (uintptr_t)n >= UINT32_MAX) ? UINT32_MAX : (uint32_t)n;
+}
+
 /* Parse a Scheme list of non-negative fixnums (axis indices) into a C array */
 static uint32_t list_to_axes(val_t lst, uint32_t *out, uint32_t maxn, const char *who) {
     uint32_t n = 0;
@@ -355,7 +366,7 @@ static uint32_t list_to_axes(val_t lst, uint32_t *out, uint32_t maxn, const char
         val_t d = vcar(p);
         if (!vis_fixnum(d) || vunfix(d) < 0)
             scm_raise(V_FALSE, "%s: axis must be a non-negative integer", who);
-        out[n++] = (uint32_t)vunfix(d);
+        out[n++] = to_u32(d);
     }
     if (n == 0) scm_raise(V_FALSE, "%s: axis list is empty", who);
     return n;
@@ -370,7 +381,7 @@ static uint32_t list_to_dims(val_t lst, uint32_t *out, uint32_t maxn, const char
         val_t d = vcar(p);
         if (!vis_fixnum(d) || vunfix(d) <= 0)
             scm_raise(V_FALSE, "%s: dimension must be a positive integer", who);
-        out[n++] = (uint32_t)vunfix(d);
+        out[n++] = to_u32(d);
     }
     if (n == 0) scm_raise(V_FALSE, "%s: shape list is empty", who);
     return n;
@@ -386,8 +397,8 @@ static val_t prim_make_matrix(int argc, val_t *av, void *ud) {
         scm_raise(V_FALSE, "make-matrix: rows must be a positive integer");
     if (!vis_fixnum(av[1]) || vunfix(av[1]) <= 0)
         scm_raise(V_FALSE, "make-matrix: cols must be a positive integer");
-    uint32_t rows = (uint32_t)vunfix(av[0]);
-    uint32_t cols = (uint32_t)vunfix(av[1]);
+    uint32_t rows = to_u32(av[0]);
+    uint32_t cols = to_u32(av[1]);
     val_t rv = mat_make(rows, cols);
     if (argc == 3) {
         double fill = num_to_double(av[2]);
@@ -402,7 +413,7 @@ static val_t prim_matrix_identity(int argc, val_t *av, void *ud) {
     (void)ud; (void)argc;
     if (!vis_fixnum(av[0]) || vunfix(av[0]) <= 0)
         scm_raise(V_FALSE, "matrix-identity: n must be a positive integer");
-    uint32_t n = (uint32_t)vunfix(av[0]);
+    uint32_t n = to_u32(av[0]);
     val_t rv = mat_make(n, n);
     Matrix *m = as_matrix(rv);
     for (uint32_t i = 0; i < n; i++) m->data[i * n + i] = 1.0;
@@ -416,8 +427,8 @@ static val_t prim_matrix_from_list(int argc, val_t *av, void *ud) {
         scm_raise(V_FALSE, "matrix: rows must be a positive integer");
     if (!vis_fixnum(av[1]) || vunfix(av[1]) <= 0)
         scm_raise(V_FALSE, "matrix: cols must be a positive integer");
-    uint32_t rows = (uint32_t)vunfix(av[0]);
-    uint32_t cols = (uint32_t)vunfix(av[1]);
+    uint32_t rows = to_u32(av[0]);
+    uint32_t cols = to_u32(av[1]);
     val_t rv = mat_make(rows, cols);
     Matrix *m = as_matrix(rv);
     uint32_t i = 0, total = rows * cols;
@@ -449,8 +460,8 @@ static val_t prim_matrix_ref(int argc, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "matrix-ref: row must be an integer");
     if (!vis_fixnum(av[2])) scm_raise(V_FALSE, "matrix-ref: col must be an integer");
     Matrix *m = as_matrix(av[0]);
-    uint32_t i = (uint32_t)vunfix(av[1]);
-    uint32_t j = (uint32_t)vunfix(av[2]);
+    uint32_t i = to_u32(av[1]);
+    uint32_t j = to_u32(av[2]);
     if (i >= m->rows || j >= m->cols)
         scm_raise(V_FALSE, "matrix-ref: index (%u,%u) out of range for %ux%u matrix", i, j, m->rows, m->cols);
     return num_make_float(m->data[i * m->cols + j]);
@@ -462,8 +473,8 @@ static val_t prim_matrix_set(int argc, val_t *av, void *ud) {
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "matrix-set!: row must be an integer");
     if (!vis_fixnum(av[2])) scm_raise(V_FALSE, "matrix-set!: col must be an integer");
     Matrix *m = as_matrix(av[0]);
-    uint32_t i = (uint32_t)vunfix(av[1]);
-    uint32_t j = (uint32_t)vunfix(av[2]);
+    uint32_t i = to_u32(av[1]);
+    uint32_t j = to_u32(av[2]);
     if (i >= m->rows || j >= m->cols)
         scm_raise(V_FALSE, "matrix-set!: index (%u,%u) out of range for %ux%u matrix", i, j, m->rows, m->cols);
     m->data[i * m->cols + j] = num_to_double(av[3]);
@@ -561,7 +572,7 @@ static val_t prim_mat_row(int argc, val_t *av, void *ud) {
     if (!vis_matrix(av[0])) scm_raise(V_FALSE, "mat-row: not a matrix");
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "mat-row: row index must be an integer");
     Matrix *m = as_matrix(av[0]);
-    uint32_t i = (uint32_t)vunfix(av[1]);
+    uint32_t i = to_u32(av[1]);
     if (i >= m->rows) scm_raise(V_FALSE, "mat-row: row %u out of range", i);
     val_t lst = V_NIL;
     for (uint32_t j = m->cols; j-- > 0; )
@@ -574,7 +585,7 @@ static val_t prim_mat_col(int argc, val_t *av, void *ud) {
     if (!vis_matrix(av[0])) scm_raise(V_FALSE, "mat-col: not a matrix");
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "mat-col: col index must be an integer");
     Matrix *m = as_matrix(av[0]);
-    uint32_t j = (uint32_t)vunfix(av[1]);
+    uint32_t j = to_u32(av[1]);
     if (j >= m->cols) scm_raise(V_FALSE, "mat-col: col %u out of range", j);
     val_t lst = V_NIL;
     for (uint32_t i = m->rows; i-- > 0; )
@@ -666,7 +677,7 @@ static val_t prim_tensor_ref(int argc, val_t *av, void *ud) {
     for (uint32_t d = 0; d < t->ndim; d++) {
         if (!vis_fixnum(av[1 + d]))
             scm_raise(V_FALSE, "tensor-ref: index %u must be an integer", d);
-        idx[d] = (uint32_t)vunfix(av[1 + d]);
+        idx[d] = to_u32(av[1 + d]);
     }
     return num_make_float(tensor_data(t)[tensor_flat_index(t, idx)]);
 }
@@ -683,7 +694,7 @@ static val_t prim_tensor_set(int argc, val_t *av, void *ud) {
     for (uint32_t d = 0; d < t->ndim; d++) {
         if (!vis_fixnum(av[1 + d]))
             scm_raise(V_FALSE, "tensor-set!: index %u must be an integer", d);
-        idx[d] = (uint32_t)vunfix(av[1 + d]);
+        idx[d] = to_u32(av[1 + d]);
     }
     tensor_data(t)[tensor_flat_index(t, idx)] = num_to_double(av[argc - 1]);
     return V_VOID;
@@ -1011,7 +1022,7 @@ static val_t prim_tensor_contract(int argc, val_t *av, void *ud) {
     if (!vis_tensor(av[0])) scm_raise(V_FALSE, "tensor-contract: not a tensor");
     if (!vis_fixnum(av[1]) || !vis_fixnum(av[2]))
         scm_raise(V_FALSE, "tensor-contract: axis indices must be integers");
-    return tensor_contract(av[0], (uint32_t)vunfix(av[1]), (uint32_t)vunfix(av[2]));
+    return tensor_contract(av[0], to_u32(av[1]), to_u32(av[2]));
 }
 
 static val_t prim_tensor_einsum(int argc, val_t *av, void *ud) {

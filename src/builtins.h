@@ -70,8 +70,8 @@ val_t scm_call_cc(val_t proc);
 void  scm_check_list_args(const char *who, int nlists, val_t *lists);
 bool  scm_list_args_done(const char *who, int nlists, val_t *lists);
 void  scm_check_list_arg(const char *who, val_t lst);
-val_t scm_list_ref(val_t lst, int n);
-val_t scm_list_tail(val_t lst, int n);
+val_t scm_list_ref(val_t lst, intptr_t n);
+val_t scm_list_tail(val_t lst, intptr_t n);
 val_t scm_append(val_t a, val_t b);
 val_t scm_reverse(val_t lst);
 
