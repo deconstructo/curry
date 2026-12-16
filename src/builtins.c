@@ -2060,6 +2060,12 @@ static val_t prim_vector_for_each(int ac, val_t *av, void *ud) {
  *     (let ((ca (cos az)) (sa (sin az)) (ce (cos el)) (se (sin el)))
  *       (vector ca 0.0 sa  (* sa se) ce (- (* ca se))  (- (* sa ce)) se (* ca ce))))
  */
+/* num_to_double drops an imaginary part, so refuse one here. */
+static double vec3_real(val_t v) {
+    if (vis_complex(v)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "vec3-project-batch: not a real number");
+    return num_to_double(v);
+}
+
 static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     bool use_f64 = vis_f64vec(av[0]);
@@ -2079,14 +2085,14 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
     Vector *Rm = as_vec(av[3]);
     if (Rm->len != 9)
         scm_raise(V_FALSE, "vec3-project-batch: R must have exactly 9 elements");
-    /* num_to_double: any real number, and an error for anything else (#745) */
-    double cx   = num_to_double(av[4]);
-    double cy   = num_to_double(av[5]);
-    double sc   = num_to_double(av[6]);
-    double dist = num_to_double(av[7]);
-    double r00 = num_to_double(Rm->data[0]), r01 = num_to_double(Rm->data[1]), r02 = num_to_double(Rm->data[2]);
-    double r10 = num_to_double(Rm->data[3]), r11 = num_to_double(Rm->data[4]), r12 = num_to_double(Rm->data[5]);
-    double r20 = num_to_double(Rm->data[6]), r21 = num_to_double(Rm->data[7]), r22 = num_to_double(Rm->data[8]);
+    /* any real number, and an error for anything else (#745) */
+    double cx   = vec3_real(av[4]);
+    double cy   = vec3_real(av[5]);
+    double sc   = vec3_real(av[6]);
+    double dist = vec3_real(av[7]);
+    double r00 = vec3_real(Rm->data[0]), r01 = vec3_real(Rm->data[1]), r02 = vec3_real(Rm->data[2]);
+    double r10 = vec3_real(Rm->data[3]), r11 = vec3_real(Rm->data[4]), r12 = vec3_real(Rm->data[5]);
+    double r20 = vec3_real(Rm->data[6]), r21 = vec3_real(Rm->data[7]), r22 = vec3_real(Rm->data[8]);
     Vector *sx = CURRY_NEW_FLEX(Vector, N);
     sx->hdr.type = T_VECTOR; sx->hdr.flags = 0; sx->len = N;
     Vector *sy = CURRY_NEW_FLEX(Vector, N);
@@ -2107,9 +2113,9 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
     } else {
         Vector *lx = as_vec(av[0]), *ly = as_vec(av[1]), *lz = as_vec(av[2]);
         for (uint32_t i = 0; i < N; i++) {
-            double x = num_to_double(lx->data[i]);
-            double y = num_to_double(ly->data[i]);
-            double z = num_to_double(lz->data[i]);
+            double x = vec3_real(lx->data[i]);
+            double y = vec3_real(ly->data[i]);
+            double z = vec3_real(lz->data[i]);
             double fx = r00*x + r01*y + r02*z;
             double fy = r10*x + r11*y + r12*z;
             double fz = r20*x + r21*y + r22*z;

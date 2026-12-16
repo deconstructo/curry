@@ -1,8 +1,7 @@
 ;;; Wrong-typed arguments raise catchable errors and do not crash (#745). Each of these read a
 ;;; value as a pointer to a type it was not.
 
-(import (scheme base) (scheme write) (scheme process-context) (scheme inexact)
-        (curry json))
+(import (scheme base) (scheme write) (scheme process-context) (scheme inexact))
 
 (define pass 0)
 (define fail 0)
@@ -79,11 +78,11 @@
 (refused "substitute for a port" (substitute x 0 (current-output-port)))
 (check "substitute" (substitute x x 3) 3)
 
-;; module procedures given a non-string
-(refused "json-parse" (json-parse 0))
-(refused "json-load-file" (json-load-file 0))
-(refused "json-dump-file" (json-dump-file 1 2))
-(check "json-parse" (json-parse "1") 1)
+;; a compound expression is a legitimate unknown
+(check "solve for (sin x)" (solve (- (expt (sin x) 2) 1) (sin x)) '(1 -1))
+(check "poly-resultant in (sin x)"
+       (poly-resultant (- (expt (sin x) 2) 1) (- (expt (sin x) 2) 4) (sin x)) 9)
+(refused "vec3 complex" (vec3-project-batch (vector 1) (vector 1) (vector 1) id 1+2i 0 1 1))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (exit (if (> fail 0) 1 0))

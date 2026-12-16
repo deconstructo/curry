@@ -155,8 +155,11 @@ static val_t sx_expr2(val_t op, val_t a, val_t b) {
 val_t sx_var_name(val_t v)        { return as_symvar(v)->name; }
 
 /* The name of the variable an operation works with respect to. The caller passed it in, so it
- * may be anything: (solve x 0) must raise, not read 0 as a SymVar (#745). */
+ * may be anything: (solve x 0) must raise, not read 0 as a SymVar (#745). A compound
+ * expression is a legitimate unknown, matched structurally by the polynomial code
+ * ((solve (- (expt (sin x) 2) 1) (sin x))); it has no name, so V_FALSE, which equals none. */
 val_t sx_checked_var_name(val_t var) {
+    if (vis_symbolic(var) && !vis_symvar(var)) return V_FALSE;
     if (!vis_symvar(var)) scm_raise(V_FALSE, "expected a symbolic variable");
     return as_symvar(var)->name;
 }
