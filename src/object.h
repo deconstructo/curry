@@ -248,8 +248,9 @@ typedef struct {
  *                       all use exactly this pattern) amortized O(1)
  *                       instead of O(n) per call.
  * Any mutation of a string's bytes (string-set!, string-fill!,
- * string-copy!) must clear STR_META_VALID — see str_invalidate_cache()
- * in builtins.c — so a stale cache is never read as if it were current. */
+ * string-copy!) must bring the cache up to date (str_note_replaced() in
+ * builtins.c) or discard it (str_invalidate_cache()), so a stale cache is
+ * never read as if it were current. */
 #define STR_META_VALID    0x1u
 #define STR_IS_ASCII      0x2u
 #define STR_CURSOR_VALID  0x4u

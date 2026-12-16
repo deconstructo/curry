@@ -674,6 +674,8 @@ if(BUILD_MODULE_JSON)
     set_tests_properties(wrong_type_json PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_BINARY_DIR}/mods")
 endif()
 add_test(NAME huge_results COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/huge_result_tests.scm)
+add_test(NAME string_mutation_cache COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/string_mutation_cache_tests.scm)
+set_tests_properties(string_mutation_cache PROPERTIES TIMEOUT 120)
 add_test(NAME index_range COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/index_range_tests.scm)
 if(BUILD_MODULE_TYPEDVEC AND TARGET curry_typedvec AND BUILD_MODULE_F64VECTOR AND TARGET curry_f64vector)
     # (srfi 4) imports both (curry typedvec) and (curry f64vector).

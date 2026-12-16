@@ -1312,6 +1312,7 @@ static void str_publish(String *s, StrExt *e) {
 static uint32_t str_nchars(String *s);
 static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n);
 static void str_invalidate_cache(String *s);
+static void str_note_replaced(String *s, const char *data, uint32_t len, uint32_t k, uint32_t b);
 
 static val_t prim_string_length(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
@@ -1401,6 +1402,26 @@ static void str_invalidate_cache(String *s) {
     __atomic_fetch_and(&s->hdr.flags, (uint32_t)~(STR_META_VALID | STR_IS_ASCII | STR_CURSOR_VALID), __ATOMIC_RELEASE);
 }
 
+/* After characters were replaced one for one, starting at character k and byte
+ * offset b of the len bytes at data: rescanning the string here made a loop of
+ * string-set! quadratic (#748). The character count is unchanged, so is every
+ * offset up to b, and every character is one byte exactly when there are as
+ * many bytes as characters. */
+static void str_note_replaced(String *s, const char *data, uint32_t len, uint32_t k, uint32_t b) {
+    /* A string of malformed UTF-8 can start with continuation bytes, where k is
+     * not at b: rescan such a string instead. */
+    if (!(s->hdr.flags & STR_META_VALID) || (b < len && ((unsigned char)data[b] & 0xC0) == 0x80)) {
+        str_invalidate_cache(s);
+        return;
+    }
+    bool ascii = len == s->nchars;
+    __atomic_store_n(&s->cache_idx, k, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->cache_off, b, __ATOMIC_RELAXED);
+    if (ascii) __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_IS_ASCII, __ATOMIC_RELEASE);
+    else       __atomic_fetch_and(&s->hdr.flags, (uint32_t)~STR_IS_ASCII, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&s->hdr.flags, (uint32_t)STR_CURSOR_VALID, __ATOMIC_RELEASE);
+}
+
 /* Byte offset of character index n, clamped to s->len if n is at or past
  * the string's own character count (the same "clamp rather than raise"
  * contract the original single free-function version of this had —
@@ -1408,12 +1429,10 @@ static void str_invalidate_cache(String *s) {
  * buffer end themselves, same as before).
  *
  * O(1) for an ASCII string (byte offset == char index, always). For a
- * non-ASCII string, O(1) amortized as long as n is non-decreasing across
- * successive calls on the same string (resumes the scan from the cached
- * (cache_idx, cache_off) position instead of rescanning from byte 0) —
- * exactly the access pattern a cursor-based parser produces — and O(n)
- * worst case for a single random or backward access, same as the
- * original implementation always was. */
+ * non-ASCII string the scan runs forwards or backwards from the cached
+ * (cache_idx, cache_off) position, or from byte 0 if that is nearer, so
+ * stepping through a string in either direction is O(1) amortized and a
+ * random access is O(n). */
 static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, uint32_t n) {
     /* data/byte_len are the caller's own view of the string. The cache fields
      * can belong to another thread's view of a string being resized, so every
@@ -1425,8 +1444,12 @@ static uint32_t str_char_offset(String *s, const char *data, uint32_t byte_len, 
      * thread may rewrite them between a check and a use. */
     uint32_t ci = __atomic_load_n(&s->cache_idx, __ATOMIC_RELAXED);
     uint32_t co = __atomic_load_n(&s->cache_off, __ATOMIC_RELAXED);
-    if ((s->hdr.flags & STR_CURSOR_VALID) && n >= ci && co <= byte_len) {
+    if ((s->hdr.flags & STR_CURSOR_VALID) && co <= byte_len && (n >= ci || ci - n < n)) {
         i = ci; b = co;
+        while (i > n && b > 0) {
+            b--;
+            if (((unsigned char)data[b] & 0xC0) != 0x80) i--;
+        }
     } else {
         i = 0; b = 0;
     }
@@ -1617,6 +1640,7 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     char *sd = str_view(s, &s_n);
     uint32_t sb, eb;
     string_range_to_bytes(s, sd, s_n, ac, av, 2, "string-fill!", &sb, &eb);
+    uint32_t k = ac > 2 ? (uint32_t)vunfix(av[2]) : 0;   /* the character at sb */
     /* Encode fill char */
     uint32_t u = vunchr(av[1]); char enc[4]; int elen;
     if      (u < 0x80)    { enc[0]=(char)u; elen=1; }
@@ -1634,6 +1658,7 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     if (filled == (uint64_t)(eb - sb)) {
         for (uint32_t b = sb; b < eb; b += (uint32_t)elen)
             memcpy(sd + b, enc, (size_t)elen);
+        str_note_replaced(s, sd, s_n, k, sb);
     } else {
         uint64_t new_len64 = (uint64_t)s_n - (eb - sb) + filled;
         if (new_len64 > UINT32_MAX - 1)
@@ -1645,13 +1670,9 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
             memcpy(ne->data + sb + (size_t)i * (size_t)elen, enc, (size_t)elen);
         memcpy(ne->data + sb + filled, sd + eb, s_n - eb);
         str_publish(s, ne);
+        str_note_replaced(s, ne->data, new_len, k, sb);
     }
     s->hash = 0;
-    /* The fill char's byte width may differ from what was there before,
-     * changing this string's ASCII-ness even though its length doesn't
-     * change — the cached nchars/ASCII/cursor state must not be trusted
-     * as still current after this. */
-    str_invalidate_cache(s);
     return V_VOID;
 }
 /* Full Unicode case conversion of a string (R7RS 6.7). mode: 0 upcase,
@@ -2433,6 +2454,7 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
     if ((uint32_t)elen == old_blen) {
         /* Same width: mutate in-place (works on both inline data[] and ext buffer). */
         memcpy(sd + bstart, enc, (size_t)elen);
+        str_note_replaced(s, sd, slen, k, bstart);
     } else {
         /* Different width: allocate a new buffer, copy surrounding bytes, redirect. */
         if ((uint64_t)slen - old_blen + (uint32_t)elen > UINT32_MAX - 1)
@@ -2443,9 +2465,9 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
         memcpy(ne->data + bstart, enc, (size_t)elen);
         memcpy(ne->data + bstart + elen, sd + bend, slen - bend);
         str_publish(s, ne);
+        str_note_replaced(s, ne->data, new_len, k, bstart);
     }
     s->hash = 0;
-    str_invalidate_cache(s);
     return V_VOID;
 }
 
@@ -2497,6 +2519,7 @@ static val_t prim_string_copy_bang(int ac, val_t *av, void *ud) {
     uint32_t dst_bytes = at_end_b - at_b;
     if (src_bytes == dst_bytes) {
         memmove(tod + at_b, fromd + sb, src_bytes);
+        str_note_replaced(to, tod, tolen, at_char, at_b);
     } else {
         if ((uint64_t)tolen - dst_bytes + src_bytes > UINT32_MAX - 1)
             scm_raise_code(EC_INDEX_OUT_OF_RANGE, "string-copy!: result too long");
@@ -2506,9 +2529,9 @@ static val_t prim_string_copy_bang(int ac, val_t *av, void *ud) {
         memcpy(ne->data + at_b, fromd + sb, src_bytes);
         memcpy(ne->data + at_b + src_bytes, tod + at_end_b, tolen - at_end_b);
         str_publish(to, ne);
+        str_note_replaced(to, ne->data, new_len, at_char, at_b);
     }
     to->hash = 0;
-    str_invalidate_cache(to);
     return V_VOID;
 }
 
