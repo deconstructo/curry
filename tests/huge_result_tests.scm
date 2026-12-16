@@ -51,6 +51,11 @@
 (refused "binomial" (binomial 100000000000 50000000000) "binomial: result too large")
 (refused "binomial negative" (binomial -100000000000 50000000000) "binomial: result too large")
 (refused "binomial bignum" (binomial (expt 10 400) 100000000) "binomial: result too large")
+(refused "binomial past a double" (binomial (expt 2 100000) 1000000) "binomial: result too large")
+(refused "binomial negative past a double"
+         (binomial (- (expt 2 100000)) 1000000) "binomial: result too large")
+(check "binomial small k, n past a double"
+       (= (binomial (- (expt 2 3000)) 2) (/ (* (expt 2 3000) (+ (expt 2 3000) 1)) 2)) #t)
 (refused "catalan" (catalan 100000000000) "catalan: result too large")
 (refused "multinomial" (multinomial 100000000000 '(100000000000)) "multinomial: result too large")
 (refused "multinomial negative" (multinomial -1 -1) "multinomial: negative n")

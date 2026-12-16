@@ -657,7 +657,12 @@ static void check_binomial(val_t nv, long k) {
         n = ldexp(m, ex > 2000 ? 2000 : (int)ex);   /* may be infinite */
         lg = log2(fabs(m)) + (double)ex;
     }
-    if (n < 0) { n = (double)k - n - 1; lg = log2(n > 0 ? n : 1); if (isinf(n)) lg = 2000; }
+    if (n < 0) {
+        n = (double)k - n - 1;
+        /* n too large for a double: keep the exact logarithm of |n|, one bit up for the + k */
+        if (isinf(n)) lg += 1;
+        else lg = log2(n > 0 ? n : 1);
+    }
     double j = (double)k < n - (double)k ? (double)k : n - (double)k;
     if (j <= 0) return;                             /* 0 or 1 */
     double bits = j * (lg - log2(j) + 1.4427);
