@@ -712,6 +712,76 @@ static void sx_deps_merge_into_current(const uint64_t op_mask[SX_OP_MASK_WORDS],
     if (max_gen > cur->max_gen) cur->max_gen = max_gen;
 }
 
+/* ---- Cancelling common factors (#723) ----
+ * A product or quotient as a numeric coefficient and base^k factors with a positive integer k.
+ * (/ (* 2 x) x) and (* 2 x (/ 1 x)) are 2; (/ (expt x 2) x) is x; (/ (* x y) (* x z)) is
+ * (/ y z). Only equal bases (sx_equal) with fixnum exponents cancel. */
+#define SX_CANCEL_MAX 32
+typedef struct { val_t base[SX_CANCEL_MAX]; long ex[SX_CANCEL_MAX]; int n; val_t coeff; bool overflow; } SxFactors;
+
+static void sx_factors_add(SxFactors *f, val_t e) {
+    if (vis_number(e)) { f->coeff = num_mul(f->coeff, e); return; }
+    val_t b = e; long k = 1;
+    if (vis_symexpr(e) && as_symexpr(e)->op == SX_EXPT && as_symexpr(e)->nargs == 2 &&
+        vis_fixnum(as_symexpr(e)->args[1]) && vunfix(as_symexpr(e)->args[1]) > 0 &&
+        vunfix(as_symexpr(e)->args[1]) < 1000000) {
+        b = as_symexpr(e)->args[0]; k = vunfix(as_symexpr(e)->args[1]);
+    }
+    for (int i = 0; i < f->n; i++)
+        if (sx_equal(f->base[i], b)) { f->ex[i] += k; return; }
+    if (f->n >= SX_CANCEL_MAX) { f->overflow = true; return; }
+    f->base[f->n] = b; f->ex[f->n] = k; f->n++;
+}
+
+static void sx_factors_of(SxFactors *f, val_t e) {
+    f->n = 0; f->coeff = vfix(1); f->overflow = false;
+    if (vis_symexpr(e) && as_symexpr(e)->op == SX_MUL) {
+        SymExpr *m = as_symexpr(e);
+        for (int i = 0; i < (int)m->nargs; i++) sx_factors_add(f, m->args[i]);
+    } else sx_factors_add(f, e);
+}
+
+/* A product of the factors with exponent above 0, times coeff (not simplified: the caller does). */
+static val_t sx_factors_build(const SxFactors *f, val_t coeff) {
+    val_t items[SX_CANCEL_MAX + 1];
+    int k = 0;
+    if (!is_one(coeff)) items[k++] = coeff;
+    for (int i = 0; i < f->n; i++) {
+        if (f->ex[i] <= 0) continue;
+        items[k++] = f->ex[i] == 1 ? f->base[i]
+                   : sx_make_expr(SX_EXPT, 2, (val_t[]){ f->base[i], vfix(f->ex[i]) });
+    }
+    if (k == 0) return vfix(1);
+    if (k == 1) return items[0];
+    val_t *all = (val_t *)gc_alloc_raw_pinned((size_t)k * sizeof(val_t));
+    for (int i = 0; i < k; i++) all[i] = items[i];
+    return sx_make_expr(SX_MUL, k, all);
+}
+
+/* True when numerator and denominator have an equal base in common. */
+static bool sx_factors_share(const SxFactors *a, const SxFactors *b) {
+    for (int i = 0; i < a->n; i++)
+        for (int j = 0; j < b->n; j++)
+            if (sx_equal(a->base[i], b->base[j])) return true;
+    return false;
+}
+
+/* num / den with the common bases cancelled; V_VOID when nothing cancels. */
+static val_t sx_cancel_quotient(val_t num, val_t den) {
+    SxFactors a, d;
+    sx_factors_of(&a, num); sx_factors_of(&d, den);
+    if (a.overflow || d.overflow || !sx_factors_share(&a, &d)) return V_VOID;
+    for (int i = 0; i < a.n; i++)
+        for (int j = 0; j < d.n; j++)
+            if (sx_equal(a.base[i], d.base[j])) {
+                long m = a.ex[i] < d.ex[j] ? a.ex[i] : d.ex[j];
+                a.ex[i] -= m; d.ex[j] -= m;
+            }
+    val_t nn = sx_factors_build(&a, a.coeff), dd = sx_factors_build(&d, d.coeff);
+    if (is_one(dd)) return sx_simplify(nn);
+    return sx_simplify(sx_expr2(SX_DIV, nn, dd));
+}
+
 static val_t sx_simplify_impl(val_t expr) {
     /* Issue #134: sx_simplify recurses into itself once per argument of
      * every nested SymExpr node (just below, and again for the tuple
@@ -1097,6 +1167,29 @@ static val_t sx_simplify_impl(val_t expr) {
             }
         }
 
+        /* Quotient factors, when a denominator shares a base with the rest: one quotient, so the
+         * common factors cancel: (* 2 x (/ 1 x)) is 2, (* (/ 2 x) (/ x 3)) is 2/3 (#723). */
+        if (nsym >= 2) {
+            val_t *nums = (val_t *)gc_alloc_raw_pinned((size_t)(nsym + 1) * sizeof(val_t));
+            val_t *dens = (val_t *)gc_alloc_raw_pinned((size_t)nsym * sizeof(val_t));
+            int nn = 0, nd = 0;
+            if (!is_one(coeff)) nums[nn++] = coeff;
+            for (int k = 0; k < nsym; k++) {
+                if (vis_symexpr(nsyms[k]) && as_symexpr(nsyms[k])->op == SX_DIV && as_symexpr(nsyms[k])->nargs == 2) {
+                    nums[nn++] = as_symexpr(nsyms[k])->args[0];
+                    dens[nd++] = as_symexpr(nsyms[k])->args[1];
+                } else nums[nn++] = nsyms[k];
+            }
+            if (nd > 0 && nn > 0) {
+                val_t numr = nn == 1 ? nums[0] : sx_make_expr(SX_MUL, nn, nums);
+                val_t denr = nd == 1 ? dens[0] : sx_make_expr(SX_MUL, nd, dens);
+                SxFactors fn_, fd_;
+                sx_factors_of(&fn_, numr); sx_factors_of(&fd_, denr);
+                if (!fn_.overflow && !fd_.overflow && sx_factors_share(&fn_, &fd_))
+                    return sx_simplify(sx_expr2(SX_DIV, sx_simplify(numr), sx_simplify(denr)));
+            }
+        }
+
         if (is_one(coeff)) {
             if (nsym == 1) return nsyms[0];
             /* (a/b) * c → (a*c)/b */
@@ -1144,6 +1237,10 @@ static val_t sx_simplify_impl(val_t expr) {
         if (is_zero(a)) return vfix(0);
         if (is_one(b)) return a;
         if (sx_equal(a, b)) return vfix(1);  /* f/f = 1 */
+        {   /* common factors: (2 x) / x = 2, x^2 / x = x, (x y) / (x z) = y / z (#723) */
+            val_t c = sx_cancel_quotient(a, b);
+            if (c != V_VOID) return c;
+        }
         /* (/ (* c . syms) d) → fold numeric factors: (* (c/d) . syms) */
         if (vis_number(b) && vis_symexpr(a) && as_symexpr(a)->op == SX_MUL) {
             SymExpr *mul = as_symexpr(a);
