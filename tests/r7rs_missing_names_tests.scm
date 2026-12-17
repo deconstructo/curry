@@ -26,8 +26,9 @@
   (check "list-set!" l '(x 1 z))
   (check "list-set! errors"
          (list (raises (list-set! l 3 0)) (raises (list-set! l -1 0)) (raises (list-set! l 1.0 0))
-               (raises (list-set! '() 0 0)) (raises (list-set! 5 0 0)))
-         (make-list 5 'raised))
+               (raises (list-set! '() 0 0)) (raises (list-set! 5 0 0))
+               (raises (list-set! l (expt 2 100) 0)))
+         (make-list 6 'raised))
   (check "a failed list-set! changes nothing" l '(x 1 z)))
 (let ((c (list 1 2)))
   (set-cdr! (cdr c) c)
@@ -38,7 +39,7 @@
 (check "exact/inexact names" (list (exact->inexact 1) (inexact->exact 2.0)) '(1.0 2))
 (check "report environment" (eval '(exact->inexact 3) (scheme-report-environment 5)) 3.0)
 (define null (null-environment 5))
-(check "null environment has the syntax"
+(check "report environment has syntax and procedures"
        (eval '(let* ((x 1) (f (lambda (y) (if (= 1 1) 0 0) y)))
                 (f (quote q)))
              (scheme-report-environment 5))

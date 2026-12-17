@@ -680,10 +680,12 @@ static val_t prim_list_tail(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if
 static val_t prim_list_ref(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_ref(av[0], vunfix(av[1])); }
 static val_t prim_list_set(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
+    if (vis_bignum(av[1])) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-set!: index out of range");
     if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list-set!: index must be an exact integer");
     intptr_t k = vunfix(av[1]);
     val_t lst = av[0];
-    /* k bounds the walk, so a circular list ends it too */
+    /* k steps at most, as in list-ref: on a circular list a huge k takes as
+     * long as it says */
     for (intptr_t i = 0; i < k && vis_pair(lst); i++) lst = vcdr(lst);
     if (k < 0 || !vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-set!: index out of range");
     as_pair(lst)->car = av[2];
