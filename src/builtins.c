@@ -678,6 +678,17 @@ static val_t prim_reverse(int ac, val_t *av, void *ud) {
 }
 static val_t prim_list_tail(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_tail(av[0], vunfix(av[1])); }
 static val_t prim_list_ref(int ac, val_t *av, void *ud) { (void)ac;(void)ud; if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "not a number: index must be exact integer"); return scm_list_ref(av[0], vunfix(av[1])); }
+static val_t prim_list_set(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list-set!: index must be an exact integer");
+    intptr_t k = vunfix(av[1]);
+    val_t lst = av[0];
+    /* k bounds the walk, so a circular list ends it too */
+    for (intptr_t i = 0; i < k && vis_pair(lst); i++) lst = vcdr(lst);
+    if (k < 0 || !vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-set!: index out of range");
+    as_pair(lst)->car = av[2];
+    return V_VOID;
+}
 static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t lst = av[0], r = V_NIL, *tail = &r;
@@ -3167,6 +3178,25 @@ static val_t prim_eval(int ac, val_t *av, void *ud) {
     return vm_eval(av[0], env);
 }
 static val_t prim_interaction_env(int ac, val_t *av, void *ud) { (void)ac;(void)av;(void)ud; return GLOBAL_ENV; }
+/* R5RS 6.5, for (scheme r5rs); 5 is the only report we have. */
+static void check_report_version(val_t v, const char *who) {
+    if (v != vfix(5)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the version must be 5", who);
+}
+/* Special forms are built into the compiler, so syntax alone is an empty
+ * environment. */
+static val_t prim_null_environment(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    check_report_version(av[0], "null-environment");
+    return env_new_root();
+}
+static val_t prim_report_environment(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    check_report_version(av[0], "scheme-report-environment");
+    val_t env = env_new_root();
+    val_t lib = scm_cons(sym_intern_cstr("scheme"), scm_cons(sym_intern_cstr("r5rs"), V_NIL));
+    modules_eval_form(scm_cons(S_IMPORT, scm_cons(lib, V_NIL)), env);
+    return env;
+}
 /* R7RS 6.12 (environment import-set ...): a new environment holding exactly
  * what those import sets provide. Each set is imported as (import set), so
  * only/except/rename/prefix and the module path work as for a real import. */
@@ -4133,6 +4163,13 @@ static val_t prim_call_with_values(int ac, val_t *av, void *ud) {
 }
 static val_t prim_void(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_VOID;}
 static val_t prim_eof_object(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_EOF;}
+static val_t prim_symbol_eq(int ac, val_t *av, void *ud) {
+    (void)ud;
+    for (int i = 0; i < ac; i++)
+        if (!vis_symbol(av[i])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "symbol=?: not a symbol");
+    for (int i = 1; i < ac; i++) if (av[i-1] != av[i]) return V_FALSE;
+    return V_TRUE;
+}
 static val_t prim_boolean_eq(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(av[i-1]!=av[i]) return V_FALSE; return V_TRUE;}
 static val_t prim_load(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "load: not a string"); return scm_load(str_data(as_str(av[0])), GLOBAL_ENV);}
 /* (exit [obj]): R7RS -- #t or no argument is success, #f failure, an exact
@@ -4508,7 +4545,7 @@ void builtins_register(val_t env) {
     DEF("append",     prim_append,    0,-1); DEF("reverse",   prim_reverse,   1,1);
     DEF("make-list",  prim_make_list, 1,2);
     DEF("list-tail",  prim_list_tail, 2,2); DEF("list-head",  prim_list_head, 2,2); DEF("list-ref",   prim_list_ref,  2,2);
-    DEF("list-copy",  prim_list_copy, 1,1);
+    DEF("list-copy",  prim_list_copy, 1,1); DEF("list-set!",  prim_list_set,  3,3);
     DEF("member",  prim_member,  2,2); DEF("memq",   prim_memq,   2,2); DEF("memv", prim_memv, 2,2);
     DEF("assoc",   prim_assoc,   2,2); DEF("assq",   prim_assq,   2,2); DEF("assv", prim_assv, 2,2);
 
@@ -4669,6 +4706,8 @@ void builtins_register(val_t env) {
     DEF("%control-depth", prim_control_depth, 0, 0);
     DEF("eval",prim_eval,1,2); DEF("interaction-environment",prim_interaction_env,0,0);
     DEF("environment",prim_environment,0,-1);
+    DEF("null-environment",prim_null_environment,1,1);
+    DEF("scheme-report-environment",prim_report_environment,1,1);
     DEF("apply",prim_apply,2,-1);
     DEF("for-each",prim_for_each,2,-1);
     DEF("filter",prim_filter,2,2); DEF("fold-left",prim_fold,3,3); DEF("fold-right",prim_fold_right,3,3);
@@ -4691,7 +4730,7 @@ void builtins_register(val_t env) {
     DEF("call-with-values",prim_call_with_values,2,2);
     DEF("call-with-current-continuation",prim_call_cc,1,1);
     DEF("call/cc",prim_call_cc,1,1);
-    DEF("boolean=?",prim_boolean_eq,2,-1);
+    DEF("boolean=?",prim_boolean_eq,2,-1); DEF("symbol=?",prim_symbol_eq,2,-1);
 
     /* Sets — core */
     DEF("make-set",        prim_make_set,    0,1); DEF("set-add!",     prim_set_add,     2,2);

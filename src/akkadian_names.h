@@ -104,6 +104,7 @@ AKK_PR("length",          "mīnum",             "𒈠𒈾")   /* MA.NA = mana (w
 AKK_PR("append",          "redûm",             "𒈠𒂗")   /* MA.EN = follow-on */
 AKK_PR("reverse",         "turrum",            "𒋻𒀀")   /* TAR.A = to turn */
 AKK_PR("list-ref",        "nindabûm-maḫārum",  "𒌝𒊕")
+AKK_PR("list-set!",       "šakān-nindabîm",    "𒁹𒄿𒌝")   /* šakānum + nindabûm */
 AKK_PR("list-tail",       "nindabûm-zibbat",   "𒌝𒆜")
 AKK_PR("map",             "šutakūlum-nindabî", "𒈷𒅆")   /* ME.IGI = see-essence = map */
 AKK_PR("for-each",        "ana-kālāma",        "𒀀𒈾𒆠") /* A.NA.KI = for-all */
@@ -405,6 +406,7 @@ AKK_PR("char-foldcase","ṣibtum-mithāriš",                  "𒁀𒈠")      
 
 AKK_PR("not",             "lā",                "𒉡")     /* NU = negation! */
 AKK_PR("boolean=?",       "mitḫārum-kēnim?",   "𒆠𒆠?")
+AKK_PR("symbol=?",        "mitḫārum-šumim?",  "𒌋𒊕?")    /* šumum, as in symbol->string */
 
 /* ---- Procedures: math utilities ---- */
 
@@ -673,6 +675,8 @@ AKK_PR("gensym",        "banû-šumi-la-idîm", "𒉡𒌋𒌋𒅆")
 /* mātu: "land, country" — genuine, "the interior of the land" for the
  * current environment. */
 AKK_PR("interaction-environment", "libbu-mātim", "𒉡𒈠𒌝")
+AKK_PR("null-environment", "libbu-rīqum",      "𒉡𒈠𒉡")   /* rīqum = empty */
+AKK_PR("scheme-report-environment", "libbu-ṭuppi-ḫamšim", "𒉡𒈠𒐊")   /* of the fifth tablet */
 AKK_PR("load",          "šemû-ṭuppim",    "𒅆𒌝𒉌")
 /* šīmtu (fate/determined value, reused from redis-ttl) — a parameter
  * object holds a dynamically-scoped "fate". */
