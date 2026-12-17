@@ -1196,28 +1196,28 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
 #define GB_DEGREE 100000    /* largest exponent */
 #define GB_TERMS  100000    /* largest polynomial, or product before collecting */
 #define GB_BASIS  256
-#define GB_WORK   20000000  /* terms handled in one call, long coefficients counting for more */
+#define GB_WORK   100000000 /* terms handled in one call, long coefficients counting for more */
 
 typedef struct { val_t c; int32_t d[GB_VARS]; } GbTerm;
 typedef struct { GbTerm *t; int n; } GbPoly;
-typedef struct { val_t *vars; int nvars; bool inexact; long work; } Gb;
+typedef struct { val_t *vars; int nvars; bool inexact; int64_t work; } Gb;
 
 static void gb_too_large(void) {
     scm_raise(V_FALSE, "groebner: the computation is too large");
 }
 
-static void gb_spend(Gb *gb, long n) {
+static void gb_spend(Gb *gb, int64_t n) {
     if ((gb->work += n) > GB_WORK) gb_too_large();
 }
 
 /* Arithmetic on long coefficients is what takes the time, so charge for it. */
 static void gb_spend_on(Gb *gb, val_t c) {
-    long w = 0;
+    int64_t w = 0;
     if (vis_bignum(c))
-        w = (long)mpz_size(as_big(c)->z);
+        w = (int64_t)mpz_size(as_big(c)->z);
     else if (vis_rational(c))
-        w = (long)(mpz_size(mpq_numref(as_rat(c)->q)) + mpz_size(mpq_denref(as_rat(c)->q)));
-    gb_spend(gb, w > GB_WORK ? GB_WORK + 1L : w * (1 + w / 16));
+        w = (int64_t)(mpz_size(mpq_numref(as_rat(c)->q)) + mpz_size(mpq_denref(as_rat(c)->q)));
+    gb_spend(gb, w > GB_WORK ? GB_WORK + 1 : w * (1 + w / 16));
 }
 
 static GbPoly gb_alloc(int n) {
