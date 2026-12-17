@@ -342,6 +342,14 @@ static void test_constant_pool_limit(void) {
     CHECK(raised, "a 65537th constant raises");
 }
 
+static void test_write_bad_utf8_symbol(void) {
+    /* A cuneiform sign then a truncated UTF-8 sequence: the writer's scan for
+     * bars must still end (#749). */
+    val_t out = port_open_output_string();
+    scm_write(sym_intern_cstr("\xf0\x92\x80\x80\xc3"), out);
+    CHECK(vis_string(port_get_output_string(out)), "a symbol with bad UTF-8 is written");
+}
+
 static void test_ir_self_check(void) {
     static const char *cases[] = {
         "42",
@@ -1670,6 +1678,7 @@ int main(void) {
     RUN_TEST(test_records);
     RUN_TEST(test_guard);
     RUN_TEST(test_constant_pool_limit);
+    RUN_TEST(test_write_bad_utf8_symbol);
     RUN_TEST(test_ir_self_check);
     RUN_TEST(test_ir_optimize_check);
     RUN_TEST(test_ir_inline_fires);

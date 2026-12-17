@@ -518,7 +518,9 @@ static bool symbol_needs_bars(const char *name, uint32_t len) {
          * other character, and reads as a number if it can */
         bool other = false;
         while (*p) {
-            if (SEX_IS_CUNEIFORM((uint32_t)sex_decode_cp(&p))) { if (other) return true; }
+            int cp = sex_decode_cp(&p);
+            if (cp < 0) return true;   /* bad UTF-8: p has not advanced */
+            if (SEX_IS_CUNEIFORM((uint32_t)cp)) { if (other) return true; }
             else other = true;
         }
         return !reader_is_akkadian_cuneiform(name) && !vis_false(sex_parse_cuneiform(name));

@@ -197,6 +197,8 @@ void assist_collect_local_names(const char *text, AssistNames *out) {
             for (;;) {
                 val_t form = scm_read(port);
                 if (form == V_EOF) break;
+                /* #n= can make the form circular, which the walk would not end on */
+                if (as_port(port)->flags & PORT_HAS_LABELS) break;
                 walk_bindings(form, out, 0);
             }
         },
