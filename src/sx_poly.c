@@ -11,6 +11,7 @@
 
 #include "eval.h"
 #include "sx_poly.h"
+#include "symbol.h"   /* sym_intern_cstr */
 #include "symbolic.h"
 #include "object.h"
 #include "numeric.h"
@@ -1186,203 +1187,388 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
 /* PART 10: Groebner basis (Buchberger's algorithm, lex ordering)             */
 /* ========================================================================== */
 
-/* Monomial ordering: lex w.r.t. vars (first var = highest priority). */
+/* A polynomial is an array of terms, highest first in lex order (the first
+ * variable heaviest), with exact non-zero coefficients. The general simplifier
+ * is not used until the result is turned back into expressions: relying on it
+ * for zero tests and coefficients gave wrong bases (#785). */
 
-/* Compare two expressions as monomials by lex order. */
-static int mono_lex_cmp(val_t ma, val_t mb, val_t *vars, int nvars) {
-    for (int i = 0; i < nvars; i++) {
-        long da = sx_degree_long(ma, vars[i]);
-        long db = sx_degree_long(mb, vars[i]);
-        if (da != db) return (da > db) ? 1 : -1;
-    }
+#define GB_VARS   16
+#define GB_DEGREE 100000    /* largest exponent */
+#define GB_TERMS  100000    /* largest polynomial, or product before collecting */
+#define GB_BASIS  256
+#define GB_WORK   100000000 /* terms handled in one call, long coefficients counting for more */
+
+typedef struct { val_t c; int32_t d[GB_VARS]; } GbTerm;
+typedef struct { GbTerm *t; int n; } GbPoly;
+typedef struct { val_t *vars; int nvars; bool inexact; int64_t work; } Gb;
+
+static void gb_too_large(void) {
+    scm_raise(V_FALSE, "groebner: the computation is too large");
+}
+
+static void gb_spend(Gb *gb, int64_t n) {
+    if ((gb->work += n) > GB_WORK) gb_too_large();
+}
+
+/* Arithmetic on long coefficients is what takes the time, so charge for it. */
+static void gb_spend_on(Gb *gb, val_t c) {
+    int64_t w = 0;
+    if (vis_bignum(c))
+        w = (int64_t)mpz_size(as_big(c)->z);
+    else if (vis_rational(c))
+        w = (int64_t)(mpz_size(mpq_numref(as_rat(c)->q)) + mpz_size(mpq_denref(as_rat(c)->q)));
+    gb_spend(gb, w > GB_WORK ? GB_WORK + 1 : w * (1 + w / 16));
+}
+
+static GbPoly gb_alloc(int n) {
+    if (n > GB_TERMS) gb_too_large();
+    GbPoly p = { (GbTerm *)gc_alloc_raw_pinned((size_t)(n ? n : 1) * sizeof(GbTerm)), n };
+    memset(p.t, 0, (size_t)(n ? n : 1) * sizeof(GbTerm));
+    return p;
+}
+
+static int gb_cmp(const int32_t *a, const int32_t *b) {
+    for (int i = 0; i < GB_VARS; i++)
+        if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
     return 0;
 }
 
-/* Build monomial expr x₁^d₁ * x₂^d₂ * ... from degree vector. */
-static val_t mono_from_degs(long *degs, val_t *vars, int nvars) {
-    val_t m = Q(1);
-    for (int i = 0; i < nvars; i++)
-        if (degs[i] > 0) m = sx_simplify(sx_mul(m, sx_expt(vars[i], Q(degs[i]))));
-    return m;
+static int gb_descending(const void *a, const void *b) {
+    return gb_cmp(((const GbTerm *)b)->d, ((const GbTerm *)a)->d);
 }
 
-/* Extract (numerical coefficient, degree vector) from a single term. */
-static val_t term_split(val_t t, val_t *vars, int nvars, long *degs) {
+static GbPoly gb_constant(val_t c) {
+    if (num_is_zero(c)) return gb_alloc(0);
+    GbPoly p = gb_alloc(1);
+    p.t[0].c = c;
+    return p;
+}
+
+/* a + k * x^shift * b */
+static GbPoly gb_add_scaled(Gb *gb, GbPoly a, val_t k, const int32_t *shift, GbPoly b) {
+    gb_spend(gb, a.n + b.n);
+    GbPoly r = gb_alloc(a.n + b.n);
+    int i = 0, j = 0, n = 0;
+    while (i < a.n || j < b.n) {
+        GbTerm s = { V_VOID, {0} };
+        if (j < b.n)
+            for (int v = 0; v < GB_VARS; v++) {
+                s.d[v] = b.t[j].d[v] + (shift ? shift[v] : 0);
+                if (s.d[v] > GB_DEGREE) gb_too_large();
+            }
+        int c = i >= a.n ? -1 : j >= b.n ? 1 : gb_cmp(a.t[i].d, s.d);
+        if (c > 0) { r.t[n++] = a.t[i++]; continue; }
+        s.c = num_mul(k, b.t[j++].c);
+        if (c == 0) s.c = num_add(a.t[i++].c, s.c);
+        gb_spend_on(gb, s.c);
+        if (!num_is_zero(s.c)) r.t[n++] = s;
+    }
+    r.n = n;
+    return r;
+}
+
+static GbPoly gb_mul(Gb *gb, GbPoly a, GbPoly b) {
+    if ((long)a.n * b.n > GB_TERMS) gb_too_large();
+    gb_spend(gb, (long)a.n * b.n);
+    GbPoly r = gb_alloc(a.n * b.n);
+    int n = 0;
+    for (int i = 0; i < a.n; i++)
+        for (int j = 0; j < b.n; j++, n++) {
+            r.t[n].c = num_mul(a.t[i].c, b.t[j].c);
+            gb_spend_on(gb, r.t[n].c);
+            for (int v = 0; v < GB_VARS; v++) {
+                r.t[n].d[v] = a.t[i].d[v] + b.t[j].d[v];
+                if (r.t[n].d[v] > GB_DEGREE) gb_too_large();
+            }
+        }
+    qsort(r.t, (size_t)n, sizeof(GbTerm), gb_descending);
+    int out = 0;
+    for (int i = 0; i < n; ) {
+        GbTerm s = r.t[i++];
+        while (i < n && !gb_cmp(r.t[i].d, s.d)) s.c = num_add(s.c, r.t[i++].c);
+        if (!num_is_zero(s.c)) r.t[out++] = s;
+    }
+    r.n = out;
+    return r;
+}
+
+static void gb_not_polynomial(void) {
+    scm_raise(V_FALSE, "groebner: each polynomial must have numbers for coefficients; "
+                       "list every other symbol and function application as a variable");
+}
+
+static GbPoly gb_from_expr(Gb *gb, val_t e) {
     check_c_stack_depth("symbolic");
-    for (int i = 0; i < nvars; i++) degs[i] = sx_degree_long(t, vars[i]);
-    if (vis_number(t)) return t;
-    if (vis_symvar(t)) return Q(1);
-    if (!vis_symexpr(t)) return Q(1);
-    SymExpr *se = as_symexpr(t);
-    if (se->op == SX_NEG && (int)se->nargs == 1) {
-        val_t c = term_split(se->args[0], vars, nvars, degs);
-        return num_neg(c);
+    if (vis_number(e)) {
+        if (!(vis_fixnum(e) || vis_bignum(e) || vis_rational(e) || vis_flonum(e))) gb_not_polynomial();
+        if (vis_flonum(e)) { gb->inexact = true; e = num_exact(e); }
+        return gb_constant(e);
     }
-    if (se->op == SX_MUL) {
-        val_t coeff = Q(1);
-        for (int i = 0; i < (int)se->nargs; i++) {
-            if (vis_number(se->args[i])) coeff = num_mul(coeff, se->args[i]);
+    for (int i = 0; i < gb->nvars; i++)
+        if (sx_equal(e, gb->vars[i])) {
+            GbPoly p = gb_constant(Q(1));
+            p.t[0].d[i] = 1;
+            return p;
         }
-        return coeff;
+    if (!vis_symexpr(e)) gb_not_polynomial();
+    SymExpr *se = as_symexpr(e);
+    val_t op = se->op;
+    int n = (int)se->nargs;
+    if (op == SX_ADD || op == SX_SUB || op == SX_EQ) {
+        GbPoly r = n ? gb_from_expr(gb, se->args[0]) : gb_alloc(0);
+        val_t sign = op == SX_ADD ? Q(1) : Q(-1);
+        for (int i = 1; i < n; i++)
+            r = gb_add_scaled(gb, r, sign, NULL, gb_from_expr(gb, se->args[i]));
+        return r;
     }
-    return Q(1);
-}
-
-/* Leading term of a multivariate polynomial (highest in lex order).
-   Returns (coeff, degs[0..nvars-1]) via output params; returns coeff. */
-static val_t poly_lt_degs(val_t p, val_t *vars, int nvars, long *best_degs) {
-    val_t ex = sx_simplify(sx_expand(p));
-    int nterms; val_t *terms; val_t single[1];
-    if (vis_symexpr(ex) && as_symexpr(ex)->op == SX_ADD) {
-        nterms = (int)as_symexpr(ex)->nargs; terms = as_symexpr(ex)->args;
-    } else { single[0] = ex; nterms = 1; terms = single; }
-
-    for (int i = 0; i < nvars; i++) best_degs[i] = -1;
-    val_t best_coeff = Q(0);
-    long cur_degs[16];
-
-    for (int i = 0; i < nterms; i++) {
-        if (qzero(terms[i])) continue;
-        val_t c = term_split(terms[i], vars, nvars, cur_degs);
-        if (qzero(c)) continue;
-        if (best_degs[0] < 0 || mono_lex_cmp(terms[i],
-                mono_from_degs(best_degs, vars, nvars), vars, nvars) > 0) {
-            for (int j = 0; j < nvars; j++) best_degs[j] = cur_degs[j];
-            best_coeff = c;
-        }
+    if (op == SX_NEG && n == 1)
+        return gb_add_scaled(gb, gb_alloc(0), Q(-1), NULL, gb_from_expr(gb, se->args[0]));
+    if (op == SX_MUL || op == SX_NCMUL) {
+        GbPoly r = gb_constant(Q(1));
+        for (int i = 0; i < n; i++) r = gb_mul(gb, r, gb_from_expr(gb, se->args[i]));
+        return r;
     }
-    return best_coeff;
+    if (op == SX_DIV && n == 2) {
+        GbPoly den = gb_from_expr(gb, se->args[1]);
+        static const int32_t none[GB_VARS];
+        if (den.n != 1 || gb_cmp(den.t[0].d, none)) gb_not_polynomial();
+        return gb_add_scaled(gb, gb_alloc(0), num_div(Q(1), den.t[0].c), NULL,
+                             gb_from_expr(gb, se->args[0]));
+    }
+    if (op == SX_EXPT && n == 2 && vis_fixnum(se->args[1]) && vunfix(se->args[1]) >= 0) {
+        intptr_t k = vunfix(se->args[1]);
+        if (k > GB_DEGREE) gb_too_large();
+        GbPoly base = gb_from_expr(gb, se->args[0]), r = gb_constant(Q(1));
+        for (intptr_t i = 0; i < k; i++) r = gb_mul(gb, r, base);
+        return r;
+    }
+    gb_not_polynomial();
+    return gb_alloc(0);
 }
 
-/* Check if polynomial is zero by evaluating at test point. */
-static bool is_zero_poly(val_t p, val_t *vars, int nvars) {
-    if (num_is_zero(p)) return true;
-    /* Evaluate at x₁=2, x₂=3, x₃=5, ... */
-    val_t test_pts[] = {Q(2), Q(3), Q(5), Q(7), Q(11), Q(13), Q(17), Q(19)};
-    val_t q = sx_simplify(sx_expand(p));
-    for (int i = 0; i < nvars && i < 8; i++)
-        q = sx_simplify(sx_substitute(q, vars[i], test_pts[i]));
-    return num_is_zero(q);
+static GbPoly gb_monic(Gb *gb, GbPoly p) {
+    if (!p.n) return p;
+    return gb_add_scaled(gb, gb_alloc(0), num_div(Q(1), p.t[0].c), NULL, p);
 }
 
-/* S-polynomial using proper monomial arithmetic. */
-static val_t s_poly_mv(val_t f, val_t g, val_t *vars, int nvars) {
-    long df[16], dg[16], dlcm[16];
-    val_t cf = poly_lt_degs(f, vars, nvars, df);
-    val_t cg = poly_lt_degs(g, vars, nvars, dg);
-    if (qzero(cf) || qzero(cg)) return Q(0);
-
-    for (int i = 0; i < nvars; i++)
-        dlcm[i] = df[i] > dg[i] ? df[i] : dg[i];
-
-    /* tf = lcm/lt(f) monomial,  tg = lcm/lt(g) monomial */
-    long dtf[16], dtg[16];
-    for (int i = 0; i < nvars; i++) { dtf[i] = dlcm[i]-df[i]; dtg[i] = dlcm[i]-dg[i]; }
-    val_t tf_mono = mono_from_degs(dtf, vars, nvars);
-    val_t tg_mono = mono_from_degs(dtg, vars, nvars);
-
-    /* S = (1/cf)*tf_mono*f - (1/cg)*tg_mono*g */
-    val_t sp = sx_simplify(sx_expand(sx_sub(
-        sx_mul(num_div(Q(1), cf), sx_mul(tf_mono, f)),
-        sx_mul(num_div(Q(1), cg), sx_mul(tg_mono, g)))));
-    return sp;
+/* Does the leading monomial of g divide the monomial d? */
+static bool gb_divides(GbPoly g, const int32_t *d) {
+    for (int v = 0; v < GB_VARS; v++)
+        if (g.t[0].d[v] > d[v]) return false;
+    return true;
 }
 
-/* Reduce h modulo basis G using proper monomial coefficient arithmetic. */
-static val_t poly_reduce_mv(val_t h, val_t *G, int ng, val_t *vars, int nvars) {
-    val_t r = sx_simplify(sx_expand(h));
-    int safety = 0;
-    while (!is_zero_poly(r, vars, nvars) && safety++ < 256) {
-        long dr[16], dgi[16];
-        val_t cr = poly_lt_degs(r, vars, nvars, dr);
-        if (qzero(cr)) break;
-
-        bool reduced = false;
-        for (int i = 0; i < ng && !reduced; i++) {
-            val_t cgi = poly_lt_degs(G[i], vars, nvars, dgi);
-            if (qzero(cgi)) continue;
-            /* Check if LT(G[i]) divides LT(r) */
-            bool divides = true;
-            for (int j = 0; j < nvars; j++) {
-                if (dgi[j] > dr[j]) { divides = false; break; }
+/* The remainder of f on division by the live members of G: no term of it is
+ * divisible by any of their leading monomials. */
+static GbPoly gb_reduce(Gb *gb, GbPoly f, const GbPoly *G, const bool *live, int ng, int skip) {
+    GbPoly rest = gb_alloc(64);
+    int cap = 64;
+    rest.n = 0;
+    while (f.n) {
+        int i = 0;
+        while (i < ng && (i == skip || (live && !live[i]) || !gb_divides(G[i], f.t[0].d))) i++;
+        if (i < ng) {
+            int32_t shift[GB_VARS];
+            for (int v = 0; v < GB_VARS; v++) shift[v] = f.t[0].d[v] - G[i].t[0].d[v];
+            f = gb_add_scaled(gb, f, num_neg(num_div(f.t[0].c, G[i].t[0].c)), shift, G[i]);
+        } else {
+            /* lower than every term already in rest */
+            if (rest.n == cap) {
+                if (cap >= GB_TERMS) gb_too_large();
+                cap = cap * 2 > GB_TERMS ? GB_TERMS : cap * 2;
+                GbPoly bigger = gb_alloc(cap);
+                memcpy(bigger.t, rest.t, (size_t)rest.n * sizeof(GbTerm));
+                bigger.n = rest.n;
+                rest = bigger;
             }
-            if (divides) {
-                long dt[16];
-                for (int j = 0; j < nvars; j++) dt[j] = dr[j] - dgi[j];
-                val_t t_mono = mono_from_degs(dt, vars, nvars);
-                val_t t = sx_simplify(sx_mul(num_div(cr, cgi), t_mono));
-                r = sx_simplify(sx_expand(sx_sub(r, sx_mul(t, G[i]))));
-                reduced = true;
-            }
+            gb_spend(gb, 1);
+            rest.t[rest.n++] = f.t[0];
+            f.t++; f.n--;
         }
-        if (!reduced) break;
     }
-    if (is_zero_poly(r, vars, nvars)) return Q(0);
-    return sx_simplify(r);
+    return rest;
+}
+
+static val_t gb_to_expr(const Gb *gb, GbPoly p) {
+    val_t *terms = (val_t *)gc_alloc_raw_pinned((size_t)p.n * sizeof(val_t));
+    for (int i = 0; i < p.n; i++) {
+        val_t c = gb->inexact ? num_make_float(num_to_double(p.t[i].c)) : p.t[i].c;
+        val_t m = V_VOID;
+        for (int v = 0; v < gb->nvars; v++) {
+            if (!p.t[i].d[v]) continue;
+            val_t f = p.t[i].d[v] == 1 ? gb->vars[v] : sx_expt(gb->vars[v], Q(p.t[i].d[v]));
+            m = vis_void(m) ? f : sx_mul(m, f);
+        }
+        terms[i] = vis_void(m) ? c : num_is_one(c) ? m : sx_mul(c, m);
+    }
+    if (p.n == 1) return sx_simplify(terms[0]);
+    return sx_simplify(sx_make_expr(SX_ADD, p.n, terms));
 }
 
 val_t sx_groebner(val_t polys, val_t vars_list) {
-    /* Extract vars array */
-    int nvars = 0; val_t vtmp = vars_list;
-    while (vis_pair(vtmp)) { nvars++; vtmp = vcdr(vtmp); }
-    if (nvars == 0 || nvars > 16) return polys;
+    Gb gb = { (val_t *)gc_alloc_raw_pinned(GB_VARS * sizeof(val_t)), 0, false, 0 };
+    for (val_t v = vars_list; vis_pair(v); v = vcdr(v)) {
+        if (gb.nvars == GB_VARS) scm_raise(V_FALSE, "groebner: at most %d variables", GB_VARS);
+        if (!vis_symvar(vcar(v))) scm_raise(V_FALSE, "groebner: not a symbolic variable");
+        gb.vars[gb.nvars++] = vcar(v);
+    }
+    if (!gb.nvars) scm_raise(V_FALSE, "groebner: the variables must be a non-empty list");
 
-    val_t *vars = (val_t *)gc_alloc_raw_pinned((size_t)nvars * sizeof(val_t));
-    vtmp = vars_list;
-    for (int i = 0; i < nvars; i++) { vars[i] = vcar(vtmp); vtmp = vcdr(vtmp); }
+    if (scm_list_length(polys) < 0) scm_raise(V_FALSE, "groebner: the polynomials must be a list");
 
-    /* Build initial basis */
-    int max_basis = 256;
-    val_t *G = (val_t *)gc_alloc_raw_pinned((size_t)max_basis * sizeof(val_t));
+    GbPoly *G = (GbPoly *)gc_alloc_raw_pinned(GB_BASIS * sizeof(GbPoly));
     int ng = 0;
-    val_t ptmp = polys;
-    while (vis_pair(ptmp) && ng < max_basis) {
-        val_t p = sx_simplify(vcar(ptmp));
-        if (!qzero(p)) G[ng++] = p;
-        ptmp = vcdr(ptmp);
+    for (val_t p = polys; vis_pair(p); p = vcdr(p)) {
+        GbPoly f = gb_from_expr(&gb, vcar(p));
+        if (!f.n) continue;
+        if (ng == GB_BASIS) gb_too_large();
+        G[ng++] = gb_monic(&gb, f);
     }
 
-    /* Buchberger's algorithm */
-    int max_iter = 1000; /* safety limit */
-    for (int iter = 0; iter < max_iter; iter++) {
-        bool added = false;
-        for (int i = 0; i < ng && !added; i++) {
-            for (int j = i + 1; j < ng && !added; j++) {
-                /* Buchberger's criterion: skip coprime leading terms */
-                bool coprime = true;
-                long di[16], dj[16];
-                poly_lt_degs(G[i], vars, nvars, di);
-                poly_lt_degs(G[j], vars, nvars, dj);
-                for (int k = 0; k < nvars; k++) {
-                    if (di[k] > 0 && dj[k] > 0) { coprime = false; break; }
-                }
-                if (coprime) continue;
-
-                val_t sp = s_poly_mv(G[i], G[j], vars, nvars);
-                val_t r  = poly_reduce_mv(sp, G, ng, vars, nvars);
-                if (!is_zero_poly(r, vars, nvars) && ng < max_basis) {
-                    G[ng++] = sx_simplify(r);
-                    added = true;
-                }
+    /* Buchberger: every pair's S-polynomial must reduce to zero. */
+    for (int j = 1; j < ng; j++)
+        for (int i = 0; i < j; i++) {
+            int32_t si[GB_VARS], sj[GB_VARS];
+            bool coprime = true;
+            for (int v = 0; v < GB_VARS; v++) {
+                int32_t a = G[i].t[0].d[v], b = G[j].t[0].d[v], lcm = a > b ? a : b;
+                si[v] = lcm - a;
+                sj[v] = lcm - b;
+                if (a && b) coprime = false;
             }
+            if (coprime) continue;
+            gb_spend(&gb, ng);
+            GbPoly s = gb_add_scaled(&gb, gb_alloc(0), Q(1), si, G[i]);
+            s = gb_add_scaled(&gb, s, Q(-1), sj, G[j]);
+            GbPoly r = gb_reduce(&gb, s, G, NULL, ng, -1);
+            if (!r.n) continue;
+            if (ng == GB_BASIS) gb_too_large();
+            G[ng++] = gb_monic(&gb, r);
         }
-        if (!added) break;
-    }
 
-    /* Reduce basis: remove redundant elements */
+    /* Minimal: drop, one at a time, an element whose leading monomial another
+     * remaining one divides. Then reduced: no term divisible by another's. */
+    bool live[GB_BASIS];
+    for (int i = 0; i < ng; i++) live[i] = true;
+    for (int i = 0; i < ng; i++)
+        for (int j = 0; j < ng; j++)
+            if (i != j && live[j] && gb_divides(G[j], G[i].t[0].d)) { live[i] = false; break; }
+
+    GbTerm *order = (GbTerm *)gc_alloc_raw_pinned(GB_BASIS * sizeof(GbTerm));
+    int n = 0;
+    for (int i = 0; i < ng; i++) {
+        if (!live[i]) continue;
+        order[n] = G[i].t[0];
+        order[n++].c = vfix(i);
+    }
+    qsort(order, (size_t)n, sizeof(GbTerm), gb_descending);
     val_t result = V_NIL;
-    for (int i = ng - 1; i >= 0; i--) {
-        val_t *Gred = (val_t *)gc_alloc_raw_pinned((size_t)(ng - 1) * sizeof(val_t));
-        int k = 0;
-        for (int j = 0; j < ng; j++) if (j != i) Gred[k++] = G[j];
-        val_t r = poly_reduce_mv(G[i], Gred, k, vars, nvars);
-        if (!is_zero_poly(r, vars, nvars)) result = scm_cons(sx_simplify(r), result);
+    while (n--) {
+        int i = (int)vunfix(order[n].c);
+        result = scm_cons(gb_to_expr(&gb, gb_reduce(&gb, G[i], G, live, ng, i)), result);
     }
-
     return result;
 }
 
 void sx_poly_init(void) { /* no-op for now */ }
+
+/* ========================================================================== */
+/* Function applications as unknowns (#764)                                    */
+/* ========================================================================== */
+
+/* The algorithms above work on symbolic variables. An unknown such as (sin x)
+ * was compared with variables, matched nothing, and was taken for a constant.
+ * So each one is replaced by a temporary variable, and put back in the result.
+ *
+ * Only an application will do: (sin x) or (f x) is indivisible to the algebra,
+ * whereas (+ x 1) or (expt x 2) is dissolved by expanding, so there would be
+ * nothing left to find. */
+
+static bool unknown_is_arithmetic(val_t v) {
+    val_t op = as_symexpr(v)->op;
+    return op == SX_ADD || op == SX_SUB || op == SX_MUL || op == SX_DIV ||
+           op == SX_NEG || op == SX_EXPT || op == SX_NCMUL || op == SX_EQ;
+}
+
+static val_t replace_in(val_t e, val_t *from, val_t *to, int n) {
+    check_c_stack_depth("symbolic");
+    for (int i = 0; i < n; i++)
+        if (sx_equal(e, from[i])) return to[i];
+    if (vis_pair(e)) {
+        val_t a = replace_in(vcar(e), from, to, n), d = replace_in(vcdr(e), from, to, n);
+        return a == vcar(e) && d == vcdr(e) ? e : scm_cons(a, d);
+    }
+    if (!vis_symexpr(e)) return e;
+    SymExpr *se = as_symexpr(e);
+    val_t *args = (val_t *)gc_alloc_raw_pinned((size_t)se->nargs * sizeof(val_t));
+    bool changed = false;
+    for (uint32_t i = 0; i < se->nargs; i++) {
+        args[i] = replace_in(se->args[i], from, to, n);
+        changed |= args[i] != se->args[i];
+    }
+    return changed ? sx_simplify(sx_make_expr(se->op, (int)se->nargs, args)) : e;
+}
+
+#define UNKNOWNS_MAX 64
+
+/* Prepares exprs (expressions, or lists of them) and unknowns (one, or a list)
+ * for an algorithm over variables; u records how to get back. */
+void sx_unknowns_hide(SxUnknowns *u, val_t *exprs, int nexprs, val_t *unknowns) {
+    u->n = 0;
+    val_t list = vis_pair(*unknowns) ? *unknowns : scm_cons(*unknowns, V_NIL);
+    if (scm_list_length(list) < 0) return;   /* for the algorithm to refuse */
+    for (val_t l = list; vis_pair(l); l = vcdr(l)) {
+        val_t v = vcar(l);
+        if (!vis_symexpr(v)) continue;   /* a variable, or for the algorithm to refuse */
+        /* as the expressions will be matched against it: (sin (* 2 (+ x 1))) expands */
+        val_t x = unknown_is_arithmetic(v) ? v : sx_simplify(sx_expand(v));
+        if (!vis_symexpr(x) || unknown_is_arithmetic(x))
+            scm_raise(V_FALSE, "the unknown must be a variable or a function application such as (sin x), "
+                               "not a sum, product or power");
+        if (u->n == UNKNOWNS_MAX) scm_raise(V_FALSE, "too many unknowns");
+        if (!u->from) {
+            u->from = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
+            u->to   = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
+            u->orig = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
+        }
+        char name[32];
+        snprintf(name, sizeof name, " unknown%d", u->n);   /* no source symbol begins with a space unbarred */
+        u->from[u->n] = x;
+        u->orig[u->n] = v;
+        u->to[u->n]   = sx_make_var(sym_intern_cstr(name));
+        u->n++;
+    }
+    if (!u->n) return;
+    for (int i = 0; i < nexprs; i++) {
+        val_t e = exprs[i];
+        if (vis_pair(e)) {
+            if (scm_list_length(e) < 0) scm_raise(V_FALSE, "not a proper list of expressions");
+            val_t head = V_NIL;
+            for (; vis_pair(e); e = vcdr(e))
+                head = scm_cons(replace_in(sx_simplify(sx_expand(vcar(e))), u->from, u->to, u->n), head);
+            val_t out = V_NIL;
+            for (; vis_pair(head); head = vcdr(head)) out = scm_cons(vcar(head), out);
+            exprs[i] = out;
+        } else {
+            exprs[i] = replace_in(sx_simplify(sx_expand(e)), u->from, u->to, u->n);
+        }
+    }
+    /* by position, not by matching, so that no unknown can be missed */
+    if (!vis_pair(*unknowns)) {
+        *unknowns = u->to[0];
+        return;
+    }
+    val_t rev = V_NIL, out = V_NIL;
+    int k = 0;
+    for (val_t l = list; vis_pair(l); l = vcdr(l))
+        rev = scm_cons(vis_symexpr(vcar(l)) ? u->to[k++] : vcar(l), rev);
+    for (; vis_pair(rev); rev = vcdr(rev)) out = scm_cons(vcar(rev), out);
+    *unknowns = out;
+}
+
+val_t sx_unknowns_restore(const SxUnknowns *u, val_t result) {
+    return u->n ? replace_in(result, u->to, u->orig, u->n) : result;
+}
 
 /* ========================================================================== */
 /* PART 11: Risch integration — rational functions (Phase 4e)                 */
