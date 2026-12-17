@@ -105,20 +105,28 @@ static val_t prim_puiseux(int ac, val_t *av, void *ud) {
 }
 
 /* ---- Phase 4c/4d: polynomial machinery and equation solving ---- */
+/* Each of these takes the unknown last, and a (f x) there is hidden behind a
+ * variable while it runs (#764). */
+#define WITH_UNKNOWN(n_exprs, call) \
+    (void)ac; (void)ud; \
+    val_t e[2] = { av[0], (n_exprs) > 1 ? av[1] : V_VOID }, var = av[n_exprs]; \
+    SxUnknowns u = { NULL, NULL, 0 }; \
+    sx_unknowns_hide(&u, e, (n_exprs), &var); \
+    return sx_unknowns_restore(&u, call)
 static val_t prim_poly_gcd(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_poly_gcd(av[0], av[1], av[2]); }
+    { WITH_UNKNOWN(2, sx_poly_gcd(e[0], e[1], var)); }
 static val_t prim_poly_resultant(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_poly_resultant(av[0], av[1], av[2]); }
+    { WITH_UNKNOWN(2, sx_poly_resultant(e[0], e[1], var)); }
 static val_t prim_poly_squarefree(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_poly_squarefree(av[0], av[1]); }
+    { WITH_UNKNOWN(1, sx_poly_squarefree(e[0], var)); }
 static val_t prim_poly_factor(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_poly_factor(av[0], av[1]); }
+    { WITH_UNKNOWN(1, sx_poly_factor(e[0], var)); }
 static val_t prim_partial_fractions(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_partial_fractions(av[0], av[1], av[2]); }
+    { WITH_UNKNOWN(2, sx_partial_fractions(e[0], e[1], var)); }
 static val_t prim_solve(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_solve(av[0], av[1]); }
+    { WITH_UNKNOWN(1, sx_solve(e[0], var)); }
 static val_t prim_solve_system(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_solve_system(av[0], av[1]); }
+    { WITH_UNKNOWN(1, sx_solve_system(e[0], var)); }
 static val_t prim_equation(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_make_equation(av[0], av[1]); }
 static val_t prim_equation_p(int ac, val_t *av, void *ud)
@@ -138,7 +146,7 @@ static val_t prim_isolate(int ac, val_t *av, void *ud)
 static val_t prim_eliminate(int ac, val_t *av, void *ud)
     { (void)ac;(void)ud; return sx_eliminate(av[0], av[1]); }
 static val_t prim_groebner(int ac, val_t *av, void *ud)
-    { (void)ac;(void)ud; return sx_groebner(av[0], av[1]); }
+    { WITH_UNKNOWN(1, sx_groebner(e[0], var)); }
 
 static val_t prim_sym_expr(int ac, val_t *av, void *ud) {
     (void)ud;
