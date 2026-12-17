@@ -673,6 +673,8 @@ endif()
 
 add_test(NAME wrong_type COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/wrong_type_tests.scm)
 if(BUILD_MODULE_JSON)
+    add_test(NAME json_depth COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/json_depth_tests.scm)
+    set_tests_properties(json_depth PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_BINARY_DIR}/mods" TIMEOUT 120)
     add_test(NAME wrong_type_json COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/wrong_type_json_tests.scm)
     set_tests_properties(wrong_type_json PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_BINARY_DIR}/mods")
 endif()

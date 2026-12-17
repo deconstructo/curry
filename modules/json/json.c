@@ -28,15 +28,32 @@
 #include <curry.h>
 #include "numeric.h"   /* num_flonum_to_shortest_cstr */
 #include "reader.h"    /* parse_number */
+#include "eval.h"      /* c_stack_exhausted */
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <ctype.h>
 #include <math.h>
 
+/* Both the parser and the writer recurse once per level of nesting. */
+#define JSON_MAX_DEPTH 10000
+
+/* Errors are recorded and unwound by hand, not raised from inside: the callers
+ * hold malloc'd buffers. */
+typedef struct { int depth; const char *err; } Json;
+
+static bool json_enter(Json *j) {
+    if (j->depth >= JSON_MAX_DEPTH || c_stack_exhausted()) {
+        j->err = "nested too deeply";
+        return false;
+    }
+    j->depth++;
+    return true;
+}
+
 /* ---- Forward declarations ---- */
-static curry_val json_parse_value(const char **p);
-static void      json_write_value(curry_val v, char **out, size_t *len, size_t *cap);
+static curry_val json_parse_value(const char **p, Json *j);
+static void      json_write_value(curry_val v, char **out, size_t *len, size_t *cap, Json *j);
 
 /* ---- Parser helpers ---- */
 
@@ -132,50 +149,60 @@ static curry_val json_parse_number(const char **p) {
     return v;
 }
 
-static curry_val json_parse_value(const char **p) {
+/* The members of an object, the '{' already read, as an alist ((key . val) ...). */
+static curry_val json_parse_object(const char **p, Json *j) {
+    curry_val alist = curry_nil();
+    skip_ws(p);
+    if (**p == '}') { (*p)++; return alist; }
+    while (**p) {
+        /* json_parse_string steps over the quote: there must be one */
+        if (**p != '"') { j->err = "malformed object"; break; }
+        curry_val key = json_parse_string(p);
+        skip_ws(p);
+        if (**p == ':') (*p)++;
+        curry_val val = json_parse_value(p, j);
+        if (j->err) break;
+        alist = curry_make_pair(curry_make_pair(key, val), alist);
+        skip_ws(p);
+        if (**p == ',') { (*p)++; skip_ws(p); }
+        if (**p == '}') { (*p)++; break; }
+    }
+    return alist;
+}
+
+/* The elements of an array, the '[' already read, as a vector. */
+static curry_val json_parse_array(const char **p, Json *j) {
+    skip_ws(p);
+    if (**p == ']') { (*p)++; return curry_nil(); }
+    curry_val rev = curry_nil();   /* a list, where the collector sees it */
+    uint32_t n = 0;
+    while (**p) {
+        const char *before = *p;
+        curry_val e = json_parse_value(p, j);
+        if (j->err) break;
+        /* nothing read and no separator: the loop would not move */
+        if (*p == before && **p != ',' && **p != ']') { j->err = "malformed array"; break; }
+        if (n == UINT32_MAX) { j->err = "array too long"; break; }
+        rev = curry_make_pair(e, rev);
+        n++;
+        skip_ws(p);
+        if (**p == ',') { (*p)++; continue; }
+        if (**p == ']') { (*p)++; break; }
+    }
+    curry_val v = curry_make_vector(n, curry_void());
+    for (uint32_t i = n; i-- > 0; rev = curry_cdr(rev)) curry_vector_set(v, i, curry_car(rev));
+    return v;
+}
+
+static curry_val json_parse_value(const char **p, Json *j) {
     skip_ws(p);
     if (!**p) return curry_eof();
 
     if (**p == '"') return json_parse_string(p);
-    if (**p == '{') {
-        (*p)++;
-        curry_val ht = curry_make_fixnum(0); /* placeholder; use hash-table */
-        /* We need access to the internal hash_make, but through the VM we only have curry API.
-         * For simplicity, build an alist and convert.  In a real impl, use curry_apply. */
-        /* Return as alist ((key . val) ...) */
-        curry_val alist = curry_nil();
-        skip_ws(p);
-        if (**p == '}') { (*p)++; return alist; }
-        while (**p) {
-            skip_ws(p);
-            curry_val key = json_parse_string(p);
-            skip_ws(p);
-            if (**p == ':') (*p)++;
-            curry_val val = json_parse_value(p);
-            alist = curry_make_pair(curry_make_pair(key, val), alist);
-            skip_ws(p);
-            if (**p == ',') { (*p)++; continue; }
-            if (**p == '}') { (*p)++; break; }
-        }
-        (void)ht;
-        return alist;
-    }
-    if (**p == '[') {
-        (*p)++;
-        curry_val lst = curry_nil();
-        skip_ws(p);
-        if (**p == ']') { (*p)++; return lst; }
-        int n = 0;
-        curry_val elems[1024]; /* max 1024 elements in fast path */
-        while (**p && n < 1024) {
-            elems[n++] = json_parse_value(p);
-            skip_ws(p);
-            if (**p == ',') { (*p)++; continue; }
-            if (**p == ']') { (*p)++; break; }
-        }
-        curry_val v = curry_make_vector((uint32_t)n, curry_void());
-        for (int i = 0; i < n; i++) curry_vector_set(v, (uint32_t)i, elems[i]);
-        (void)lst;
+    if (**p == '{' || **p == '[') {
+        if (!json_enter(j)) return curry_eof();
+        curry_val v = *(*p)++ == '{' ? json_parse_object(p, j) : json_parse_array(p, j);
+        j->depth--;
         return v;
     }
     if (strncmp(*p, "true", 4) == 0)  { *p += 4; return curry_make_bool(true); }
@@ -206,7 +233,7 @@ static void sb_str(char **out, size_t *len, size_t *cap, const char *s) {
  * string/symbol key is what actually distinguishes a genuine
  * association from an ordinary nested list. */
 static bool looks_like_alist(curry_val v) {
-    while (curry_is_pair(v)) {
+    while (curry_is_pair(v)) {   /* the caller has checked for a cycle */
         curry_val kv = curry_car(v);
         if (!curry_is_pair(kv)) return false;
         curry_val key = curry_car(kv);
@@ -229,8 +256,23 @@ static void write_json_string(const char *s, char **out, size_t *len, size_t *ca
     sb_char(out,len,cap,'"');
 }
 
-static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap) {
+/* Is the cdr chain of v a loop? The depth limit ends loops through cars and
+ * vector elements, not this one. */
+static bool cdr_circular(curry_val v) {
+    curry_val slow = v;
+    bool step = false;
+    while (curry_is_pair(v)) {
+        v = curry_cdr(v);
+        if (step) slow = curry_cdr(slow);
+        step = !step;
+        if (v == slow && curry_is_pair(v)) return true;
+    }
+    return false;
+}
+
+static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap, Json *j) {
     char buf[64];
+    if (j->err) return;
     if (curry_is_nil(v)) { sb_str(out,len,cap,"null"); return; }
     if (curry_is_bool(v)) { sb_str(out,len,cap,curry_bool(v)?"true":"false"); return; }
     if (curry_is_fixnum(v)) { snprintf(buf,sizeof(buf),"%ld",(long)curry_fixnum(v)); sb_str(out,len,cap,buf); return; }
@@ -267,61 +309,83 @@ static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap) 
      * matching how such an alist would actually be built) must still
      * serialize as a proper JSON string key, not fall through to null. */
     if (curry_is_symbol(v)) { write_json_string(curry_symbol(v), out, len, cap); return; }
+    if (curry_is_pair(v) && cdr_circular(v)) { j->err = "circular list"; return; }
+    if ((curry_is_vector(v) || curry_is_pair(v)) && !json_enter(j)) return;
     if (curry_is_vector(v)) {
         /* Vector -> JSON array */
         uint32_t n = curry_vector_length(v);
         sb_char(out,len,cap,'[');
         for (uint32_t i = 0; i < n; i++) {
             if (i) sb_char(out,len,cap,',');
-            json_write_value(curry_vector_ref(v, i), out, len, cap);
+            json_write_value(curry_vector_ref(v, i), out, len, cap, j);
+            if (j->err) break;
         }
-        sb_char(out,len,cap,']'); return;
+        sb_char(out,len,cap,']'); j->depth--; return;
     }
     if (curry_is_pair(v) && !looks_like_alist(v)) {
         /* Plain list -> JSON array, matching how vectors already map to arrays. */
         sb_char(out,len,cap,'[');
         bool first = true;
-        while (curry_is_pair(v)) {
+        while (curry_is_pair(v) && !j->err) {
             if (!first) sb_char(out,len,cap,',');
-            json_write_value(curry_car(v), out, len, cap);
+            json_write_value(curry_car(v), out, len, cap, j);
             first = false;
             v = curry_cdr(v);
         }
-        sb_char(out,len,cap,']'); return;
+        sb_char(out,len,cap,']'); j->depth--; return;
     }
     if (curry_is_pair(v)) {
         /* Alist -> JSON object */
         sb_char(out,len,cap,'{');
         bool first = true;
-        while (curry_is_pair(v)) {
+        while (curry_is_pair(v) && !j->err) {
             curry_val kv = curry_car(v);
             if (!first) sb_char(out,len,cap,',');
-            json_write_value(curry_car(kv), out, len, cap);
+            json_write_value(curry_car(kv), out, len, cap, j);
             sb_char(out,len,cap,':');
-            json_write_value(curry_cdr(kv), out, len, cap);
+            json_write_value(curry_cdr(kv), out, len, cap, j);
             first = false;
             v = curry_cdr(v);
         }
-        sb_char(out,len,cap,'}'); return;
+        sb_char(out,len,cap,'}'); j->depth--; return;
     }
     sb_str(out,len,cap,"null");
 }
 
 /* ---- Primitives ---- */
 
+/* Parse text, then free buf (if not NULL) before raising any error. */
+static curry_val parse_text(const char *text, char *buf, const char *who) {
+    const char *p = text;
+    Json j = { 0, NULL };
+    curry_val result = json_parse_value(&p, &j);
+    free(buf);
+    if (j.err) curry_error("%s: %s", who, j.err);
+    return result;
+}
+
+/* v as JSON text, to be freed by the caller; raises if it has no JSON form. */
+static char *stringify(curry_val v, size_t *len, const char *who) {
+    size_t cap = 256;
+    char *buf = malloc(cap);
+    *len = 0;
+    Json j = { 0, NULL };
+    json_write_value(v, &buf, len, &cap, &j);
+    if (j.err) { free(buf); curry_error("%s: %s", who, j.err); }
+    buf[*len] = '\0';
+    return buf;
+}
+
 static curry_val fn_json_parse(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
     if (!curry_is_string(argv[0])) curry_error("json-parse: not a string");
-    const char *src = curry_string(argv[0]);
-    return json_parse_value(&src);
+    return parse_text(curry_string(argv[0]), NULL, "json-parse");
 }
 
 static curry_val fn_json_stringify(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
-    size_t cap=256, len=0;
-    char *buf = malloc(cap);
-    json_write_value(argv[0], &buf, &len, &cap);
-    buf[len] = '\0';
+    size_t len;
+    char *buf = stringify(argv[0], &len, "json-stringify");
     curry_val r = curry_make_string(buf);
     free(buf);
     return r;
@@ -349,19 +413,14 @@ static curry_val fn_json_read(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
     if (!curry_is_port(argv[0])) curry_error("json-read: not a port");
     char *buf = slurp_port(argv[0], NULL);
-    const char *p = buf;
-    curry_val result = json_parse_value(&p);
-    free(buf);
-    return result;
+    return parse_text(buf, buf, "json-read");
 }
 
 static curry_val fn_json_write(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
     if (!curry_is_port(argv[1])) curry_error("json-write: not a port");
-    size_t cap=256, len=0;
-    char *buf = malloc(cap);
-    json_write_value(argv[0], &buf, &len, &cap);
-    buf[len] = '\0';
+    size_t len;
+    char *buf = stringify(argv[0], &len, "json-write");
     curry_port_write_string(argv[1], buf);
     free(buf);
     return curry_void();
@@ -386,21 +445,19 @@ static curry_val fn_json_load_file(int argc, curry_val *argv, void *ud) {
     }
     fclose(fp);
     buf[len] = '\0';
-    const char *p = buf;
-    curry_val result = json_parse_value(&p);
-    free(buf);
-    return result;
+    return parse_text(buf, buf, "json-load-file");
 }
 
 static curry_val fn_json_dump_file(int argc, curry_val *argv, void *ud) {
     (void)ud; (void)argc;
     if (!curry_is_string(argv[1])) curry_error("json-dump-file: not a string");
     const char *path = curry_string(argv[1]);
+    /* Build the text first: opening truncates the file, which a value that
+     * cannot be written must not do. */
+    size_t len;
+    char *buf = stringify(argv[0], &len, "json-dump-file");
     FILE *fp = fopen(path, "wb");
-    if (!fp) curry_error("json-dump-file: cannot open '%s' for writing", path);
-    size_t cap=256, len=0;
-    char *buf = malloc(cap);
-    json_write_value(argv[0], &buf, &len, &cap);
+    if (!fp) { free(buf); curry_error("json-dump-file: cannot open '%s' for writing", path); }
     fwrite(buf, 1, len, fp);
     fclose(fp);
     free(buf);
