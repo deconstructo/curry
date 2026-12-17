@@ -1137,7 +1137,7 @@ static val_t prim_ffi_tensor_ptr(int ac, val_t *av, void *ud) {
     /* tensor_data() is static inline in matrix.c; use the layout directly:
      * dims[ndim] uint32_t elements followed immediately by the double array. */
     Tensor *t = as_tensor(av[0]);
-    double *data = (double *)(t->dims + t->ndim);
+    double *data = tensor_data(t);
     return ffi_make_cptr(data);
 }
 static val_t prim_ffi_tensor_unpin(int ac, val_t *av, void *ud) {

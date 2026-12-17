@@ -194,6 +194,7 @@ add_test(NAME ode            COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME pde_numerical COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/pde_numerical_tests.scm)
 add_test(NAME d_operator    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/d_operator_tests.scm)
 add_test(NAME tuples        COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/tuple_tests.scm)
+add_test(NAME tensor_layout COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/tensor_layout_tests.scm)
 add_test(NAME partial       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/partial_tests.scm)
 add_test(NAME trig              COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/trig_tests.scm)
 add_test(NAME transcendental   COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/transcendental_tests.scm)
