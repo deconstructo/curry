@@ -709,19 +709,49 @@ static val_t datum_or_error(val_t v, const char *what) {
 /* ---- Datum labels: #n= and #n# (R7RS 2.4) ----
  *
  * Every #n#, before or after its datum is complete, reads as the label's
- * placeholder, so what is built is a tree. read_top() then replaces each
- * placeholder by its datum in one pass that never follows a replacement, so
- * it needs no record of what it has visited. Labels are local to one
- * outermost datum. */
+ * placeholder. read_top() then replaces each placeholder by its datum. It
+ * starts from the result and also from every label's datum, since one defined
+ * in discarded data (#;) is reachable only through references to it. Labels
+ * are local to one outermost datum. */
 
-typedef struct { uint64_t n; val_t ph; } DatumLabel;
+/* An open-addressing map from a nonzero-tagged key to a value; key 0 is free.
+ * Label numbers and addresses both come from the input or the heap, so the
+ * hash is seeded with an address. */
+typedef struct { uint64_t key; val_t val; } MapSlot;
+typedef struct { MapSlot *v; size_t len, cap; } Map;
+
+static size_t map_index(const Map *m, uint64_t key) {
+    uint64_t h = key ^ (uint64_t)(uintptr_t)m->v;
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9u;
+    h = (h ^ (h >> 27)) * 0x94d049bb133111ebu;
+    size_t i = (size_t)(h ^ (h >> 31)) & (m->cap - 1);
+    while (m->v[i].key && m->v[i].key != key) i = (i + 1) & (m->cap - 1);
+    return i;
+}
+
+/* The slot for key, which is added with value V_UNDEF if it is not there. */
+static MapSlot *map_slot(Map *m, uint64_t key, bool *added) {
+    if (2 * (m->len + 1) > m->cap) {
+        Map big = { NULL, m->len, m->cap ? m->cap * 2 : 16 };
+        big.v = (MapSlot *)gc_alloc(big.cap * sizeof(MapSlot));
+        memset(big.v, 0, big.cap * sizeof(MapSlot));
+        for (size_t i = 0; i < m->cap; i++)
+            if (m->v[i].key) big.v[map_index(&big, m->v[i].key)] = m->v[i];
+        *m = big;
+    }
+    MapSlot *s = &m->v[map_index(m, key)];
+    *added = !s->key;
+    if (*added) { s->key = key; s->val = V_UNDEF; m->len++; }
+    return s;
+}
+
 typedef struct {
-    DatumLabel *v;          /* sorted by n */
-    size_t      len, cap;
-    bool        used;       /* some #n# was read, so there is something to patch */
+    Map  map;               /* label number + 1 -> placeholder */
+    bool used;              /* some #n# was read, so there is something to patch */
 } LabelTable;
 
-/* Points at the table on read_top's stack, where the collector sees it. */
+/* Points at the table on read_top's stack, where the collector sees it. Only
+ * followed during the read that set it, so a read that raises may leave it. */
 static _Thread_local LabelTable *g_labels;
 
 /* A placeholder is a pair (mark . datum); the mark is in no user data. */
@@ -730,14 +760,16 @@ static struct { Hdr hdr; } g_label_mark_obj __attribute__((aligned(16)));
 
 static bool is_placeholder(val_t v) { return vis_pair(v) && vcar(v) == LABEL_MARK; }
 
-/* The index of label n, or where it belongs. */
-static size_t label_search(const LabelTable *t, uint64_t n) {
-    size_t lo = 0, hi = t->len;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (t->v[mid].n < n) lo = mid + 1; else hi = mid;
+/* The datum a placeholder stands for, through any chain of labels, or the
+ * placeholder whose datum is still being read. Chains are shortened, so that a
+ * long one is walked once. */
+static val_t label_value(val_t v) {
+    val_t d = v;
+    while (is_placeholder(d) && as_pair(d)->cdr != V_UNDEF) d = as_pair(d)->cdr;
+    while (v != d && is_placeholder(v)) {
+        val_t next = as_pair(v)->cdr; as_pair(v)->cdr = d; v = next;
     }
-    return lo;
+    return d;
 }
 
 static val_t read_label(val_t port, int first_digit) {
@@ -750,85 +782,83 @@ static val_t read_label(val_t port, int first_digit) {
     if (c != '=' && c != '#') read_error("unknown # syntax");
     next_char(port);
     LabelTable *t = g_labels;
-    size_t i = label_search(t, n);
-    bool found = i < t->len && t->v[i].n == n;
+    bool added;
     if (c == '#') {
-        if (!found) read_error("reference to an undefined datum label");
+        MapSlot *slot = map_slot(&t->map, n + 1, &added);
+        if (added) read_error("reference to an undefined datum label");
         t->used = true;
-        return t->v[i].ph;
+        return slot->val;
     }
-    if (found) read_error("datum label defined twice");
-    if (t->len == t->cap) {
-        size_t cap = t->cap ? t->cap * 2 : 8;
-        DatumLabel *v = (DatumLabel *)gc_alloc(cap * sizeof(DatumLabel));
-        if (t->len) memcpy(v, t->v, t->len * sizeof(DatumLabel));
-        t->v = v; t->cap = cap;
-    }
+    MapSlot *slot = map_slot(&t->map, n + 1, &added);
+    if (!added) read_error("datum label defined twice");
     Pair *ph = CURRY_NEW(Pair);
     ph->hdr.type = T_PAIR; ph->hdr.flags = 0;
     ph->car = LABEL_MARK; ph->cdr = V_UNDEF;
-    memmove(t->v + i + 1, t->v + i, (t->len - i) * sizeof(DatumLabel));
-    t->v[i].n = n; t->v[i].ph = vptr(ph);
-    t->len++;
+    slot->val = vptr(ph);      /* slot is not used again: the map may grow */
     as_port(port)->flags |= PORT_HAS_LABELS;
 
     val_t datum = read_datum(port);
     if (datum == COMMENT_MARK || vis_eof(datum)) read_error("expected a datum after a datum label");
     /* #1=#0# names another label's datum, which may not be complete yet; a
      * chain that leads back here names nothing. */
-    for (val_t d = datum; is_placeholder(d); d = as_pair(d)->cdr)
-        if (d == vptr(ph)) read_error("datum label refers only to itself");
+    if (label_value(datum) == vptr(ph)) read_error("datum label refers only to itself");
     ph->cdr = datum;
     return datum;
 }
 
-/* The datum a placeholder stands for, through any chain of labels. */
-static val_t label_value(val_t v) {
-    val_t d = v;
-    while (is_placeholder(d)) d = as_pair(d)->cdr;
-    /* shorten the chain, so that a long one is walked once */
-    while (is_placeholder(v)) { val_t next = as_pair(v)->cdr; as_pair(v)->cdr = d; v = next; }
-    return d;
-}
+typedef struct { Map seen; val_t *v; size_t len, cap; } Patch;
 
-typedef struct { val_t *v; size_t len, cap; } PatchStack;
-
-static void patch_slot(PatchStack *st, val_t *slot) {
-    if (is_placeholder(*slot)) { *slot = label_value(*slot); return; }
-    if (!vis_pair(*slot) && !vis_vector(*slot)) return;
-    if (st->len == st->cap) {
-        size_t cap = st->cap * 2;
-        val_t *v = (val_t *)gc_alloc(cap * sizeof(val_t));
-        memcpy(v, st->v, st->len * sizeof(val_t));
-        st->v = v; st->cap = cap;
+/* Queue a pair or vector, once. */
+static void patch_queue(Patch *p, val_t v) {
+    if (!vis_pair(v) && !vis_vector(v)) return;
+    bool added;
+    map_slot(&p->seen, (uint64_t)v, &added);
+    if (!added) return;
+    if (p->len == p->cap) {
+        size_t cap = p->cap ? p->cap * 2 : 64;
+        val_t *nv = (val_t *)gc_alloc(cap * sizeof(val_t));
+        if (p->len) memcpy(nv, p->v, p->len * sizeof(val_t));
+        p->v = nv; p->cap = cap;
     }
-    st->v[st->len++] = *slot;
+    p->v[p->len++] = v;
 }
 
-static void patch_labels(val_t root) {
-    PatchStack st = { (val_t *)gc_alloc(64 * sizeof(val_t)), 0, 64 };
-    patch_slot(&st, &root);
-    while (st.len) {
-        val_t v = st.v[--st.len];
+static void patch_slot(Patch *p, val_t *slot) {
+    if (is_placeholder(*slot)) *slot = label_value(*slot);
+    patch_queue(p, *slot);
+}
+
+/* Replace every placeholder in the result and in the labels' data, returning
+ * the result, which may be one itself. */
+static val_t patch_labels(const LabelTable *t, val_t root) {
+    Patch p = { { NULL, 0, 0 }, NULL, 0, 0 };
+    patch_slot(&p, &root);
+    for (size_t i = 0; i < t->map.cap; i++) {
+        if (!t->map.v[i].key) continue;
+        val_t datum = label_value(t->map.v[i].val);
+        patch_queue(&p, datum);
+    }
+    while (p.len) {
+        val_t v = p.v[--p.len];
         if (vis_pair(v)) {
-            patch_slot(&st, &as_pair(v)->car);
-            patch_slot(&st, &as_pair(v)->cdr);
+            patch_slot(&p, &as_pair(v)->car);
+            patch_slot(&p, &as_pair(v)->cdr);
         } else {
             Vector *vec = as_vec(v);
-            for (uint32_t i = 0; i < vec->len; i++) patch_slot(&st, &vec->data[i]);
+            for (uint32_t i = 0; i < vec->len; i++) patch_slot(&p, &vec->data[i]);
         }
     }
+    return root;
 }
 
-/* One outermost datum, with its own labels. A read can run inside another
- * (a custom port written in Scheme), hence the saved pointer. */
+/* One outermost datum, with its own labels. */
 static val_t read_top(val_t port) {
-    LabelTable table = { NULL, 0, 0, false };
+    LabelTable table = { { NULL, 0, 0 }, false };
     LabelTable *outer = g_labels;
     g_labels = &table;
     val_t result = read_datum(port);
     while (result == COMMENT_MARK) result = read_datum(port);   /* #554 */
-    if (table.used) patch_labels(result);
+    if (table.used) result = patch_labels(&table, result);
     g_labels = outer;
     return result;
 }
@@ -1031,7 +1061,8 @@ static val_t read_bytevector(val_t port) {
     Bytevector *bv = CURRY_NEW_FLEX_ATOM(Bytevector, len);
     bv->hdr.type = T_BYTEVECTOR; bv->hdr.flags = 0; bv->len = len;
     for (uint32_t i = 0; i < len; i++) {
-        intptr_t byte = vunfix(vcar(lst));
+        val_t e = label_value(vcar(lst));   /* #u8(#0=1 #0#) */
+        intptr_t byte = vis_fixnum(e) ? vunfix(e) : -1;
         if (byte < 0 || byte > 255) read_error("bytevector element out of range");
         bv->data[i] = (uint8_t)byte;
         lst = vcdr(lst);

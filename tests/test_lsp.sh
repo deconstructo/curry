@@ -176,10 +176,11 @@ check_contains "completion: local var kind is Variable (6)"   "$COMP_OUT" '"labe
 
 # A datum label can make a form circular; completion must still answer (#749)
 CYC_OUT=$(run_session "$INITIALIZE" "$INITIALIZED" \
-    "$(didOpen 'file:///cyc.scm' '(define before 1) #0=(do #0#) #1=(a . #1#)')" \
+    "$(didOpen 'file:///cyc.scm' '(define before 1) #0=(do #0#) #1=(a . #1#) (define after 2)')" \
     "$(completion 2 'file:///cyc.scm')" \
     "$SHUTDOWN" "$EXIT")
-check_contains "completion: circular form is skipped"        "$CYC_OUT" '"label":"before"'
+check_contains "completion: before a circular form"          "$CYC_OUT" '"label":"before"'
+check_contains "completion: after a circular form"           "$CYC_OUT" '"label":"after"'
 
 # ================================================================
 # 5. pathological nesting — must degrade gracefully, not crash

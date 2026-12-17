@@ -506,7 +506,9 @@ static void write_string_escaped(val_t port, const char *s, uint32_t len) {
 /* Would name, written as it is, read back as something else? */
 static bool symbol_needs_bars(const char *name, uint32_t len) {
     if (len == 0 || (len == 1 && name[0] == '.')) return true;
-    if (name[0] == '#' || name[0] == '\'' || name[0] == '`' || name[0] == ',') return true;
+    /* #:keyword reads back as it is; any other # does not */
+    bool keyword = len > 2 && name[0] == '#' && name[1] == ':';
+    if ((name[0] == '#' && !keyword) || name[0] == '\'' || name[0] == '`' || name[0] == ',') return true;
     for (uint32_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)name[i];
         if (c <= ' ' || c == 0x7f || strchr("()[]\";|\\", c)) return true;
@@ -525,7 +527,8 @@ static bool symbol_needs_bars(const char *name, uint32_t len) {
         }
         return !reader_is_akkadian_cuneiform(name) && !vis_false(sex_parse_cuneiform(name));
     }
-    if ((first >= '0' && first <= '9') || first == '+' || first == '-' || first == '.')
+    /* i, j and k start quaternion units: i+k is a number */
+    if ((first >= '0' && first <= '9') || (first < 0x80 && first > 0 && strchr("+-.ijkIJK", first)))
         return !vis_false(parse_number(name, 10, false, false));
     return false;
 }

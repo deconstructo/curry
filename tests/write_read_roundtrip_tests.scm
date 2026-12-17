@@ -37,11 +37,23 @@
       "1" "-1" "+" "-" "+1" "1+" "-a" "+a" ".5" "1.5e3" "1/2" "1/0" "#e1"
       "+inf.0" "+INF.0" "-nan.0" "+i" "-i" "i" "1+2i" "1e999999999" "+.e"
       "->x" "λ" "a\tb" "a\nb" "x\x7f;y" "\x1;" "\x0;" "Foo"
+      "i+k" "i-k" "j+k" "j-k" "I+K" "k+i" "+k" "#:a b" "#:(" "#:"
       "𒁹" "𒌋" "𒈷" "𒁹 𒌋" "𒁹x" "a𒁹" "𒀀x𒀀" "𒁹é𒁹" "𒀀?" "𒁹𒁹"))
   '())
 
 ;; random names over the characters that matter to the reader
-(define chars " ()[]\"';|\\`,#.+-019aeiIxn/@𒁹𒌋𒈷\t\n\x0;é")
+(define chars " ()[]\"';|\\`,#.+-019aeiIjkxn/@:𒁹𒌋𒈷\t\n\x0;é")
+
+;; every short name over the characters numbers are made of
+(define (all-names alphabet n)
+  (if (= n 0)
+      '("")
+      (let ((shorter (all-names alphabet (- n 1))))
+        (apply append shorter
+               (map (lambda (c)
+                      (map (lambda (s) (string-append (string c) s)) shorter))
+                    (string->list alphabet))))))
+(check "number-like names" (bad-names (all-names "ijkIe+-.01" 3)) '())
 (define seed 7)
 (define (random k)
   (set! seed (modulo (+ (* seed 1103515245) 12345) 2147483648))
@@ -59,6 +71,7 @@
 (check "ordinary names are written bare"
   (map (lambda (n) (wr (string->symbol n))) '("foo" "list->vector" "+" "..." "<=?" "λ" "𒁹x"))
   '("foo" "list->vector" "+" "..." "<=?" "λ" "𒁹x"))
+(check "keywords are written bare" (wr '(#:foo #:a)) "(#:foo #:a)")
 (check "bars" (wr (string->symbol "a|b\\c\n")) "|a\\|b\\\\c\\n|")
 (check "display is raw" (shown (list (string->symbol "a b") (string->symbol ""))) "(a b )")
 (check "reading bars" (map symbol->string (rd "(|a b| |x\\x41;y| |Q|)")) '("a b" "xAy" "Q"))
@@ -88,6 +101,15 @@
             "#99999999999999999999=1" "#(1 . #0#)"))
   (make-list 9 'read-error))
 
+;; a label defined in discarded data still names its datum, and the reader's
+;; placeholder never shows: these write as ordinary data
+(check "labels in discarded data"
+  (map (lambda (s) (wr (rd s)))
+       '("#;#0=a #0#" "#;#0=a #1=#0#" "(#;#0=(a #0#) #0#)" "#;#0=(x #0#) #0#"
+         "(#(1 . #0=(#0#)) #0#)" "(#;#0=#1=(b) #0# #1#)"))
+  '("a" "a" "(#0=(a #0#))" "#0=(x #0#)" "(#(1 #0=(#0#)) #0#)" "(#0=(b) #0#)"))
+(check "bytevector elements" (rd "(#u8(#0=1 #0#) #0#)") (list (bytevector 1 1) 1))
+
 ;; a long flat chain of labels, to be patched without recursion or rescans
 (let* ((out (open-output-string)))
   (write-string "#0=(" out)
@@ -96,6 +118,22 @@
   (write-string ")" out)
   (let ((l (rd (get-output-string out))))
     (check "many labels" (list (length l) (eq? (list-ref l 2998) l)) '(2999 #t))))
+
+;; 50000 labels, each naming the one before, or in descending order: either
+;; took seconds when the chain was rewalked or the table shifted
+(define (labels-text n item)
+  (let ((out (open-output-string)))
+    (write-string "(#0=(z) " out)
+    (do ((i 1 (+ i 1))) ((= i n)) (item out i n))
+    (write-string ")" out)
+    (get-output-string out)))
+(let ((l (rd (labels-text 50000 (lambda (o i n)
+                                  (write-string "#" o) (write i o) (write-string "=#" o)
+                                  (write (- i 1) o) (write-string "# " o))))))
+  (check "label chain" (list (length l) (eq? (car (reverse l)) (car l))) '(50000 #t)))
+(let ((l (rd (labels-text 50000 (lambda (o i n)
+                                  (write-string "#" o) (write (- n i) o) (write-string "=1 " o))))))
+  (check "descending labels" (length l) 50000))
 
 ;; literals in source: shared structure stays shared
 (define shared-literal '(#1=(a) #1#))
