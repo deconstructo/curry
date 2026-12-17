@@ -1196,7 +1196,7 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
 #define GB_DEGREE 100000    /* largest exponent */
 #define GB_TERMS  100000    /* largest polynomial, or product before collecting */
 #define GB_BASIS  256
-#define GB_WORK   20000000  /* terms handled in one call */
+#define GB_WORK   20000000  /* terms handled in one call, long coefficients counting for more */
 
 typedef struct { val_t c; int32_t d[GB_VARS]; } GbTerm;
 typedef struct { GbTerm *t; int n; } GbPoly;
@@ -1208,6 +1208,16 @@ static void gb_too_large(void) {
 
 static void gb_spend(Gb *gb, long n) {
     if ((gb->work += n) > GB_WORK) gb_too_large();
+}
+
+/* Arithmetic on long coefficients is what takes the time, so charge for it. */
+static void gb_spend_on(Gb *gb, val_t c) {
+    long w = 0;
+    if (vis_bignum(c))
+        w = (long)mpz_size(as_big(c)->z);
+    else if (vis_rational(c))
+        w = (long)(mpz_size(mpq_numref(as_rat(c)->q)) + mpz_size(mpq_denref(as_rat(c)->q)));
+    gb_spend(gb, w > GB_WORK ? GB_WORK + 1L : w * (1 + w / 16));
 }
 
 static GbPoly gb_alloc(int n) {
@@ -1250,6 +1260,7 @@ static GbPoly gb_add_scaled(Gb *gb, GbPoly a, val_t k, const int32_t *shift, GbP
         if (c > 0) { r.t[n++] = a.t[i++]; continue; }
         s.c = num_mul(k, b.t[j++].c);
         if (c == 0) s.c = num_add(a.t[i++].c, s.c);
+        gb_spend_on(gb, s.c);
         if (!num_is_zero(s.c)) r.t[n++] = s;
     }
     r.n = n;
@@ -1264,6 +1275,7 @@ static GbPoly gb_mul(Gb *gb, GbPoly a, GbPoly b) {
     for (int i = 0; i < a.n; i++)
         for (int j = 0; j < b.n; j++, n++) {
             r.t[n].c = num_mul(a.t[i].c, b.t[j].c);
+            gb_spend_on(gb, r.t[n].c);
             for (int v = 0; v < GB_VARS; v++) {
                 r.t[n].d[v] = a.t[i].d[v] + b.t[j].d[v];
                 if (r.t[n].d[v] > GB_DEGREE) gb_too_large();
@@ -1349,7 +1361,9 @@ static bool gb_divides(GbPoly g, const int32_t *d) {
 /* The remainder of f on division by the live members of G: no term of it is
  * divisible by any of their leading monomials. */
 static GbPoly gb_reduce(Gb *gb, GbPoly f, const GbPoly *G, const bool *live, int ng, int skip) {
-    GbPoly rest = gb_alloc(0);
+    GbPoly rest = gb_alloc(64);
+    int cap = 64;
+    rest.n = 0;
     while (f.n) {
         int i = 0;
         while (i < ng && (i == skip || (live && !live[i]) || !gb_divides(G[i], f.t[0].d))) i++;
@@ -1358,8 +1372,17 @@ static GbPoly gb_reduce(Gb *gb, GbPoly f, const GbPoly *G, const bool *live, int
             for (int v = 0; v < GB_VARS; v++) shift[v] = f.t[0].d[v] - G[i].t[0].d[v];
             f = gb_add_scaled(gb, f, num_neg(num_div(f.t[0].c, G[i].t[0].c)), shift, G[i]);
         } else {
-            GbPoly lead = { f.t, 1 };
-            rest = gb_add_scaled(gb, rest, Q(1), NULL, lead);
+            /* lower than every term already in rest */
+            if (rest.n == cap) {
+                if (cap >= GB_TERMS) gb_too_large();
+                cap = cap * 2 > GB_TERMS ? GB_TERMS : cap * 2;
+                GbPoly bigger = gb_alloc(cap);
+                memcpy(bigger.t, rest.t, (size_t)rest.n * sizeof(GbTerm));
+                bigger.n = rest.n;
+                rest = bigger;
+            }
+            gb_spend(gb, 1);
+            rest.t[rest.n++] = f.t[0];
             f.t++; f.n--;
         }
     }
@@ -1497,17 +1520,21 @@ void sx_unknowns_hide(SxUnknowns *u, val_t *exprs, int nexprs, val_t *unknowns) 
     for (val_t l = list; vis_pair(l); l = vcdr(l)) {
         val_t v = vcar(l);
         if (!vis_symexpr(v)) continue;   /* a variable, or for the algorithm to refuse */
-        if (unknown_is_arithmetic(v))
+        /* as the expressions will be matched against it: (sin (* 2 (+ x 1))) expands */
+        val_t x = unknown_is_arithmetic(v) ? v : sx_simplify(sx_expand(v));
+        if (!vis_symexpr(x) || unknown_is_arithmetic(x))
             scm_raise(V_FALSE, "the unknown must be a variable or a function application such as (sin x), "
                                "not a sum, product or power");
         if (u->n == UNKNOWNS_MAX) scm_raise(V_FALSE, "too many unknowns");
         if (!u->from) {
             u->from = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
             u->to   = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
+            u->orig = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
         }
         char name[32];
         snprintf(name, sizeof name, " unknown%d", u->n);   /* no source symbol begins with a space unbarred */
-        u->from[u->n] = sx_simplify(sx_expand(v));
+        u->from[u->n] = x;
+        u->orig[u->n] = v;
         u->to[u->n]   = sx_make_var(sym_intern_cstr(name));
         u->n++;
     }
@@ -1526,11 +1553,21 @@ void sx_unknowns_hide(SxUnknowns *u, val_t *exprs, int nexprs, val_t *unknowns) 
             exprs[i] = replace_in(sx_simplify(sx_expand(e)), u->from, u->to, u->n);
         }
     }
-    *unknowns = replace_in(*unknowns, u->from, u->to, u->n);
+    /* by position, not by matching, so that no unknown can be missed */
+    if (!vis_pair(*unknowns)) {
+        *unknowns = u->to[0];
+        return;
+    }
+    val_t rev = V_NIL, out = V_NIL;
+    int k = 0;
+    for (val_t l = list; vis_pair(l); l = vcdr(l))
+        rev = scm_cons(vis_symexpr(vcar(l)) ? u->to[k++] : vcar(l), rev);
+    for (; vis_pair(rev); rev = vcdr(rev)) out = scm_cons(vcar(rev), out);
+    *unknowns = out;
 }
 
 val_t sx_unknowns_restore(const SxUnknowns *u, val_t result) {
-    return u->n ? replace_in(result, u->to, u->from, u->n) : result;
+    return u->n ? replace_in(result, u->to, u->orig, u->n) : result;
 }
 
 /* ========================================================================== */

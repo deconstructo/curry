@@ -6,7 +6,7 @@ void sx_poly_init(void);
 /* ---- Function applications as unknowns ----
    (sin x) may be the unknown: hide it behind a variable, run the algorithm,
    and restore the result. Zero-initialise the struct. */
-typedef struct { val_t *from, *to; int n; } SxUnknowns;
+typedef struct { val_t *from, *to, *orig; int n; } SxUnknowns;
 void  sx_unknowns_hide(SxUnknowns *u, val_t *exprs, int nexprs, val_t *unknowns);
 val_t sx_unknowns_restore(const SxUnknowns *u, val_t result);
 

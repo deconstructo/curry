@@ -28,6 +28,12 @@
 (check "poly-resultant" (poly-resultant (- (* s s) 1) (- s 2) s) 3)
 (check "poly-factor" (length (poly-factor (- (* s s) 1) s)) 2)
 (check "poly-squarefree" (cdr (car (poly-squarefree (* (- s 1) (- s 1)) s))) 2)
+(define w (sin (* 2 (+ x 1))))
+(check "unknown that changes when expanded" (solve (- w 1) w) '(1))
+(check "the same in a system" (solve-system (list (- (+ w y) 3) (- (- w y) 1)) (list w y))
+       (list (cons w 2) (cons y 1)))
+(check "the same in groebner" (length (groebner (list (+ w y) (- w 1)) (list w y))) 2)
+(check "the same in poly-gcd" (raises (poly-gcd (- (* w w) 1) (- w 1) w)) 'returned)
 (check "arithmetic unknowns are refused"
   (list (raises (solve (- (* x x) 4) (+ x 1))) (raises (solve (- (expt x 2) 4) (expt x 2)))
         (raises (solve (- (* 2 x y) 6) (* x y))) (raises (groebner (list x) (list (+ x y)))))
@@ -59,6 +65,11 @@
         (raises (solve-system ring (list s))))
   '(raised raised raised))
 (check "too large" (raises (groebner (list (expt (+ x y z 1) 200)) (list x y z))) 'raised)
+
+(check "too slow is too large"
+  (raises (groebner (list (- (expt 3 100000) (* x (expt 7 100000))) (- (* (expt x 300) 5) 1)) (list x)))
+  'raised)
+(check "long remainder" (length (groebner (list (expt (+ x 1) 300)) (list x))) 1)
 
 ;; random systems: input order does not matter, and a basis added to its own
 ;; system changes nothing

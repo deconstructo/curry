@@ -110,7 +110,7 @@ static val_t prim_puiseux(int ac, val_t *av, void *ud) {
 #define WITH_UNKNOWN(n_exprs, call) \
     (void)ac; (void)ud; \
     val_t e[2] = { av[0], (n_exprs) > 1 ? av[1] : V_VOID }, var = av[n_exprs]; \
-    SxUnknowns u = { NULL, NULL, 0 }; \
+    SxUnknowns u = { NULL, NULL, NULL, 0 }; \
     sx_unknowns_hide(&u, e, (n_exprs), &var); \
     return sx_unknowns_restore(&u, call)
 static val_t prim_poly_gcd(int ac, val_t *av, void *ud)
