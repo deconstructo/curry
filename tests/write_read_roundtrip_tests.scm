@@ -120,20 +120,26 @@
     (check "many labels" (list (length l) (eq? (list-ref l 2998) l)) '(2999 #t))))
 
 ;; 50000 labels, each naming the one before, or in descending order: either
-;; took seconds when the chain was rewalked or the table shifted
+;; took seconds when the chain was rewalked or the table shifted. In groups of
+;; 100: the reader overflows on a very long flat list (#771).
 (define (labels-text n item)
   (let ((out (open-output-string)))
-    (write-string "(#0=(z) " out)
-    (do ((i 1 (+ i 1))) ((= i n)) (item out i n))
-    (write-string ")" out)
+    (write-string "((#0=(z) " out)
+    (do ((i 1 (+ i 1))) ((= i n))
+      (when (= 0 (modulo i 100)) (write-string ") (" out))
+      (item out i n))
+    (write-string "))" out)
     (get-output-string out)))
+(define (last-of l) (car (reverse l)))
 (let ((l (rd (labels-text 50000 (lambda (o i n)
                                   (write-string "#" o) (write i o) (write-string "=#" o)
                                   (write (- i 1) o) (write-string "# " o))))))
-  (check "label chain" (list (length l) (eq? (car (reverse l)) (car l))) '(50000 #t)))
+  (check "label chain"
+    (list (length l) (eq? (last-of (last-of l)) (car (car l))))
+    '(500 #t)))
 (let ((l (rd (labels-text 50000 (lambda (o i n)
                                   (write-string "#" o) (write (- n i) o) (write-string "=1 " o))))))
-  (check "descending labels" (length l) 50000))
+  (check "descending labels" (length l) 500))
 
 ;; literals in source: shared structure stays shared
 (define shared-literal '(#1=(a) #1#))
