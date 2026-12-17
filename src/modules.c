@@ -374,7 +374,7 @@ void modules_init(void) {
     static const char *scheme_libs[] = {
         "base", "char", "complex", "cxr",
         "eval", "file", "inexact", "lazy", "load",
-        "process-context", "read", "repl", "time", "write",
+        "process-context", "r5rs", "read", "repl", "time", "write",
         NULL
     };
     val_t scheme_sym = sym_intern_cstr("scheme");

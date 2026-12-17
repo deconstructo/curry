@@ -528,6 +528,7 @@
       <item>list-head</item>
       <item>list-ref</item>
       <item>list-rules</item>
+      <item>list-set!</item>
       <item>list-tail</item>
       <item>list?</item>
       <item>little-omega</item>
@@ -601,6 +602,7 @@
       <item>newline</item>
       <item>next-prime</item>
       <item>not</item>
+      <item>null-environment</item>
       <item>null?</item>
       <item>num-divisors</item>
       <item>number-&gt;string</item>
@@ -716,6 +718,7 @@
       <item>retry</item>
       <item>reverse</item>
       <item>round</item>
+      <item>scheme-report-environment</item>
       <item>sec</item>
       <item>self</item>
       <item>send!</item>
@@ -830,6 +833,7 @@
       <item>sym&gt;</item>
       <item>sym&gt;=</item>
       <item>symbol-&gt;string</item>
+      <item>symbol=?</item>
       <item>symbol?</item>
       <item>symbolic?</item>
       <item>system</item>
@@ -1179,6 +1183,8 @@
       <item>libbu-mātim</item>
       <item>libbu-napḫarim?</item>
       <item>libbu-pūtim?</item>
+      <item>libbu-rīqum</item>
+      <item>libbu-ṭuppi-ḫamšim</item>
       <item>libbum-maḫārum</item>
       <item>libbum-ṭuppim</item>
       <item>lā</item>
@@ -1272,6 +1278,7 @@
       <item>mitḫārum-eqv?</item>
       <item>mitḫārum-kēnim?</item>
       <item>mitḫārum-šalim?</item>
+      <item>mitḫārum-šumim?</item>
       <item>mitḫārum-ṣibtim?</item>
       <item>mitḫārum-ṭuppim?</item>
       <item>muṭṭûm?</item>
@@ -1656,6 +1663,7 @@
       <item>šakān-napḫari-šalšum</item>
       <item>šakān-napḫari-šanûm</item>
       <item>šakān-napḫarim</item>
+      <item>šakān-nindabîm</item>
       <item>šakān-puluggi-paṭārim</item>
       <item>šakān-puluggi-šutakūlim</item>
       <item>šakān-puḫri</item>
@@ -2115,6 +2123,7 @@
       <item>𒁹𒂍𒇽</item>
       <item>𒁹𒂍𒋻</item>
       <item>𒁹𒃲𒉡𒃲𒉡</item>
+      <item>𒁹𒄿𒌝</item>
       <item>𒁹𒅁𒌋</item>
       <item>𒁹𒅁𒌋𒌝</item>
       <item>𒁹𒅁𒌋𒌝𒉡</item>
@@ -2759,9 +2768,11 @@
       <item>𒉡𒈠𒁹</item>
       <item>𒉡𒈠𒁹𒁹</item>
       <item>𒉡𒈠𒁹𒁹𒁹</item>
+      <item>𒉡𒈠𒉡</item>
       <item>𒉡𒈠𒋻?</item>
       <item>𒉡𒈠𒋻𒌝𒁹</item>
       <item>𒉡𒈠𒌝</item>
+      <item>𒉡𒈠𒐊</item>
       <item>𒉡𒈷</item>
       <item>𒉡𒈷𒈷?</item>
       <item>𒉡𒈷𒈷𒌋?</item>
@@ -2902,6 +2913,7 @@
       <item>𒌋𒉡𒌋𒉡</item>
       <item>𒌋𒉡𒌋𒌋</item>
       <item>𒌋𒊕</item>
+      <item>𒌋𒊕?</item>
       <item>𒌋𒊕𒉡</item>
       <item>𒌋𒋻𒄷</item>
       <item>𒌋𒌑𒁀</item>
