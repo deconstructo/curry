@@ -969,7 +969,11 @@ typedef struct {
     uint32_t dims[];   /* ndim dimension sizes; see above for the doubles */
 } Tensor;
 
+#ifdef __cplusplus   /* the LLVM sources include this header too */
+static_assert(sizeof(Tensor) % alignof(double) == 0, "Tensor data would be misaligned");
+#else
 _Static_assert(sizeof(Tensor) % _Alignof(double) == 0, "Tensor data would be misaligned");
+#endif
 
 /* The bytes before the doubles. */
 static inline size_t tensor_data_offset(uint32_t ndim) {
