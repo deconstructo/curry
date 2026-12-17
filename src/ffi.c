@@ -1134,8 +1134,6 @@ static val_t prim_ffi_tensor_ptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_tensor(av[0])) scm_raise(V_FALSE, "%%ffi-tensor-ptr: not a tensor");
     gc_pin(as_tensor(av[0]));
-    /* tensor_data() is static inline in matrix.c; use the layout directly:
-     * dims[ndim] uint32_t elements followed immediately by the double array. */
     Tensor *t = as_tensor(av[0]);
     double *data = tensor_data(t);
     return ffi_make_cptr(data);

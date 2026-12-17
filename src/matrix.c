@@ -20,10 +20,9 @@ extern void scm_raise(val_t kind, const char *fmt, ...) __attribute__((noreturn)
  *
  * Tensor is defined in object.h as:
  *   typedef struct { Hdr hdr; uint32_t ndim, size; uint32_t dims[]; } Tensor;
- *   with double data[] packed immediately after dims[ndim].
+ *   with the doubles after dims[ndim], padded to their alignment.
  * ========================================================================= */
 
-/* Tensor data pointer: packed after dims[ndim] */
 /* =========================================================================
  * Matrix allocation & helpers
  * ========================================================================= */
