@@ -503,6 +503,50 @@ static void write_string_escaped(val_t port, const char *s, uint32_t len) {
     port_write_char(port, '"');
 }
 
+/* Would name, written as it is, read back as something else? */
+static bool symbol_needs_bars(const char *name, uint32_t len) {
+    if (len == 0 || (len == 1 && name[0] == '.')) return true;
+    if (name[0] == '#' || name[0] == '\'' || name[0] == '`' || name[0] == ',') return true;
+    for (uint32_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c <= ' ' || c == 0x7f || strchr("()[]\";|\\", c)) return true;
+    }
+    const char *p = name;
+    int first = sex_decode_cp(&p);
+    if (SEX_IS_CUNEIFORM((uint32_t)first)) {
+        /* a cuneiform token ends before a cuneiform sign that follows some
+         * other character, and reads as a number if it can */
+        bool other = false;
+        while (*p) {
+            if (SEX_IS_CUNEIFORM((uint32_t)sex_decode_cp(&p))) { if (other) return true; }
+            else other = true;
+        }
+        return !reader_is_akkadian_cuneiform(name) && !vis_false(sex_parse_cuneiform(name));
+    }
+    if ((first >= '0' && first <= '9') || first == '+' || first == '-' || first == '.')
+        return !vis_false(parse_number(name, 10, false, false));
+    return false;
+}
+
+static void write_symbol(val_t port, const char *name, uint32_t len) {
+    if (!symbol_needs_bars(name, len)) { port_write_string(port, name, len); return; }
+    port_write_char(port, '|');
+    for (uint32_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if      (c == '|')  port_write_string(port, "\\|", 2);
+        else if (c == '\\') port_write_string(port, "\\\\", 2);
+        else if (c == '\n') port_write_string(port, "\\n", 2);
+        else if (c == '\r') port_write_string(port, "\\r", 2);
+        else if (c == '\t') port_write_string(port, "\\t", 2);
+        else if (c < ' ' || c == 0x7f) {
+            char hb[8]; int n = snprintf(hb, sizeof hb, "\\x%x;", c);
+            port_write_string(port, hb, (uint32_t)n);
+        }
+        else port_write_string(port, name + i, 1);
+    }
+    port_write_char(port, '|');
+}
+
 /* Write a number val (fixnum/bignum/rational/flonum) respecting current-number-notation. */
 static void write_number_notation(val_t v, val_t port, bool in_container) {
     if (g_number_notation != 0 && vis_symbol(g_number_notation)) {
@@ -595,7 +639,7 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         return;
     }
     if (vis_string(v))   { { uint32_t n_; const char *d_ = str_view(as_str(v), &n_); write_string_escaped(port, d_, n_); } return; }
-    if (vis_symbol(v))   { port_write_string(port, as_sym(v)->data, as_sym(v)->len); return; }
+    if (vis_symbol(v))   { write_symbol(port, as_sym(v)->data, as_sym(v)->len); return; }
     if (vis_synobj(v))   {
         val_t nm = as_synobj(v)->name;
         port_write_string(port, "#<syntax ", 9);
@@ -1011,6 +1055,10 @@ static void scm_display_ctx(val_t v, val_t port, bool in_container) {
     }
     if (vis_char(v)) {
         port_write_char(port, (int)vunchr(v));
+        return;
+    }
+    if (vis_symbol(v)) {
+        port_write_string(port, as_sym(v)->data, as_sym(v)->len);
         return;
     }
     scm_write_ctx(v, port, in_container);

@@ -49,10 +49,10 @@
     ;; fq=-4 is even); round(7/3)=2 and round(8/3)=3 (plain non-ties).
     (define (round-quotient n d)
       (let* ((fq (floor-quotient n d)) (fr (floor-remainder n d))
-             (twice-|fr| (* 2 (abs fr))) (|d| (abs d)))
+             (twice-|fr| (* 2 (abs fr))) (abs-d (abs d)))
         (cond
-          ((< twice-|fr| |d|) fq)
-          ((> twice-|fr| |d|) (+ fq 1))
+          ((< twice-|fr| abs-d) fq)
+          ((> twice-|fr| abs-d) (+ fq 1))
           (else (if (even? fq) fq (+ fq 1))))))
     (define (round-remainder n d) (- n (* d (round-quotient n d))))
     (define (round/ n d) (values (round-quotient n d) (round-remainder n d)))
@@ -99,10 +99,10 @@
     ;; remainder of the same magnitude.
     (define (balanced-quotient n d)
       (let* ((fq (floor-quotient n d)) (fr (floor-remainder n d))
-             (twice-|fr| (* 2 (abs fr))) (|d| (abs d)))
+             (twice-|fr| (* 2 (abs fr))) (abs-d (abs d)))
         (cond
-          ((< twice-|fr| |d|) fq)
-          ((> twice-|fr| |d|) (+ fq 1))
+          ((< twice-|fr| abs-d) fq)
+          ((> twice-|fr| abs-d) (+ fq 1))
           (else (if (positive? d) (+ fq 1) fq)))))
     (define (balanced-remainder n d) (- n (* d (balanced-quotient n d))))
     (define (balanced/ n d) (values (balanced-quotient n d) (balanced-remainder n d)))))

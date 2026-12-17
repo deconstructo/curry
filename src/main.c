@@ -884,7 +884,13 @@ static int curry_main(int argc, char **argv) {
             print_scheme_error(h.exn);
             return 1;
         }
+        bool labelled = as_port(port)->flags & PORT_HAS_LABELS;
         port_close(port);
+        if (labelled) {
+            fprintf(stderr, "Error: cannot compile %s: it uses datum labels (#n=), "
+                            "which a .scc file does not preserve\n", compile_file);
+            return 1;
+        }
         if (compile_out) {
             if (!scc_write_to(compile_out, compile_file, chunks, n_chunks, compile_executable)) {
                 fprintf(stderr, "Error: cannot write %s\n", compile_out);
@@ -1027,15 +1033,18 @@ static int curry_main(int argc, char **argv) {
                     /* Arm the atexit fallback with everything compiled so
                      * far, INCLUDING this chunk, before running it — see
                      * write_pending_scc_atexit: vm_run may never return. */
-                    g_pending_scc_armed  = true;
+                    /* Not cached if it used datum labels: .scc does not keep
+                     * shared structure, so eq? would differ from the cache. */
+                    g_pending_scc_armed  = !(as_port(port)->flags & PORT_HAS_LABELS);
                     g_pending_scc_chunks = chunks;
                     g_pending_scc_n      = n_chunks;
                     vm_run(bc, 0);
                     if (curry_timings_enabled)
                         curry_timing_execute_ns += profiling_now_ns() - _t0;
                 }
+                if (!(as_port(port)->flags & PORT_HAS_LABELS))
+                    scc_write_key(&g_pending_scc_key, chunks, n_chunks);
                 port_close(port);
-                scc_write_key(&g_pending_scc_key, chunks, n_chunks);
                 g_pending_scc_armed = false;   /* already written — don't also write at exit */
             }
             load_dir_release(load_dir_script_mark);

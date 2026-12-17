@@ -541,6 +541,54 @@ static bool hex_scalar_value(const char *d, int n, uint32_t *out) {
     return true;
 }
 
+/* The rest of a \xHHHH; escape (the x already read), in a string or a
+ * |symbol|: hex digits, then ';' (#538: it read up to the next ';' wherever
+ * that was, even past the closing quote, and took any text as hex). */
+static void read_hex_escape(val_t port, StrBuf *sb) {
+    int c;
+    char hex[16]; int nh = 0; bool any = false;
+    while ((c = peek_char_port(port)) != -1 && c < 128 && isxdigit(c)) {
+        any = true;
+        if (!(nh == 0 && c == '0')) {   /* leading zeros are not kept */
+            if (nh < (int)sizeof hex - 1) hex[nh] = (char)c;
+            nh++;
+        }
+        next_char(port);
+    }
+    if (any && nh == 0) hex[nh++] = '0';   /* \x0; \x000; */
+    if (peek_char_port(port) != ';')
+        read_error("\\x escape: hex digits must end with ';'");
+    next_char(port);
+    uint32_t cp;
+    if (nh >= (int)sizeof hex || !hex_scalar_value(hex, nh, &cp))
+        read_error("\\x escape: not a Unicode scalar value");
+    sb_push_utf8(sb, cp);
+}
+
+/* |a symbol| (R7RS 7.1.1), the opening bar already read. Never case-folded. */
+static val_t read_bar_symbol(val_t port) {
+    StrBuf sb; sb_init(&sb);
+    int c;
+    while ((c = next_char(port)) != -1 && c != '|') {
+        if (c != '\\') { sb_push_utf8(&sb, (uint32_t)c); continue; }
+        switch (next_char(port)) {
+        case 'a':  sb_push(&sb, '\a'); break;
+        case 'b':  sb_push(&sb, '\b'); break;
+        case 't':  sb_push(&sb, '\t'); break;
+        case 'n':  sb_push(&sb, '\n'); break;
+        case 'r':  sb_push(&sb, '\r'); break;
+        case '|':  sb_push(&sb, '|');  break;
+        case '"':  sb_push(&sb, '"');  break;
+        case '\\': sb_push(&sb, '\\'); break;
+        case 'x':  read_hex_escape(port, &sb); break;
+        default:   read_error("unknown escape in |symbol|");
+        }
+    }
+    if (c == -1) read_error("unterminated |symbol|");
+    sb.buf[sb.len] = '\0';
+    return sym_intern(sb.buf, (uint32_t)sb.len);
+}
+
 static val_t read_string(val_t port) {
     StrBuf sb; sb_init(&sb);
     int c;
@@ -556,29 +604,7 @@ static val_t read_string(val_t port) {
             case '0':  sb_push(&sb, '\0'); break;
             case 'a':  sb_push(&sb, '\a'); break;
             case 'b':  sb_push(&sb, '\b'); break;
-            case 'x': {
-                /* \xHHHH; hex escape: hex digits, then ';' (#538: it read up
-                 * to the next ';' wherever that was, even past the closing
-                 * quote, and took any text as hex) */
-                char hex[16]; int nh = 0; bool any = false;
-                while ((c = peek_char_port(port)) != -1 && c < 128 && isxdigit(c)) {
-                    any = true;
-                    if (!(nh == 0 && c == '0')) {   /* leading zeros are not kept */
-                        if (nh < (int)sizeof hex - 1) hex[nh] = (char)c;
-                        nh++;
-                    }
-                    next_char(port);
-                }
-                if (any && nh == 0) hex[nh++] = '0';   /* \x0; \x000; */
-                if (peek_char_port(port) != ';')
-                    read_error("string \\x escape: hex digits must end with ';'");
-                next_char(port);
-                uint32_t cp;
-                if (nh >= (int)sizeof hex || !hex_scalar_value(hex, nh, &cp))
-                    read_error("string \\x escape: not a Unicode scalar value");
-                sb_push_utf8(&sb, cp);
-                break;
-            }
+            case 'x': read_hex_escape(port, &sb); break;
             case '\n': /* line continuation: skip whitespace */
                 while (isspace(peek_char_port(port))) next_char(port);
                 break;
@@ -678,6 +704,133 @@ static val_t read_after_comment(val_t port) {
 static val_t datum_or_error(val_t v, const char *what) {
     if (v == COMMENT_MARK) read_error(what);
     return v;
+}
+
+/* ---- Datum labels: #n= and #n# (R7RS 2.4) ----
+ *
+ * Every #n#, before or after its datum is complete, reads as the label's
+ * placeholder, so what is built is a tree. read_top() then replaces each
+ * placeholder by its datum in one pass that never follows a replacement, so
+ * it needs no record of what it has visited. Labels are local to one
+ * outermost datum. */
+
+typedef struct { uint64_t n; val_t ph; } DatumLabel;
+typedef struct {
+    DatumLabel *v;          /* sorted by n */
+    size_t      len, cap;
+    bool        used;       /* some #n# was read, so there is something to patch */
+} LabelTable;
+
+/* Points at the table on read_top's stack, where the collector sees it. */
+static _Thread_local LabelTable *g_labels;
+
+/* A placeholder is a pair (mark . datum); the mark is in no user data. */
+static struct { Hdr hdr; } g_label_mark_obj __attribute__((aligned(16)));
+#define LABEL_MARK (vptr(&g_label_mark_obj))
+
+static bool is_placeholder(val_t v) { return vis_pair(v) && vcar(v) == LABEL_MARK; }
+
+/* The index of label n, or where it belongs. */
+static size_t label_search(const LabelTable *t, uint64_t n) {
+    size_t lo = 0, hi = t->len;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (t->v[mid].n < n) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
+static val_t read_label(val_t port, int first_digit) {
+    uint64_t n = (uint64_t)(first_digit - '0');
+    int c;
+    while ((c = peek_char_port(port)) >= '0' && c <= '9') {
+        if (n > (UINT64_MAX - 9) / 10) read_error("datum label too large");
+        n = n * 10 + (uint64_t)(next_char(port) - '0');
+    }
+    if (c != '=' && c != '#') read_error("unknown # syntax");
+    next_char(port);
+    LabelTable *t = g_labels;
+    size_t i = label_search(t, n);
+    bool found = i < t->len && t->v[i].n == n;
+    if (c == '#') {
+        if (!found) read_error("reference to an undefined datum label");
+        t->used = true;
+        return t->v[i].ph;
+    }
+    if (found) read_error("datum label defined twice");
+    if (t->len == t->cap) {
+        size_t cap = t->cap ? t->cap * 2 : 8;
+        DatumLabel *v = (DatumLabel *)gc_alloc(cap * sizeof(DatumLabel));
+        if (t->len) memcpy(v, t->v, t->len * sizeof(DatumLabel));
+        t->v = v; t->cap = cap;
+    }
+    Pair *ph = CURRY_NEW(Pair);
+    ph->hdr.type = T_PAIR; ph->hdr.flags = 0;
+    ph->car = LABEL_MARK; ph->cdr = V_UNDEF;
+    memmove(t->v + i + 1, t->v + i, (t->len - i) * sizeof(DatumLabel));
+    t->v[i].n = n; t->v[i].ph = vptr(ph);
+    t->len++;
+    as_port(port)->flags |= PORT_HAS_LABELS;
+
+    val_t datum = read_datum(port);
+    if (datum == COMMENT_MARK || vis_eof(datum)) read_error("expected a datum after a datum label");
+    /* #1=#0# names another label's datum, which may not be complete yet; a
+     * chain that leads back here names nothing. */
+    for (val_t d = datum; is_placeholder(d); d = as_pair(d)->cdr)
+        if (d == vptr(ph)) read_error("datum label refers only to itself");
+    ph->cdr = datum;
+    return datum;
+}
+
+/* The datum a placeholder stands for, through any chain of labels. */
+static val_t label_value(val_t v) {
+    val_t d = v;
+    while (is_placeholder(d)) d = as_pair(d)->cdr;
+    /* shorten the chain, so that a long one is walked once */
+    while (is_placeholder(v)) { val_t next = as_pair(v)->cdr; as_pair(v)->cdr = d; v = next; }
+    return d;
+}
+
+typedef struct { val_t *v; size_t len, cap; } PatchStack;
+
+static void patch_slot(PatchStack *st, val_t *slot) {
+    if (is_placeholder(*slot)) { *slot = label_value(*slot); return; }
+    if (!vis_pair(*slot) && !vis_vector(*slot)) return;
+    if (st->len == st->cap) {
+        size_t cap = st->cap * 2;
+        val_t *v = (val_t *)gc_alloc(cap * sizeof(val_t));
+        memcpy(v, st->v, st->len * sizeof(val_t));
+        st->v = v; st->cap = cap;
+    }
+    st->v[st->len++] = *slot;
+}
+
+static void patch_labels(val_t root) {
+    PatchStack st = { (val_t *)gc_alloc(64 * sizeof(val_t)), 0, 64 };
+    patch_slot(&st, &root);
+    while (st.len) {
+        val_t v = st.v[--st.len];
+        if (vis_pair(v)) {
+            patch_slot(&st, &as_pair(v)->car);
+            patch_slot(&st, &as_pair(v)->cdr);
+        } else {
+            Vector *vec = as_vec(v);
+            for (uint32_t i = 0; i < vec->len; i++) patch_slot(&st, &vec->data[i]);
+        }
+    }
+}
+
+/* One outermost datum, with its own labels. A read can run inside another
+ * (a custom port written in Scheme), hence the saved pointer. */
+static val_t read_top(val_t port) {
+    LabelTable table = { NULL, 0, 0, false };
+    LabelTable *outer = g_labels;
+    g_labels = &table;
+    val_t result = read_datum(port);
+    while (result == COMMENT_MARK) result = read_datum(port);   /* #554 */
+    if (table.used) patch_labels(result);
+    g_labels = outer;
+    return result;
 }
 
 static val_t read_list(val_t port, int close_ch);
@@ -861,7 +1014,7 @@ static val_t read_vector(val_t port) {
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
-    while (vis_pair(tmp)) { len++; tmp = vcdr(tmp); }
+    while (vis_pair(tmp) && !is_placeholder(tmp)) { len++; tmp = vcdr(tmp); }
     Vector *v = CURRY_NEW_FLEX(Vector, len);
     v->hdr.type = T_VECTOR; v->hdr.flags = 0; v->len = len;
     for (uint32_t i = 0; i < len; i++) { v->data[i] = vcar(lst); lst = vcdr(lst); }
@@ -874,7 +1027,7 @@ static val_t read_bytevector(val_t port) {
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
-    while (vis_pair(tmp)) { len++; tmp = vcdr(tmp); }
+    while (vis_pair(tmp) && !is_placeholder(tmp)) { len++; tmp = vcdr(tmp); }
     Bytevector *bv = CURRY_NEW_FLEX_ATOM(Bytevector, len);
     bv->hdr.type = T_BYTEVECTOR; bv->hdr.flags = 0; bv->len = len;
     for (uint32_t i = 0; i < len; i++) {
@@ -985,6 +1138,7 @@ static val_t read_after_hash(val_t port) {
         int h = peek_char_port(port);
         if (h == -1 || (h < 128 && isspace(h))) read_error("unknown # syntax");
         next_char(port);
+        if (h >= '0' && h <= '9') return read_label(port, h);
         switch (h) {
         /* R6RS syntax abbreviations: #'x #`x #,x #,@x */
         case '\'': return wrap1(S_SYNTAX,     read_datum(port));
@@ -1171,6 +1325,7 @@ static val_t read_datum(val_t port) {
                  g_read_container_depth--; return l; }
     case ')': case ']': read_error("unexpected closing delimiter");
     case '"':  return read_string(port);
+    case '|':  return read_bar_symbol(port);
     case '\'': return wrap1(S_QUOTE,            read_datum(port));
     case '`':  return wrap1(S_QUASIQUOTE,       read_datum(port));
     case ',': {
@@ -1297,18 +1452,13 @@ val_t scm_read(val_t port) {
     g_read_container_depth = 0;
     skip_whitespace(port);
     g_reader_last_line = port_line(port);
-    val_t result = read_datum(port);
-    /* a comment followed by the end of input or a stray ')' */
-    while (result == COMMENT_MARK) result = read_datum(port);
-    return result;
+    return read_top(port);
 }
 
 val_t scm_read_cstr(const char *src) {
     val_t p = port_open_input_string(src, (uint32_t)strlen(src));
     g_read_container_depth = 0;
-    val_t result = read_datum(p);
-    while (result == COMMENT_MARK) result = read_datum(p);   /* #554 review */
-    return result;
+    return read_top(p);
 }
 
 val_t scm_read_all(val_t port) {
@@ -1316,8 +1466,7 @@ val_t scm_read_all(val_t port) {
     g_read_container_depth = 0;
     val_t head = V_NIL;
     val_t v;
-    while (!vis_eof((v = read_datum(port)))) {
-        if (v == COMMENT_MARK) continue;   /* #554 */
+    while (!vis_eof((v = read_top(port)))) {
         Pair *p = CURRY_NEW(Pair);
         p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = v; p->cdr = head;

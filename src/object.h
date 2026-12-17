@@ -408,6 +408,7 @@ typedef struct {
 #define PORT_BINARY  0x04u
 #define PORT_STRING  0x08u
 #define PORT_CLOSED  0x10u
+#define PORT_HAS_LABELS 0x40u   /* a datum label has been read from this port */
 #define PORT_FOLD_CASE 0x20u   /* #!fold-case read on this port (R7RS 2.1, #550) */
 
 typedef struct {
