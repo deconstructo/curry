@@ -182,7 +182,9 @@ val_t num_normalize(val_t v);  /* reduce e.g. bignum that fits in fixnum */
 
 /* ---- Sexagesimal (Babylonian/Neugebauer) I/O — v1.2.5 ---- */
 /* Check whether a codepoint is in the Cuneiform Unicode block */
-#define SEX_IS_CUNEIFORM(cp) ((uint32_t)(cp) >= 0x12000u && (uint32_t)(cp) <= 0x1247Fu)
+/* A function, not a macro: callers pass it sex_decode_cp(&p), which a macro
+ * evaluating its argument twice would call twice. */
+static inline bool SEX_IS_CUNEIFORM(uint32_t cp) { return cp >= 0x12000u && cp <= 0x1247Fu; }
 
 int   sex_decode_cp(const char **s);          /* decode one UTF-8 codepoint, advance *s; -1 at end */
 val_t sex_parse_neugebauer(const char *s);   /* "1;30" → 3/2, "1,0,0" → 3600 */
