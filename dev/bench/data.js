@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797493817003,
+  "lastUpdate": 1797499259127,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -33542,6 +33542,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 83.498,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f045077701277e418c93fd944cc9f9ae7ad742b",
+          "message": "Merge pull request #796 from deconstructo/fix/764-compound-unknown\n\nFunction applications as unknowns; rewrite the groebner core (#764, #785)",
+          "timestamp": "2026-12-17T20:19:35+11:00",
+          "tree_id": "a396e6a4044bc035277bfba88b1f3474b1783be2",
+          "url": "https://github.com/deconstructo/curry/commit/2f045077701277e418c93fd944cc9f9ae7ad742b"
+        },
+        "date": 1797499257530,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.541,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.504,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 113.496,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 116.228,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 35.269,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 59.382,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 50.392,
             "unit": "ms"
           }
         ]
