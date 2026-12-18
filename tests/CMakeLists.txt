@@ -495,52 +495,35 @@ if(BUILD_LLVM)
     # failure here that the plain run does not have is a JIT bug. To run
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit
+              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
               continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")
     endforeach()
-    # The bytecode-to-LLVM backend (src/llvm/bcjit.cpp), not yet the
-    # default: its own test file in each mode, and the same core suites
-    # with every closure it accepts compiled on the first call.
+    # The bytecode translator's own test file, plain and with every closure
+    # compiled on its first call.
     add_test(NAME jit_bytecode COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_tests.scm)
-    add_test(NAME jit_bytecode_source_force COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_tests.scm)
-    set_tests_properties(jit_bytecode_source_force PROPERTIES ENVIRONMENT "CURRY_JIT=force")
     add_test(NAME jit_bytecode_exit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_exit_tests.scm)
-    set_tests_properties(jit_bytecode_exit PROPERTIES
-                         ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
-    foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
-        add_test(NAME jit_bc_force_${t}
+    set_tests_properties(jit_bytecode_exit PROPERTIES ENVIRONMENT "CURRY_JIT=force")
+    # The explicit entry point curry-jit-eval compiles from source forms
+    # (src/llvm/codegen.cpp): these suites exercise it.
+    foreach(t jit_keyword_shadowing global_form_shadowing)
+        add_test(NAME jit_eval_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
-        set_tests_properties(jit_bc_force_${t} PROPERTIES
-                             ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
+        set_tests_properties(jit_eval_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")
     endforeach()
-    # The source backend is no longer the default but stays selectable:
-    # the same suites with it forced.
-    foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
-              actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_batch_541 keyword_shadowing jit_keyword_shadowing global_form_shadowing)
-        add_test(NAME jit_src_force_${t}
-                 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
-        set_tests_properties(jit_src_force_${t} PROPERTIES
-                             ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=source")
-    endforeach()
-    # #421: the source backend's per-call scratch arrays were dynamic
-    # allocas, so a loop making a call per iteration overflowed the C
-    # stack. The test compiles by hand, pinned to the source backend.
     add_test(NAME jit_perf_map
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/jit_perf_map_test.sh $<TARGET_FILE:curry>)
-    set_tests_properties(jit_perf_map PROPERTIES ENVIRONMENT "CURRY_JIT=on;CURRY_JIT_BACKEND=bytecode")
+    set_tests_properties(jit_perf_map PROPERTIES ENVIRONMENT "CURRY_JIT=on")
+    # #421: a loop that makes a call per iteration must not use C stack on
+    # every iteration. The test compiles by hand with (jit-compile! f).
     add_test(NAME jit_loop_stack COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_loop_stack_tests.scm)
-    set_tests_properties(jit_loop_stack PROPERTIES TIMEOUT 120
-                         ENVIRONMENT "CURRY_JIT_BACKEND=source")
+    set_tests_properties(jit_loop_stack PROPERTIES TIMEOUT 120)
     add_test(NAME jit_force_loop_stack COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_loop_stack_tests.scm)
     set_tests_properties(jit_force_loop_stack PROPERTIES TIMEOUT 120
-                         ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=source")
-    # CURRY_JIT=off must leave the JIT tests passing on bytecode alone.
+                         ENVIRONMENT "CURRY_JIT=force")
+    # CURRY_JIT=off must leave the JIT tests passing on the interpreter alone.
     add_test(NAME jit_off COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_tests.scm)
     set_tests_properties(jit_off PROPERTIES ENVIRONMENT "CURRY_JIT=off")
 endif()

@@ -684,10 +684,6 @@
        (jit-compiled? jit-371-sq) #f)
 (check "jit-refusal-reason: a primitive has none" (jit-refusal-reason car) #f)
 (check "jit-compiled?: #f for a primitive" (jit-compiled? car) #f)
-;;; What the JIT refuses depends on the backend: the source-based one
-;;; (the default) refuses the shapes below; the bytecode translator
-;;; compiles them (tests/jit_bytecode_tests.scm covers those).
-(define jit-source-backend? (eq? (jit-backend) 'source))
 (jit-compile! jit-371-probe)
 (when (jit-compiled? jit-371-probe)
   (check "jit-refusal-reason: #f before the procedure is tried"
@@ -701,27 +697,6 @@
   (check "JIT #370: a when loop is compiled" (jit-compiled? jit-370-when) #t)
   (check "JIT #370: an unless loop is compiled" (jit-compiled? jit-370-unless) #t)
   (check "JIT #370: a case loop is compiled" (jit-compiled? jit-370-case) #t))
-
-(when (and jit-source-backend? (jit-compiled? jit-371-probe))
-  ;; A closure with upvalues is refused before code generation (#291).
-  (let ((add5 ((lambda (k) (lambda (x) (+ x k))) 5)))
-    (jit-compile! add5)
-    (check "jit-compiled?: #f for a closure with upvalues" (jit-compiled? add5) #f)
-    (check "jit-refusal-reason: a string for a closure with upvalues"
-           (string? (jit-refusal-reason add5)) #t))
-  ;; Refused by the code generator: its own message is kept.
-  (let ()
-    (define (qq x) `(a ,x))
-    (jit-compile! qq)
-    (check "jit-compiled?: #f for an unsupported form" (jit-compiled? qq) #f)
-    (check "jit-refusal-reason: names the unsupported form"
-           (jit-refusal-reason qq) "JIT: unsupported special form 'quasiquote'")
-    (check "refused procedure still works" (qq 1) '(a 1)))
-  ;; #370: non-tail self-calls are refused.
-  (check "JIT #370: a non-tail self-call is refused" (jit-compiled? jit-370-len) #f)
-  (check "JIT #370: the refusal reason is recorded"
-         (string? (jit-refusal-reason jit-370-len)) #t)
-  (check "JIT #372: a case clause with => is refused" (jit-compiled? jit-372-case) #f))
 
 ;;; 18. Global redefinition of an arithmetic operator must deopt already-
 ;;; JIT-compiled closures and stop future fast-pathing (issue #118) ──────────

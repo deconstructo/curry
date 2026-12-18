@@ -1965,11 +1965,11 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
      * errors ("apply: not a procedure", "unbound variable") instead of
      * declining JIT promotion, since maybe_jit_bcc compiles a chunk's raw,
      * un-macro-expanded src_lambda with no eligibility check at all.
-     * Throwing here is caught by curry_llvm_jit_compile, which stores
-     * V_FALSE into jit_val -- permanently and safely pinning the closure
-     * to the bytecode interpreter, exactly the same fallback already used
-     * a few lines above maybe_jit_bcc's own call site for the unrelated
-     * target_env/define-library bailout (runtime.c). */
+     * Throwing here is caught by the entry point (curry_jit_eval_expr falls
+     * back to the bytecode compiler). The automatic tiering that used to
+     * compile a chunk's src_lambda through here, and pinned a refused
+     * closure to the interpreter, has been removed: only curry-jit-eval and
+     * curry_emit_llvm reach this code now. */
     if (vis_symbol(op) && !cc.lookup(as_sym(op)->data)) {
         static const std::unordered_set<std::string> UNSUPPORTED_FORMS = {
             "quasiquote", "unquote", "unquote-splicing",
@@ -1997,10 +1997,10 @@ static Value *emit_expr(CompileCtx &cc, val_t expr) {
          * gap (issue #114) is closed at the bytecode-compiler level
          * instead, upstream of codegen ever running: resolve_macro
          * (compiler.c) marks Chunk::uses_local_macro (chunk.h) on every
-         * chunk from a local-macro reference up to the one owning it, and
-         * maybe_jit_bcc (runtime.c) refuses JIT promotion for such a
-         * chunk before curry_llvm_jit_compile is ever called -- this
-         * function never sees a let-syntax-local macro call at all. */
+         * chunk from a local-macro reference up to the one owning it. The
+         * automatic source JIT used that flag to refuse such chunks before
+         * calling this function; it has been removed, and curry-jit-eval and
+         * curry_emit_llvm compile a form directly, without a chunk. */
         val_t *slot = env_lookup_slot(GLOBAL_ENV, S(name));
         /* Issue #153: GLOBAL_ENV slot, concurrently writable -- see
          * jit.cpp's curry_jit_global_lookup for the identical fix. */

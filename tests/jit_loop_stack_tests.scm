@@ -1,5 +1,8 @@
 ;;; A JIT-compiled named-let loop does not use C stack on every iteration (#421).
 ;;;
+;;; (The source-based JIT that this was written for has been removed, and the
+;;; test now runs on the bytecode translator; the property is the same.)
+;;;
 ;;; The source JIT (src/llvm/codegen.cpp) put the argument array of every
 ;;; call, and the capture array of every closure it built, in an alloca at
 ;;; the point of the call. Inside a loop body that is a dynamic alloca: it
