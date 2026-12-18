@@ -414,9 +414,14 @@ struct Emitter {
         return ch->target_env == V_VOID && !jit_arith_tainted();
     }
 
+    /* True if both operands are fixnums (low two bits 01). Each operand has
+     * to be tested: ((a & b) & 3) == 1 is also true for a fixnum and an
+     * immediate ('(), #t, #f, ...; low bits 11), which then ran the fixnum
+     * path on the immediate's bit pattern (#799). a ^ 1 has zero low bits
+     * exactly when a is a fixnum. */
     Value *is_fixnum2(Value *a, Value *b) {
-        Value *both = B.CreateAnd(B.CreateAnd(a, b), c64(VTAG_MASK));
-        return B.CreateICmpEQ(both, c64(VTAG_FIX));
+        Value *diff = B.CreateOr(B.CreateXor(a, c64(VTAG_FIX)), B.CreateXor(b, c64(VTAG_FIX)));
+        return B.CreateICmpEQ(B.CreateAnd(diff, c64(VTAG_MASK)), c64(0));
     }
     Value *is_pair_val(Value *x, BasicBlock *&checked_end) {
         /* x is a heap pointer (tag 0, not null) whose header type is T_PAIR.
