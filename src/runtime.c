@@ -1044,11 +1044,11 @@ bool jit_arith_tainted(void) {
  * CURRY_JIT_LOG=2  also print one line per chunk when it is compiled or
  *                  refused
  *
- * CURRY_JIT_BACKEND=source    (default) compile from the saved source form
- *                             (src/llvm/codegen.cpp)
- * CURRY_JIT_BACKEND=bytecode  translate the chunk's bytecode
+ * CURRY_JIT_BACKEND=bytecode  (default) translate the chunk's bytecode
  *                             (src/llvm/bcjit.cpp); see
  *                             docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md
+ * CURRY_JIT_BACKEND=source    compile from the saved source form
+ *                             (src/llvm/codegen.cpp), the older backend
  *
  * A refusal is recorded once per chunk in Chunk::jit_refusal (the first
  * reason wins) and can be read with (jit-refusal-reason proc). */
