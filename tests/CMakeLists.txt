@@ -204,6 +204,7 @@ add_test(NAME akkadian      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME eval_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_environment_tests.scm)
 add_test(NAME reader_dotted_list COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_dotted_list_tests.scm)
 add_test(NAME add_mul_first_arg COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/add_mul_first_arg_tests.scm)
+add_test(NAME jit_warm_type_errors COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_warm_type_errors_tests.scm)
 add_test(NAME complex_real_zero_sign COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/complex_real_zero_sign_tests.scm)
 add_test(NAME definite_integral COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/definite_integral_tests.scm)
 add_test(NAME fixnum_gcd_add COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/fixnum_gcd_add_tests.scm)
@@ -505,8 +506,8 @@ if(BUILD_LLVM)
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")
     endforeach()
-    # The bytecode-to-LLVM backend (src/llvm/bcjit.cpp), not yet the
-    # default: its own test file in each mode, and the same core suites
+    # The bytecode-to-LLVM backend (src/llvm/bcjit.cpp), the default: its
+    # own test file in each mode, and the same core suites
     # with every closure it accepts compiled on the first call.
     add_test(NAME jit_bytecode COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_tests.scm)
     add_test(NAME jit_bytecode_source_force COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_tests.scm)
@@ -516,7 +517,7 @@ if(BUILD_LLVM)
                          ENVIRONMENT "CURRY_JIT=force;CURRY_JIT_BACKEND=bytecode")
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop jit_warm_type_errors)
         add_test(NAME jit_bc_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_bc_force_${t} PROPERTIES
