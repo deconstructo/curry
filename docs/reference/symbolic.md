@@ -569,6 +569,16 @@ A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients 
 
 Coefficients may be symbolic, as long as they do not contain a variable in `vars`. With symbolic coefficients the system must be square and have at most 6 unknowns. It is solved by Cramer's rule, and a determinant that is not exactly zero is taken to be nonzero, as `solve` does for a leading coefficient. If the coefficients are all numbers, the right sides may be symbolic and the system is reduced by rows, with up to 64 unknowns.
 
+### A function application as the unknown
+
+`solve`, `solve-system`, `groebner` and the `poly-` functions accept an application such as `(sin x)` or `(f x)` where they expect a variable. It is treated as independent of everything else: `(solve (- (sin x) x) (sin x))` gives `(x)`. A sum, product or power is refused as an unknown.
+
+### `groebner`
+
+`(groebner polys vars)` returns the reduced basis in lex order, the first variable highest, each element with leading coefficient 1. An inconsistent system gives `(1)`.
+
+Coefficients must be numbers, so list every other symbol and function application in `vars`. Flonums are converted to their exact values and the result back to flonums, which means that rounding error can make a system inconsistent. A computation that grows too large raises; the limits include 16 variables and 256 basis elements.
+
 ### `isolate`
 
 `(isolate eq x)` takes an equation where `x` appears exactly once and returns a list of equations `(= x value)`, one for each value of `x` that satisfies it. It works from the operator at the root of the side holding `x`, applying the inverse to the other side until `x` stands alone.

@@ -20,13 +20,8 @@ extern void scm_raise(val_t kind, const char *fmt, ...) __attribute__((noreturn)
  *
  * Tensor is defined in object.h as:
  *   typedef struct { Hdr hdr; uint32_t ndim, size; uint32_t dims[]; } Tensor;
- *   with double data[] packed immediately after dims[ndim].
+ *   with the doubles after dims[ndim], padded to their alignment.
  * ========================================================================= */
-
-/* Tensor data pointer: packed after dims[ndim] */
-static inline double *tensor_data(Tensor *t) {
-    return (double *)(t->dims + t->ndim);
-}
 
 /* =========================================================================
  * Matrix allocation & helpers
@@ -184,7 +179,7 @@ val_t tensor_make(uint32_t ndim, const uint32_t *dims) {
         size *= dims[i];
     }
     /* Layout: Tensor header + dims[ndim] uint32_t + size doubles */
-    size_t nb = sizeof(Tensor) + ndim * sizeof(uint32_t) + size * sizeof(double);
+    size_t nb = tensor_bytes(ndim, size);
     Tensor *t = (Tensor *)gc_alloc_atomic(nb);
     t->hdr.type  = T_TENSOR;
     t->hdr.flags = 0;
@@ -197,7 +192,7 @@ val_t tensor_make(uint32_t ndim, const uint32_t *dims) {
 
 static Tensor *tensor_clone_raw(val_t v) {
     Tensor *src = as_tensor(v);
-    size_t nb = sizeof(Tensor) + src->ndim * sizeof(uint32_t) + src->size * sizeof(double);
+    size_t nb = tensor_bytes(src->ndim, src->size);
     Tensor *dst = (Tensor *)gc_alloc_atomic(nb);
     memcpy(dst, src, nb);
     return dst;
@@ -290,7 +285,7 @@ val_t tensor_reshape(val_t t, uint32_t ndim, const uint32_t *new_dims) {
     }
     if (new_size != src->size)
         scm_raise(V_FALSE, "tensor-reshape: size mismatch (%u vs %u)", new_size, src->size);
-    size_t nb = sizeof(Tensor) + ndim * sizeof(uint32_t) + new_size * sizeof(double);
+    size_t nb = tensor_bytes(ndim, new_size);
     Tensor *dst = (Tensor *)gc_alloc_atomic(nb);
     dst->hdr.type  = T_TENSOR;
     dst->hdr.flags = 0;

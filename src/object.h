@@ -958,15 +958,33 @@ typedef struct {
 } Matrix;
 
 /* Tensor: an N-dimensional array of doubles stored in row-major order.
- * Layout: Tensor header + dims[ndim] uint32_t + data[size] double.
- * The data pointer is obtained via tensor_data(t) = (double *)(t->dims + t->ndim).
+ * Layout: Tensor header, dims[ndim] uint32_t, four bytes of padding if ndim is
+ * odd (so that the doubles are aligned, #751), then data[size] double. Get the
+ * data with tensor_data() and the allocation size with tensor_bytes().
  * GC-atomic (no interior val_t pointers). */
 typedef struct {
     Hdr      hdr;
     uint32_t ndim;     /* number of dimensions */
     uint32_t size;     /* total element count = product of dims */
-    uint32_t dims[];   /* ndim dimension sizes; doubles follow immediately after */
+    uint32_t dims[];   /* ndim dimension sizes; see above for the doubles */
 } Tensor;
+
+#ifdef __cplusplus   /* the LLVM sources include this header too */
+static_assert(sizeof(Tensor) % alignof(double) == 0, "Tensor data would be misaligned");
+#else
+_Static_assert(sizeof(Tensor) % _Alignof(double) == 0, "Tensor data would be misaligned");
+#endif
+
+/* The bytes before the doubles. */
+static inline size_t tensor_data_offset(uint32_t ndim) {
+    return sizeof(Tensor) + ((size_t)ndim + (ndim & 1)) * sizeof(uint32_t);
+}
+static inline size_t tensor_bytes(uint32_t ndim, uint32_t size) {
+    return tensor_data_offset(ndim) + (size_t)size * sizeof(double);
+}
+static inline double *tensor_data(Tensor *t) {
+    return (double *)((char *)t + tensor_data_offset(t->ndim));
+}
 
 /* ---- Convenience casts ---- */
 #define as_pair(v)    vunptr(Pair,       v)

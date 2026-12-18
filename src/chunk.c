@@ -145,6 +145,7 @@ Chunk *chunk_new(void) {
     c->source_name = NULL;
     c->glob_cache = NULL;
     c->glob_cache_lock = 0;
+    c->jit_calls = 0;
     c->module_form_cache = NULL;
     c->local_debug = NULL;
     c->local_debug_len = 0;

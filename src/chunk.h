@@ -164,15 +164,18 @@ typedef struct {
 
     /* LLVM JIT code shared by every closure of this chunk (issue #288):
      * 0 = not compiled yet, V_FALSE = being compiled or not compilable,
-     * a T_JITCLOSURE = compiled. With the source backend only closures
-     * without upvalues use it (closures with upvalues are never compiled
-     * there, issue #291), so the code is the same for all of them. With the
-     * bytecode backend (CURRY_JIT_BACKEND=bytecode) every closure of the
-     * chunk uses it, upvalues included: the native function takes its
-     * closure as an argument. Without this cache each new closure instance
-     * reached the call threshold on its own and was compiled again, and
+     * a T_JITCLOSURE = compiled. Every closure of the chunk uses it,
+     * upvalues included: the native function takes its closure as an
+     * argument. Without this cache each new closure instance reached the
+     * call threshold on its own and was compiled again, and
      * LLVM keeps every compiled module. */
     val_t  jit_shared;
+
+    /* Calls made to closures of this chunk, all instances together, counted
+     * until the chunk is compiled. Per chunk, not per closure: a closure
+     * made in a loop is called once, and a per-closure count never reached
+     * the threshold, so every call of it ran in a nested interpreter. */
+    uint32_t jit_calls;
 
     /* Why the JIT refused this chunk, or NULL if it has not refused it
      * (not tried yet, or compiled). Set once (first reason wins) by

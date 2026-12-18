@@ -572,9 +572,16 @@ void vm_reset(void) {
 
 /* Forward declaration — defined in eval.c where scm_cons / symbol.h are available. */
 void maybe_jit_bcc(BcClosure *cl);
+void jit_adopt_shared(BcClosure *cl);   /* runtime.c: take the chunk's compiled code, if any */
 
 /* Quick inline guard: skip the call for the common case where jit_val is
  * already decided. */
+/* A closure made after its chunk was compiled has no native code yet; give it
+ * the chunk's before the call site decides how to run it. */
+static inline void vm_adopt_jit(BcClosure *cl) {
+    if (cl->jit_val == V_VOID) jit_adopt_shared(cl);
+}
+
 static inline void vm_maybe_jit(BcClosure *cl) {
     if (vm_debug_active) return;  /* JIT'd code bypasses breakpoints */
     if (cl->jit_val != V_VOID) return;
@@ -591,7 +598,6 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
     cl->hdr.fwd     = 0;
     cl->chunk       = chunk;
     cl->upval_count = nupvals;
-    cl->call_count  = 0;
     cl->jit_val     = V_VOID;
     for (int i = 0; i < nupvals; i++) cl->upvals[i] = NULL;
     return cl;
@@ -1699,6 +1705,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
+                vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
@@ -1736,6 +1743,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
+                vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
@@ -1784,6 +1792,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * unlike callee identity (statically proven), jit_val is NOT
              * statically known and must still be checked every
              * iteration. */
+            vm_adopt_jit(cl);
             if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
                 && curry_profiling_level == 0 && !vm_debug_active) {
                 vm_check_arity(cl, argc2);
@@ -1837,6 +1846,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
+                vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
@@ -1886,6 +1896,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
+                vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
@@ -2627,10 +2638,33 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
      * frame is large (its handler table). Counting it here, as the source
      * backend's curry_jit_apply_arr does, makes the depth limit in
      * jit_invoke send deep native/bytecode alternation back to bytecode
-     * before the C stack runs out. */
-    g_jit_call_depth++;
+     * before the C stack runs out.
+     *
+     * A thread-local variable is a function call on macOS, so this function
+     * looks g_jit_call_depth up once. The common case, a callee that already
+     * has native code, is called directly: it does what apply_arr and
+     * jit_invoke do for it (the same checks, the same two depth levels:
+     * one for this function, one for the invocation) without the two extra
+     * calls and the lookups they make. */
+    int *depth = &g_jit_call_depth;
+    if (vis_bcclosure(callee)) {
+        BcClosure *cl = as_bcclosure(callee);
+        vm_adopt_jit(cl);
+        if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+            && curry_profiling_level == 0) {
+            vm_check_arity(cl, argc);
+            typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
+            JitClosure *jc = as_jitclos(cl->jit_val);
+            uint64_t *third = (jc->hdr.flags & JITC_BYTECODE) ? (uint64_t *)cl : (uint64_t *)jc->caps;
+            *depth += 2;
+            val_t r = (val_t)((jit_fn_t)GC_REVEAL_POINTER(jc->fn))(argc, (uint64_t *)args, third);
+            *depth -= 2;
+            return r;
+        }
+    }
+    (*depth)++;
     val_t r = apply_arr(callee, argc, args);
-    g_jit_call_depth--;
+    (*depth)--;
     return r;
 }
 

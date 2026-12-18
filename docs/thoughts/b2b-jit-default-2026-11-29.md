@@ -2,6 +2,8 @@
 
 Status: measurements done 2026-11-29; plan proposed, one decision open. No code has changed.
 
+**Update 2026-12-19: the default switch (step 4) is already in the code.** `g_jit_bytecode = true` in `src/runtime.c`, and `(jit-backend)` returns `bytecode` with no environment variable set. The text below that calls the source backend "the default" describes the situation when it was written. Still open: step 5 (what to do with `codegen.cpp`) and the call-path cost described in `full-continuations-design-2026-12-19.md`.
+
 Companion to `jit-bytecode-translator-plan-2026-11-15.md` (phases 0 and 1 are on `main`; phases 2 to 4 are not) and `eval-elimination-b2-2026-11-29.md` (B2a, finished: the tree-walker is gone).
 
 **Update 2026-12-19, step 5 decided: option C.** The automatic source path (`CURRY_JIT_BACKEND=source`, source tiering, `JR_NO_SOURCE`, `JR_UPVALUES`, `JR_LIBRARY_ENV`, `JR_LOCAL_MACRO`) is removed. `codegen.cpp` stays for `curry-jit-eval` and `curry_emit_llvm`.

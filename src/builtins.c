@@ -3176,8 +3176,11 @@ static val_t prim_control_depth(int ac, val_t *av, void *ud) {
 
 static val_t prim_eval(int ac, val_t *av, void *ud) {
     (void)ud;
-    val_t env = (ac >= 2 && vis_env(av[1])) ? av[1] : GLOBAL_ENV;
-    return vm_eval(av[0], env);
+    /* Never fall back to the global environment for a wrong argument: the
+     * caller may be trying to restrict what the expression can see (#780). */
+    if (ac >= 2 && !vis_env(av[1]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "eval: not an environment");
+    return vm_eval(av[0], ac >= 2 ? av[1] : GLOBAL_ENV);
 }
 static val_t prim_interaction_env(int ac, val_t *av, void *ud) { (void)ac;(void)av;(void)ud; return GLOBAL_ENV; }
 /* R5RS 6.5, for (scheme r5rs); 5 is the only report we have. */

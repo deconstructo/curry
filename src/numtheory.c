@@ -994,6 +994,8 @@ static val_t prim_partition_count(int ac, val_t *av, void *ud) {
 /* Continued fractions                                                    */
 /* ---------------------------------------------------------------------- */
 
+#define CF_MAX_TERMS 100000
+
 /* For exact rational x, compute the (always terminating) CF expansion. */
 static val_t cf_exact(val_t x) {
     val_t out = V_NIL;
@@ -1028,7 +1030,11 @@ static val_t prim_continued_fraction(int ac, val_t *av, void *ud) {
     int terms = 50;
     if (ac >= 2) {
         if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "continued-fraction: terms must be a fixnum");
-        terms = (int)vunfix(av[1]);
+        /* A double's expansion can go on for as long as it is asked to (#763);
+         * cast only once in range, so that 2^32 is not 0. */
+        if (vunfix(av[1]) > CF_MAX_TERMS)
+            scm_raise(V_FALSE, "continued-fraction: at most %d terms", CF_MAX_TERMS);
+        terms = vunfix(av[1]) < 0 ? 0 : (int)vunfix(av[1]);
     }
     val_t x = av[0];
     if (vis_fixnum(x) || vis_bignum(x) || vis_rational(x))
