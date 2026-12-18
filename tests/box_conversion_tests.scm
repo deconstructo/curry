@@ -29,11 +29,13 @@
 (check "a counter closure" (list (c1) (c2)) '(3 2))
 (check "a counter has a box" (has-op? make-counter "BOX_LOCAL") #t)
 
-;; 2. Only variables that are both captured and assigned are boxed.
+;; 2. Every assigned variable is boxed, captured or not (full continuations: a
+;; re-entered stack copy would otherwise undo the set!); a variable that is only
+;; captured, or neither, is not.
 (define (assigned-only) (let ((n 0)) (set! n (+ n 1)) n))
 (define (captured-only) (let ((n 5)) ((lambda () n))))
 (define (neither x) (+ x 1))
-(check "assigned but not captured: no box" (has-op? assigned-only "BOX_LOCAL") #f)
+(check "assigned but not captured: boxed" (has-op? assigned-only "BOX_LOCAL") #t)
 (check "captured but not assigned: no box" (has-op? captured-only "BOX_LOCAL") #f)
 (check "neither: no box" (has-op? neither "BOX_LOCAL") #f)
 (check "their results" (list (assigned-only) (captured-only) (neither 1)) '(1 5 2))

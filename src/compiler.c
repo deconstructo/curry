@@ -1754,7 +1754,10 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
     *ids = s.next_id;
     *need_plan = NULL;
     for (int i = 0; i < s.next_id; i++) {
-        if ((s.flags[i] & (BOX_CAPTURED | BOX_ASSIGNED)) == (BOX_CAPTURED | BOX_ASSIGNED)) {
+        /* Full continuations (prototype): copying the stack on re-entry restores
+         * every unboxed local, so a set! that is not captured by a closure would be
+         * undone. Box every assigned local, not only the captured ones. */
+        if (s.flags[i] & BOX_ASSIGNED) {
             if (!*need_plan) {
                 *need_plan = (uint8_t *)gc_alloc_atomic((size_t)s.next_id);
                 memset(*need_plan, 0, (size_t)s.next_id);

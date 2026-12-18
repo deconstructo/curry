@@ -190,6 +190,11 @@ static inline void vm_note_overflow(void) { if (vm) vm->overflowed = true; }
    Returns the result value. */
 val_t vm_run(BcClosure *closure, int argc);
 
+/* call/cc-full (prototype): the interpreter handles a direct call of this
+   primitive itself (vm_special_call); this body only runs when it is called
+   some other way, and raises. */
+val_t prim_call_cc_full(int ac, val_t *av, void *ud);
+
 /* Convenience: compile and run a top-level expression */
 val_t vm_eval(val_t expr, val_t env);
 

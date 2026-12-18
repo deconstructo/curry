@@ -71,6 +71,7 @@ add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOU
 add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
 add_test(NAME invalid_input COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/invalid_input_tests.scm)
 add_test(NAME import_sets COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/import_sets_tests.scm)
+add_test(NAME full_continuations COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_tests.scm)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
 add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_form_shadowing_tests.scm)

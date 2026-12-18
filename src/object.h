@@ -473,8 +473,11 @@ typedef struct {
  * Full delimited continuations are a future extension. */
 typedef struct Continuation {
     Hdr   hdr;
-    void *jmpbuf;    /* heap-allocated jmp_buf */
+    void *jmpbuf;    /* heap-allocated jmp_buf; NULL for a full continuation */
     val_t result;    /* written before longjmp */
+    void *full;      /* FullCont (vm.c): a copy of the VM frames and stack, which
+                        can be entered more than once; NULL for an escape-only
+                        continuation. See docs/thoughts/full-continuations-design-2026-12-19.md */
 } Continuation;
 
 /* Message queue (ring buffer, grown as needed) */
