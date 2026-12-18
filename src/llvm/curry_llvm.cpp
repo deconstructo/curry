@@ -217,48 +217,6 @@ static void jit_copy_error(char *errbuf, size_t errlen, const char *msg) {
     }
 }
 
-val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
-    if (errbuf && errlen) errbuf[0] = '\0';
-    if (!g_initialised.load()) {
-        jit_copy_error(errbuf, errlen, "LLVM backend not initialised");
-        return V_VOID;
-    }
-
-    static std::atomic<uint64_t> seq{0};
-    std::string fn_name = "curry_jit_" + std::to_string(seq.fetch_add(1));
-
-    CodegenPhase phase;
-    if (phase.stopped()) { jit_copy_error(errbuf, errlen, "the process is exiting"); return V_VOID; }
-    try {
-        auto ctx = curry::JITSession::make_context();
-        auto *ctx_ptr = ctx.get();
-        /* IR generation uses a fresh LLVMContext per call — can run concurrently. */
-        auto M = curry::codegen_expr(*ctx_ptr, src_lambda, fn_name);
-
-        /* add_module + lookup on the shared JIT session must be serialized. */
-        uint64_t addr;
-        phase.leave();
-        {
-            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
-            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-            addr = curry::JITSession::instance().lookup(fn_name);
-            curry::JITSession::instance().name_for_profilers("<source-compiled>");
-        }
-        /* Call the compiled thunk outside the lock: it may trigger more JIT. */
-        auto *fn = reinterpret_cast<val_t (*)()>(addr);
-        val_t result = fn();
-        if (vis_jitclosure(result)) return result;
-        jit_copy_error(errbuf, errlen, "compiled code did not produce a procedure");
-        return V_VOID;
-    } catch (const std::exception &e) {
-        jit_copy_error(errbuf, errlen, e.what());
-        return V_VOID;  /* keep using bytecode */
-    } catch (...) {
-        jit_copy_error(errbuf, errlen, "unknown error in the code generator");
-        return V_VOID;
-    }
-}
-
 /* "name (file:line)", for the perf map. */
 static std::string chunk_label(const Chunk *c) {
     std::string s = c->name ? c->name : "lambda";

@@ -1893,10 +1893,10 @@ static val_t prim_jit_compile(int ac, val_t *av, void *ud) {
     return proc;
 }
 static val_t prim_jit_backend(int ac, val_t *av, void *ud) {
-    /* (jit-backend) — 'source or 'bytecode: what hot closures are compiled
-     * from (CURRY_JIT_BACKEND). */
+    /* (jit-backend) — what hot closures are compiled from. Always 'bytecode:
+     * the source backend that used to be selectable is gone. */
     (void)ac; (void)av; (void)ud;
-    return sym_intern_cstr(jit_backend_is_bytecode() ? "bytecode" : "source");
+    return sym_intern_cstr("bytecode");
 }
 static val_t prim_jit_compiled_p(int ac, val_t *av, void *ud) {
     /* (jit-compiled? proc) — #t if proc has been compiled to native code. */

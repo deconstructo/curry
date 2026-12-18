@@ -36,8 +36,6 @@ that is called once is not compiled either.
 | `CURRY_JIT=on` | Default: compile a closure after 50 calls |
 | `CURRY_JIT=off` | Never compile; `jit-compile!` does nothing, and `curry-jit-call` / `curry-jit-eval` run on bytecode |
 | `CURRY_JIT=force` | Compile on the first call. For testing: everything the JIT accepts runs as native code from the start |
-| `CURRY_JIT_BACKEND=bytecode` | Default: translate the procedure's bytecode (see below) |
-| `CURRY_JIT_BACKEND=source` | Compile from the saved source form of the procedure (the old default; refuses closures that capture variables and library code) |
 | `CURRY_JIT_LOG=1` | At exit, print to stderr how many chunks were compiled and how many were refused, by reason |
 | `CURRY_JIT_LOG=2` | Also print one line for each chunk when it is compiled or refused |
 | `CURRY_JIT_PERF_MAP=1` | Write `/tmp/perf-<pid>.map` so Linux `perf` can name compiled procedures (see below) |
@@ -67,26 +65,23 @@ stays in `/tmp` after the program ends, because `perf report` reads it then.
 A child made by `fork` writes no map. macOS has no `perf`, and
 Instruments does not read this file.
 
-With `CURRY_JIT_BACKEND=source` the names are only `<source-compiled>`.
+## What is compiled
 
-## The bytecode backend (the default since B2b)
+The JIT translates the bytecode the VM runs, not the Scheme source. Macros
+are already expanded in bytecode and variables are already resolved, so it
+compiles closures that capture variables, procedures inside a
+`define-library`, procedures that use macros or any special form, and named
+lets that call themselves outside tail position. It refuses a procedure only
+if it contains an instruction the translator does not handle yet: currently
+exception handlers (`guard`, `with-exception-handler`), multiple values
+(`values`, `call-with-values`), `apply`, and `import` inside a procedure.
 
-`CURRY_JIT_BACKEND=bytecode` selects a second code generator that translates
-the bytecode the VM runs instead of the Scheme source. It is the default;
-`CURRY_JIT_BACKEND=source` selects the old one. `(jit-backend)` returns `source` or `bytecode`.
-
-Because macros are already expanded in bytecode and variables are already
-resolved, it compiles what the source backend refuses: closures that capture
-variables, procedures inside a `define-library`, procedures that use macros
-or any special form, and named lets that call themselves outside tail
-position. It refuses a procedure only if it contains an instruction the
-translator does not handle yet: currently exception handlers (`guard`,
-`with-exception-handler`), multiple values (`values`, `call-with-values`),
-`apply`, and `import` inside a procedure.
-
-It is slower than the source backend on simple arithmetic loops for now:
-each instruction is a call into the VM's own code. The plan and the later
-phases that make it fast are in
+There used to be a second backend that compiled from the source form
+(`CURRY_JIT_BACKEND=source`). It is removed. `CURRY_JIT_BACKEND` is read only
+to warn about a value other than `bytecode`, and `(jit-backend)` always
+returns `bytecode`. The source code generator (`src/llvm/codegen.cpp`) stays
+for `curry-jit-eval` and for ahead-of-time `.ll` / `.bc` output. The plan and
+the phases that made the translator fast are in
 [`../thoughts/jit-bytecode-translator-plan-2026-11-15.md`](../thoughts/jit-bytecode-translator-plan-2026-11-15.md).
 
 ## Speed
