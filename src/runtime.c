@@ -963,8 +963,8 @@ void check_c_stack_depth(const char *context) {
  * ordinary variable's address -- they reject a C11 _Atomic-qualified
  * type outright (that qualifier is for the separate stdatomic.h
  * atomic_load/atomic_store function-style API instead). Matches every
- * other atomic variable already in this file (cl->jit_val, cl->call_count
- * in BcClosure, vm.h), all plain-typed. */
+ * other atomic variable already in this file (cl->jit_val in BcClosure,
+ * ch->jit_calls in Chunk), all plain-typed. */
 static int g_jit_arith_snapshot_ready = 0;
 static int g_jit_arith_tainted        = 0;
 
@@ -1259,6 +1259,21 @@ const char *jit_closure_refusal(const BcClosure *cl) {
 }
 #endif
 
+/* A closure made after its chunk was compiled starts with no native code of
+ * its own. Give it the chunk's now, so that its first call is native: a
+ * closure made in a loop is often called only once. Compiling is left to
+ * maybe_jit_bcc; this only adopts code that exists. */
+void jit_adopt_shared(BcClosure *cl) {
+#ifdef BUILD_LLVM
+    if (__atomic_load_n(&cl->jit_val, __ATOMIC_ACQUIRE) != V_VOID) return;
+    val_t shared = __atomic_load_n(&cl->chunk->jit_shared, __ATOMIC_ACQUIRE);
+    if (vis_jitclosure(shared) && jit_gate(cl) == JR_NONE)
+        __atomic_store_n(&cl->jit_val, shared, __ATOMIC_RELEASE);
+#else
+    (void)cl;
+#endif
+}
+
 /* Called from vm.c (OP_CALL / OP_TAIL_CALL inline) and apply_arr below. */
 void maybe_jit_bcc(BcClosure *cl) {
 #ifdef BUILD_LLVM
@@ -1282,7 +1297,7 @@ void maybe_jit_bcc(BcClosure *cl) {
     }
     if (shared == V_FALSE) return;   /* being compiled, or not compilable */
     uint32_t threshold = (g_jit_mode == JIT_MODE_FORCE) ? 1u : JIT_THRESHOLD;
-    if (__atomic_fetch_add(&cl->call_count, 1u, __ATOMIC_RELAXED) + 1 < threshold) return;
+    if (__atomic_fetch_add(&ch->jit_calls, 1u, __ATOMIC_RELAXED) + 1 < threshold) return;
     /* Only one thread compiles a chunk; the others stay on bytecode until
      * the result is stored, and nobody retries a chunk that failed. */
     val_t compiled = jit_chunk_code(ch);
@@ -1301,6 +1316,7 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
          * Depth guard prevents C-stack overflow for deeply-recursive functions:
          * beyond JIT_CALL_DEPTH_LIMIT we fall through to the bytecode
          * interpreter which reuses its frame via OP_TAIL_CALL (O(1) C-stack). */
+        jit_adopt_shared(cl);   /* a new closure of a compiled chunk runs its code at once */
         if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
             && curry_profiling_level == 0) {
             vm_check_arity(cl, argc);

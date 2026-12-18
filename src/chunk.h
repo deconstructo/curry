@@ -174,6 +174,12 @@ typedef struct {
      * LLVM keeps every compiled module. */
     val_t  jit_shared;
 
+    /* Calls made to closures of this chunk, all instances together, counted
+     * until the chunk is compiled. Per chunk, not per closure: a closure
+     * made in a loop is called once, and a per-closure count never reached
+     * the threshold, so every call of it ran in a nested interpreter. */
+    uint32_t jit_calls;
+
     /* Why the JIT refused this chunk, or NULL if it has not refused it
      * (not tried yet, or compiled). Set once (first reason wins) by
      * jit_note_refusal in runtime.c; read by (jit-refusal-reason proc) and
