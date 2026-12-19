@@ -90,13 +90,16 @@ typedef struct {
      * contain, so a continuation needs to know it: when the frame returns
      * after a re-entry, its result goes where the VM caller's pending call
      * (found with chunk_pending_call) expects it, not to a C frame. Nothing
-     * reads FRAME_FROM_C yet: the re-entry code of the next step does. The
-     * Debug check in vm.c tests only chunk_pending_call (full-continuations
-     * design, section 4.3). */
-    uint8_t   flags;   /* FRAME_CALLEE_SLOT | FRAME_FROM_C */
+     * reads FRAME_FROM_C only to classify a stack (vm_frames_barrier).
+     * FRAME_FIXUP: set on a FRAME_FROM_C frame when a full continuation is
+     * entered. Its C caller is gone, so when it returns, pop_frame also
+     * removes the operands of the caller's pending call (found with
+     * chunk_pending_call) and, if that call was a tail call, returns from the
+     * caller too (full-continuations design, section 4.3). */
+    uint8_t   flags;   /* FRAME_CALLEE_SLOT | FRAME_FROM_C | FRAME_FIXUP */
 } CallFrame;
 /* CallFrame::flags */
-enum { FRAME_CALLEE_SLOT = 1, FRAME_FROM_C = 2 };
+enum { FRAME_CALLEE_SLOT = 1, FRAME_FROM_C = 2, FRAME_FIXUP = 4 };
 
 /*
  * VmHandlerInfo — saved VM state for one OP_PUSH_HANDLER frame.
@@ -140,6 +143,8 @@ typedef struct VM {
     VmHandlerInfo handler_stack[VM_HANDLERS_MAX]; /* exception save state */
     int           handler_count;                  /* active handler depth */
     uint32_t      run_serial;                     /* vm_run activations started (a handler's jmp_buf lives in one) */
+    val_t         pend_k;                         /* a full continuation being entered from deep in the C stack ... */
+    val_t         pend_val;                       /* ... and the value it is given (read by the outermost vm_run) */
 
     /* Registry of live VMs, read by the GC root callback in vm.c. Only
      * changed while holding Boehm's allocation lock. */

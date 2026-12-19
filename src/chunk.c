@@ -454,7 +454,7 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
     }
 }
 
-int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot) {
+int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci) {
     if (!c || !c->code || ip <= c->code || ip > c->code + c->code_len) return -1;
     int target = (int)(ip - c->code), pc = 0, last = -1;
     while (pc < target) {
@@ -466,8 +466,24 @@ int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *calle
     if (pc != target || last < 0) return -1;
     uint8_t op = c->code[last];
     const int opn = opcode_narrow(op), iw = opn != op ? 2 : 1;
-    if (opn == OP_CALL)        { *argc = c->code[last + 1];      *callee_slot = true;  return 1; }
-    if (opn == OP_CALL_GLOBAL) { *argc = c->code[last + 1 + iw]; *callee_slot = false; return 1; }
+    if (global_ci) *global_ci = -1;
+    if (opn == OP_CALL || opn == OP_TAIL_CALL) {
+        *argc = c->code[last + 1]; *callee_slot = true;
+        return opn == OP_CALL ? 1 : 2;
+    }
+    if (opn == OP_SELF_TAIL_CALL) {
+        /* No callee slot: the callee is the running closure itself. The
+         * interpreter hands the call to native code when the closure has
+         * some, and waits for it like for any tail call. */
+        *argc = c->code[last + 1]; *callee_slot = false;
+        if (global_ci) *global_ci = CHUNK_CALLEE_SELF;
+        return 2;
+    }
+    if (opn == OP_CALL_GLOBAL || opn == OP_TAIL_CALL_GLOBAL) {
+        *argc = c->code[last + 1 + iw]; *callee_slot = false;
+        if (global_ci) *global_ci = iw == 2 ? (c->code[last + 1] | (c->code[last + 2] << 8)) : c->code[last + 1];
+        return opn == OP_CALL_GLOBAL ? 1 : 2;
+    }
     return 0;
 }
 

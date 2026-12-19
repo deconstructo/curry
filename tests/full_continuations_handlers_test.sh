@@ -13,10 +13,6 @@
 # scripts and reads what they print.
 # Usage: full_continuations_handlers_test.sh <curry>
 curry=$1
-# CURRY_JIT=force compiles every function to native code, and a native frame
-# under a capture is not supported yet (see the design note): skip there, as
-# full_continuations_tests.scm does.
-if [ "$CURRY_JIT" = force ]; then echo "skipped: native frames are not supported yet"; exit 0; fi
 dir=$(mktemp -d) || exit 1
 bad=0
 
@@ -58,6 +54,40 @@ cat > "$dir/same.scm" <<'SCM'
 SCM
 got=$("$curry" --clear-cache "$dir/same.scm" 2>&1)
 [ "$got" = 3 ] || { echo "FAIL: re-entry under the same handler gave: $got"; bad=1; }
+
+# A handler (OP_PUSH_HANDLER) keeps its jmp_buf in the C frame of its dispatch
+# loop, and entering a continuation from deeper in the C stack abandons those
+# frames, so it is refused while a handler is installed. hot is native (forced; the first call only warms it)
+# and calls cold, which the JIT refuses (it pushes a handler), so cold runs in a
+# nested vm_run; the thunk captures and re-enters inside it, which needs the
+# nested run's C frame to go.
+cat > "$dir/nested.scm" <<'SCM'
+(define k #f)
+(define n 0)
+(define armed #f)
+(define (cold)
+  (with-exception-handler (lambda (e) (display (error-object-message e)) (newline) 0)
+    (lambda ()
+      (call/cc-full (lambda (c) (set! k c)))
+      (set! n (+ n 1))
+      (if (and armed (< n 4)) (k 1))
+      n)))
+(define (hot) (+ 1 (cold)))
+(hot)
+(set! armed #t)
+(set! n 0)
+(display "llvm=") (display (guard (e (#t #f)) (curry-llvm-available?))) (newline)
+(display (hot)) (newline)
+SCM
+got=$(CURRY_JIT=force "$curry" --clear-cache "$dir/nested.scm" 2>&1)
+case $got in
+    *"llvm=#t"*)
+        case $got in
+            *"while an exception handler is installed"*) ;;
+            *) echo "FAIL: entering past a nested vm_run's handler was not refused: $got"; bad=1 ;;
+        esac ;;
+    *) [ "$(printf %s "$got" | tail -1)" = 5 ] || { echo "FAIL: without a JIT the same program gave: $got"; bad=1; } ;;
+esac
 
 rm -rf "$dir"
 [ $bad = 0 ] && echo "full continuations handlers test passed"

@@ -127,6 +127,11 @@ typedef struct ExnHandler {
 extern "C" {
 #endif
 void *ctl_top_handler(void);
+/* The record the outermost vm_run pushes (CTL_REENTRY): what a full continuation
+ * longjmps to when it is entered from deeper in the C stack. NULL if no
+ * outermost vm_run is live; being a record, it goes away with whatever
+ * unwinds past it, exactly as a handler's jmp_buf does. */
+void *ctl_find_reentry(void);
 void *ctl_handler_below(void *h);
 #ifdef __cplusplus
 }
@@ -271,7 +276,7 @@ void vm_handler_count_set(int n);
  * so what was entered after p is gone when p is. It does nothing when p has
  * no record (a longjmp already removed it), which is why unlink sites need
  * no care about which exit path they are on. */
-typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3, CTL_SKIP = 4 } CtlKind;
+typedef enum { CTL_HANDLER = 1, CTL_WIND = 2, CTL_ESCAPE = 3, CTL_SKIP = 4, CTL_REENTRY = 5 } CtlKind;
 void ctl_push(CtlKind kind, void *p);
 void ctl_remove(void *p);
 int  ctl_depth(void);
