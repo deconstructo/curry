@@ -443,6 +443,7 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
     case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
         return iw + 1;
     case OP_CLOSURE: {
+        if (pc + iw >= c->code_len) return -1;   /* the operand bytes are not all there */
         int ci = c->code[pc + 1] | (wide ? c->code[pc + 2] << 8 : 0);
         if (ci >= c->const_len || !vis_type(c->constants[ci], T_CHUNK)) return -1;
         return iw + 2 * vunptr(Chunk, c->constants[ci])->upval_count;

@@ -90,7 +90,8 @@ typedef struct {
      * contain, so a continuation needs to know it: when the frame returns
      * after a re-entry, its result goes where the VM caller's pending call
      * (found with chunk_pending_call) expects it, not to a C frame. Nothing
-     * reads FRAME_FROM_C yet except the Debug check in vm.c (full-continuations
+     * reads FRAME_FROM_C yet: the re-entry code of the next step does. The
+     * Debug check in vm.c tests only chunk_pending_call (full-continuations
      * design, section 4.3). */
     uint8_t   flags;   /* FRAME_CALLEE_SLOT | FRAME_FROM_C */
 } CallFrame;
