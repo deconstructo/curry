@@ -1738,10 +1738,11 @@
       (write-char #\1 out) (write-char #\space out))
     (write-char #\) out)
     (get-output-string out)))
-(check "reader: oversized flat list raises a catchable stack-overflow, not a SIGSEGV"
-       (guard (e (#t 'caught))
-         (read (open-input-string (jit129-flat-list-source 1000000))))
-       'caught)
+;; The list reader is a loop now (#771): a flat list of any length is read, with
+;; no stack use per element. Only nesting (below) is limited by the stack.
+(check "reader: a flat list of a million elements is read, not a stack overflow"
+       (length (read (open-input-string (jit129-flat-list-source 1000000))))
+       1000000)
 (check "reader: deeply nested parens raise a catchable stack-overflow, not a SIGSEGV"
        (guard (e (#t 'caught))
          (read (open-input-string
