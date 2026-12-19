@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797709614294,
+  "lastUpdate": 1797710559883,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34366,6 +34366,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 89.236,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2a72b5cbdfa345d70c0a37a4d9ea2a2e5aee43e4",
+          "message": "Merge pull request #813 from deconstructo/fix/790-806-json\n\nOne strict JSON reader for json, mcp, lsp and graphql; json writer fixes (#790, #806)",
+          "timestamp": "2026-12-20T07:01:52+11:00",
+          "tree_id": "69bd2ce5fb70e9245eb8c96febf5fb1f55866f84",
+          "url": "https://github.com/deconstructo/curry/commit/2a72b5cbdfa345d70c0a37a4d9ea2a2e5aee43e4"
+        },
+        "date": 1797710557827,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.085,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.887,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 124.555,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 125.471,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 41.917,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 67.935,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 57.406,
             "unit": "ms"
           }
         ]
