@@ -111,7 +111,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
 /* ── Special forms ───────────────────────────────────────────────────── */
 
 static void compile_if(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 2, "if");
+    require_arg_range(args, 2, 3, "if");
     val_t test  = vcar(args);  args = vcdr(args);
     val_t then  = vcar(args);  args = vcdr(args);
     val_t els   = vis_pair(args) ? vcar(args) : V_VOID;
@@ -1221,7 +1221,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     while (vis_pair(b)) {
         val_t name = vcar(vcar(b));
         add_local(lc, name);
-        mark_initialised(lc);
+        lc->locals[lc->local_count - 1].depth = -1;   /* uninitialised until its init has run (#752) */
         emit(lc, OP_VOID, line);
         b = vcdr(b);
     }
@@ -1235,6 +1235,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
         val_t init = vcar(vcdr(vcar(b)));
         compile(lc, init, false, line);
         emit_ab(lc, OP_STORE_LOCAL, (uint8_t)(base_slot + i), line);
+        lc->locals[base_slot + i].depth = lc->scope_depth;   /* initialised */
         b = vcdr(b); i++;
     }
 
@@ -2662,7 +2663,8 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* quote */
     case SF_QUOTE:
-        emit_const(c, vis_pair(args) ? vcar(args) : V_NIL, line);
+        require_arg_range(args, 1, 1, "quote");
+        emit_const(c, vcar(args), line);
         return;
 
     /* quasiquote — expand to list-construction code, then compile that */

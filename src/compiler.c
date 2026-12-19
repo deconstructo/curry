@@ -831,6 +831,17 @@ bool is_upvalue_reachable(Compiler *c, val_t name) {
 
 void emit_load(Compiler *c, val_t name, int line) {
     int local = resolve_local(c, name);
+    if (local >= 0 && c->locals[local].depth < 0) {
+        /* A letrec or internal-define variable read in the same function before its
+         * init has run (depth -1): (letrec ((a b) (b 1)) a). Raise when the read
+         * runs, not when it compiles, so a branch that is never taken still works.
+         * A read from a nested lambda goes through an upvalue and is not checked:
+         * it may well run after the init (#752). */
+        emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, sym_intern_cstr("%unassigned-variable")), line);
+        emit_const(c, name, line);
+        emit_ab(c, OP_CALL, 1, line);
+        return;
+    }
     if (local >= 0) {
         emit_ab(c, OP_LOAD_LOCAL, (uint8_t)local, line);
         if (c->locals[local].boxed) emit(c, OP_UNBOX, line);
@@ -875,6 +886,15 @@ void emit_store(Compiler *c, val_t name, int line) {
 
 /* Returns arity; -1 if rest param (improper list).
    Declares each param as a local in c. */
+/* The parameters of one lambda are the only locals its fresh Compiler has
+ * while they are being added, so a name already there is a repeat:
+ * (lambda (x x) x) is an error (#752). */
+static void param_check_unique(Compiler *c, val_t name) {
+    for (int i = 0; i < c->local_count; i++)
+        if (c->locals[i].name == name)
+            scm_raise(V_FALSE, "lambda: duplicate parameter %s", sym_cstr(name));
+}
+
 int compile_params(Compiler *c, val_t params) {
     int arity = 0;
     val_t p = params;
@@ -883,6 +903,7 @@ int compile_params(Compiler *c, val_t params) {
         if (!vis_symbol(name)) {
             scm_raise(V_FALSE, "lambda: a parameter must be a symbol");
         }
+        param_check_unique(c, name);
         add_local(c, name);
         mark_initialised(c);
         box_bind(c, c->local_count - 1);
@@ -892,6 +913,7 @@ int compile_params(Compiler *c, val_t params) {
     if (!vis_nil(p)) {
         /* Rest parameter: (lambda (a b . rest) ...) */
         if (vis_symbol(p)) {
+            param_check_unique(c, p);
             add_local(c, p);
             mark_initialised(c);
             box_bind(c, c->local_count - 1);
@@ -1454,6 +1476,15 @@ void require_min_args(val_t args, int min, const char *form_name) {
                             "%s: ill-formed special form", form_name);
         p = vcdr(p);
     }
+}
+
+/* A special form takes exactly between `min` and `max` operands: (if 1 2 3 4)
+ * and (quote 1 2) are errors, not forms that ignore the extras (#752). */
+void require_arg_range(val_t args, int min, int max, const char *form_name) {
+    int n = scm_list_length(args);
+    if (n < min || n > max)
+        scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
+                       "%s: ill-formed special form", form_name);
 }
 
 /* Tier 2.6 step 1 -- see compiler.h's own comment on this function for

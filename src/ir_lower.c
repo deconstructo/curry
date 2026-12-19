@@ -597,7 +597,7 @@ bool ir_known_body_closed_here(Compiler *c, val_t params, val_t body) {
 
 
 static IRNode *ir_lower_if(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 2, "if");
+    require_arg_range(args, 2, 3, "if");
     val_t test = vcar(args);  args = vcdr(args);
     val_t then = vcar(args);  args = vcdr(args);
     val_t els  = vis_pair(args) ? vcar(args) : V_VOID;
@@ -1112,8 +1112,9 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
         scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)", sym_cstr(head));
 
     if (head == S_QUOTE) {
+        require_arg_range(args, 1, 1, "quote");
         IRNode *n = ir_node_new(c->ir_arena, IR_CONST, tail, line);
-        n->as.konst.value  = vis_pair(args) ? vcar(args) : V_NIL;
+        n->as.konst.value  = vcar(args);
         n->as.konst.quoted = true;
         return n;
     }

@@ -31,6 +31,22 @@ static Port *checked_port(val_t v, const char *who) {
     return as_port(v);
 }
 
+/* R7RS: reading from a closed port, reading from an output port and writing
+ * to a closed port or an input port are errors. They used to return EOF or do
+ * nothing, so a program that wrote to the wrong port lost its output (#752). */
+static Port *checked_input_port(val_t v, const char *who) {
+    Port *p = checked_port(v, who);
+    if (p->flags & PORT_CLOSED) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: port is closed", who);
+    if (!(p->flags & PORT_INPUT)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not an input port", who);
+    return p;
+}
+static Port *checked_output_port(val_t v, const char *who) {
+    Port *p = checked_port(v, who);
+    if (p->flags & PORT_CLOSED) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: port is closed", who);
+    if (!(p->flags & PORT_OUTPUT)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not an output port", who);
+    return p;
+}
+
 static val_t make_port(int flags) {
     Port *p = CURRY_NEW_PINNED(Port);
     p->hdr.type  = T_PORT;
@@ -155,8 +171,7 @@ static int read_utf8_codepoint(Port *p) {
 }
 
 int port_read_char(val_t v) {
-    Port *p = checked_port(v, "read-char");
-    if (p->flags & PORT_CLOSED) return -1;
+    Port *p = checked_input_port(v, "read-char");
     int cp;
     /* Drain the one-codepoint lookahead if present */
     if (p->peeked_cp != -2) {
@@ -172,8 +187,7 @@ int port_read_char(val_t v) {
 int port_line(val_t v) { return checked_port(v, "port-line")->line; }
 
 int port_peek_char(val_t v) {
-    Port *p = checked_port(v, "peek-char");
-    if (p->flags & PORT_CLOSED) return -1;
+    Port *p = checked_input_port(v, "peek-char");
     /* If lookahead is already filled, return it without consuming */
     if (p->peeked_cp != -2) return p->peeked_cp;
     /* Read and buffer a full codepoint */
@@ -293,8 +307,7 @@ static void str_append(Port *p, const void *data, size_t len) {
 }
 
 void port_write_char(val_t v, int cp) {
-    Port *p = checked_port(v, "write-char");
-    if (p->flags & PORT_CLOSED) return;
+    Port *p = checked_output_port(v, "write-char");
     /* Encode as UTF-8 */
     char buf[5]; int len;
     uint32_t u = (uint32_t)cp;
@@ -619,7 +632,10 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
     check_c_stack_depth("write");
     char buf[64];
     if (vis_nil(v))      { port_write_string(port, "()", 2); return; }
-    if (vis_void(v))     { return; /* unspecified - write nothing */ }
+    /* Alone, the unspecified value writes nothing (the REPL and `(display (if #f #f))`
+     * stay quiet). Inside a list or vector it writes #<unspecified>: as nothing,
+     * (list (if #f #f)) looked like () and (list (if #f #f) 1) like ( 1) (#752). */
+    if (vis_void(v))     { if (in_container) port_write_string(port, "#<unspecified>", 14); return; }
     if (vis_eof(v))      { port_write_string(port, "#<eof>", 6); return; }
     if (v == V_FALSE)    { port_write_string(port, "#f", 2); return; }
     if (v == V_TRUE)     { port_write_string(port, "#t", 2); return; }
