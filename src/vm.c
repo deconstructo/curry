@@ -806,6 +806,7 @@ static bool pop_frame(CallFrame **frame_ptr, val_t result) {
  * handler and control-record depth at the call as at the capture. Wind
  * lists are not copied yet. */
 typedef struct FullCont {
+    VM       *owner;       /* the VM (thread) it was captured on             */
     int       nframes;     /* frames copied                                  */
     int       nslots;      /* value-stack slots copied; the result goes here */
     int       handlers;    /* vm->handler_count at capture                   */
@@ -834,10 +835,11 @@ static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int en
     val_t *end  = vm->sp - argc - (has_callee_slot ? 1 : 0);
     if (tail) {
         nframes -= 1;
-        end = top->slots - (top->has_callee_slot ? 1 : 0);
+        end = top->slots - ((top->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
     }
     vm_close_upvalues(vm->stack);
     FullCont *fc = (FullCont *)gc_alloc(sizeof *fc);
+    fc->owner    = vm;
     fc->nframes  = nframes;
     fc->nslots   = (int)(end - vm->stack);
     fc->handlers = vm->handler_count;
@@ -860,6 +862,10 @@ static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int en
  * or of the form), false if the interpreter continues in the new top frame. */
 static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, CallFrame **frame_out) {
     FullCont *fc = (FullCont *)k->full;
+    /* The frames and slots are a copy of one thread's VM. Another thread has
+     * its own stack and its own control records, and copying these in would
+     * run this thread on frames of a different one. */
+    if (fc->owner != vm) full_cont_refuse("called on a different thread than it was captured on");
     full_cont_check_site(entry_depth);
     if (vm->handler_count != fc->handlers || ctl_depth() != fc->ctl)
         full_cont_refuse("entered under a different exception handler or control record than it was captured under");
