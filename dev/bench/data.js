@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797710559883,
+  "lastUpdate": 1797711293512,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34425,6 +34425,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 57.406,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4cc1feb62dfa02ba16bde1a8b06caefdb70e912c",
+          "message": "Merge pull request #814 from deconstructo/fix/806-graphql-escape\n\ngraphql: escape every control character in a request (#806)",
+          "timestamp": "2026-12-20T07:13:56+11:00",
+          "tree_id": "366f49da86201fdf30fa664fc5dcfa5abf3e5892",
+          "url": "https://github.com/deconstructo/curry/commit/4cc1feb62dfa02ba16bde1a8b06caefdb70e912c"
+        },
+        "date": 1797711291360,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.243,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.433,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 198.575,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 188.578,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.073,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 102.801,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 88.653,
             "unit": "ms"
           }
         ]
