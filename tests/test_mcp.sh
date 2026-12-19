@@ -351,6 +351,11 @@ OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":8,"params":
 check_not_contains "a lone surrogate: the request is skipped" "$OUT" 'chars='
 check_contains "a lone surrogate: the next request is answered" "$OUT" '"len"'
 
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":12,"params":{"name":"len\u0000x","arguments":{"s":"x"}}}' '{"jsonrpc":"2.0","method":"tools/list","id":13,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_not_contains "a NUL in a tool name: the request is skipped, not matched to \"len\"" "$OUT" 'chars='
+check_contains "a NUL in a tool name: the next request is answered" "$OUT" '"len"'
+
 OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":10,"params":{"name":"len","arguments":{"s":"x",}}}' '{"jsonrpc":"2.0","method":"tools/list","id":11,"params":{}}' \
     | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
 check_not_contains "a trailing comma: the request is skipped" "$OUT" 'chars='

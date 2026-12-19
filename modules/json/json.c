@@ -250,6 +250,7 @@ static curry_val parse_text(const char *text, char *buf, const char *who) {
     const char *p = text;
     JsonRd j;
     jr_init(&j, true, curry_make_bool(false), JSON_MAX_DEPTH);
+    j.allow_nul = true;   /* Scheme strings keep their length */
     curry_val result = jr_document(&p, &j);
     free(buf);
     if (j.err) curry_error("%s: %s", who, j.err);

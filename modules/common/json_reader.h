@@ -11,7 +11,10 @@
  *   - numbers follow the grammar (no leading zero, no "1.", no ".5", no "+1");
  *   - strings have no raw control characters, only the escapes the grammar
  *     has, \u escapes with their surrogate pairs combined (a lone surrogate
- *     is an error), and valid UTF-8; \u0000 is kept as a NUL;
+ *     is an error), and valid UTF-8; \u0000 is an error unless allow_nul is
+ *     set: the C code of mcp, lsp and graphql compares names with strcmp,
+ *     where "tool\u0000x" would equal "tool". (curry json) sets it, because its
+ *     strings go to Scheme, which keeps the length;
  *   - "[1,]", "[1 2]", "{\"a\":}", "{\"a\" 1}", "{a:1}" and text after the
  *     value are errors, and so is a nesting deeper than max_depth.
  *
@@ -47,12 +50,14 @@ typedef struct {
     int         depth;
     int         max_depth; /* containers nested deeper than this are an error */
     bool        vectors;   /* arrays are vectors; else lists */
+    bool        allow_nul; /* a string may hold a NUL (\u0000); off unless the caller asks */
     curry_val   null_value;
 } JsonRd;
 
 static inline void jr_init(JsonRd *j, bool vectors, curry_val null_value, int max_depth) {
     j->err = NULL; j->depth = 0; j->max_depth = max_depth;
     j->vectors = vectors; j->null_value = null_value;
+    j->allow_nul = false;
 }
 
 static curry_val jr_value(const char **p, JsonRd *j);
@@ -175,6 +180,7 @@ static curry_val jr_string(const char **pp, JsonRd *j) {
                 } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                     jr_fail(j, "lone surrogate in a string"); goto fail;
                 }
+                if (cp == 0 && !j->allow_nul) { jr_fail(j, "NUL in a string"); goto fail; }
                 len += jr_put_utf8(buf + len, cp);
                 break;
             }

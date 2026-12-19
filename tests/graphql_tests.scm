@@ -77,7 +77,8 @@
    "{\"data\":\"\\ud83d\"}"                                          ; 10 a lone surrogate
    "{\"data\":[1,]}"                                                ; 11 trailing comma
    "{\"data\":1} extra"                                             ; 12 text after the value
-   "{\"data\":01}"))                                                ; 13 leading zero
+   "{\"data\":01}"                                                  ; 13 leading zero
+   "{\"data\":\"a\\u0000b\"}"))                                       ; 14 a NUL in a string
 
 (define gql-listener (tcp-listen gql-port))
 
@@ -140,6 +141,7 @@
 (check "a trailing comma raises" (raises? ask) #t)
 (check "text after the value raises" (raises? ask) #t)
 (check "a number with a leading zero raises" (raises? ask) #t)
+(check "a NUL in a string raises (C code compares with strcmp)" (raises? ask) #t)
 
 (tcp-close gql-listener)
 

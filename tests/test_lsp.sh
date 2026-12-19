@@ -310,6 +310,11 @@ ESC_OUT=$(run_session "$INITIALIZE" "$INITIALIZED" \
     "$SHUTDOWN" "$EXIT")
 check_contains "a \\u escape in a request is decoded: the unterminated form is a read error" "$ESC_OUT" 'read-error'
 
+# A NUL in a string: skipped (the C code compares with strcmp, where "initialize\u0000x" would be "initialize").
+NUL_OUT=$(run_session '{"jsonrpc":"2.0","id":1,"method":"initialize\u0000x","params":{}}' "$SHUTDOWN" "$EXIT")
+check_not_contains "a NUL in a method name is not read as the method before it" "$NUL_OUT" '"curry-lsp"'
+check_contains "a NUL in a method name: the next request is answered" "$NUL_OUT" '"id":99'
+
 # Not JSON: skipped, and the next request is answered.
 BAD_JSON_OUT=$(run_session "$INITIALIZE" '{"jsonrpc":"2.0","id":5,"method":"textDocument/hover",}' "$SHUTDOWN" "$EXIT")
 check_contains "a request with a trailing comma is skipped; the next is answered" "$BAD_JSON_OUT" '"id":99'
