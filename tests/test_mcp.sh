@@ -285,6 +285,51 @@ else
 fi
 
 # ================================================================
+# JSON parser limits (#788)
+#
+# The parser kept array elements in a 1024-element array on the C stack (8 KB
+# per nesting level), cut an array at 1024 elements and read the rest as
+# something else, dropped the digits of a number past 63 and read them as the
+# next value, and stepped past the end of the input on a trailing backslash.
+# ================================================================
+echo ""
+echo "=== JSON parser limits ==="
+
+LIMITS_SCM="$TMP_DIR/limits.scm"
+cat > "$LIMITS_SCM" << 'SCHEME'
+(import (curry mcp))
+(mcp-tool "info" "Describe the arguments"
+  '((xs . ((type . "array") (description . "a list")))
+    (n  . ((type . "integer") (description . "a number")))
+    (c  . ((type . "integer") (description . "after the number"))))
+  (lambda (args)
+    (let ((xs (assq 'xs args)) (c (assq 'c args)))
+      (mcp-text (string-append "len=" (number->string (if xs (length (cdr xs)) -1))
+                               " c=" (if c (number->string (cdr c)) "missing"))))))
+SCHEME
+
+limits_rpc() {
+    printf '%s\n' "$1" | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true
+}
+
+ELEMS=$(python3 -I -c "print(','.join(['1']*3000))")
+OUT=$(limits_rpc '{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"info","arguments":{"xs":['"$ELEMS"'],"c":7}}}')
+check_contains "an array of 3000 elements is read whole (was cut at 1024)" "$OUT" 'len=3000 c=7'
+
+DIGITS=$(python3 -I -c "print('9'*100)")
+OUT=$(limits_rpc '{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"info","arguments":{"n":'"$DIGITS"',"c":7}}}')
+check_contains "a 100-digit number does not turn into a second value" "$OUT" 'c=7'
+
+DEEP=$(python3 -I -c "print('['*400)")
+DEEP_IN=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"info","arguments":{"xs":'"$DEEP"'}}}' '{"jsonrpc":"2.0","method":"tools/list","id":4,"params":{}}')
+OUT=$(printf '%s' "$DEEP_IN" | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_contains "400 unclosed levels of nesting: the server still answers the next request" "$OUT" '"info"'
+
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":5,"params":{"name":"info","arguments":{"xs":"\' '{"jsonrpc":"2.0","method":"tools/list","id":6,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_contains "a request ending in a backslash does not stop the server" "$OUT" '"info"'
+
+# ================================================================
 # Summary
 # ================================================================
 echo ""
