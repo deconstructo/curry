@@ -293,110 +293,18 @@ static void emit_error(const char *id, int code, const char *msg) {
 }
 
 /* ---- JSON parser ---- */
-
-static void skip_ws(const char **p) { while(**p && (unsigned char)**p<=' ') (*p)++; }
-
-static curry_val parse_str(const char **p) {
-    (*p)++;
-    size_t cap=128, len=0; char *buf=malloc(cap);
-    while (**p && **p!='"') {
-        char c=*(*p)++;
-        if (c=='\\') {
-            /* A backslash that ends the input has nothing to escape: stop at the NUL.
-             * Reading it as the escaped character stepped past the end of the
-             * buffer (#788). */
-            if (!**p) break;
-            c=*(*p)++;
-            switch(c) { case 'n':c='\n';break; case 't':c='\t';break;
-                         case 'r':c='\r';break; default:break; }
-        }
-        buf[len++]=c;
-        if (len+2>=cap) { cap*=2; buf=realloc(buf,cap); }
-    }
-    if (**p=='"') (*p)++;
-    buf[len]='\0';
-    curry_val r=curry_make_string(buf); free(buf); return r;
-}
-
-/* Caps nesting depth so a message of thousands of consecutive '{' or '['
- * can't exhaust the native stack via unbounded recursion — the same fix
- * the sibling (curry lsp) module's JSON parser already has (lsp.c,
- * JSON_MAX_DEPTH). mcp.c never received the equivalent guard; reachable
- * over stdio (mcp-serve) from any local process, and pre-authentication
- * over HTTP on SSE-enabled builds via the request body. */
-#define JSON_MAX_DEPTH 500
-/* One count per thread: the SSE transport parses on one thread per connection,
- * and a shared count raced and could stay raised after a thread stopped
- * mid-parse (#788). */
-static _Thread_local int s_json_depth = 0;
+/* The reader every JSON module shares (#788, #790, #806). A request that is not
+ * JSON, or has text after it, reads as the empty list, which the callers
+ * take for "no request" and skip. The nesting limit is below what a connection
+ * thread's 512 KB stack holds. */
+#include "../common/json_reader.h"
+#define JSON_MAX_DEPTH 200
 
 static curry_val parse_val(const char **p) {
-    skip_ws(p);
-    if (!**p) return curry_nil();
-    if (**p=='"') return parse_str(p);
-    if ((**p=='{' || **p=='[') && s_json_depth>=JSON_MAX_DEPTH) { (*p)++; return curry_nil(); }
-    if (**p=='{') {
-        (*p)++;
-        s_json_depth++;
-        curry_val al=curry_nil(); skip_ws(p);
-        if (**p=='}') { (*p)++; s_json_depth--; return al; }
-        while (**p) {
-            skip_ws(p); if (**p!='"') break;
-            curry_val k=parse_str(p); skip_ws(p);
-            if (**p==':') (*p)++;
-            curry_val v=parse_val(p);
-            al=curry_make_pair(curry_make_pair(k,v),al);
-            skip_ws(p);
-            if (**p==',') { (*p)++; continue; }
-            if (**p=='}') { (*p)++; break; }
-        }
-        s_json_depth--;
-        return al;
-    }
-    if (**p=='[') {
-        (*p)++;
-        s_json_depth++;
-        curry_val rev=curry_nil(); skip_ws(p);
-        if (**p==']') { (*p)++; s_json_depth--; return curry_nil(); }
-        /* The elements are consed on in reverse and turned round at the end, so
-         * there is no fixed array: a 1024-element array on this stack frame was
-         * 8 KB per nesting level (a bus error at 200 levels on a 512 KB thread
-         * stack), and an array past 1024 elements was cut and the rest
-         * misparsed (#788). */
-        while (**p) {
-            rev=curry_make_pair(parse_val(p),rev); skip_ws(p);
-            if (**p==',') { (*p)++; continue; }
-            if (**p==']') { (*p)++; }
-            break;   /* the end of the array, or something that is not JSON: stop either way */
-        }
-        curry_val lst=curry_nil();
-        for (; curry_is_pair(rev); rev=curry_cdr(rev)) lst=curry_make_pair(curry_car(rev),lst);
-        s_json_depth--;
-        return lst;
-    }
-    if (strncmp(*p,"true",4)==0)  { *p+=4; return curry_make_bool(true); }
-    if (strncmp(*p,"false",5)==0) { *p+=5; return curry_make_bool(false); }
-    if (strncmp(*p,"null",4)==0)  { *p+=4; return curry_nil(); }
-    char num[64]; int i=0; bool fp=false;
-    /* Write one character into num[], advancing *p; keeps the first 63 and
-     * drops the rest. The argument is evaluated first: it advances *p, and
-     * inside the if it was skipped past 63 characters, which left the rest of
-     * the number in the input to be read as the next value (#788). */
-    #define NUMW(c) do { char nw_=(c); if (i < (int)sizeof(num)-1) num[i++]=nw_; } while(0)
-    if (**p=='-') NUMW(*(*p)++);
-    while (isdigit((unsigned char)**p)) NUMW(*(*p)++);
-    if (**p=='.') {
-        fp=true; NUMW(*(*p)++);
-        while(isdigit((unsigned char)**p)) NUMW(*(*p)++);
-    }
-    if (**p=='e'||**p=='E') {
-        fp=true; NUMW(*(*p)++);
-        if (**p=='+'||**p=='-') NUMW(*(*p)++);
-        while (isdigit((unsigned char)**p)) NUMW(*(*p)++);
-    }
-    num[i]='\0';
-    #undef NUMW
-    return fp ? curry_make_float(atof(num)) : curry_make_fixnum(atol(num));
+    JsonRd j;
+    jr_init(&j, false, curry_nil(), JSON_MAX_DEPTH);
+    curry_val v = jr_document(p, &j);
+    return j.err ? curry_nil() : v;
 }
 
 static curry_val aget(curry_val al, const char *key) {

@@ -299,7 +299,20 @@ DEEP=$(python3 -I -c "print('['*400)")
 DEEP_OUT=$(run_session \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"xs":'"$DEEP"'}}' \
     "$SHUTDOWN" "$EXIT")
-check_contains "400 unclosed levels of nesting: the server still answers" "$DEEP_OUT" '"curry-lsp"'
+# The request is not JSON, so it is skipped, and the next one is answered.
+check_contains "400 unclosed levels of nesting: the request is skipped, the next is answered" "$DEEP_OUT" '"id":99'
+
+# A \u escape (with a surrogate pair) in a request is decoded (#806): the document
+# text "\u0028define x \ud83d\ude00" is "(define x <emoji>", an unterminated form,
+# so it has a read error. Not decoded, it would be the symbol u0028define.
+ESC_OUT=$(run_session "$INITIALIZE" "$INITIALIZED" \
+    "$(didOpen 'file:///e.scm' '\u0028define x \ud83d\ude00')" \
+    "$SHUTDOWN" "$EXIT")
+check_contains "a \\u escape in a request is decoded: the unterminated form is a read error" "$ESC_OUT" 'read-error'
+
+# Not JSON: skipped, and the next request is answered.
+BAD_JSON_OUT=$(run_session "$INITIALIZE" '{"jsonrpc":"2.0","id":5,"method":"textDocument/hover",}' "$SHUTDOWN" "$EXIT")
+check_contains "a request with a trailing comma is skipped; the next is answered" "$BAD_JSON_OUT" '"id":99'
 
 # ================================================================
 # Summary

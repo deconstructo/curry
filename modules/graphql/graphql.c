@@ -207,127 +207,19 @@ static void val_to_json(curry_val v, Buf *out) {
     }
 }
 
-/* ---- Minimal JSON parser ---- */
-/* Reads a server response. The response is NUL-terminated and comes from the
- * network, so every read checks for the NUL, nothing has a fixed size, and
- * input that is not JSON raises instead of being half read (#789). */
+/* ---- JSON parser ---- */
+/* The reader every JSON module shares (#789, #790, #806). The response is
+ * NUL-terminated and comes from the network: input that is not JSON raises an
+ * error instead of being half read. */
+#include "../common/json_reader.h"
 
-/* Per thread, and reset by gql_execute before each parse: a raise from deep
- * inside the parser leaves the count raised. */
-static _Thread_local int g_gql_depth = 0;
-
-static const char *skip_ws(const char *p) {
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    return p;
-}
-
-static void gql_bad_json(const char *what) {
-    curry_error("graphql: the response is not valid JSON (%s)", what);
-}
-
-static curry_val parse_json(const char **pp);
-
-static curry_val parse_string(const char **pp) {
-    const char *p = *pp;
-    if (*p != '"') gql_bad_json("expected a string");
-    p++;
-    size_t cap = 64, n = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) curry_error("graphql: out of memory");
-    for (;;) {
-        char c = *p;
-        if (!c) { free(buf); gql_bad_json("unterminated string"); }
-        p++;
-        if (c == '"') break;
-        if (c == '\\') {
-            c = *p;
-            /* A backslash that ends the input has nothing to escape. */
-            if (!c) { free(buf); gql_bad_json("unterminated string"); }
-            p++;
-            switch (c) {
-                case 'n': c = '\n'; break; case 't': c = '\t'; break;
-                case 'r': c = '\r'; break; case 'b': c = '\b'; break;
-                case 'f': c = '\f'; break;
-                default: break;   /* \" \\ \/ stand for themselves */
-            }
-        }
-        if (n + 2 > cap) {
-            size_t ncap = cap * 2;
-            char *nb = (char *)realloc(buf, ncap);
-            if (!nb) { free(buf); curry_error("graphql: out of memory"); }
-            buf = nb; cap = ncap;
-        }
-        buf[n++] = c;
-    }
-    buf[n] = '\0';
-    *pp = p;
-    curry_val r = curry_make_string(buf);
-    free(buf);
-    return r;
-}
-
-static curry_val parse_object(const char **pp) {
-    (*pp)++;   /* { */
-    curry_val result = curry_nil();
-    *pp = skip_ws(*pp);
-    if (**pp == '}') { (*pp)++; return result; }
-    for (;;) {
-        *pp = skip_ws(*pp);
-        curry_val key = parse_string(pp);
-        *pp = skip_ws(*pp);
-        if (**pp != ':') gql_bad_json("expected ':' after a key");
-        (*pp)++;
-        curry_val val = parse_json(pp);
-        result = curry_make_pair(curry_make_pair(key, val), result);
-        *pp = skip_ws(*pp);
-        if (**pp == ',') { (*pp)++; continue; }
-        if (**pp == '}') { (*pp)++; return result; }
-        gql_bad_json("expected ',' or '}' in an object");
-    }
-}
-
-static curry_val parse_array(const char **pp) {
-    (*pp)++;   /* [ */
-    curry_val rev = curry_nil();
-    *pp = skip_ws(*pp);
-    if (**pp == ']') { (*pp)++; return curry_nil(); }
-    for (;;) {
-        rev = curry_make_pair(parse_json(pp), rev);
-        *pp = skip_ws(*pp);
-        if (**pp == ',') { (*pp)++; continue; }
-        if (**pp == ']') { (*pp)++; break; }
-        gql_bad_json("expected ',' or ']' in an array");
-    }
-    curry_val lst = curry_nil();
-    for (; curry_is_pair(rev); rev = curry_cdr(rev)) lst = curry_make_pair(curry_car(rev), lst);
-    return lst;
-}
-
-static curry_val parse_json(const char **pp) {
-    *pp = skip_ws(*pp);
-    char c = **pp;
-    if (c == '"') return parse_string(pp);
-    if (c == '{' || c == '[') {
-        if (g_gql_depth >= GQL_MAX_DEPTH) gql_bad_json("nested too deeply");
-        g_gql_depth++;
-        curry_val r = (c == '{') ? parse_object(pp) : parse_array(pp);
-        g_gql_depth--;
-        return r;
-    }
-    if (c == 't' && strncmp(*pp,"true",4)==0)  { *pp+=4; return curry_make_bool(true);  }
-    if (c == 'f' && strncmp(*pp,"false",5)==0) { *pp+=5; return curry_make_bool(false); }
-    if (c == 'n' && strncmp(*pp,"null",4)==0)  { *pp+=4; return curry_nil(); }
-    /* Number: strtod alone would also take "inf", "nan" and hex, and consume
-     * nothing at all on "x", which looped forever inside an array. */
-    if (c != '-' && !isdigit((unsigned char)c)) gql_bad_json("expected a value");
-    char *end; double d = strtod(*pp, &end);
-    if (end == *pp) gql_bad_json("expected a number");
-    for (const char *q = *pp; q < end; q++)
-        if (!isdigit((unsigned char)*q) && *q != '-' && *q != '+' && *q != '.' && *q != 'e' && *q != 'E')
-            gql_bad_json("not a JSON number");
-    *pp = end;
-    if (fabs(d) < 9.2e18 && d == floor(d)) return curry_make_fixnum((intptr_t)d);
-    return curry_make_float(d);
+static curry_val parse_response(const char *text) {
+    JsonRd j;
+    jr_init(&j, false, curry_nil(), 200);
+    const char *p = text;
+    curry_val v = jr_document(&p, &j);
+    if (j.err) curry_error("graphql: the response is not valid JSON (%s)", j.err);
+    return v;
 }
 
 /* ---- HTTP POST ---- */
@@ -409,10 +301,8 @@ static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars
     if (resp.len >= UINT32_MAX) { buf_free(&resp); curry_error("graphql: the response is too large"); }
     volatile curry_val text = curry_make_string_n(resp.data, (uint32_t)resp.len);
     buf_free(&resp);
-    const char *p = curry_string(text);
-    g_gql_depth = 0;
-    curry_val result = parse_json(&p);
-    (void)text;   /* read after the parse, so the string stays reachable while p points into it */
+    curry_val result = parse_response(curry_string(text));
+    (void)text;   /* read after the parse, so the string stays reachable while it is read */
 
     /* Unwrap { "data": ..., "errors": [...] } */
     if (curry_is_pair(result)) {

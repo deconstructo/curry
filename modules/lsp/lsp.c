@@ -121,157 +121,19 @@ static void sb_quoted(SB *b, const char *s) {
     sb_c(b, '"');
 }
 
-/* ---- Minimal JSON parser -> curry_val alists (mirrors modules/mcp) ---- */
-
-static void skip_ws(const char **p) { while (**p && (unsigned char)**p <= ' ') (*p)++; }
-
-/* True if p[0..n-1] are all present before the string's NUL terminator. */
-static bool has_n_bytes(const char *p, int n) {
-    for (int i = 0; i < n; i++) if (p[i] == '\0') return false;
-    return true;
-}
-
-static curry_val parse_str(const char **p) {
-    (*p)++;
-    size_t cap = 128, len = 0; char *buf = malloc(cap);
-    while (**p && **p != '"') {
-        char c = *(*p)++;
-        if (c == '\\' && **p == '\0') break; /* trailing backslash at EOF */
-        if (c == '\\') {
-            char e = *(*p)++;
-            switch (e) {
-                case 'n': c = '\n'; break;
-                case 't': c = '\t'; break;
-                case 'r': c = '\r'; break;
-                case '"': c = '"';  break;
-                case '\\': c = '\\'; break;
-                case '/': c = '/';  break;
-                case 'u': {
-                    /* Emit raw UTF-8 for the codepoint. A high surrogate
-                       (0xD800-0xDBFF) must be followed by \uXXXX low
-                       surrogate (0xDC00-0xDFFF) — combine into one astral
-                       codepoint, needed for cuneiform (U+12000-U+1247F)
-                       which is outside the BMP and always sent as a pair
-                       by strict JSON encoders (ensure_ascii=True, etc).
-                       Every hex read is bounds-checked against the NUL
-                       terminator first — a truncated \u escape at the end
-                       of the buffer must not read past it. */
-                    if (!has_n_bytes(*p, 4)) goto unterminated;
-                    char hex[5] = { (*p)[0], (*p)[1], (*p)[2], (*p)[3], 0 };
-                    *p += 4;
-                    unsigned cp = (unsigned)strtoul(hex, NULL, 16);
-                    if (cp >= 0xD800 && cp <= 0xDBFF &&
-                        (*p)[0] == '\\' && (*p)[1] == 'u' && has_n_bytes(*p + 2, 4)) {
-                        char hex2[5] = { (*p)[2], (*p)[3], (*p)[4], (*p)[5], 0 };
-                        unsigned lo = (unsigned)strtoul(hex2, NULL, 16);
-                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                            *p += 6;
-                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                        }
-                    }
-                    if (cp < 0x80) {
-                        buf[len++] = (char)cp;
-                    } else if (cp < 0x800) {
-                        buf[len++] = (char)(0xC0 | (cp >> 6));
-                        buf[len++] = (char)(0x80 | (cp & 0x3F));
-                    } else if (cp < 0x10000) {
-                        buf[len++] = (char)(0xE0 | (cp >> 12));
-                        buf[len++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                        buf[len++] = (char)(0x80 | (cp & 0x3F));
-                    } else {
-                        buf[len++] = (char)(0xF0 | (cp >> 18));
-                        buf[len++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-                        buf[len++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                        buf[len++] = (char)(0x80 | (cp & 0x3F));
-                    }
-                    if (len + 4 >= cap) { cap *= 2; buf = realloc(buf, cap); }
-                    continue;
-                }
-                default: break;
-            }
-        }
-        buf[len++] = c;
-        if (len + 4 >= cap) { cap *= 2; buf = realloc(buf, cap); }
-    }
-unterminated:
-    if (**p == '"') (*p)++;
-    buf[len] = '\0';
-    curry_val r = curry_make_string(buf);
-    free(buf);
-    return r;
-}
-
-/* Caps nesting depth so a message of thousands of consecutive '[' or '{'
-   can't exhaust the native stack via unbounded recursion. */
-#define JSON_MAX_DEPTH 500
-/* One count per thread, as in mcp.c (#788): a count shared by threads raced
- * and could stay raised after a thread stopped mid-parse. */
-static _Thread_local int s_json_depth = 0;
+/* ---- JSON parser ---- */
+/* The reader every JSON module shares (#788, #790, #806). A request that is not
+ * JSON, or has text after it, reads as the empty list, which the callers
+ * take for "no request" and skip. The nesting limit is below what a connection
+ * thread's 512 KB stack holds. */
+#include "../common/json_reader.h"
+#define JSON_MAX_DEPTH 200
 
 static curry_val parse_val(const char **p) {
-    skip_ws(p);
-    if (!**p) return curry_nil();
-    if (**p == '"') return parse_str(p);
-    if (**p == '{' || **p == '[') {
-        if (s_json_depth >= JSON_MAX_DEPTH) { (*p)++; return curry_nil(); }
-        s_json_depth++;
-    }
-    if (**p == '{') {
-        (*p)++;
-        curry_val al = curry_nil(); skip_ws(p);
-        if (**p != '}') {
-            while (**p) {
-                skip_ws(p); if (**p != '"') break;
-                curry_val k = parse_str(p); skip_ws(p);
-                if (**p == ':') (*p)++;
-                curry_val v = parse_val(p);
-                al = curry_make_pair(curry_make_pair(k, v), al);
-                skip_ws(p);
-                if (**p == ',') { (*p)++; continue; }
-                if (**p == '}') break;
-            }
-        }
-        if (**p == '}') (*p)++;
-        s_json_depth--;
-        return al;
-    }
-    if (**p == '[') {
-        (*p)++;
-        /* Consed on in reverse and turned round at the end: no fixed array, so no
-         * 1024-element cut with the rest misparsed (#788). */
-        curry_val rev = curry_nil(); skip_ws(p);
-        if (**p != ']') {
-            while (**p) {
-                rev = curry_make_pair(parse_val(p), rev); skip_ws(p);
-                if (**p == ',') { (*p)++; continue; }
-                break;   /* the end of the array, or something that is not JSON */
-            }
-        }
-        if (**p == ']') (*p)++;
-        curry_val lst = curry_nil();
-        for (; curry_is_pair(rev); rev = curry_cdr(rev)) lst = curry_make_pair(curry_car(rev), lst);
-        s_json_depth--;
-        return lst;
-    }
-    if (strncmp(*p, "true", 4) == 0)  { *p += 4; return curry_make_bool(true); }
-    if (strncmp(*p, "false", 5) == 0) { *p += 5; return curry_make_bool(false); }
-    if (strncmp(*p, "null", 4) == 0)  { *p += 4; return curry_nil(); }
-    char num[64]; int i = 0; bool fp = false;
-    /* The argument advances *p, so it is evaluated before the length test:
-     * inside the if it was skipped past 63 characters and the rest of the
-     * number stayed in the input as the next value (#788). */
-    #define NUMW(c) do { char nw_ = (c); if (i < (int)sizeof(num) - 1) num[i++] = nw_; } while (0)
-    if (**p == '-') NUMW(*(*p)++);
-    while (isdigit((unsigned char)**p)) NUMW(*(*p)++);
-    if (**p == '.') { fp = true; NUMW(*(*p)++); while (isdigit((unsigned char)**p)) NUMW(*(*p)++); }
-    if (**p == 'e' || **p == 'E') {
-        fp = true; NUMW(*(*p)++);
-        if (**p == '+' || **p == '-') NUMW(*(*p)++);
-        while (isdigit((unsigned char)**p)) NUMW(*(*p)++);
-    }
-    num[i] = '\0';
-    #undef NUMW
-    return fp ? curry_make_float(atof(num)) : curry_make_fixnum(atol(num));
+    JsonRd j;
+    jr_init(&j, false, curry_nil(), JSON_MAX_DEPTH);
+    curry_val v = jr_document(p, &j);
+    return j.err ? curry_nil() : v;
 }
 
 static curry_val aget(curry_val al, const char *key) {
