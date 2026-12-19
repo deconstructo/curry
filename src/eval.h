@@ -171,9 +171,8 @@ bool c_stack_exhausted(void);   /* the same test, without raising */
  * above their definitions for the full design. jit_arith_snapshot_init()
  * must be called exactly once, at the very end of builtins_register()
  * (builtins.c), after every watched arithmetic name is guaranteed bound
- * to its real builtin. jit_arith_tainted() is also declared to
- * src/llvm/codegen.cpp's extern "C" block, so its signature here must
- * stay C-compatible. */
+ * to its real builtin. jit_arith_tainted() is also called from C++ (src/llvm), so its
+ * signature here must stay C-compatible. */
 void jit_arith_snapshot_init(void);
 bool jit_arith_tainted(void);
 #define JIT_CALL_DEPTH_LIMIT 512

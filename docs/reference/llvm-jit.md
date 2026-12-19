@@ -84,7 +84,8 @@ removed too. `curry-jit-eval` compiles its form to bytecode and runs it, as
 `eval` does; `curry-jit-call` compiles a bytecode closure now and calls it, and
 just calls any other procedure. The ahead-of-time `.ll` / `.bc` writer
 (`curry_emit_llvm`) had no caller and is gone. `curry-llvm-dump-last` prints the
-IR of the last module the bytecode translator compiled. The plan and
+IR of the last module the bytecode translator compiled, when the process was
+started with `CURRY_JIT_KEEP_IR=1` (keeping it costs a print per compile). The plan and
 the phases that made the translator fast are in
 [`../thoughts/jit-bytecode-translator-plan-2026-11-15.md`](../thoughts/jit-bytecode-translator-plan-2026-11-15.md).
 

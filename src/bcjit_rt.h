@@ -14,8 +14,8 @@
  *
  * Native function:  val_t fn(int32_t argc, val_t *args, BcClosure *self)
  *
- * This is the same C signature as the source-based JIT's functions
- * (src/llvm/codegen.cpp), which take a capture array as third argument.
+ * The source-based JIT's functions (removed) had this signature too, with a
+ * capture array as third argument.
  * JITC_BYTECODE in JitClosure.hdr.flags says which one a T_JITCLOSURE
  * holds; jit_invoke below passes the right third argument.
  *

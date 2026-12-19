@@ -8,6 +8,8 @@ Companion to `jit-bytecode-translator-plan-2026-11-15.md` (phases 0 and 1 are on
 
 **Update 2026-12-19, step 5 decided: option C.** The automatic source path (`CURRY_JIT_BACKEND=source`, source tiering, `JR_NO_SOURCE`, `JR_UPVALUES`, `JR_LIBRARY_ENV`, `JR_LOCAL_MACRO`) is removed. `codegen.cpp` stays for `curry-jit-eval` and `curry_emit_llvm`.
 
+**Update 2026-12-20: step 5 went further than option C.** `codegen.cpp` is deleted too (PR #816). `curry-jit-eval` runs through the bytecode compiler, `curry-jit-call` compiles a bytecode closure and calls it, and `curry_emit_llvm` had no caller and is gone.
+
 ## What the earlier notes assumed
 
 The B2 note said B2b would "make the bytecode JIT the default and delete `src/llvm/codegen.cpp`". That conflicts with decision 1 of the translator plan (2026-11-15): **`codegen.cpp` is kept**, because `curry-jit-eval`, `curry-jit-call` and `curry_emit_llvm` (ahead-of-time `.ll`/`.bc` output) use it, and the source backend stays selectable with `CURRY_JIT_BACKEND=source`. So switching the default and deleting `codegen.cpp` are two different things. Only the first is planned.

@@ -2,7 +2,7 @@
 ;;;
 ;;; Every check here must give the same answer on the bytecode VM and on
 ;;; either JIT backend, so the file is registered in ctest three times:
-;;; plain, CURRY_JIT=force, and CURRY_JIT=force CURRY_JIT_BACKEND=bytecode.
+;;; plain and CURRY_JIT=force.
 ;;; The shapes are the ones the source-based JIT refuses or that stress the
 ;;; frame handling of translated code: shared mutable upvalues, deep and
 ;;; mutual recursion, tail calls, variadic procedures, errors and escapes
@@ -242,7 +242,7 @@
        (hot (lambda () (guard (e (#t 'caught)) (raises-on-line-4 5)))) 'caught)
 
 ;;; 9. What the bytecode backend compiles ────────────────────────────────────
-;;; Only meaningful in a build with LLVM and CURRY_JIT_BACKEND=bytecode.
+;;; Only meaningful in a build with LLVM.
 (define bytecode-backend?
   (guard (e (#t #f)) (and (curry-llvm-available?) (eq? (jit-backend) 'bytecode))))
 (when bytecode-backend?

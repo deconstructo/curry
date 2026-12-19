@@ -109,10 +109,9 @@ extern val_t GLOBAL_ENV;
  * one actually being mutated. Detects a global redefinition of one of
  * the arithmetic operator names (+, -, *, /, <, ...) the LLVM JIT
  * assumes are stable when open-coding them directly rather than doing a
- * real global-variable lookup + call (see src/llvm/codegen.cpp's ARITH2/
- * ARITH1 tables) -- see issue #118. Once any such redefinition is
+ * real global-variable lookup + call (see src/llvm/bcjit.cpp) -- see issue #118. Once any such redefinition is
  * detected, permanently taints ALL future arithmetic fast-pathing
- * (checked by codegen.cpp before ever taking the fast path, and by
+ * (checked by the bytecode translator before ever taking the fast path, and by
  * apply_arr's/vm.c's already-JIT-compiled-closure dispatch, which
  * additionally deoptimizes any closure that was compiled and fast-
  * pathed before the taint occurred: the taint check simply stops that

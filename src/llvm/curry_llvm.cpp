@@ -29,6 +29,7 @@ extern "C" {
 #include <string>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 
 static std::atomic<bool> g_initialised{false};
 
@@ -44,8 +45,14 @@ static std::recursive_mutex g_jit_mutex;
  * for them, since that work also uses LLVM objects exit() destroys. */
 static std::atomic<int> g_codegen{0};
 
-/* IR of the last module compiled, for (curry-llvm-dump-last). */
+/* IR of the last module compiled, for (curry-llvm-dump-last). Kept only when
+ * CURRY_JIT_KEEP_IR is set: printing a module to a string on every compile,
+ * under the JIT lock, is not free. */
 static std::string g_last_ir;
+static bool keep_ir() {
+    static const bool keep = getenv("CURRY_JIT_KEEP_IR") != nullptr;
+    return keep;
+}
 
 extern "C" {
 
@@ -108,6 +115,7 @@ bool curry_llvm_available(void) {
 
 void curry_llvm_dump_last(void) {
     std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
+    if (!keep_ir()) { fprintf(stderr, "(the IR is not kept; set CURRY_JIT_KEEP_IR=1)\n"); return; }
     fprintf(stderr, "%s\n", g_last_ir.c_str());
 }
 
@@ -162,10 +170,12 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
         phase.leave();
         {
             std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
-            g_last_ir.clear();
-            llvm::raw_string_ostream s(g_last_ir);
-            M->print(s, nullptr);
-            s.flush();
+            if (keep_ir()) {
+                g_last_ir.clear();
+                llvm::raw_string_ostream s(g_last_ir);
+                M->print(s, nullptr);
+                s.flush();
+            }
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
             curry::JITSession::instance().name_for_profilers(chunk_label(static_cast<const Chunk *>(chunk)));

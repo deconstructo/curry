@@ -928,7 +928,7 @@ void check_c_stack_depth(const char *context) {
 
 /* ---- Arithmetic-fast-path deopt (issue #118) ----
  *
- * codegen.cpp's ARITH2/ARITH1 tables open-code +, -, *, /, <, sqrt, etc.
+ * the bytecode translator (src/llvm/bcjit.cpp) open-codes +, -, *, /, <, sqrt, etc.
  * as direct C-helper calls, assuming those names are never redefined --
  * cheaper than a real global-variable lookup + generic call on every
  * arithmetic operation, but wrong if a program later does
@@ -958,8 +958,8 @@ void check_c_stack_depth(const char *context) {
  *     the closure's jit_val to force recompilation: since the taint is
  *     permanent, there would be nothing to gain from ever recompiling
  *     it, so it's simply never called through the native path again.
- *   - codegen.cpp checks jit_arith_tainted() before consulting ARITH2/
- *     ARITH1 at all, so any closure compiled (or recompiled) after the
+ *   - the translator checks jit_arith_tainted() before open-coding
+ *     arithmetic at all, so any closure compiled (or recompiled) after the
  *     taint occurred never takes the fast path in the first place. */
 #ifdef BUILD_LLVM
 /* Plain int, NOT _Atomic-qualified: __atomic_load_n/__atomic_store_n are
@@ -972,7 +972,7 @@ void check_c_stack_depth(const char *context) {
 static int g_jit_arith_snapshot_ready = 0;
 static int g_jit_arith_tainted        = 0;
 
-/* Every name ARITH2/ARITH1 (src/llvm/codegen.cpp) open-codes. Kept in
+/* Every name the bytecode translator (src/llvm/bcjit.cpp) open-codes. Kept in
  * sync by hand -- small, stable list, not worth a shared header just
  * for this. */
 static const char *const JIT_ARITH_WATCHED_NAMES[] = {
@@ -1045,8 +1045,7 @@ bool jit_arith_tainted(void) {
  * The JIT translates the chunk's bytecode (src/llvm/bcjit.cpp); see
  * docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md. There used to
  * be a second backend that compiled hot closures from their source form
- * (CURRY_JIT_BACKEND=source); it is gone. src/llvm/codegen.cpp remains for
- * the explicit entry points curry-jit-eval and curry_emit_llvm.
+ * (CURRY_JIT_BACKEND=source); it is gone, and so is src/llvm/codegen.cpp.
  *
  * A refusal is recorded once per chunk in Chunk::jit_refusal (the first
  * reason wins) and can be read with (jit-refusal-reason proc). */
