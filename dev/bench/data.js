@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797653344824,
+  "lastUpdate": 1797694916641,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34012,6 +34012,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 58.89,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e21868925a26feba8e7b7b3248e9fa730f457a0f",
+          "message": "Merge pull request #807 from deconstructo/fix/788-789-json-parsers\n\nFix the JSON parsers in mcp, lsp and graphql (#788, #789)",
+          "timestamp": "2026-12-20T02:40:40+11:00",
+          "tree_id": "4d11532d43afb42e368bc7b78ea72e1486877acc",
+          "url": "https://github.com/deconstructo/curry/commit/e21868925a26feba8e7b7b3248e9fa730f457a0f"
+        },
+        "date": 1797694914909,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.899,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.575,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 115.031,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 118.642,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 39.731,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 63.065,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.962,
             "unit": "ms"
           }
         ]
