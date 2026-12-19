@@ -111,6 +111,7 @@ typedef struct {
     Upvalue *open_upvalues;  /* vm->open_upvalues at push time           */
     uint16_t catch_offset;   /* bytecode byte offset for the catch block */
     int      frame_idx;      /* which vm->frames[] entry is catching     */
+    uint32_t run_id;         /* which vm_run activation pushed it (VM.run_serial) */
 } VmHandlerInfo;
 
 /*
@@ -138,6 +139,7 @@ typedef struct VM {
 
     VmHandlerInfo handler_stack[VM_HANDLERS_MAX]; /* exception save state */
     int           handler_count;                  /* active handler depth */
+    uint32_t      run_serial;                     /* vm_run activations started (a handler's jmp_buf lives in one) */
 
     /* Registry of live VMs, read by the GC root callback in vm.c. Only
      * changed while holding Boehm's allocation lock. */
@@ -189,6 +191,11 @@ static inline void vm_note_overflow(void) { if (vm) vm->overflowed = true; }
 /* Execute a closure with argc arguments already on the stack.
    Returns the result value. */
 val_t vm_run(BcClosure *closure, int argc);
+
+/* call/cc-full (prototype): the interpreter handles a direct call of this
+   primitive itself (vm_special_call); this body only runs when it is called
+   some other way, and raises. */
+val_t prim_call_cc_full(int ac, val_t *av, void *ud);
 
 /* Convenience: compile and run a top-level expression */
 val_t vm_eval(val_t expr, val_t env);

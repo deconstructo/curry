@@ -720,6 +720,12 @@ val_t apply(val_t proc, val_t args) {
     }
     if (vis_cont(proc)) {
         Continuation *cont = as_cont(proc);
+        /* A full continuation is entered only by the interpreter's own call
+         * opcodes (vm_special_call in vm.c). Here a C primitive (apply, map,
+         * call-with-values, ...) or native code is calling it, and neither can be left. */
+        if (cont->full)
+            scm_raise_code(EC_CONTINUATION_EXPIRED,
+                           "full continuation: called through a C frame (apply, map, for-each, ...) or from native code (prototype limit)");
         cc_check_live(cont);
         /* Matches prim_values' own convention exactly: exactly one
          * value stays unboxed, 0 or 2+ values become a T_VALUES object

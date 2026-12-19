@@ -791,6 +791,161 @@ static bool pop_frame(CallFrame **frame_ptr, val_t result) {
     return false;
 }
 
+/* ── Full continuations (prototype) ──────────────────────────────────────
+ *
+ * A full continuation is a copy of the VM's frames and value stack. The
+ * interpreter keeps every frame's resume point in frame->ip (nothing is
+ * cached in a C local across a call), so the copy is a complete snapshot.
+ * Open upvalues are closed first: a captured-and-assigned variable is boxed
+ * by the compiler (#448), so closing copies a value that cannot change.
+ *
+ * Prototype limits, each raising continuation-expired with a message that
+ * names it: the capture and the call must happen in the outermost vm_run
+ * (entry_depth 0, so no C frame is between them and the base of the
+ * stack); no native frame (g_jit_call_depth 0); and the same exception
+ * handler and control-record depth at the call as at the capture. Wind
+ * lists are not copied yet. */
+typedef struct FullCont {
+    VM       *owner;       /* the VM (thread) it was captured on             */
+    int       nframes;     /* frames copied                                  */
+    int       nslots;      /* value-stack slots copied; the result goes here */
+    int       handlers;    /* vm->handler_count at capture                   */
+    VmHandlerInfo *hsnap;  /* copy of vm->handler_stack[0 .. handlers)       */
+    int       ctl;         /* ctl_depth() at capture                         */
+    CallFrame *frames;     /* copy; slots holds an offset from vm->stack     */
+    val_t     *stack;      /* copy of vm->stack[0 .. nslots)                 */
+} FullCont;
+
+static void full_cont_refuse(const char *why) {
+    scm_raise_code(EC_CONTINUATION_EXPIRED, "full continuation: %s (prototype limit)", why);
+}
+
+static void full_cont_check_site(int entry_depth) {
+    if (entry_depth != 0) full_cont_refuse("used through a C frame (map, for-each, apply, ...)");
+    if (g_jit_call_depth != 0) full_cont_refuse("used with native code on the stack");
+}
+
+/* The continuation of the call at the top frame: `argc` operands (and the
+ * callee if has_callee_slot) are still on the stack and are not part of it;
+ * its result goes where they are. If `tail`, the call is the frame's last
+ * act, so the continuation is the frame's own return. */
+static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int entry_depth) {
+    full_cont_check_site(entry_depth);
+    CallFrame *top = &vm->frames[vm->frame_count - 1];
+    int nframes = vm->frame_count;
+    val_t *end  = vm->sp - argc - (has_callee_slot ? 1 : 0);
+    if (tail) {
+        nframes -= 1;
+        end = top->slots - ((top->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+    }
+    vm_close_upvalues(vm->stack);
+    FullCont *fc = (FullCont *)gc_alloc(sizeof *fc);
+    fc->owner    = vm;
+    fc->nframes  = nframes;
+    fc->nslots   = (int)(end - vm->stack);
+    fc->handlers = vm->handler_count;
+    fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
+    memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
+    fc->ctl      = ctl_depth();
+    fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes ? nframes : 1) * sizeof(CallFrame));
+    fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots ? fc->nslots : 1) * sizeof(val_t));
+    memcpy(fc->stack, vm->stack, (size_t)fc->nslots * sizeof(val_t));
+    for (int i = 0; i < nframes; i++) {
+        fc->frames[i] = vm->frames[i];
+        fc->frames[i].slots = (val_t *)(intptr_t)(vm->frames[i].slots - vm->stack);
+    }
+    Continuation *k = CURRY_NEW_PINNED(Continuation);
+    k->hdr.type = T_CONTINUATION; k->hdr.flags = 0;
+    k->jmpbuf = NULL; k->result = V_VOID; k->full = fc;
+    return vptr(k);
+}
+
+/* Enter a full continuation with `result`. Returns true if the vm_run
+ * must return the value now (the continuation is the end of the program
+ * or of the form), false if the interpreter continues in the new top frame. */
+static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, CallFrame **frame_out) {
+    FullCont *fc = (FullCont *)k->full;
+    /* The frames and slots are a copy of one thread's VM. Another thread has
+     * its own stack and its own control records, and copying these in would
+     * run this thread on frames of a different one. */
+    if (fc->owner != vm) full_cont_refuse("called on a different thread than it was captured on");
+    full_cont_check_site(entry_depth);
+    if (vm->handler_count != fc->handlers || ctl_depth() != fc->ctl)
+        full_cont_refuse("entered under a different exception handler or control record than it was captured under");
+    /* The same number of handlers is not the same handlers. A handler's catch
+     * code and its jmp_buf belong to one vm_run activation, and its record
+     * names a frame and an offset; once the frames are replaced, a raise would
+     * jump to that offset in whatever function the copied frame now holds.
+     * Enter only under the very handlers the continuation was captured under. */
+    for (int i = 0; i < fc->handlers; i++) {
+        const VmHandlerInfo *a = &vm->handler_stack[i], *b = &fc->hsnap[i];
+        if (a->run_id != b->run_id || a->frame_idx != b->frame_idx ||
+            a->frame_count != b->frame_count || a->sp != b->sp ||
+            a->catch_offset != b->catch_offset)
+            full_cont_refuse("entered under a different exception handler than it was captured under "
+                             "(for example, from another top-level form)");
+    }
+    vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
+    if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
+        scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
+    memcpy(vm->stack, fc->stack, (size_t)fc->nslots * sizeof(val_t));
+    for (int i = 0; i < fc->nframes; i++) {
+        vm->frames[i] = fc->frames[i];
+        vm->frames[i].slots = vm->stack + (intptr_t)fc->frames[i].slots;
+        /* Profiling state is a start time taken at the original call; the
+         * time since then is not this procedure's. prof_cl is the validity key. */
+        vm->frames[i].prof_cl = NULL;
+        vm->frames[i].prof_start_ns = 0;
+    }
+    vm->frame_count = fc->nframes;
+    vm->sp = vm->stack + fc->nslots;
+    *vm->sp++ = result;
+    if (fc->nframes == 0) return true;
+    *frame_out = &vm->frames[fc->nframes - 1];
+    return false;
+}
+
+val_t prim_call_cc_full(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    scm_raise_code(EC_CONTINUATION_EXPIRED,
+                   "call/cc-full: not called directly from the interpreter (prototype limit)");
+}
+
+/* What the call opcodes do with a callee that is not a bytecode closure and
+ * is one of the two things the interpreter must handle itself:
+ *   1  callee was call/cc-full: *callee_out is now proc and the one
+ *      argument on the stack is k (with a callee slot, it holds proc too);
+ *      the opcode goes on as a call of proc
+ *   2  callee was a full continuation: the interpreter is in the new top
+ *      frame (*frame_out), the result is pushed
+ *   3  the same, but vm_run must return the pushed value
+ *   0  neither */
+static int vm_special_call(val_t callee, int argc, bool has_callee_slot, bool tail,
+                           int entry_depth, CallFrame **frame_out, val_t *callee_out) {
+    if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full && argc == 1) {
+        val_t k = full_cont_capture(argc, has_callee_slot, tail, entry_depth);
+        val_t proc = vm->sp[-1];
+        if (!vis_proc(proc)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "call/cc-full: not a procedure");
+        vm->sp[-1] = k;                                  /* the argument is k  */
+        if (has_callee_slot) vm->sp[-2] = proc;          /* the callee is proc */
+        *callee_out = proc;
+        return 1;
+    }
+    if (vis_cont(callee) && as_cont(callee)->full) {
+        val_t result;
+        val_t *args = vm->sp - argc;
+        if (argc == 1) result = args[0];
+        else {
+            val_t lst = V_NIL;
+            for (int i = argc - 1; i >= 0; i--) lst = scm_cons(args[i], lst);
+            result = make_values_from_list(lst);
+        }
+        vm->sp -= argc + (has_callee_slot ? 1 : 0);
+        return full_cont_enter(as_cont(callee), result, entry_depth, frame_out) ? 3 : 2;
+    }
+    return 0;
+}
+
 /*
  * Validate argc against cl's declared arity, raising
  * EC_WRONG_NUMBER_OF_ARGUMENTS on mismatch. Fixed-arity (chunk->arity >= 0):
@@ -1214,6 +1369,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
     ExnHandler vm_exn_handlers[VM_HANDLERS_MAX];
     (void)vm_exn_handlers; /* suppress unused-var warning if no handlers pushed */
+    const uint32_t my_run = ++vm->run_serial;   /* identifies this activation in handler records */
 
     int entry_depth = vm->frame_count;  /* used to detect return from nested calls */
     int module_ci = 0;                  /* operand of OP_MODULE_FORM(_W) */
@@ -1738,6 +1894,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             uint8_t argc2 = READ_U8();
             val_t callee  = PEEK(argc2);
 
+retry_call:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
@@ -1765,6 +1922,12 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 prof_frame_begin(nf, cl, true);
                 frame = nf;
             } else {
+                {   /* call/cc-full and full continuations are the interpreter's own (see vm_special_call) */
+                    int special = vm_special_call(callee, argc2, true, false, entry_depth, &frame, &callee);
+                    if (special == 1) goto retry_call;
+                    if (special == 2) NEXT;
+                    if (special == 3) return *--vm->sp;
+                }
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(callee, (int)argc2, call_args);
                 vm->sp -= argc2 + 1;   /* pop args + callee */
@@ -1776,6 +1939,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         CASE(OP_TAIL_CALL) {
             uint8_t argc2 = READ_U8();
             val_t callee  = PEEK(argc2);
+retry_tail:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
@@ -1800,6 +1964,12 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
                 prof_frame_tail(frame, cl);
             } else {
+                {   /* call/cc-full and full continuations are the interpreter's own (see vm_special_call) */
+                    int special = vm_special_call(callee, argc2, true, true, entry_depth, &frame, &callee);
+                    if (special == 1) goto retry_tail;
+                    if (special == 2) NEXT;
+                    if (special == 3) return *--vm->sp;
+                }
                 /* Non-BcClosure in tail position: call then return. */
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(callee, (int)argc2, call_args);
@@ -1880,6 +2050,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             uint8_t argc2  = READ_U8();
             val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
+retry_callg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
@@ -1904,6 +2075,12 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 prof_frame_begin(nf, cl, true);
                 frame = nf;
             } else {
+                {   /* call/cc-full and full continuations are the interpreter's own (see vm_special_call) */
+                    int special = vm_special_call(callee, argc2, false, false, entry_depth, &frame, &callee);
+                    if (special == 1) goto retry_callg;
+                    if (special == 2) NEXT;
+                    if (special == 3) return *--vm->sp;
+                }
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(callee, (int)argc2, call_args);
                 vm->sp -= argc2;
@@ -1930,6 +2107,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             uint8_t argc2  = READ_U8();
             val_t callee   = load_global_cached(frame->closure->chunk, global_ci);
 
+retry_tailg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
@@ -1953,6 +2131,12 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                 frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
                 prof_frame_tail(frame, cl);
             } else {
+                {   /* call/cc-full and full continuations are the interpreter's own (see vm_special_call) */
+                    int special = vm_special_call(callee, argc2, false, true, entry_depth, &frame, &callee);
+                    if (special == 1) goto retry_tailg;
+                    if (special == 2) NEXT;
+                    if (special == 3) return *--vm->sp;
+                }
                 val_t *call_args = vm->sp - argc2;
                 val_t result     = call_foreign(callee, (int)argc2, call_args);
                 vm->sp -= argc2;
@@ -2363,6 +2547,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
             vm->handler_stack[hi].open_upvalues = vm->open_upvalues;
             vm->handler_stack[hi].catch_offset  = catch_off;
             vm->handler_stack[hi].frame_idx     = (int)(frame - vm->frames);
+            vm->handler_stack[hi].run_id        = my_run;
             vm->handler_count++;
 
             /* Record the ExnHandler in the control records.  The jmp_buf

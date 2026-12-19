@@ -1663,6 +1663,7 @@ typedef struct BoxSession {
     int      next_id;      /* ids handed out so far in this pass            */
     int      cap;
     uint8_t *flags;        /* per id: BOX_CAPTURED | BOX_ASSIGNED            */
+    Chunk  **owner;        /* per id: the chunk of the function that binds it */
     const uint8_t *plan;   /* per id, from the previous pass: box it (or NULL) */
     int      plan_n;
     CteLog  *log;          /* compile-time evaluations: recorded by pass 1, replayed by pass 2 */
@@ -1683,8 +1684,11 @@ void box_bind(Compiler *c, int slot) {
         uint8_t *nf = (uint8_t *)gc_alloc_atomic((size_t)ncap);
         memset(nf, 0, (size_t)ncap);
         if (s->flags) memcpy(nf, s->flags, (size_t)s->cap);
-        s->flags = nf; s->cap = ncap;
+        Chunk **no = (Chunk **)gc_alloc((size_t)ncap * sizeof(Chunk *));
+        if (s->owner) memcpy(no, s->owner, (size_t)s->cap * sizeof(Chunk *));
+        s->flags = nf; s->owner = no; s->cap = ncap;
     }
+    s->owner[id] = c->chunk;
     l->box_id = id;
     if (s->plan && id < s->plan_n && s->plan[id]) {
         l->boxed = true;
@@ -1743,7 +1747,7 @@ void box_cte_record(val_t v) {
 typedef val_t (*CompilePass)(void *arg);
 static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int plan_n, CteLog *log,
                           uint8_t **need_plan, int *ids) {
-    BoxSession s = { 0, 0, NULL, plan, plan_n, log, 0, g_box_session };
+    BoxSession s = { 0, 0, NULL, NULL, plan, plan_n, log, 0, g_box_session };
     g_box_session = &s;
     val_t result = V_VOID;
     ExnHandler h;
@@ -1754,7 +1758,16 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
     *ids = s.next_id;
     *need_plan = NULL;
     for (int i = 0; i < s.next_id; i++) {
-        if ((s.flags[i] & (BOX_CAPTURED | BOX_ASSIGNED)) == (BOX_CAPTURED | BOX_ASSIGNED)) {
+        /* A captured, assigned local is boxed so that every closure shares it
+         * (#448). With full continuations, re-entering a copy of the stack
+         * restores every unboxed slot, so a set! on a local that no closure
+         * captures would be undone by the re-entry; such a local is boxed too
+         * when its function has a call, because only a frame that is waiting
+         * for a call to return can be restored from a copy. A function with no
+         * call can never be captured while it runs and keeps its plain slots
+         * (a counting loop that assigns locals and calls nothing pays nothing). */
+        if ((s.flags[i] & BOX_ASSIGNED) &&
+            ((s.flags[i] & BOX_CAPTURED) || (s.owner[i] && chunk_has_call(s.owner[i])))) {
             if (!*need_plan) {
                 *need_plan = (uint8_t *)gc_alloc_atomic((size_t)s.next_id);
                 memset(*need_plan, 0, (size_t)s.next_id);

@@ -64,8 +64,12 @@
  * older binary would keep accessors that do not check the type.
  * v14: no change to the layout. A quasiquote vector template with an
  * unquote compiles to a %list->vector call (#539); cached code from an
- * older binary would keep the unexpanded vector constant. */
-#define SCC_FMT_VER     '\x0e'   /* v8: persist Chunk.uses_local_macro (issue
+ * older binary would keep the unexpanded vector constant.
+ * v15: no change to the layout. An assigned local that no closure captures is
+ * boxed when its function contains a call (full continuations); cached code
+ * from an older binary keeps it in a plain slot, which a re-entered
+ * continuation would restore to its old value. */
+#define SCC_FMT_VER     '\x0f'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so

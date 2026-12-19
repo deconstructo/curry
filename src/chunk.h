@@ -161,6 +161,7 @@ typedef struct {
      * declines JIT promotion for such a chunk, the same way it already
      * does for target_env above -- see issue #114. */
     bool   uses_local_macro;
+    uint8_t call_scan;   /* chunk_has_call cache: 0 not scanned, 1 no call, 2 has a call (not persisted) */
 
     /* LLVM JIT code shared by every closure of this chunk (issue #288):
      * 0 = not compiled yet, V_FALSE = being compiled or not compilable,
@@ -192,6 +193,13 @@ Chunk *chunk_new(void);
  * its constant pool (lambdas compiled inside it). Used to attach a source
  * file to chunks loaded from .scc, which does not persist source_name. */
 void chunk_set_source_name_recursive(Chunk *c, const char *name);
+
+/* Does the code contain a non-tail call instruction (OP_CALL, OP_CALL_GLOBAL)?
+ * Only such a frame can be waiting for a call to return, so only its slots can
+ * be restored from a captured continuation (full-continuations design, 4.1);
+ * the compiler boxes the assigned locals of exactly these functions. The
+ * answer is cached in the chunk; call it only once the chunk is complete. */
+bool chunk_has_call(Chunk *c);
 
 /* The call instruction that ends exactly at `ip` (the saved ip of a frame
  * that is waiting for a call to return is the offset after the call). Returns

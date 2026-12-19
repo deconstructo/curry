@@ -1,0 +1,153 @@
+;; Full (multi-shot) continuations, prototype: call/cc-full copies the VM's
+;; frames and value stack, so a continuation can be entered more than once.
+;; Design: docs/thoughts/full-continuations-design-2026-12-19.md
+;;
+;; call-with-values, map, for-each and apply are still C frames, so a capture
+;; or call through them is refused until they move into the VM.
+;; What the prototype covers: capture and call in the outermost vm_run, with
+;; no native (JIT) frame on the stack. Everything else raises
+;; continuation-expired with a message naming the limit. An assigned local is
+;; boxed when its function contains a call (compiler.c), because the copy
+;; restores unboxed stack slots and would undo a set!.
+
+;; CURRY_JIT=force compiles every function to native code, and a native frame
+;; under a capture is not supported yet (see the design note), so skip there.
+(when (equal? (get-environment-variable "CURRY_JIT") "force")
+  (display "skipped: native frames are not supported yet") (newline)
+  (exit 0))
+
+(define pass 0) (define fail 0)
+(define (check name got want)
+  (if (equal? got want) (set! pass (+ pass 1))
+      (begin (set! fail (+ fail 1))
+             (display "FAIL: ") (display name) (display " got ") (write got)
+             (display " expected ") (write want) (newline))))
+
+;; re-enter twice; a set! local keeps its value across re-entry
+(define (t1)
+  (let ((k #f) (n 0) (log '()))
+    (let ((v (call/cc-full (lambda (c) (set! k c) 0))))
+      (set! log (cons v log))
+      (set! n (+ n 1))
+      (if (< n 3) (k n))
+      (reverse log))))
+(check "re-enter twice" (t1) '(0 1 2))
+
+;; internal define, assigned, not captured
+(define (t2)
+  (define k #f)
+  (define x 10)
+  (let ((v (call/cc-full (lambda (c) (set! k c) 0))))
+    (set! x (+ x 1))
+    (if (< v 2) (k (+ v 1)))
+    (list v x)))
+(check "internal define and set!" (t2) '(2 13))
+
+;; closures made before re-entry share the variable
+(define (t3)
+  (let ((k #f) (count 0) (fs '()))
+    (let ((v (call/cc-full (lambda (c) (set! k c) 0))))
+      (set! fs (cons (lambda () (set! count (+ count 1)) count) fs))
+      (if (< v 2) (k (+ v 1)))
+      (map (lambda (f) (f)) fs))))
+(check "shared box" (t3) '(1 2 3))
+
+;; capture below several non-tail frames
+(define (t4)
+  (let ((k #f) (hits 0))
+    (let ((r (+ 1000 (let loop ((i 0))
+                       (if (< i 3) (+ 1 (loop (+ i 1)))
+                           (call/cc-full (lambda (c) (set! k c) 0)))))))
+      (set! hits (+ hits 1))
+      (if (< hits 3) (k hits) (list r hits)))))
+(check "deep frames" (t4) '(1005 3))
+
+;; capture in tail position of a procedure: the continuation is its return
+(define (t5)
+  (let ((k #f) (n 0))
+    (let ((v (let () (call/cc-full (lambda (c) (set! k c) 'first)))))
+      (set! n (+ n 1))
+      (if (< n 3) (k n) (list v n)))))
+(check "tail position capture" (t5) '(2 3))
+
+;; through a C frame: refused, not a crash
+(define (through-map) (map (lambda (x) (call/cc-full (lambda (c) c))) '(1 2)))
+(check "refused through map"
+       (guard (e (#t (and (error-object? e) 'refused))) (through-map)) 'refused)
+
+;; ---- what a refusal says, so a user can tell the limit from a bug
+(define (message-of thunk)
+  (guard (e ((error-object? e) (error-object-message e)) (#t 'other)) (thunk) 'no-error))
+(define (mentions? text sub)
+  (and (string? text)
+       (let ((n (string-length sub)))
+         (let loop ((i 0))
+           (cond ((> (+ i n) (string-length text)) #f)
+                 ((string=? (substring text i (+ i n)) sub) #t)
+                 (else (loop (+ i 1))))))))
+
+;; a full continuation called by a C primitive: refused with its own message
+(define saved-k #f)
+(define (grab) (call/cc-full (lambda (c) (set! saved-k c) 0)))
+(grab)
+(check "apply of a full continuation names the C frame"
+       (mentions? (message-of (lambda () (apply saved-k '(1)))) "C frame") #t)
+(check "map of a full continuation names the C frame"
+       (mentions? (message-of (lambda () (map saved-k '(1)))) "C frame") #t)
+
+;; another thread has its own VM: entering this copy there must be refused
+(define (t-thread)
+  (let ((k #f))
+    (let ((v (call/cc-full (lambda (c) (set! k c) 0))))
+      (if (eqv? v 0)
+          (message-of (lambda () (thread-join! (thread-start! (make-thread (lambda () (k 1)))))))
+          v))))
+(check "another thread is refused"
+       (let ((m (t-thread))) (or (mentions? m "thread") (and (string? m) (mentions? m "different"))))
+       #t)
+
+;; a generator: the classic use, with a producer re-entered after each yield
+(define (make-generator lst)
+  (define return #f)
+  (define resume #f)
+  (define (walk l)
+    (if (pair? l)
+        (begin
+          (call/cc-full (lambda (k) (set! resume k) (return (car l))))
+          (walk (cdr l)))))
+  (lambda ()
+    (call/cc-full
+      (lambda (r)
+        (set! return r)
+        (if resume
+            (resume #f)
+            (begin (walk lst) (return 'done)))))))
+(define (t-gen)
+  (let* ((g (make-generator '(a b c)))
+         (x1 (g)) (x2 (g)) (x3 (g)) (x4 (g)))
+    (list x1 x2 x3 x4)))
+(check "generator yields each element, then done" (t-gen) '(a b c done))
+
+;; amb: backtracking by re-entering the choice point
+(define fail-stack '())
+(define (fail!) (if (null? fail-stack) (error "no more choices")
+                    (let ((k (car fail-stack))) (set! fail-stack (cdr fail-stack)) (k k))))
+(define (amb-list choices)
+  (let ((cc (call/cc-full (lambda (c) c))))
+    (if (null? choices) (fail!)
+        (let ((choice (car choices)))
+          (set! choices (cdr choices))
+          (set! fail-stack (cons cc fail-stack))
+          choice))))
+(define (t-amb)
+  (set! fail-stack '())
+  (let* ((a (amb-list '(1 2 3 4 5)))
+         (b (amb-list '(1 2 3 4 5))))
+    (if (not (and (< a b) (= (+ a b) 7) (= (* a b) 12))) (fail!))
+    (list a b)))
+;; Kept small on purpose: a function called 50 times is compiled to native
+;; code, and a native frame under a continuation is not supported yet.
+(check "amb finds two numbers with sum 7 and product 12" (t-amb) '(3 4))
+
+(display pass) (display " passed, ") (display fail) (display " failed") (newline)
+(if (> fail 0) (exit 1))

@@ -4829,6 +4829,7 @@ void builtins_register(val_t env) {
     DEF("call-with-values",prim_call_with_values,2,2);
     DEF("call-with-current-continuation",prim_call_cc,1,1);
     DEF("call/cc",prim_call_cc,1,1);
+    DEF("call/cc-full",prim_call_cc_full,1,1);
     DEF("boolean=?",prim_boolean_eq,2,-1); DEF("symbol=?",prim_symbol_eq,2,-1);
 
     /* Sets — core */
