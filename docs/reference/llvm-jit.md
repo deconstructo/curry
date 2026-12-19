@@ -79,8 +79,12 @@ exception handlers (`guard`, `with-exception-handler`), multiple values
 There used to be a second backend that compiled from the source form
 (`CURRY_JIT_BACKEND=source`). It is removed. `CURRY_JIT_BACKEND` is read only
 to warn about a value other than `bytecode`, and `(jit-backend)` always
-returns `bytecode`. The source code generator (`src/llvm/codegen.cpp`) stays
-for `curry-jit-eval` and for ahead-of-time `.ll` / `.bc` output. The plan and
+returns `bytecode`. The source code generator (`src/llvm/codegen.cpp`) is
+removed too. `curry-jit-eval` compiles its form to bytecode and runs it, as
+`eval` does; `curry-jit-call` compiles a bytecode closure now and calls it, and
+just calls any other procedure. The ahead-of-time `.ll` / `.bc` writer
+(`curry_emit_llvm`) had no caller and is gone. `curry-llvm-dump-last` prints the
+IR of the last module the bytecode translator compiled. The plan and
 the phases that made the translator fast are in
 [`../thoughts/jit-bytecode-translator-plan-2026-11-15.md`](../thoughts/jit-bytecode-translator-plan-2026-11-15.md).
 

@@ -8,9 +8,9 @@
  *
  * Architecture overview
  * ---------------------
- * Source AST (tree-walker Closure)
+ * Chunk (bytecode)
  *   │
- *   ▼ curry::codegen_procedure()
+ *   ▼ curry::bcjit_translate()      (bcjit.cpp)
  * LLVM IR Module  — opaque-pointer mode, gc "curry-statepoint" on every fn
  *   │
  *   ▼ LLJIT::addIRModule()
@@ -52,24 +52,12 @@ void curry_llvm_fini(void);
  * detached actor thread could otherwise still be compiling with. */
 void curry_llvm_stop(void);
 
-/* ---- Top-level entry points ---- */
-
-/* JIT-compile and immediately call thunk (a Scheme lambda of 0 args).
- * Falls back to apply_arr if compilation fails.
- * Returns the Scheme value produced by the thunk. */
-val_t curry_jit_call(val_t thunk);
-
-/* JIT-compile and immediately evaluate a raw S-expression (bypasses the
- * bytecode compiler).  expr is a single Scheme form.
- * Falls back to scheme_eval() if LLVM compilation fails. */
-val_t curry_jit_eval_expr(val_t expr);
-
 /* ---- Query ---- */
 
 /* True when LLVM backend is compiled in and initialised. */
 bool curry_llvm_available(void);
 
-/* Dump the LLVM IR for the most recently compiled module to stderr. */
+/* Dump the LLVM IR for the most recently compiled (bytecode) module to stderr. */
 void curry_llvm_dump_last(void);
 
 /* Tiered JIT (bcjit.cpp): translate a Chunk's bytecode. `chunk` is a
@@ -78,17 +66,6 @@ void curry_llvm_dump_last(void);
  * refuses the chunk. On failure, if errbuf is not NULL, the reason is
  * copied into it (at most errlen bytes, always NUL-terminated). */
 val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen);
-
-/*
- * Compile a list of top-level S-expressions (parsed from a .scm file) and
- * write the resulting LLVM IR to `out_path`.
- *
- * fmt: 'l' → .ll (human-readable IR text)
- *      'b' → .bc (LLVM bitcode)
- *
- * Returns true on success.
- */
-bool curry_emit_llvm(val_t forms, const char *out_path, char fmt);
 
 #ifdef __cplusplus
 } /* extern "C" */

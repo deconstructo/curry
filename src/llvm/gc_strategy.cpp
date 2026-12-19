@@ -11,7 +11,7 @@
  *  - Sets InitialLoweringRequired=true so PlaceSafepointsPass runs.
  *
  * A future concurrent collector would add customWriteBarriers() here and
- * emit llvm.gcwrite at every heap-pointer store in codegen.cpp.
+ * emit llvm.gcwrite at every heap-pointer store in bcjit.cpp.
  */
 
 #include "gc_strategy.h"

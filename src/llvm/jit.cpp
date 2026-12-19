@@ -6,7 +6,7 @@
  *   2. JITSession::register_runtime_symbols() → exposes all C helper
  *      functions to JIT'd code via an absolute-symbol JITDylib.
  *   3. Each hot BcClosure:
- *        codegen_procedure()       → LLVM Module
+ *        bcjit_translate()         → LLVM Module
  *        JITSession::add_module() → compiled and linked
  *        JITSession::lookup()  → function pointer
  *        hot-swap via jit_val → result val_t
@@ -24,7 +24,8 @@
  */
 
 #include "jit.h"
-#include "codegen.h"
+#include "../value.h"
+#include "../object.h"
 #include "gc_strategy.h"
 
 extern "C" {

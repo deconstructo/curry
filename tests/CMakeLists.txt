@@ -519,8 +519,8 @@ if(BUILD_LLVM)
     add_test(NAME jit_bytecode COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_tests.scm)
     add_test(NAME jit_bytecode_exit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_bytecode_exit_tests.scm)
     set_tests_properties(jit_bytecode_exit PROPERTIES ENVIRONMENT "CURRY_JIT=force")
-    # The explicit entry point curry-jit-eval compiles from source forms
-    # (src/llvm/codegen.cpp): these suites exercise it.
+    # curry-jit-eval (a form compiled to bytecode and run, with the JIT on
+    # every closure): these suites exercise it.
     foreach(t jit_keyword_shadowing global_form_shadowing)
         add_test(NAME jit_eval_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)

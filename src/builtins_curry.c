@@ -1876,14 +1876,14 @@ static val_t prim_jit_call(int ac, val_t *av, void *ud) {
         jit_compile_closure_now(as_bcclosure(proc));
         return apply_arr(proc, 0, NULL);
     }
-    if (jit_disabled()) return apply_arr(proc, 0, NULL);
-    return curry_jit_call(proc);
+    return apply_arr(proc, 0, NULL);   /* a primitive or other procedure has nothing to compile */
 }
 static val_t prim_jit_eval(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (jit_disabled()) return vm_eval(av[0], GLOBAL_ENV);   /* CURRY_JIT=off */
-    compiler_check_acyclic(av[0]);   /* #546: the LLVM codegen walks the form too */
-    return curry_jit_eval_expr(av[0]);
+    /* The form is compiled to bytecode like any other; the JIT then compiles
+     * the closures in it that it accepts, as it does for any code. The
+     * source-form code generator this name used to reach is gone. */
+    return vm_eval(av[0], GLOBAL_ENV);
 }
 static val_t prim_jit_call_depth(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;

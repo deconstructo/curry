@@ -1,7 +1,7 @@
 #ifndef CURRY_LLVM_BCJIT_H
 #define CURRY_LLVM_BCJIT_H
 
-/* First, and outside extern "C", as in codegen.h: object.h brings in
+/* First, and outside extern "C", as everywhere in src/llvm: object.h brings in
  * <gmp.h>, whose C++ stream operators cannot have C linkage. */
 #include "../value.h"
 #include "../object.h"
