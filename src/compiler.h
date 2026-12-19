@@ -64,6 +64,10 @@ val_t compiler_compile_script(val_t expr_list);
  * and load hand to the compiler and on what a procedural macro returns. */
 void compiler_check_acyclic(val_t form);
 
+/* Raises "<what>: contains a circular list" when the datum, quoted parts and
+ * vectors included, holds a cycle (#776). */
+void compiler_check_finite_datum(val_t datum, const char *what);
+
 /* Tier 2.1 IR differential self-check (docs/thoughts/
  * performance-chez-kaappi.md §5, src/ir.h): compiles `expr` twice, once
  * via compile_classic() (compile()'s own original, pre-IR dispatch,

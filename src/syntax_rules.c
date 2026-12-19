@@ -8,6 +8,7 @@
 #include "set.h"
 #include "lang_registry.h"
 #include "vm.h"
+#include "compiler.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1319,6 +1320,10 @@ static val_t sr_compile_fn(int ac, val_t *av, void *ud) {
     if (!vis_pair(vcdr(form)))
         scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
                         "syntax-rules: ill-formed special form");
+    /* A pattern or template with a cycle in it (a quoted #0=(a . #0#) made by a
+     * datum label, say) was accepted here and sent the expander round it for
+     * ever when the macro was used (#776). */
+    compiler_check_finite_datum(form, "syntax-rules");
     val_t second = vcadr(form);
 
     val_t ellipsis, literals, rules_kv;

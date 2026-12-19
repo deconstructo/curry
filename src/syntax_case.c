@@ -482,6 +482,8 @@ static val_t sc_push_frame(val_t body) {
 static val_t mac_syntax_case(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t form = av[0];
+    /* a cycle in a template (a quoted #0=(a . #0#)) sent the walkers round it for ever (#776) */
+    compiler_check_finite_datum(form, "syntax-case");
     int n = scm_list_length(form);
     if (n < 3) sc_syntax_error("syntax-case", "expected (syntax-case expr (literal ...) clause ...)");
     val_t expr = vcadr(form);
@@ -518,6 +520,7 @@ static val_t mac_syntax_case(int ac, val_t *av, void *ud) {
 /* (syntax template) */
 static val_t mac_syntax(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
+    compiler_check_finite_datum(av[0], "syntax");   /* #776 */
     if (scm_list_length(av[0]) != 2) sc_syntax_error("syntax", "expected (syntax template)");
     return sc_list(3, SC_INSTANTIATE, sc_quote(vcadr(av[0])), SC_ENV);
 }
@@ -592,6 +595,7 @@ static val_t qs_walk(val_t t, int level, QsState *st) {
  * Each hole becomes a placeholder pattern variable bound to e's value. */
 static val_t mac_quasisyntax(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
+    compiler_check_finite_datum(av[0], "quasisyntax");   /* #776 */
     if (scm_list_length(av[0]) != 2) sc_syntax_error("quasisyntax", "expected (quasisyntax template)");
     QsState st = { V_NIL, V_NIL, 0 };
     val_t tmpl = qs_walk(vcadr(av[0]), 1, &st);
@@ -605,6 +609,7 @@ static val_t mac_quasisyntax(int ac, val_t *av, void *ud) {
 static val_t mac_with_syntax(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t form = av[0];
+    compiler_check_finite_datum(form, "with-syntax");   /* #776 */
     if (scm_list_length(form) < 3) sc_syntax_error("with-syntax", "expected (with-syntax ((pattern expr) ...) body ...)");
     val_t binds = vcadr(form);
     if (scm_list_length(binds) < 0) sc_syntax_error("with-syntax", "the bindings must be a list");
