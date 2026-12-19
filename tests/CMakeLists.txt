@@ -204,6 +204,7 @@ add_test(NAME pde_symbolic     COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURC
 add_test(NAME sicm              COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sicm_tests.scm)
 add_test(NAME akkadian      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/akkadian_tests.scm)
 add_test(NAME eval_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_environment_tests.scm)
+add_test(NAME sealed_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sealed_environment_tests.scm)
 add_test(NAME reader_dotted_list COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_dotted_list_tests.scm)
 add_test(NAME add_mul_first_arg COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/add_mul_first_arg_tests.scm)
 add_test(NAME jit_warm_type_errors COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_warm_type_errors_tests.scm)

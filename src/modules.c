@@ -1010,6 +1010,9 @@ int modules_search_dirs(const char *const **dirs) {
 val_t modules_eval_form(val_t expr, val_t env) {
     val_t op = vcar(expr);
     val_t rest = vcdr(expr);
+    if (vis_env(env) && (as_env(env)->hdr.flags & ENV_SEALED))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                       "import: this environment is fixed (it came from environment, null-environment or scheme-report-environment)");
     if (op == S_DEFINE_LIBRARY) return modules_define_library(expr, env);
     if (op == S_LIBRARY)        return modules_define_r6rs_library(expr, env);
     {

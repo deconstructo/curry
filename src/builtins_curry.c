@@ -1412,6 +1412,12 @@ static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
     syn->transformer = av[1];
+    /* V_VOID is what the compiler passes for "the global environment" (a chunk
+     * with no target environment). Anything else that is not an environment is
+     * an error: falling back to GLOBAL_ENV let code that was meant to be
+     * restricted define syntax globally (#787). */
+    if (av[2] != V_VOID && !vis_env(av[2]))
+        scm_raise(V_FALSE, "define-syntax: not an environment");
     env_define(vis_env(av[2]) ? av[2] : GLOBAL_ENV, av[0], vptr(syn));
     return V_VOID;
 }

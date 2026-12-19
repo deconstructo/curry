@@ -3222,7 +3222,9 @@ static void check_report_version(val_t v, const char *who) {
 static val_t prim_null_environment(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     check_report_version(av[0], "null-environment");
-    return env_new_root();
+    val_t env = env_new_root();
+    as_env(env)->hdr.flags |= ENV_SEALED;
+    return env;
 }
 static val_t prim_report_environment(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -3230,6 +3232,7 @@ static val_t prim_report_environment(int ac, val_t *av, void *ud) {
     val_t env = env_new_root();
     val_t lib = scm_cons(sym_intern_cstr("scheme"), scm_cons(sym_intern_cstr("r5rs"), V_NIL));
     modules_eval_form(scm_cons(S_IMPORT, scm_cons(lib, V_NIL)), env);
+    as_env(env)->hdr.flags |= ENV_SEALED;
     return env;
 }
 /* R7RS 6.12 (environment import-set ...): a new environment holding exactly
@@ -3243,6 +3246,7 @@ static val_t prim_environment(int ac, val_t *av, void *ud) {
             scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "environment: an import set must be a list");
         modules_eval_form(scm_cons(S_IMPORT, scm_cons(av[i], V_NIL)), env);
     }
+    as_env(env)->hdr.flags |= ENV_SEALED;
     return env;
 }
 static val_t prim_error_message(int ac, val_t *av, void *ud) {

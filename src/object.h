@@ -640,6 +640,12 @@ typedef struct {
  * Large frames build a parallel open-addressing hash index for O(1) lookup.
  * The frame IS the GC-managed env value; no separate Env wrapper is needed. */
 #define FRAME_HASH_THRESHOLD 16
+/* hdr.flags bit of an EnvFrame: a sealed environment is one that (environment ...),
+ * (null-environment 5) or (scheme-report-environment 5) made. What it holds was
+ * fixed when it was made, so it refuses import and define-library: with them,
+ * code evaluated in it could import (scheme repl) and reach the global
+ * environment through interaction-environment (#787). */
+#define ENV_SEALED 1u
 typedef struct EnvFrame {
     Hdr              hdr;    /* type = T_ENV; must be first */
     uint32_t         size;
