@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797707632652,
+  "lastUpdate": 1797708718894,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34248,6 +34248,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 84.433,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1e4bce7cec75d8170d652269c312fe9e10becbee",
+          "message": "Merge pull request #811 from deconstructo/fix/797-parameterize-ports\n\nMake the standard ports parameter objects (#797)",
+          "timestamp": "2026-12-20T06:31:06+11:00",
+          "tree_id": "b8c474ac6f62ac21092e0d9dbd5b9cd982267579",
+          "url": "https://github.com/deconstructo/curry/commit/1e4bce7cec75d8170d652269c312fe9e10becbee"
+        },
+        "date": 1797708717107,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.173,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.356,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 107.189,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 110.449,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 36.665,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 60.216,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 51.391,
             "unit": "ms"
           }
         ]
