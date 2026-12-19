@@ -29,16 +29,20 @@
 (check "a counter closure" (list (c1) (c2)) '(3 2))
 (check "a counter has a box" (has-op? make-counter "BOX_LOCAL") #t)
 
-;; 2. Every assigned variable is boxed, captured or not (full continuations: a
-;; re-entered stack copy would otherwise undo the set!); a variable that is only
-;; captured, or neither, is not.
+;; 2. A variable that a closure captures and a set! assigns is boxed. With full
+;; continuations a variable that is only assigned is boxed too when its function
+;; has a call (a frame waiting for a call to return can be restored from a stack
+;; copy, which would undo the set!); with no call it cannot be captured while it
+;; runs, and keeps its plain slot. Captured but never assigned: no box.
 (define (assigned-only) (let ((n 0)) (set! n (+ n 1)) n))
+(define (assigned-with-call) (let ((n 0)) (set! n (+ n 1)) (list-tail '(1 2) 0) n))
 (define (captured-only) (let ((n 5)) ((lambda () n))))
 (define (neither x) (+ x 1))
-(check "assigned but not captured: boxed" (has-op? assigned-only "BOX_LOCAL") #t)
+(check "assigned, no call in the function: no box" (has-op? assigned-only "BOX_LOCAL") #f)
+(check "assigned, the function has a call: boxed" (has-op? assigned-with-call "BOX_LOCAL") #t)
 (check "captured but not assigned: no box" (has-op? captured-only "BOX_LOCAL") #f)
 (check "neither: no box" (has-op? neither "BOX_LOCAL") #f)
-(check "their results" (list (assigned-only) (captured-only) (neither 1)) '(1 5 2))
+(check "their results" (list (assigned-only) (assigned-with-call) (captured-only) (neither 1)) '(1 1 5 2))
 
 ;; 3. A parameter that is assigned and captured.
 (define (param-box x)

@@ -154,6 +154,7 @@ Chunk *chunk_new(void) {
     c->upval_names = NULL;
     c->target_env  = V_VOID;
     c->uses_local_macro = false;
+    c->call_scan = 0;
     return c;
 }
 
@@ -468,4 +469,19 @@ int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *calle
     if (opn == OP_CALL)        { *argc = c->code[last + 1];      *callee_slot = true;  return 1; }
     if (opn == OP_CALL_GLOBAL) { *argc = c->code[last + 1 + iw]; *callee_slot = false; return 1; }
     return 0;
+}
+
+bool chunk_has_call(Chunk *c) {
+    if (c->call_scan) return c->call_scan == 2;
+    bool found = false;
+    int pc = 0;
+    while (pc < c->code_len) {
+        int n = chunk_operand_bytes(c, pc);
+        if (n < 0) { found = true; break; }          /* not decodable: assume the worst */
+        int opn = opcode_narrow(c->code[pc]);
+        if (opn == OP_CALL || opn == OP_CALL_GLOBAL) { found = true; break; }
+        pc += 1 + n;
+    }
+    c->call_scan = found ? 2 : 1;
+    return found;
 }

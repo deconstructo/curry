@@ -161,6 +161,7 @@ typedef struct {
      * declines JIT promotion for such a chunk, the same way it already
      * does for target_env above -- see issue #114. */
     bool   uses_local_macro;
+    uint8_t call_scan;   /* chunk_has_call cache: 0 not scanned, 1 no call, 2 has a call (not persisted) */
 
     /* LLVM JIT code shared by every closure of this chunk (issue #288):
      * 0 = not compiled yet, V_FALSE = being compiled or not compilable,
@@ -202,6 +203,13 @@ void chunk_set_source_name_recursive(Chunk *c, const char *name);
  * *callee_slot is true (the callee was pushed below the arguments); for the
  * global forms it is false (the callee is looked up, not pushed). The
  * operand sizes are those of verify_chunk in scc.c. */
+/* Does the code contain a non-tail call instruction (OP_CALL, OP_CALL_GLOBAL)?
+ * Only such a frame can be waiting for a call to return, so only its slots can
+ * be restored from a captured continuation (full-continuations design, 4.1);
+ * the compiler boxes the assigned locals of exactly these functions. The
+ * answer is cached in the chunk; call it only once the chunk is complete. */
+bool chunk_has_call(Chunk *c);
+
 int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot);
 
 /* Emit one byte; returns byte offset of the emitted byte */

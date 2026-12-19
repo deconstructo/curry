@@ -6,8 +6,9 @@
 ;; or call through them is refused until they move into the VM.
 ;; What the prototype covers: capture and call in the outermost vm_run, with
 ;; no native (JIT) frame on the stack. Everything else raises
-;; continuation-expired with a message naming the limit. Every assigned local
-;; is boxed (compiler.c), because the copy restores unboxed stack slots.
+;; continuation-expired with a message naming the limit. An assigned local is
+;; boxed when its function contains a call (compiler.c), because the copy
+;; restores unboxed stack slots and would undo a set!.
 
 ;; CURRY_JIT=force compiles every function to native code, and a native frame
 ;; under a capture is not supported yet (see the design note), so skip there.
