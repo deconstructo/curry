@@ -1051,8 +1051,7 @@ bool jit_arith_tainted(void) {
  * The JIT translates the chunk's bytecode (src/llvm/bcjit.cpp); see
  * docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md. There used to
  * be a second backend that compiled hot closures from their source form
- * (CURRY_JIT_BACKEND=source); it is gone. src/llvm/codegen.cpp remains for
- * the explicit entry points curry-jit-eval and curry_emit_llvm.
+ * (CURRY_JIT_BACKEND=source); it is gone, with src/llvm/codegen.cpp.
  *
  * A refusal is recorded once per chunk in Chunk::jit_refusal (the first
  * reason wins) and can be read with (jit-refusal-reason proc). */

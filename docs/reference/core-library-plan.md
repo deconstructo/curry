@@ -1,0 +1,332 @@
+# Full continuations and the core Scheme library (plan)
+
+**Status: a plan, partly built.** This page says what exists, what is
+planned, and what is still undecided. It is a reference for the design. The
+reasoning, the measurements and the decision history are in
+[`../thoughts/full-continuations-design-2026-12-19.md`](../thoughts/full-continuations-design-2026-12-19.md)
+and
+[`../thoughts/core-library-and-ffi-audit-2026-12-19.md`](../thoughts/core-library-and-ffi-audit-2026-12-19.md).
+Nothing here changes what `call/cc` does today (see
+[`language.md`](language.md)): `call/cc` is still escape-only.
+
+## Why
+
+`call/cc` today is a `setjmp` in a C function. A continuation works only while
+the capturing C frame is live: it can leave a computation, never re-enter
+one. That rules out generators and coroutines, backtracking (`amb`), and
+R7RS conformance for continuations.
+
+The design that follows is the one Chez Scheme uses, from memory of Chez and
+not checked against its source: **keep only the capture and re-entry of the
+stack in the runtime, and write everything else in Scheme**, compiled by the
+same compiler. A Scheme `map` is ordinary bytecode, so it puts no C frame
+between a capture and a re-entry.
+
+## What stays in C, what moves to Scheme
+
+| Piece | Where | Why |
+|-------|-------|-----|
+| Capture and re-enter the VM frames and stack | C (`vm.c`) | It copies VM memory; Scheme cannot |
+| Assignment conversion (boxes) | Compiler | A copy of the stack restores every unboxed slot, so an assigned local must be in a box |
+| `dynamic-wind`, the wind list, `with-mutex` | Scheme | Re-entry must re-run `before` thunks; `with-mutex` locks again on re-entry |
+| `map`, `for-each`, `vector-map` | Scheme | Each calls its argument; in C each is a barrier |
+| `apply`, `call-with-values`, `values` | Small VM opcodes | A Scheme `apply` cannot call with a computed argument count |
+| `with-exception-handler`, `guard`, `raise` | Scheme, later | R7RS gives the model; the largest and riskiest piece, so last |
+| Generators, coroutines, `amb`, engines | A library | No VM work once the above exists |
+
+Any C primitive that calls Scheme and holds state on the C stack (`sort`,
+`atomically`, `call-with-port`, the `with-*-file` family, CAS rewrite rules,
+the conditions system, ...) stays a C frame and a **barrier**: a continuation
+captured under it can escape out through it, but re-entering it raises
+`continuation-not-reentrant`, naming the primitive. The audit lists 104 such
+functions in tiers; the list is a lower bound.
+
+## The continuation object
+
+Capture (`call/cc-full`, the prototype's name for it):
+
+1. Close every open upvalue (they point into the VM stack). This is safe
+   because a variable that is both captured and assigned is boxed.
+2. Copy `vm->stack[0 .. sp)` and `vm->frames[0 .. frame_count)` to the heap.
+   A frame's `slots` pointer is stored as an offset from the stack base.
+3. Remember the VM it was taken on, the handler depth and the control-record
+   depth.
+
+Entry:
+
+1. Refuse if it is entered on another thread's VM, or under a different
+   handler or control-record depth than it was captured under (the wind
+   rules, below, will replace the second refusal).
+2. Replace the VM's stack and frames with the copy, push the values passed to
+   it at the destination of the pending call of the top frame, and continue
+   at the frame's `ip`.
+
+Capture costs O(depth). A segmented stack that shares frames between
+continuations (as Chez does) is a later optimisation, to be done only if a
+benchmark asks for it.
+
+Two properties come out of the design and belong in the user documentation:
+
+- A continuation captured at top level covers its own form: `(define r (+ 100
+  (call/cc ...)))` followed by `(k 1)` in a *later* form re-runs the rest of
+  the `define` and then returns from the form that called `k`. That matches
+  the REPL today; a file loader cannot give "the rest of the program".
+- State outside the VM is not captured: the thread-local state of the
+  runtime (the MPFR precision, the current output port) is not restored.
+  Parameters are (they live in `vm->param_bindings`).
+
+### Frames entered from C and from native code
+
+A frame made by `apply_arr` (a nested `vm_run`) or by native code
+(`bcjit_enter`) has a C caller that a copied stack does not contain, and a
+different stack layout from one the interpreter made (see
+[`vm.md`](vm.md), "Execution state"). After a re-entry the result of such a
+frame must go where the *VM caller's pending call* expects it. Two pieces
+exist for that:
+
+- `CallFrame::flags` has a `FRAME_FROM_C` bit, set where such frames are made.
+- `chunk_pending_call(chunk, ip, &argc, &callee_slot)` walks a chunk's code to
+  the instruction that ends at a saved `ip` and says whether it is `OP_CALL`
+  or `OP_CALL_GLOBAL`, with its argument count. A Debug build checks it
+  against the real argument count at every sampled call from the
+  interpreter and from native code, which also tests that the saved `ip` is
+  the offset after the call in both.
+
+C code that merely forwards a call (`bcjit_call`, `apply_arr`, `jit_invoke`)
+is **transparent**: a continuation passes through it. Whether a C frame is
+transparent is decided when a continuation is captured, from the caller's
+pending call: if its callee is a bytecode closure the frame in between is
+plumbing; if it is a primitive such as `map` it is a barrier. This costs
+nothing on the call path.
+
+### Native code
+
+The bytecode JIT keeps every value in the frame's VM stack slots and pushes a
+real `CallFrame`, so a native frame copies like an interpreter frame. After
+re-entry it resumes **in the interpreter**: the native function that was
+running is gone with the C stack, and the interpreter continues from the
+saved `ip`. The first, normal return still goes through the native function.
+This keeps behaviour independent of whether a function happened to be
+compiled; a generator must not work cold and fail once it is hot.
+
+The earlier source-based JIT pushed no `CallFrame` and could not be copied;
+it was removed for that reason among others (see [`llvm-jit.md`](llvm-jit.md)).
+
+### `dynamic-wind`, `with-mutex`, `atomically`
+
+On re-entry the common prefix of the current and the target wind lists is
+kept, the `after` thunks of the rest of the current list run (innermost
+first), then the `before` thunks of the rest of the target list (outermost
+first). That is the R7RS rule.
+
+- `with-mutex` becomes `(dynamic-wind (lambda () (mutex-lock! m)) thunk
+  (lambda () (mutex-unlock! m)))` in Scheme, so re-entry locks again. This is
+  a decision, taken on 2026-12-19. It costs a closure and a `dynamic-wind`
+  per call where there was one C call (`with-mutex` is on hot paths in
+  `(curry websocket)` and `(curry ros)`; measure before and after with the
+  same CMake options). Locking again blocks if another thread holds the
+  mutex, and the data the lock protected may have changed while the
+  computation was suspended; both are documented consequences.
+- `atomically` stays a barrier. Re-entry would start a new transaction in the
+  middle of the old computation, with the earlier reads and writes lost or
+  duplicated.
+- Every other C primitive that registers a C cleanup record stays a barrier.
+
+## Plan and status
+
+Each step is its own pull request; VM and compiler changes go through review.
+
+| # | Step | Status |
+|---|------|--------|
+| 0 | Remove the source JIT backend, so there is one native backend | Done (#801 folded into #816) |
+| 1 | Regression tests for what works today | Done (`continuation_expired`, `escape_restores`, `guard_reraise`, `after_thunk_unwind`, `exception_model`) |
+| 2 | `CallFrame` mark for frames made from C, and `chunk_pending_call`, with a Debug check | Done (#819) |
+| 3 | The continuation object; capture and re-entry for VM frames; barriers for everything else; `call/cc-full` as a separate name | Prototype passes 11 checks (re-entry, generator, `amb`, refusals); the PR is next |
+| 4 | Native frames under a capture (the transparent-frame rule above) | Not started |
+| 5 | The core Scheme library: `dynamic-wind` and wind re-entry, `with-mutex`, `map`, `for-each`, `vector-map`; `apply` and `call-with-values` opcodes | Not started |
+| 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
+
+Until step 4 a function called 50 times is compiled to native code, and a
+call to a continuation from native code is refused with a message that says
+so; the prototype's tests keep their searches small for that reason.
+
+### The compiler's boxing rule (step 3)
+
+Copying the stack restores every unboxed slot, so a `set!` on an unboxed
+local would be undone by each re-entry; a loop counting with such a variable
+never ends. Main boxes only a local that a closure captures and a `set!`
+assigns. Boxing every assigned local was measured at +52% (JIT) and +43%
+(interpreter) on a function that does nothing but assign uncaptured locals,
+and nothing on `bench_ci`. The rule chosen is: **box an assigned local when
+its function contains a non-tail call.** Only a frame waiting for a call to
+return can be restored from a copy, so a function with no call cannot be
+captured while it runs and keeps its plain slots. A function that assigns and
+calls still pays (+45% JIT, +22% interpreter on a body that is nothing but
+`set!`).
+
+### Decisions still open
+
+1. **Plain `call/cc`: full, or full with a fallback?** Once step 6 makes
+   `call/cc` the full one, a capture under a barrier (inside C `sort`, say)
+   cannot be re-entered. Either it raises at capture, which breaks code that
+   uses `call/cc` for early exit through `sort` today, or it falls back to an
+   escape-only continuation when a barrier is on the stack. The second keeps
+   old code working and makes the failure appear only on re-entry.
+2. **`map` over a long list.** The C `map` runs on the thread pool for one
+   list of 8 or more elements (`map_par_threshold`). A Scheme `map` can keep
+   that by calling a C pool primitive for that case, in which case a
+   continuation captured in the function it calls is refused (workers have
+   their own VMs; this is also true today). Or `map` becomes sequential and
+   the parallel one is `map/par`, a breaking change that makes generators work
+   through `map` on long lists. The pool is about 40% faster on a million
+   elements.
+3. **Interpreter-only builds.** With the JIT, a Scheme `map` is 23-38% faster
+   than the sequential C `map`; in the interpreter it is level on closures and
+   17-25% slower for primitives, two lists and short lists. A build with
+   `BUILD_LLVM=OFF` pays that unless a helper is added.
+4. **Where the library lives and how it loads** (next section).
+5. **Error messages and backtraces from inside `map`.** A Scheme frame
+   appears unless it is hidden; the messages for `(map car 5)` and for lists
+   of different lengths will change unless they are copied exactly.
+6. **A user who redefines `map`** must not break the library's own use of it
+   (the cross-library `syntax-rules` rule in `CLAUDE.md`: a macro's expansion
+   must only reference what it exports). The library must not look its own
+   helpers up in the user's global environment.
+
+## The core library
+
+A library of Scheme source, compiled by the ordinary compiler, that is loaded
+before user code and defines the global bindings `dynamic-wind`, `map`,
+`for-each`, `vector-map`, `with-mutex` and what follows. Working name
+`(curry core)`; not decided.
+
+Constraints that shape it:
+
+- A `define-library` body sees only what it imports, not even the core
+  builtins. The library imports the C primitives it needs from a small
+  C-defined library (the `%`-prefixed helpers such as `%memv` already exist
+  as globals) and names its own helpers privately.
+- It replaces builtins. `map` becomes a Scheme closure bound in
+  `GLOBAL_ENV`, so the call sites in compiled code, the JIT's inline caches
+  and the arithmetic taint rules all see a closure, not a primitive.
+  `procedure?`, `disassemble`, `jit-compiled?` and the debugger must keep
+  working on it.
+- It must load fast. Every script pays for it.
+
+### What loading costs today
+
+Measured on this machine (Release, LLVM on, Apple Silicon), 2026-12-20:
+
+| Program | Wall time |
+|---------|-----------|
+| `(display 1)` | 20 ms |
+| `(import (scheme base))` | 20 ms |
+| `(import (srfi 1))` | 20 ms |
+| + `(srfi 19) (srfi 64)` | 30 ms |
+| + six more SRFIs (nine in all) | 60 ms |
+| the same nine plus `(curry csv) (curry matchable) (curry oop)` | 90 ms |
+
+Cold and warm runs take the same time. The reason: **only the top-level
+script is cached** (`~/.cache/curry/….scc`). A library file (`.sld`, or
+a `.scm` reached by `import`) is searched for in the module path, **read,
+macro-expanded and compiled on every run**; `--timings` shows the expansion
+and the execution (which includes loading) and no compile step for a cached
+script. The cost is roughly 5-7 ms per library of 100-150 lines. A core
+library that `map`, `for-each` and `dynamic-wind` depend on would add that
+cost to every program, including `curry -e 1`, unless it is precompiled.
+(The size of the core library is not known yet; the estimate is a few
+hundred lines, so 5-15 ms.)
+
+### Options for precompiling
+
+The tools exist: `curry -c file.scm -o out.scc` compiles to bytecode without
+running, `curry file.scc` runs it, and a `.scc` carries a format version, the
+curry version and (optionally) a source hash. What follows is a choice of
+where the compiled core library lives and who loads it. Options A and B
+work together; C is an addition to B.
+
+**A. Cache libraries in the per-user cache, as scripts are.**
+`load_scheme_module` would read and write `~/.cache/curry/<path>.scc` for each
+library file, keyed on the source hash like a script. The library file is
+evaluated form by form today and `define-library` self-registers while the
+file runs, so the cache would hold the chunks of the file and running them
+would register the library, as for a script. No build step; helps *every*
+library, the core one included, from the second run on.
+Costs: the first run after install still pays; a read-only `HOME` or a CI
+container gets nothing; the cache is per user, so a system install does not
+share it.
+
+**B. Compile the core library at build time and ship the `.scc`.**
+A CMake custom command runs the freshly built `curry -c` over
+`lib/curry/core.sld` (and optionally every `lib/**/*.sld`) and writes the
+result into the build tree; `install` puts the `.scc` files beside the `.sld`
+sources. The loader prefers the shipped `.scc` when its version string and
+format version match, and falls back to compiling the source otherwise.
+Needs: a build ordering (the library depends on the `curry` target; a
+cross-compile cannot run the new `curry`, so it falls back); a rule for
+trust, because a shipped `.scc` read automatically is a new automatic
+location, which #518 deliberately avoided for files beside source. A file in
+the install prefix is as trusted as the binary there, but a prefix the user
+can write needs the same thought as `HOME`. Validation can use the existing
+checks (magic, versions, counts against the file size, `verify_chunk`) and,
+for a shipped file, the source hash against the installed `.sld`.
+Benefit: no first-run cost, no per-user state, works with a read-only home.
+
+**C. Embed the compiled core library in the binary.**
+The build produces the `.scc` bytes (as in B), turns them into a C array
+(`xxd -i` or a CMake script) and compiles that into `curry`. At start-up the
+runtime deserialises from memory, with no search of the module path and no
+file read. This removes the file lookup and the trust question (the bytes are
+in the executable) and means the core library cannot be replaced by editing
+a file. Needs a two-stage build: a `curry` without the blob compiles the
+library, then the final `curry` links it in (or a small separate host tool
+does the compile step). Costs a larger binary and a build that is harder to
+follow. Benefit over B is small for libraries that are not core; it matters
+for the library every program loads.
+
+**D. Load per binding, on first use.**
+Register each exported name as a stub that loads and runs its definition when
+first called. Cuts start-up cost to near zero for `dynamic-wind` or
+`vector-map` in a program that never uses them. Costs: a stub in front of
+the binding (a changed `procedure?` and `jit-compiled?` story), and the
+first-call latency lands in the middle of the program. Probably not worth it
+for four or five small functions.
+
+**E. A heap image: snapshot the initialised environment.**
+Chez does this (its boot files are heap images). It gives the fastest start
+of all, and would be the right answer if start-up grows to hundreds of
+libraries. It is a poor fit for Boehm: the image holds absolute pointers and
+the collector's own state, and ASLR moves them, so it would need a relocatable
+object format that curry does not have. **Not recommended now.**
+
+**F. Native code for the core library at build time.**
+Translate the core library's bytecode to machine code with the bytecode
+translator at build time and link or load the object. That removes the
+interpreter-versus-JIT gap noted in open decision 3 for `map` and friends.
+The translator has no ahead-of-time output path today (the old `.ll`/`.bc`
+writer was removed because nothing called it), and the library would still
+need the VM for refused opcodes. A later project, to be considered after B or C.
+
+### Suggested order
+
+1. **A**, because it helps every library, needs no build change, and shows how
+   much of the cost is compiling versus loading. Measure again afterwards.
+2. **B** for the core library, if start-up still shows. It is the smallest
+   step that gives a first run with no compile.
+3. **C** only if B's file lookup or trust question turns out to matter.
+4. D, E and F are listed so the reasons they are not first are on record.
+
+Whatever is chosen has to keep these properties, which the cache already
+has: it is keyed on the version string and the format version, so a curry
+that compiles differently must bump `SCC_FMT_VER` (see
+[`compiler-ir.md`](compiler-ir.md)); a stale `.scc` must fall back to source
+and never run; and a `.scc` that came with a source file must not run unless
+it was named.
+
+## See also
+
+- [`vm.md`](vm.md) — the frames and control records this design copies and unwinds
+- [`llvm-jit.md`](llvm-jit.md) — why a native frame can be copied
+- [`compiler-ir.md`](compiler-ir.md) — the boxing pass and the `.scc` cache
+- [`language.md`](language.md) — what `call/cc` guarantees today
+- [`concurrency.md`](concurrency.md) — actors and the pool, which continuations never cross
