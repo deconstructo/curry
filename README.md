@@ -49,6 +49,8 @@ Documentation is split into two directories:
 - [SRFI compatibility](docs/reference/srfi/index.md) — the 47 portable `(srfi sN name)` libraries, one page each
 - [Parallel map/reduce](docs/reference/parallel.md) — the work-stealing thread pool behind `map`/`reduce`
 - [LLVM JIT backend](docs/reference/llvm-jit.md) — auto-JIT, benchmark numbers, build flags
+- [The compiler and its IR](docs/reference/compiler-ir.md) — passes, tree IR, boxes, the `.scc` cache
+- [Full continuations and the core library](docs/reference/core-library-plan.md) — plan, status, open decisions, precompile options
 - [Garbage collector reference](docs/reference/gc.md) — the two GC backends and `(gc-stats)` fields
 
 ### Guides
