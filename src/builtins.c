@@ -1212,7 +1212,26 @@ static val_t prim_current_number_notation(int ac, val_t *av, void *ud) {
 }
 
 /* ---- Characters ---- */
-static val_t prim_char_to_int(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vfix((intptr_t)vunchr(av[0]));}
+/* A character argument, checked: vunchr on anything else reads the bits of
+ * some other value as a code point (#752). */
+static inline uint32_t char_arg(val_t v, const char *who) {
+    if (!vis_char(v)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a character", who);
+    return vunchr(v);
+}
+/* Every argument of a comparison is checked, not only those reached before
+ * the answer is known: (char<? #\b #\a 5) is an error too. */
+static void chars_check(int ac, val_t *av, const char *who) {
+    for (int i = 0; i < ac; i++) char_arg(av[i], who);
+}
+/* Compiled code calls this where it reads a letrec or internal-define variable
+ * before its init has run (see emit_load in compiler.c). */
+static val_t prim_unassigned_variable(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    scm_raise(V_FALSE, "variable used before its definition: %s",
+              vis_symbol(av[0]) ? sym_cstr(av[0]) : "?");
+    return V_VOID;
+}
+static val_t prim_char_to_int(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vfix((intptr_t)char_arg(av[0], "char->integer"));}
 static val_t prim_int_to_char(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "integer->char: not an exact integer");
@@ -1226,12 +1245,12 @@ static val_t prim_int_to_char(int ac, val_t *av, void *ud) {
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "integer->char: not a valid Unicode code point");
     return vchr((uint32_t)cp);
 }
-static val_t prim_char_upcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_to_upper(vunchr(av[0])));}
-static val_t prim_char_downcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_to_lower(vunchr(av[0])));}
-static val_t prim_char_foldcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_fold_case(vunchr(av[0])));}
-#define CHAR_PRED(nm,test) static val_t prim_char_##nm(int ac, val_t *av, void *ud){(void)ac;(void)ud; return vbool(test(vunchr(av[0])));}
-CHAR_PRED(alpha_p, unicode_is_alphabetic) CHAR_PRED(numeric_p, unicode_is_numeric) CHAR_PRED(whitespace_p, unicode_is_whitespace)
-CHAR_PRED(upper_p, unicode_is_upper) CHAR_PRED(lower_p, unicode_is_lower)
+static val_t prim_char_upcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_to_upper(char_arg(av[0], "char-upcase")));}
+static val_t prim_char_downcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_to_lower(char_arg(av[0], "char-downcase")));}
+static val_t prim_char_foldcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vchr(unicode_fold_case(char_arg(av[0], "char-foldcase")));}
+#define CHAR_PRED(nm,test,who) static val_t prim_char_##nm(int ac, val_t *av, void *ud){(void)ac;(void)ud; return vbool(test(char_arg(av[0], who)));}
+CHAR_PRED(alpha_p, unicode_is_alphabetic, "char-alphabetic?") CHAR_PRED(numeric_p, unicode_is_numeric, "char-numeric?") CHAR_PRED(whitespace_p, unicode_is_whitespace, "char-whitespace?")
+CHAR_PRED(upper_p, unicode_is_upper, "char-upper-case?") CHAR_PRED(lower_p, unicode_is_lower, "char-lower-case?")
 /* Exposes the generated cp>=128 classification range tables (see
  * unicode.c/unicode_tables.h) as a Scheme list of (lo . hi) fixnum
  * pairs -- for (curry unicode-ranges), the data source behind
@@ -1258,8 +1277,8 @@ static val_t prim_unicode_property_ranges(int ac, val_t *av, void *ud) {
         result = scm_cons(scm_cons(vfix((intptr_t)ranges[i][0]), vfix((intptr_t)ranges[i][1])), result);
     return result;
 }
-static val_t prim_char_eq(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(vunchr(av[i-1])!=vunchr(av[i])) return V_FALSE; return V_TRUE;}
-static val_t prim_char_lt(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(vunchr(av[i-1])>=vunchr(av[i])) return V_FALSE; return V_TRUE;}
+static val_t prim_char_eq(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char=?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])!=vunchr(av[i])) return V_FALSE; return V_TRUE;}
+static val_t prim_char_lt(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char<?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])>=vunchr(av[i])) return V_FALSE; return V_TRUE;}
 
 /* ---- Strings ---- */
 static val_t prim_make_string(int ac, val_t *av, void *ud) {
@@ -1272,13 +1291,13 @@ static val_t prim_make_string(int ac, val_t *av, void *ud) {
      * to a small in-range value on that same cast instead of erroring. */
     if (k < 0 || k > (intptr_t)UINT32_MAX)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-string: invalid size");
-    int fill = ac>1 ? (int)vunchr(av[1]) : ' ';
+    int fill = ac>1 ? (int)char_arg(av[1], "make-string") : ' ';
     return scm_make_string((uint32_t)k, fill);
 }
 static val_t prim_string(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t port = port_open_output_string();
-    for(int i=0;i<ac;i++) port_write_char(port,(int)vunchr(av[i]));
+    for(int i=0;i<ac;i++) port_write_char(port,(int)char_arg(av[i], "string"));
     return port_get_output_string(port);
 }
 /* Forward-declared: defined below, alongside the substring/string-copy
@@ -1662,7 +1681,7 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
     string_range_to_bytes(s, sd, s_n, ac, av, 2, "string-fill!", &sb, &eb);
     uint32_t k = ac > 2 ? (uint32_t)vunfix(av[2]) : 0;   /* the character at sb */
     /* Encode fill char */
-    uint32_t u = vunchr(av[1]); char enc[4]; int elen;
+    uint32_t u = char_arg(av[1], "string-fill!"); char enc[4]; int elen;
     if      (u < 0x80)    { enc[0]=(char)u; elen=1; }
     else if (u < 0x800)   { enc[0]=(char)(0xC0|(u>>6)); enc[1]=(char)(0x80|(u&0x3F)); elen=2; }
     else if (u < 0x10000) { enc[0]=(char)(0xE0|(u>>12)); enc[1]=(char)(0x80|((u>>6)&0x3F)); enc[2]=(char)(0x80|(u&0x3F)); elen=3; }
@@ -2173,6 +2192,14 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
 }
 
 /* ---- Bytevectors ---- */
+/* A byte argument: an exact integer in 0..255. Anything else used to be cut
+ * to its low 8 bits, so (bytevector 300) held 44 and -1 held 255 (#752). */
+static uint8_t byte_arg(val_t v, const char *who) {
+    if (!vis_fixnum(v)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not an exact integer", who);
+    intptr_t b = vunfix(v);
+    if (b < 0 || b > 255) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: %ld is not a byte (0-255)", who, (long)b);
+    return (uint8_t)b;
+}
 static val_t prim_make_bytes(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "make-bytevector: not an exact integer");
@@ -2182,7 +2209,7 @@ static val_t prim_make_bytes(int ac, val_t *av, void *ud) {
      * small in-range value, both silently, without this check. */
     if (k < 0 || k > (intptr_t)UINT32_MAX)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-bytevector: invalid size");
-    uint32_t n=(uint32_t)k; uint8_t fill=ac>1?(uint8_t)vunfix(av[1]):0;
+    uint32_t n=(uint32_t)k; uint8_t fill=ac>1?byte_arg(av[1], "make-bytevector"):0;
     Bytevector *b=CURRY_NEW_FLEX_ATOM(Bytevector,n);
     b->hdr.type=T_BYTEVECTOR; b->hdr.flags=0; b->len=n;
     memset(b->data,fill,n);
@@ -2212,7 +2239,7 @@ static val_t prim_bytes_u8_set(int ac, val_t *av, void *ud) {
     intptr_t i = vunfix(av[1]);
     if (i < 0 || (uintptr_t)i >= b->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "bytevector-u8-set!: index %ld out of bounds (length %u)", (long)i, b->len);
-    b->data[i] = (uint8_t)vunfix(av[2]);
+    b->data[i] = byte_arg(av[2], "bytevector-u8-set!");
     return V_VOID;
 }
 
@@ -2223,7 +2250,7 @@ static val_t prim_bytes_u8_set(int ac, val_t *av, void *ud) {
 static val_t prim_display(int ac, val_t *av, void *ud) {(void)ud; scm_display_shared(av[0],ac>1?av[1]:PORT_STDOUT); return V_VOID;}
 static val_t prim_write(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0],ac>1?av[1]:PORT_STDOUT); return V_VOID;}
 static val_t prim_newline(int ac, val_t *av, void *ud) {(void)ud; scm_newline(ac>0?av[0]:PORT_STDOUT); return V_VOID;}
-static val_t prim_write_char(int ac, val_t *av, void *ud) {(void)ud; port_write_char(ac>1?av[1]:PORT_STDOUT,(int)vunchr(av[0])); return V_VOID;}
+static val_t prim_write_char(int ac, val_t *av, void *ud) {(void)ud; port_write_char(ac>1?av[1]:PORT_STDOUT,(int)char_arg(av[0], "write-char")); return V_VOID;}
 static val_t prim_read(int ac, val_t *av, void *ud) {(void)ud; return scm_read(ac>0?av[0]:PORT_STDIN);}
 static val_t prim_read_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_read_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
 static val_t prim_peek_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_peek_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
@@ -2392,20 +2419,20 @@ static val_t prim_exact_integer_sqrt(int ac, val_t *av, void *ud) {
 }
 
 /* Characters — missing comparators */
-static val_t prim_char_le(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(vunchr(av[i-1])>vunchr(av[i])) return V_FALSE; return V_TRUE;}
-static val_t prim_char_gt(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(vunchr(av[i-1])<=vunchr(av[i])) return V_FALSE; return V_TRUE;}
-static val_t prim_char_ge(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(vunchr(av[i-1])<vunchr(av[i])) return V_FALSE; return V_TRUE;}
+static val_t prim_char_le(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char<=?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])>vunchr(av[i])) return V_FALSE; return V_TRUE;}
+static val_t prim_char_gt(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char>?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])<=vunchr(av[i])) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ge(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char>=?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])<vunchr(av[i])) return V_FALSE; return V_TRUE;}
 
 /* Case-insensitive char comparisons (scheme char library) */
-static val_t prim_char_ci_eq(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))!=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
-static val_t prim_char_ci_lt(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))>=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
-static val_t prim_char_ci_le(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))>unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
-static val_t prim_char_ci_gt(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))<=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
-static val_t prim_char_ci_ge(int ac, val_t *av, void *ud) {(void)ud; for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))<unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ci_eq(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char-ci=?"); for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))!=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ci_lt(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char-ci<?"); for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))>=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ci_le(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char-ci<=?"); for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))>unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ci_gt(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char-ci>?"); for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))<=unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
+static val_t prim_char_ci_ge(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char-ci>=?"); for(int i=1;i<ac;i++) if(unicode_fold_case((uint32_t)vunchr(av[i-1]))<unicode_fold_case((uint32_t)vunchr(av[i]))) return V_FALSE; return V_TRUE;}
 
 static val_t prim_digit_value(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
-    uint32_t c = vunchr(av[0]);
+    uint32_t c = char_arg(av[0], "digit-value");
     return (c >= '0' && c <= '9') ? vfix((intptr_t)(c - '0')) : V_FALSE;
 }
 
@@ -2466,7 +2493,7 @@ static val_t prim_string_set_bang(int ac, val_t *av, void *ud) {
     uint32_t bend   = str_char_offset(s, sd, slen, k + 1);
     if (bend < bstart) bend = bstart;
     uint32_t old_blen = bend - bstart;
-    uint32_t u = vunchr(av[2]); char enc[4]; int elen;
+    uint32_t u = char_arg(av[2], "string-set!"); char enc[4]; int elen;
     if      (u < 0x80)    { enc[0]=(char)u; elen=1; }
     else if (u < 0x800)   { enc[0]=(char)(0xC0|(u>>6)); enc[1]=(char)(0x80|(u&0x3F)); elen=2; }
     else if (u < 0x10000) { enc[0]=(char)(0xE0|(u>>12)); enc[1]=(char)(0x80|((u>>6)&0x3F)); enc[2]=(char)(0x80|(u&0x3F)); elen=3; }
@@ -2561,8 +2588,7 @@ static val_t prim_bytevector(int ac, val_t *av, void *ud) {
     Bytevector *b = CURRY_NEW_FLEX_ATOM(Bytevector, (uint32_t)ac);
     b->hdr.type = T_BYTEVECTOR; b->hdr.flags = 0; b->len = (uint32_t)ac;
     for (int i = 0; i < ac; i++) {
-        if (!vis_fixnum(av[i])) scm_raise(V_FALSE, "bytevector: not an exact integer");
-        b->data[i] = (uint8_t)vunfix(av[i]);
+        b->data[i] = byte_arg(av[i], "bytevector");
     }
     return vptr(b);
 }
@@ -2657,7 +2683,7 @@ static val_t prim_peek_u8(int ac, val_t *av, void *ud)  {(void)ud; int b=port_pe
 static val_t prim_write_u8(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "write-u8: not an exact integer");
-    port_write_byte(ac>1?av[1]:PORT_STDOUT, (uint8_t)vunfix(av[0]));
+    port_write_byte(ac>1?av[1]:PORT_STDOUT, byte_arg(av[0], "write-u8"));
     return V_VOID;
 }
 static val_t prim_read_string(int ac, val_t *av, void *ud) {
@@ -2983,6 +3009,10 @@ static val_t prim_make_list(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "make-list: not an exact integer");
     intptr_t k = vunfix(av[0]);
     if (k < 0) scm_raise(V_FALSE, "make-list: negative length");
+    /* The same limit as make-vector (#767): (make-list 100000000000) used to start
+     * consing and was still running after 45 s. */
+    if (k > (intptr_t)UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-list: invalid size");
     val_t fill = ac > 1 ? av[1] : V_FALSE;
     val_t r = V_NIL;
     while (k-- > 0) r = scm_cons(fill, r);
@@ -4612,6 +4642,7 @@ void builtins_register(val_t env) {
     DEF("make-octonion",prim_make_oct,8,8); DEF("octonion-ref",prim_oct_ref,2,2);
 
     /* Characters */
+    DEF("%unassigned-variable",prim_unassigned_variable,1,1);
     DEF("char->integer",prim_char_to_int,1,1); DEF("integer->char",prim_int_to_char,1,1);
     DEF("char-upcase",prim_char_upcase,1,1); DEF("char-downcase",prim_char_downcase,1,1);
     DEF("char-foldcase",prim_char_foldcase,1,1);
