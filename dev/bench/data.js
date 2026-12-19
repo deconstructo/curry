@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797717629722,
+  "lastUpdate": 1797720099508,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34661,6 +34661,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 53.568,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bdfe70fe385f0a7236e48a950d2db3d0651bae29",
+          "message": "Merge pull request #820 from deconstructo/docs/jit-ir-vm-core-library\n\ndocs: the JIT, the IR, the VM, and the plan for a core Scheme library",
+          "timestamp": "2026-12-20T09:40:54+11:00",
+          "tree_id": "7382a7e3afc30e5ee77aba5b7501fdc4a4281835",
+          "url": "https://github.com/deconstructo/curry/commit/bdfe70fe385f0a7236e48a950d2db3d0651bae29"
+        },
+        "date": 1797720097500,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 17.099,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.721,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 158.226,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 155.892,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 52.455,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 85.641,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.639,
             "unit": "ms"
           }
         ]
