@@ -3009,6 +3009,10 @@ static val_t prim_make_list(int ac, val_t *av, void *ud) {
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "make-list: not an exact integer");
     intptr_t k = vunfix(av[0]);
     if (k < 0) scm_raise(V_FALSE, "make-list: negative length");
+    /* The same limit as make-vector (#767): (make-list 100000000000) used to start
+     * consing and was still running after 45 s. */
+    if (k > (intptr_t)UINT32_MAX)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-list: invalid size");
     val_t fill = ac > 1 ? av[1] : V_FALSE;
     val_t r = V_NIL;
     while (k-- > 0) r = scm_cons(fill, r);
