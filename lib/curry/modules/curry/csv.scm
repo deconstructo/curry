@@ -130,8 +130,8 @@
 ;; newline on its last row still parses correctly.
 (define (%skip-row-terminator! c)
   (cond
-    ((and (char=? (%c-ch c) #\return) (eqv? (%c-ch-at c 1) #\newline)) (%c-adv-n! c 2))
-    ((or (char=? (%c-ch c) #\newline) (char=? (%c-ch c) #\return)) (%c-adv! c))))
+    ((and (eqv? (%c-ch c) #\return) (eqv? (%c-ch-at c 1) #\newline)) (%c-adv-n! c 2))
+    ((or (eqv? (%c-ch c) #\newline) (eqv? (%c-ch c) #\return)) (%c-adv! c))))
 
 (define (%parse-row! c delim)
   (let loop ((fields (list (%parse-field! c delim))))
