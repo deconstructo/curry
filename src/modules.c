@@ -532,10 +532,40 @@ static bool define_import(val_t env, val_t sym, val_t val, bool keep_existing) {
     return true;
 }
 
-/* The name orig_sym is bound to in the importer after the spec's filter, or
- * V_FALSE when the filter leaves it out. */
+/* An import set is a library name, or only/except/rename/prefix applied to
+ * another import set, to any depth (R7RS 5.2): (rename (only (scheme base)
+ * car cdr) (car kar)) (#781). */
+static bool is_import_filter(val_t spec) {
+    return vis_pair(spec) && (vcar(spec) == S_ONLY || vcar(spec) == S_EXCEPT ||
+                              vcar(spec) == S_RENAME || vcar(spec) == S_PREFIX);
+}
+
+/* The library name at the bottom of an import set. */
+static val_t import_base_name(val_t spec) {
+    while (is_import_filter(spec)) {
+        if (!vis_pair(vcdr(spec))) scm_raise(V_FALSE, "import: ill-formed import set");
+        spec = vcadr(spec);
+    }
+    return spec;
+}
+
+/* Whether `filter` is one of the layers of the import set. */
+static bool import_has_filter(val_t spec, val_t filter) {
+    for (; is_import_filter(spec) && vis_pair(vcdr(spec)); spec = vcadr(spec))
+        if (vcar(spec) == filter) return true;
+    return false;
+}
+
+/* The name orig_sym is bound to in the importer after the spec's filters
+ * (the innermost first), or V_FALSE when a filter leaves it out. */
 static val_t import_local_name(val_t orig_sym, val_t spec, val_t filter) {
     val_t sym = orig_sym;
+
+    if (filter != V_FALSE && vis_pair(vcdr(spec)) && is_import_filter(vcadr(spec))) {
+        val_t inner = vcadr(spec);
+        sym = import_local_name(orig_sym, inner, vcar(inner));
+        if (sym == V_FALSE) return V_FALSE;
+    }
 
     if (filter == S_ONLY) {
         /* (only name sym...) */
@@ -647,7 +677,8 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
      * (rename ...) clause -- is asked for, so it is defined even over an
      * existing one. Every other name of the library is kept as it is. */
     bool from_core = keep_existing;
-    bool asked_for = filter == S_ONLY || (filter == S_RENAME && sym != orig_sym);
+    bool asked_for = import_has_filter(spec, S_ONLY) ||
+                     (import_has_filter(spec, S_RENAME) && sym != orig_sym);
     if (!define_import(env, sym, val, keep_existing && !asked_for)) return;
     /* The core frame holds the foreign-language forms as names of their own
      * (imported, filtered and kept like any other name above), so the alias
@@ -680,10 +711,9 @@ val_t modules_import(val_t spec, val_t env) {
     val_t name    = spec;
     val_t filter  = V_FALSE; /* symbol indicating filter type */
 
-    if (vis_pair(spec) && (vcar(spec) == S_ONLY || vcar(spec) == S_EXCEPT ||
-                           vcar(spec) == S_RENAME || vcar(spec) == S_PREFIX)) {
+    if (is_import_filter(spec)) {
         filter = vcar(spec);
-        name   = vcadr(spec);
+        name   = import_base_name(spec);
     }
 
     /* (scheme base) and friends: use the global env */
@@ -773,7 +803,7 @@ val_t modules_import(val_t spec, val_t env) {
         EnvFrame *f = module_source_frame(mod);
         bool keep_existing = core_frame && f == core_frame;
         SymMap kept_forms = { NULL, NULL, 0, 64 };
-        if (keep_existing && filter != S_ONLY && filter != S_RENAME)
+        if (keep_existing && !import_has_filter(spec, S_ONLY) && !import_has_filter(spec, S_RENAME))
             kept_forms = kept_alias_forms(spec, filter, env);
         {
             val_t *syms, *vals;
