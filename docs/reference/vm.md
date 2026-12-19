@@ -8,21 +8,24 @@ or given to `eval` is compiled and run here.
 
 When built with `-DBUILD_LLVM=ON`, the VM gains a **tiered JIT layer**: hot
 `BcClosure` objects are compiled to native code by the LLVM ORC v2 backend
-and called directly on subsequent invocations.  See the [JIT backend](#jit-backend-llvm-orc-v2) section below.
+and called directly on subsequent invocations.  See [`llvm-jit.md`](llvm-jit.md)
+for how that works and [`compiler-ir.md`](compiler-ir.md) for how the bytecode
+is made.
 
 ---
 
 ## Architecture overview
 
 ```
-Reader  →  AST (val_t cons tree)
+Reader  →  S-expression (val_t cons tree)
               │
-        compiler_compile()
+        compiler_compile()      classify, expand macros, lower to the tree IR,
+              │                 optimise, emit        (compiler-ir.md)
               │
-         Chunk (bytecode + constant pool)
+         Chunk (bytecode + constant pool)  ◄──►  .scc cache (~/.cache/curry)
               │
-          vm_run()
-              │
+          vm_run()              interpret; a hot Chunk is translated to native
+              │                 code and later calls run that   (llvm-jit.md)
            result (val_t)
 ```
 
@@ -418,6 +421,155 @@ conditional jump must not emit a separate `OP_POP` for the test value.
 
 ---
 
+## Execution state
+
+The per-thread `VM` struct (`vm.h`) holds everything a running program needs
+that is not in the heap:
+
+| Field | Meaning |
+|-------|---------|
+| `stack`, `sp`, `stack_max` | The value stack and its top |
+| `frames`, `frame_count`, `frames_max` | The `CallFrame` stack |
+| `open_upvalues` | Upvalues still pointing into the stack, newest first |
+| `handler_stack`, `handler_count` | One `VmHandlerInfo` per active `OP_PUSH_HANDLER`: the frame count, `sp` and open upvalues to restore, and the catch offset |
+| `param_bindings` | The bindings `parameterize` has made on this thread, innermost first |
+| `sr_local_macros`, `sr_local_vars` | What the syntax-rules expander reads while a transformer runs |
+| `overflowed`, `relaxed`, ... | Stack-overflow bookkeeping (below) |
+
+Anything the collector must see is in this struct or in the stack, not in a
+thread-local variable: Boehm scans the `VM` struct and, through
+`vm_push_roots`, the used part of every live VM's stack and frames, but it
+does not scan thread-local storage.
+
+Limits: 8,388,608 value slots and 1,048,576 frames. A stack overflow raises a
+catchable error; while the handler runs the limits are relaxed
+(`VM_RELAX_FRAMES`, `VM_RELAX_SLOTS`) so the handler has room, and the
+relaxation ends when the handler's action finishes or control lands below the
+frame count it started at (`vm_relax_end`).
+
+### `CallFrame`
+
+```c
+typedef struct {
+    BcClosure *closure;     // the function running
+    uint8_t   *ip;          // the next instruction to run in it
+    val_t     *slots;       // base of its window in vm->stack
+    int        slot_count;
+    ...                     // profiler fields
+    uint8_t    flags;       // FRAME_CALLEE_SLOT | FRAME_FROM_C
+} CallFrame;
+```
+
+- `ip` is the interpreter's own program counter, saved in the frame, so
+  nothing about a suspended frame lives in a C local. For a frame that is
+  waiting for a call to return, `ip` is the offset after the call
+  instruction.
+- `FRAME_CALLEE_SLOT`: the callee was pushed just below `slots`
+  (`OP_CALL`'s convention: callee, then arguments). `OP_CALL_GLOBAL` looks
+  the callee up and never pushes it. `pop_frame` needs the bit to know how
+  many slots to remove on return. A tail call reuses the frame and leaves it.
+- `FRAME_FROM_C`: the frame was made from C, not by a call opcode (a nested
+  `vm_run` from `apply_arr`, or `bcjit_enter` for native code). Such a frame
+  has a C caller that is not on the VM stack. Nothing reads the bit yet: the
+  continuations work does (see below).
+
+Where each kind of frame comes from:
+
+| Frame | Made by | `FRAME_CALLEE_SLOT` | Stack below `slots` |
+|-------|---------|---|---|
+| Interpreter call | `OP_CALL` | set | the callee |
+| Interpreter call | `OP_CALL_GLOBAL` | clear | the caller's operands |
+| Nested `vm_run` | `apply_arr` (C code calling Scheme) | set | the procedure `apply_arr` pushed, below it the caller's operands |
+| Native function | `bcjit_enter` | clear | the caller's operands; the arguments were *copied* on top |
+
+The last two rows are why a frame that C or native code enters has a
+different layout from one the interpreter enters.
+
+## The dispatch loop
+
+`vm_run` (`vm.c`) is one function. With a GNU-compatible compiler it dispatches
+through a table of label addresses (`CASE(OP_X)` and `NEXT` are computed
+`goto`s); otherwise the same code is a `switch`. There is no per-instruction C
+call. Before each instruction the loop tests two flags, both false in the
+normal case: the debugger hook, and a pending interrupt (Ctrl-C, a thread
+interrupt), which raises `interrupted`.
+
+The call opcodes read their operands and examine the callee. Then:
+
+1. a **`BcClosure`**: a new `CallFrame` is pushed in the same loop (for a tail
+   call the current frame is reused), unless it has native code, in which case
+   `jit_invoke` runs that and the result is pushed;
+2. **anything else** (a primitive, a parameter, a record constructor, a
+   continuation, an applicable object): `apply_arr()`, which calls the
+   primitive's C function or handles the object, and raises `not a procedure`
+   for something that cannot be called.
+
+Global variables are read through an inline cache in the chunk (`glob_cache`)
+that the binding's identity validates on each use. Arithmetic and `car`/`cdr`
+opcodes check that the global still holds the primitive they were compiled
+for, and fall back to a real call if the program redefined it.
+
+## Calls between C and Scheme
+
+C code calls Scheme through `apply()` and `apply_arr()` (`runtime.c`). For a
+bytecode closure that is a **nested `vm_run`**: a new C frame whose handler
+table is several kilobytes, running a new dispatch loop above the frames
+already on `vm->frames`. That is why a function that recurses through
+`apply` or `map` runs out of C stack long before it runs out of VM stack;
+`check_c_stack_depth` turns it into a catchable `stack-overflow` instead of a
+crash. `map`, `for-each`, `vector-map`, `sort`, `with-mutex`, the conditions
+system and every module callback all call Scheme this way. A C frame like
+that is a barrier for continuations (below).
+
+Native code calls through `bcjit_call`, which calls the callee's native
+function directly if it has one and otherwise `apply_arr`.
+
+## Control records and exceptions
+
+`eval.h` defines one thread-local **control stack** of records, in the order
+the program entered them:
+
+| Kind | Pushed by | Meaning |
+|------|-----------|---------|
+| `CTL_HANDLER` | `with-exception-handler`, `guard`, `SCM_PROTECT` in C | A place a raise can jump to |
+| `CTL_WIND` | `dynamic-wind`, and C primitives that need cleanup (`with-mutex`, `with-output-to-string`, the `with-*-file` family, `call-with-port`, `atomically`, ...) | An `after` action that must run when the extent is left |
+| `CTL_ESCAPE` | `call/cc` | The continuation is live while its record is on the stack |
+| `CTL_SKIP` | the unwinder | A stretch of the stack that was jumped over |
+
+A raise finds the newest handler, **unwinds** the control stack to it (running
+the `after` thunk of every wind record it passes, newest first) and
+`longjmp`s. A handler record saves the frame count, `sp` and open upvalues,
+so the `longjmp` leaves the VM consistent even when it skips nested
+`vm_run` C frames. `raise-continuable` calls the handler without unwinding.
+A Debug build checks after every unwind that the wind list and the control
+stack agree (`ctl_check`).
+
+`guard` compiles to `OP_CALL_CC` plus a handler, which is why the JIT refuses
+a function that contains one.
+
+## Continuations today, and what is planned
+
+**`call/cc` is an escape continuation.** `prim_call_cc` does a `setjmp` and
+pushes a `CTL_ESCAPE` record; the continuation object holds the `jmp_buf`.
+Calling it while the record is live unwinds to it with `longjmp`. After the
+`call/cc` has returned the record is gone, and calling the continuation raises
+`continuation-expired`. That covers early exit, `guard`, and `dynamic-wind`
+interaction. It does not cover generators, coroutines, backtracking (`amb`)
+or re-entering a procedure that has returned.
+
+**Full (multi-shot) continuations are planned**, and a prototype exists. The
+design copies the VM's frames and value stack into the continuation object
+and restores them on entry, so it can be entered any number of times. That is
+possible because the interpreter keeps every frame's resume point in
+`frame->ip` and every value on the VM stack, and the JIT keeps native frames
+in the same form. What stays in C is the capture and the re-entry; `dynamic-wind`,
+`with-mutex`, `map`, `for-each` and `vector-map` move into a Scheme library
+so that no C frame sits between a capture and a re-entry. See
+[`core-library-plan.md`](core-library-plan.md) for the design, the status of
+each step and the decisions still open.
+
+---
+
 ## Interoperability with C code
 
 - **VM → C**: any non-`BcClosure` callable (primitive, continuation) is
@@ -444,8 +596,9 @@ conditional jump must not emit a separate `OP_POP` for the test value.
 
 - **`call/cc`**: escape (upward-only) continuations work from both the VM and
   `prim_call_cc`, which uses `setjmp`/`longjmp` and
-  saves/restores the VM stack state.  Full first-class (re-entrant) continuations
-  are not implemented — they require a copying or CPS-transformed evaluator.
+  saves/restores the VM stack state.  Full first-class (re-entrant)
+  continuations are not implemented yet; the design is in
+  [`core-library-plan.md`](core-library-plan.md).
 - **Jump range**: jump targets are 16-bit absolute offsets, limiting chunk
   size to 65535 bytes.  Extremely large generated functions may hit this
   limit.
