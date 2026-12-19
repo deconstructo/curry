@@ -1030,12 +1030,6 @@ bool jit_arith_tainted(void) {
 }
 
 #ifdef BUILD_LLVM
-/* Build (let ((name0 'val0) ...) src_lambda) to inject captured upvalue
- * values as constants so the JIT compiles them in without needing runtime
- * cell indirection. */
-#endif /* BUILD_LLVM */
-
-#ifdef BUILD_LLVM
 /* ── JIT configuration and reporting ─────────────────────────────────────
  *
  * CURRY_JIT=on     (default) compile a closure after JIT_THRESHOLD calls
@@ -1048,11 +1042,11 @@ bool jit_arith_tainted(void) {
  * CURRY_JIT_LOG=2  also print one line per chunk when it is compiled or
  *                  refused
  *
- * CURRY_JIT_BACKEND=bytecode  (default) translate the chunk's bytecode
- *                             (src/llvm/bcjit.cpp); see
- *                             docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md
- * CURRY_JIT_BACKEND=source    compile from the saved source form
- *                             (src/llvm/codegen.cpp), the older backend
+ * The JIT translates the chunk's bytecode (src/llvm/bcjit.cpp); see
+ * docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md. There used to
+ * be a second backend that compiled hot closures from their source form
+ * (CURRY_JIT_BACKEND=source); it is gone. src/llvm/codegen.cpp remains for
+ * the explicit entry points curry-jit-eval and curry_emit_llvm.
  *
  * A refusal is recorded once per chunk in Chunk::jit_refusal (the first
  * reason wins) and can be read with (jit-refusal-reason proc). */
@@ -1061,10 +1055,6 @@ enum { JIT_MODE_ON = 0, JIT_MODE_OFF, JIT_MODE_FORCE };
 typedef enum {
     JR_NONE = 0,
     JR_DISABLED,
-    JR_NO_SOURCE,
-    JR_UPVALUES,
-    JR_LIBRARY_ENV,
-    JR_LOCAL_MACRO,
     JR_CODEGEN,
     JR_COUNT
 } JitRefusal;
@@ -1072,16 +1062,11 @@ typedef enum {
 static const char *const jit_refusal_text[JR_COUNT] = {
     [JR_NONE]        = "",
     [JR_DISABLED]    = "JIT disabled (CURRY_JIT=off)",
-    [JR_NO_SOURCE]   = "no source form saved for this procedure",
-    [JR_UPVALUES]    = "closure captures variables (issue #291)",
-    [JR_LIBRARY_ENV] = "compiled inside a define-library",
-    [JR_LOCAL_MACRO] = "uses a let-syntax/letrec-syntax macro (issue #114)",
     [JR_CODEGEN]     = "code generator refused the procedure",
 };
 
 static int            g_jit_mode = JIT_MODE_ON;
 static int            g_jit_log  = 0;
-static bool           g_jit_bytecode = true;    /* CURRY_JIT_BACKEND=bytecode (default) or source */
 static pthread_once_t g_jit_config_once = PTHREAD_ONCE_INIT;
 static uint32_t       g_jit_n_compiled;
 static uint32_t       g_jit_n_refused[JR_COUNT];
@@ -1105,9 +1090,8 @@ static void jit_config_init(void) {
     else if (m && *m && strcmp(m, "on") != 0)
         fprintf(stderr, "[jit] CURRY_JIT=%s not understood (use on, off or force); using on\n", m);
     const char *b = getenv("CURRY_JIT_BACKEND");
-    if (b && strcmp(b, "source") == 0) g_jit_bytecode = false;
-    else if (b && *b && strcmp(b, "bytecode") != 0)
-        fprintf(stderr, "[jit] CURRY_JIT_BACKEND=%s not understood (use source or bytecode); using bytecode\n", b);
+    if (b && *b && strcmp(b, "bytecode") != 0)
+        fprintf(stderr, "[jit] CURRY_JIT_BACKEND=%s: only the bytecode backend exists now; using it\n", b);
     const char *l = getenv("CURRY_JIT_LOG");
     if (l && *l) g_jit_log = (l[0] == '2') ? 2 : (l[0] == '0') ? 0 : 1;
     if (g_jit_log >= 1) atexit(jit_report_atexit);
@@ -1129,11 +1113,6 @@ static void jit_log_line(const char *what, const Chunk *ch, const char *detail) 
     fprintf(stderr, "%s\n", line);
 }
 
-bool jit_backend_is_bytecode(void) {
-    jit_config();
-    return g_jit_bytecode;
-}
-
 bool jit_disabled(void) {
     jit_config();
     return g_jit_mode == JIT_MODE_OFF;
@@ -1141,44 +1120,15 @@ bool jit_disabled(void) {
 
 /* Why this closure may not be handed to the code generator at all, or
  * JR_NONE. The one place these conditions are written down: maybe_jit_bcc,
- * jit-compile!, curry-jit-call and jit-refusal-reason all ask here. */
+ * jit-compile!, curry-jit-call and jit-refusal-reason all ask here. The
+ * translator needs no other refusal: it does not read the source form, it
+ * uses the chunk's own target_env and the closure's own upvalues, and macros
+ * are already expanded. What it cannot translate it refuses itself
+ * (JR_CODEGEN). */
 static JitRefusal jit_gate(const BcClosure *cl) {
-    const Chunk *ch = cl->chunk;
+    (void)cl;
     jit_config();
-    if (g_jit_mode == JIT_MODE_OFF) return JR_DISABLED;
-    /* The bytecode translator needs none of the refusals below: it does
-     * not read the source form, it uses the chunk's own target_env and
-     * the closure's own upvalues, and macros are already expanded. What
-     * it cannot translate it refuses itself (JR_CODEGEN). */
-    if (g_jit_bytecode) return JR_NONE;
-    if (ch->src_lambda == V_VOID) return JR_NO_SOURCE;
-    /* JIT-compiled native code's global-variable resolution (src/llvm/
-     * jit.cpp's env_lookup_slot/env_define helpers) hard-codes GLOBAL_ENV,
-     * with no knowledge of a chunk's own Chunk::target_env (chunk.h) --
-     * unlike the bytecode VM's OP_LOAD_GLOBAL/etc, which read TARGET_ENV.
-     * A chunk compiled against a define-library body's own env_new_root()
-     * frame would, once JIT-promoted, silently start resolving its own
-     * top-level references against GLOBAL_ENV instead -- appearing as
-     * "unbound variable" for any reference to a same-library sibling that
-     * doesn't happen to also exist in GLOBAL_ENV. Such chunks stay on the
-     * bytecode VM. */
-    if (ch->target_env != V_VOID) return JR_LIBRARY_ENV;
-    /* A let-syntax/letrec-syntax-local macro use has no GLOBAL_ENV binding
-     * for codegen.cpp's own macro guard to find, and the enclosing
-     * let-syntax form itself is never part of this chunk's own src_lambda
-     * -- so codegen.cpp can silently compile a call to such a macro's name
-     * as an ordinary procedure call. classify_head (compiler_classic.c)
-     * sets this flag whenever compiling this chunk resolved a name via
-     * resolve_macro. See issue #114. */
-    if (ch->uses_local_macro) return JR_LOCAL_MACRO;
-    /* Issue #291: closures with upvalues stay on the bytecode VM. The JIT
-     * used to compile them with each upvalue's value at compile time baked
-     * in as a constant (a private copy), so a later set! -- by this closure
-     * or by another closure sharing the variable -- was not seen by the
-     * other side: silently wrong results. Also covers self-referencing
-     * named-let closures. */
-    if (cl->upval_count > 0) return JR_UPVALUES;
-    return JR_NONE;
+    return g_jit_mode == JIT_MODE_OFF ? JR_DISABLED : JR_NONE;
 }
 
 /* Record why `ch` was refused (once; the first reason wins), count it, and
@@ -1221,9 +1171,7 @@ static val_t jit_chunk_code(Chunk *ch) {
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return expected;                 /* another thread got there first */
     char err[256];
-    val_t compiled = g_jit_bytecode
-        ? curry_llvm_jit_compile_chunk(ch, err, sizeof err)
-        : curry_llvm_jit_compile(ch->src_lambda, err, sizeof err);
+    val_t compiled = curry_llvm_jit_compile_chunk(ch, err, sizeof err);
     if (!vis_jitclosure(compiled)) {     /* stays V_FALSE */
         jit_note_refusal(ch, JR_CODEGEN, err);
         return V_FALSE;

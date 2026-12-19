@@ -1500,7 +1500,7 @@ void require_arg_range(val_t args, int min, int max, const char *form_name) {
  * guards against, but crossing into C++ frames via a raw longjmp (no
  * destructor unwinding) is a hazard of its own -- so a raise here is
  * caught and converted to a plain NULL return, mirroring
- * curry_llvm_jit_compile's own existing "silent failure, fall back to
+ * curry_llvm_jit_compile_chunk's own existing "silent failure, fall back to
  * bytecode" philosophy (curry_llvm.cpp) rather than ever propagating an
  * exception across the C/C++ boundary. */
 IRNode *compiler_ir_lower_for_jit(val_t expr, IRArena **out_arena) {
@@ -1613,7 +1613,7 @@ Compiler *compiler_ir_session_new_child(Compiler *parent, const char *name) {
  * special-form syntax, etc.) -- caught here via SCM_PROTECT so it can
  * never cross into a C++ caller as a raw longjmp (the same hazard
  * compiler_ir_lower_for_jit's own header comment describes), converted to
- * a plain NULL instead, mirroring curry_llvm_jit_compile's existing
+ * a plain NULL instead, mirroring curry_llvm_jit_compile_chunk's existing
  * "silent failure, fall back to bytecode" philosophy. On NULL, the caller
  * must abort the whole in-progress session (this function does NOT free
  * the arena itself on a raise -- earlier forms already lowered through
