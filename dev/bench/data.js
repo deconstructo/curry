@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797711645091,
+  "lastUpdate": 1797716437079,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34543,6 +34543,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 70.082,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d8b03fb773b903eb7e1b25a71d53425c525cd19d",
+          "message": "Merge pull request #816 from deconstructo/perf/remove-source-jit-all\n\nRemove the source JIT backend (codegen.cpp), first step of full continuations",
+          "timestamp": "2026-12-20T08:39:53+11:00",
+          "tree_id": "6dab3037dd68afcc86d014507bd7ba77cca8dcc5",
+          "url": "https://github.com/deconstructo/curry/commit/d8b03fb773b903eb7e1b25a71d53425c525cd19d"
+        },
+        "date": 1797716435388,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.944,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.801,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 157.913,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 157.547,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 53.924,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 87.097,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.342,
             "unit": "ms"
           }
         ]
