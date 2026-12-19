@@ -687,7 +687,13 @@ BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc) {
 
 /* ── Foreign call helper ─────────────────────────────────────────────── */
 
+#ifndef NDEBUG
+static void vm_check_pending_call(int argc);
+#else
+#define vm_check_pending_call(argc) ((void)0)
+#endif
 static val_t call_foreign(val_t callee, int argc, val_t *args) {
+    vm_check_pending_call(argc);
     return apply_arr(callee, argc, args);
 }
 
@@ -1158,6 +1164,36 @@ static inline BcClosure *make_closure_capturing(BcClosure *encl, val_t *slots,
     return cl;
 }
 
+#ifndef NDEBUG
+/* Debug check of chunk_pending_call (full-continuations design, 4.3). When the
+ * interpreter (call_foreign) or native code (bcjit_call) calls a procedure
+ * through C, the frame on top of the VM stack is the caller and its saved ip
+ * is the offset after the call instruction. The decoder must agree with what
+ * the call site knows: the argument count. A disagreement means the saved ip
+ * is not the offset after the call, or an operand size in the decoder is
+ * wrong, and a re-entered continuation would put its result in the wrong
+ * slot. 0 (a tail call, an apply) is fine. Only every 64th call is checked
+ * after the first 4096, because the decoder walks the caller's code from its
+ * start. */
+static void vm_check_pending_call(int argc) {
+    static _Atomic unsigned n;
+    unsigned k = atomic_fetch_add_explicit(&n, 1, memory_order_relaxed);
+    if (k >= 4096 && (k & 63)) return;
+    if (vm->frame_count < 1) return;
+    const CallFrame *caller = &vm->frames[vm->frame_count - 1];
+    int dargc = 0; bool slot = false;
+    int r = chunk_pending_call(caller->closure->chunk, caller->ip, &dargc, &slot);
+    if (r < 0 || (r == 1 && dargc != argc)) {
+        fprintf(stderr, "curry: pending call at ip offset %d of %s decoded as %d (argc %d, expected %d)\n",
+                (int)(caller->ip - caller->closure->chunk->code),
+                caller->closure->chunk->name ? caller->closure->chunk->name : "?", r, dargc, argc);
+        abort();
+    }
+}
+#else
+#define vm_check_pending_call(argc) ((void)0)
+#endif
+
 /* ── Main dispatch loop ──────────────────────────────────────────────── */
 
 val_t vm_run(BcClosure *top_closure, int argc) {
@@ -1186,6 +1222,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
     CallFrame *frame  = &vm->frames[vm->frame_count++];
     frame->closure    = top_closure;
+    frame->entry      = FRAME_FROM_C;
     frame->has_callee_slot = true;  /* irrelevant in practice: pop_frame's
                                         frame_count==0 path never reads it
                                         for the outermost frame, set for
@@ -1720,6 +1757,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
                 CallFrame *nf  = &vm->frames[vm->frame_count++];
                 nf->closure    = cl;
+                nf->entry      = FRAME_FROM_VM;
                 nf->has_callee_slot = true;  /* PEEK(argc2) above found the
                                                  callee already on the
                                                  stack below the args */
@@ -1861,6 +1899,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
                 CallFrame *nf  = &vm->frames[vm->frame_count++];
                 nf->closure    = cl;
+                nf->entry      = FRAME_FROM_VM;
                 nf->has_callee_slot = false;  /* no callee pushed above */
                 nf->ip         = cl->chunk->code;
                 nf->slots      = vm->sp - argc2;
@@ -2549,6 +2588,7 @@ val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
     f->prof_start_ns   = 0;
     f->prof_cl         = NULL;
     f->has_callee_slot = false;   /* never read: bcjit_leave pops this frame */
+    f->entry           = FRAME_FROM_C;
     f->slot_count      = vm_bind_args(self, base, argc);
     out->ip_addr       = &f->ip;
     return base;
@@ -2647,6 +2687,7 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
      * one for this function, one for the invocation) without the two extra
      * calls and the lookups they make. */
     int *depth = &g_jit_call_depth;
+    vm_check_pending_call(argc);
     if (vis_bcclosure(callee)) {
         BcClosure *cl = as_bcclosure(callee);
         vm_adopt_jit(cl);

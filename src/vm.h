@@ -84,7 +84,18 @@ typedef struct {
      * next-lower stack slot on every return -- see git history / PR
      * discussion for the (+ 1 (g 5)) repro that caught it. */
     bool      has_callee_slot;
+    /* Who made this frame: the interpreter's OP_CALL / OP_CALL_GLOBAL, or C
+     * (a nested vm_run from apply_arr, or bcjit_enter for native code). A
+     * frame made from C has a C caller that a copied stack does not contain,
+     * so a continuation needs to know it: when such a frame returns after a
+     * re-entry, its result goes where the VM caller's pending call (found
+     * with chunk_pending_call) expects it, not to a C frame. Set once, when
+     * the frame is made; a tail call reuses the frame and leaves it. Nothing
+     * reads it yet except the Debug check in vm.c (full-continuations design,
+     * section 4.3). */
+    uint8_t   entry;
 } CallFrame;
+enum { FRAME_FROM_VM = 0, FRAME_FROM_C = 1 };
 
 /*
  * VmHandlerInfo — saved VM state for one OP_PUSH_HANDLER frame.
