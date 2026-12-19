@@ -26,7 +26,7 @@
  */
 
 #include <curry.h>
-#include "numeric.h"   /* num_flonum_to_shortest_cstr */
+#include "numeric.h"   /* num_flonum_to_shortest_cstr, num_is_real */
 #include "reader.h"    /* parse_number */
 #include "eval.h"      /* c_stack_exhausted */
 #include <string.h>
@@ -35,200 +35,64 @@
 #include <ctype.h>
 #include <math.h>
 
-/* Both the parser and the writer recurse once per level of nesting. */
+/* The reader is shared with (curry mcp), (curry lsp) and (curry graphql)
+ * (#790, #806); this module gives it exact integers of any size and stops it
+ * before the C stack is used up. */
+#define JR_PARSE_INTEGER(text) json_integer(text)
+#define JR_STACK_EXHAUSTED()   c_stack_exhausted()
+static curry_val json_integer(const char *text);
+#include "../common/json_reader.h"
+
+/* parse_number returns a fixnum or, past 62 bits, a bignum. atol saturated at
+ * LONG_MAX and curry_make_fixnum wrapped a value that does not fit a fixnum,
+ * so 12345678901234567890 once read back as -1. */
+static curry_val json_integer(const char *text) {
+    curry_val v = parse_number(text, 10, false, false);
+    return v == V_FALSE ? curry_make_fixnum(0) : v;
+}
+
+/* Both the reader and the writer recurse once per level of nesting. */
 #define JSON_MAX_DEPTH 10000
 
-/* Errors are recorded and unwound by hand, not raised from inside: the callers
+/* ---- Writer ----
+ * Errors are recorded and unwound by hand, not raised from inside: the callers
  * hold malloc'd buffers. */
-typedef struct { int depth; const char *err; } Json;
 
-static bool json_enter(Json *j) {
-    if (j->depth >= JSON_MAX_DEPTH || c_stack_exhausted()) {
-        j->err = "nested too deeply";
-        return false;
-    }
-    j->depth++;
-    return true;
+typedef struct {
+    char  *buf;
+    size_t len, cap;
+    int    depth;
+    const char *err;
+    curry_val *path;      /* the containers being written, outermost first */
+    int        path_len, path_cap;
+} Out;
+
+static void out_fail(Out *o, const char *what) { if (!o->err) o->err = what; }
+
+static void out_reserve(Out *o, size_t more) {
+    if (o->err) return;
+    if (o->len + more + 1 <= o->cap) return;
+    size_t ncap = o->cap * 2;
+    while (ncap < o->len + more + 1) ncap *= 2;
+    char *nb = (char *)realloc(o->buf, ncap);
+    if (!nb) { out_fail(o, "out of memory"); return; }
+    o->buf = nb; o->cap = ncap;
 }
-
-/* ---- Forward declarations ---- */
-static curry_val json_parse_value(const char **p, Json *j);
-static void      json_write_value(curry_val v, char **out, size_t *len, size_t *cap, Json *j);
-
-/* ---- Parser helpers ---- */
-
-static void skip_ws(const char **p) {
-    while (**p && isspace((unsigned char)**p)) (*p)++;
+static void out_char(Out *o, char c) {
+    out_reserve(o, 1);
+    if (!o->err) o->buf[o->len++] = c;
 }
-
-static curry_val json_parse_string(const char **p) {
-    (*p)++;  /* skip opening " */
-    size_t cap = 64, len = 0;
-    char *buf = malloc(cap);
-    while (**p && **p != '"') {
-        if (**p == '\\') {
-            (*p)++;
-            /* A trailing backslash at the very end of the input (no
-             * character follows) previously fell through to read/advance
-             * past the NUL terminator unconditionally below — an
-             * out-of-bounds read past the string's allocated buffer.
-             * Stop cleanly instead; the unterminated string is malformed
-             * input either way. */
-            if (!**p) break;
-            char esc = **p; (*p)++;
-            switch (esc) {
-            case '"':  buf[len++] = '"'; break;
-            case '\\': buf[len++] = '\\'; break;
-            case '/':  buf[len++] = '/'; break;
-            case 'n':  buf[len++] = '\n'; break;
-            case 'r':  buf[len++] = '\r'; break;
-            case 't':  buf[len++] = '\t'; break;
-            case 'b':  buf[len++] = '\b'; break;
-            case 'f':  buf[len++] = '\f'; break;
-            case 'u': {
-                /* Read up to 4 hex digits, stopping at the NUL terminator
-                 * if the escape is truncated (previously read/advanced 4
-                 * bytes unconditionally, which could run past the
-                 * string's end). A short escape yields fewer significant
-                 * digits, same as strtoul would produce from a
-                 * NUL-padded buffer. */
-                char hex[5] = {0,0,0,0,0};
-                int hn = 0;
-                while (hn < 4 && (*p)[hn]) { hex[hn] = (*p)[hn]; hn++; }
-                (*p) += hn;
-                uint32_t cp = (uint32_t)strtoul(hex, NULL, 16);
-                /* Encode as UTF-8 */
-                if (cp < 0x80) { buf[len++]=(char)cp; }
-                else if (cp < 0x800) { buf[len++]=(char)(0xC0|(cp>>6)); buf[len++]=(char)(0x80|(cp&0x3F)); }
-                else { buf[len++]=(char)(0xE0|(cp>>12)); buf[len++]=(char)(0x80|((cp>>6)&0x3F)); buf[len++]=(char)(0x80|(cp&0x3F)); }
-                break;
-            }
-            default: buf[len++] = esc;
-            }
-        } else {
-            buf[len++] = **p; (*p)++;
-        }
-        if (len + 8 >= cap) { cap *= 2; buf = realloc(buf, cap); }
-    }
-    if (**p == '"') (*p)++;
-    buf[len] = '\0';
-    curry_val s = curry_make_string(buf);
-    free(buf);
-    return s;
+static void out_bytes(Out *o, const char *s, size_t n) {
+    out_reserve(o, n);
+    if (!o->err) { memcpy(o->buf + o->len, s, n); o->len += n; }
 }
-
-static curry_val json_parse_number(const char **p) {
-    /* Scan the token's extent first, then copy exactly that many bytes: a
-     * fixed buffer overflowed on a long digit string from untrusted input. */
-    const char *start = *p;
-    bool is_float = false;
-    if (**p == '-') (*p)++;
-    while (isdigit((unsigned char)**p)) (*p)++;
-    if (**p == '.') { is_float = true; (*p)++; while (isdigit((unsigned char)**p)) (*p)++; }
-    if (**p == 'e' || **p == 'E') {
-        is_float = true; (*p)++;
-        if (**p == '+' || **p == '-') (*p)++;
-        while (isdigit((unsigned char)**p)) (*p)++;
-    }
-    size_t n = (size_t)(*p - start);
-    char *buf = malloc(n + 1);
-    if (!buf) return curry_eof();
-    memcpy(buf, start, n);
-    buf[n] = '\0';
-    curry_val v;
-    if (is_float) {
-        v = curry_make_float(atof(buf));
-    } else {
-        /* parse_number returns a fixnum or, past 62 bits, a bignum. atol
-         * saturated at LONG_MAX and curry_make_fixnum wrapped a value that
-         * does not fit a fixnum, so 12345678901234567890 read back as -1. */
-        v = parse_number(buf, 10, false, false);
-        if (v == V_FALSE) v = curry_make_fixnum(0);   /* a bare "-" */
-    }
-    free(buf);
-    return v;
-}
-
-/* The members of an object, the '{' already read, as an alist ((key . val) ...). */
-static curry_val json_parse_object(const char **p, Json *j) {
-    curry_val alist = curry_nil();
-    skip_ws(p);
-    if (**p == '}') { (*p)++; return alist; }
-    while (**p) {
-        /* json_parse_string steps over the quote: there must be one */
-        if (**p != '"') { j->err = "malformed object"; break; }
-        curry_val key = json_parse_string(p);
-        skip_ws(p);
-        if (**p == ':') (*p)++;
-        curry_val val = json_parse_value(p, j);
-        if (j->err) break;
-        alist = curry_make_pair(curry_make_pair(key, val), alist);
-        skip_ws(p);
-        if (**p == ',') { (*p)++; skip_ws(p); }
-        if (**p == '}') { (*p)++; break; }
-    }
-    return alist;
-}
-
-/* The elements of an array, the '[' already read, as a vector. */
-static curry_val json_parse_array(const char **p, Json *j) {
-    skip_ws(p);
-    if (**p == ']') { (*p)++; return curry_nil(); }
-    curry_val rev = curry_nil();   /* a list, where the collector sees it */
-    uint32_t n = 0;
-    while (**p) {
-        const char *before = *p;
-        curry_val e = json_parse_value(p, j);
-        if (j->err) break;
-        /* nothing read and no separator: the loop would not move */
-        if (*p == before && **p != ',' && **p != ']') { j->err = "malformed array"; break; }
-        if (n == UINT32_MAX) { j->err = "array too long"; break; }
-        rev = curry_make_pair(e, rev);
-        n++;
-        skip_ws(p);
-        if (**p == ',') { (*p)++; continue; }
-        if (**p == ']') { (*p)++; break; }
-    }
-    curry_val v = curry_make_vector(n, curry_void());
-    for (uint32_t i = n; i-- > 0; rev = curry_cdr(rev)) curry_vector_set(v, i, curry_car(rev));
-    return v;
-}
-
-static curry_val json_parse_value(const char **p, Json *j) {
-    skip_ws(p);
-    if (!**p) return curry_eof();
-
-    if (**p == '"') return json_parse_string(p);
-    if (**p == '{' || **p == '[') {
-        if (!json_enter(j)) return curry_eof();
-        curry_val v = *(*p)++ == '{' ? json_parse_object(p, j) : json_parse_array(p, j);
-        j->depth--;
-        return v;
-    }
-    if (strncmp(*p, "true", 4) == 0)  { *p += 4; return curry_make_bool(true); }
-    if (strncmp(*p, "false", 5) == 0) { *p += 5; return curry_make_bool(false); }
-    if (strncmp(*p, "null", 4) == 0)  { *p += 4; return curry_make_bool(false); }
-    if (**p == '-' || isdigit((unsigned char)**p)) return json_parse_number(p);
-
-    return curry_eof();
-}
-
-/* ---- Stringify ---- */
-
-static void sb_char(char **out, size_t *len, size_t *cap, char c) {
-    if (*len + 2 >= *cap) { *cap *= 2; *out = realloc(*out, *cap); }
-    (*out)[(*len)++] = c;
-}
-static void sb_str(char **out, size_t *len, size_t *cap, const char *s) {
-    while (*s) sb_char(out, len, cap, *s++);
-}
+static void out_str(Out *o, const char *s) { out_bytes(o, s, strlen(s)); }
 
 /* A proper list where every element is a (key . val) pair whose key is
  * a string or symbol -- the shape json-parse produces for a JSON
- * object (json_parse_string keys). "Is the element a pair" alone is
- * NOT sufficient: in Scheme a plain 2+-element list like (1 2) is
- * itself a pair (1 . (2 . ())), so a list-of-lists such as
- * ((1 2) (3 4)) would otherwise misclassify as an alist and silently
+ * object. "Is the element a pair" alone is NOT sufficient: in Scheme a plain
+ * 2+-element list like (1 2) is itself a pair (1 . (2 . ())), so a list-of-lists
+ * such as ((1 2) (3 4)) would otherwise misclassify as an alist and
  * stringify as {1:[2],3:[4]} instead of [[1,2],[3,4]]. Requiring a
  * string/symbol key is what actually distinguishes a genuine
  * association from an ordinary nested list. */
@@ -243,21 +107,34 @@ static bool looks_like_alist(curry_val v) {
     return curry_is_nil(v);
 }
 
-static void write_json_string(const char *s, char **out, size_t *len, size_t *cap) {
-    sb_char(out,len,cap,'"');
-    while (*s) {
-        if (*s=='"') sb_str(out,len,cap,"\\\"");
-        else if (*s=='\\') sb_str(out,len,cap,"\\\\");
-        else if (*s=='\n') sb_str(out,len,cap,"\\n");
-        else if (*s=='\t') sb_str(out,len,cap,"\\t");
-        else sb_char(out,len,cap,*s);
-        s++;
+/* The text of a string as a JSON string: the quote, the backslash and every
+ * control character below U+0020 escaped (RFC 8259 7). */
+static void write_json_string(const char *s, size_t n, Out *o) {
+    static const char hex[] = "0123456789abcdef";
+    out_char(o, '"');
+    for (size_t i = 0; i < n && !o->err; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+        case '"':  out_str(o, "\\\""); break;
+        case '\\': out_str(o, "\\\\"); break;
+        case '\n': out_str(o, "\\n");  break;
+        case '\r': out_str(o, "\\r");  break;
+        case '\t': out_str(o, "\\t");  break;
+        case '\b': out_str(o, "\\b");  break;
+        case '\f': out_str(o, "\\f");  break;
+        default:
+            if (c < 0x20) {
+                char esc[7] = { '\\', 'u', '0', '0', hex[c >> 4], hex[c & 15], 0 };
+                out_str(o, esc);
+            } else {
+                out_char(o, (char)c);
+            }
+        }
     }
-    sb_char(out,len,cap,'"');
+    out_char(o, '"');
 }
 
-/* Is the cdr chain of v a loop? The depth limit ends loops through cars and
- * vector elements, not this one. */
+/* Is the cdr chain of v a loop? */
 static bool cdr_circular(curry_val v) {
     curry_val slow = v;
     bool step = false;
@@ -270,86 +147,100 @@ static bool cdr_circular(curry_val v) {
     return false;
 }
 
-static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap, Json *j) {
+/* A container is entered once: if it is already one of those being written,
+ * the value reaches itself through a car or a vector element. The depth limit
+ * alone only ended that after a long time and much memory (12 s for a list of
+ * 20,000 elements, #790). */
+static bool out_enter(Out *o, curry_val v) {
+    if (o->depth >= JSON_MAX_DEPTH || c_stack_exhausted()) { out_fail(o, "nested too deeply"); return false; }
+    for (int i = 0; i < o->path_len; i++)
+        if (o->path[i] == v) { out_fail(o, "circular value"); return false; }
+    if (o->path_len == o->path_cap) {
+        int ncap = o->path_cap ? o->path_cap * 2 : 64;
+        curry_val *np = (curry_val *)realloc(o->path, (size_t)ncap * sizeof(curry_val));
+        if (!np) { out_fail(o, "out of memory"); return false; }
+        o->path = np; o->path_cap = ncap;
+    }
+    o->path[o->path_len++] = v;
+    o->depth++;
+    return true;
+}
+static void out_leave(Out *o) { o->path_len--; o->depth--; }
+
+static void json_write_value(curry_val v, Out *o) {
     char buf[64];
-    if (j->err) return;
-    if (curry_is_nil(v)) { sb_str(out,len,cap,"null"); return; }
-    if (curry_is_bool(v)) { sb_str(out,len,cap,curry_bool(v)?"true":"false"); return; }
-    if (curry_is_fixnum(v)) { snprintf(buf,sizeof(buf),"%ld",(long)curry_fixnum(v)); sb_str(out,len,cap,buf); return; }
+    if (o->err) return;
+    if (curry_is_nil(v)) { out_str(o, "null"); return; }
+    if (curry_is_bool(v)) { out_str(o, curry_bool(v) ? "true" : "false"); return; }
+    if (curry_is_fixnum(v)) { snprintf(buf, sizeof(buf), "%ld", (long)curry_fixnum(v)); out_str(o, buf); return; }
     /* JSON has no spelling for +inf.0, -inf.0 or +nan.0 ("inf"/"nan" are not
      * valid JSON); write null, as JSON.stringify does. */
     if (curry_is_float(v)) {
         double d = curry_float(v);
-        if (!isfinite(d)) { sb_str(out,len,cap,"null"); return; }
+        if (!isfinite(d)) { out_str(o, "null"); return; }
         /* Shortest text that reads back as the same double; %g keeps only
          * 6 significant digits and silently changes the value. */
-        num_flonum_to_shortest_cstr(d, buf, sizeof(buf)); sb_str(out,len,cap,buf); return;
+        num_flonum_to_shortest_cstr(d, buf, sizeof(buf)); out_str(o, buf); return;
     }
     /* An integer beyond the fixnum range: write every digit, as json-parse
      * reads them back exactly. JSON's grammar has no size limit, but some
      * consumers (JavaScript's JSON.parse) turn a long integer into a double. */
     if (curry_is_number(v) && num_is_integer(v)) {   /* fixnums and floats were handled above */
-        sb_str(out,len,cap,curry_string(num_to_string(v, 10)));
+        out_str(o, curry_string(num_to_string(v, 10)));
         return;
     }
-    /* Any other numeric-tower value (exact rational, complex —
-     * JSON's own number type is just IEEE double, so there's nowhere
-     * more precise to put these): convert rather than silently falling
-     * through to the generic "unrecognized value" null case below, which
-     * would make a real number indistinguishable from a genuinely absent
-     * field. Must come after the fixnum/float checks above, which handle
-     * those two cases exactly rather than through this lossy path. */
     if (curry_is_number(v)) {
+        /* JSON's number is a real: an exact ratio goes to the nearest double,
+         * and a complex or other non-real number has no JSON form. It used to be
+         * written as its real part, silently. */
+        if (!num_is_real(v)) { out_fail(o, "a complex number has no JSON form"); return; }
         double d = curry_number_to_double(v);
-        if (!isfinite(d)) { sb_str(out,len,cap,"null"); return; }   /* e.g. a huge bignum */
-        num_flonum_to_shortest_cstr(d, buf, sizeof(buf)); sb_str(out,len,cap,buf); return;
+        if (!isfinite(d)) { out_str(o, "null"); return; }   /* e.g. a huge bignum */
+        num_flonum_to_shortest_cstr(d, buf, sizeof(buf)); out_str(o, buf); return;
     }
-    if (curry_is_string(v)) { write_json_string(curry_string(v), out, len, cap); return; }
-    /* A symbol used as an alist key (looks_like_alist now permits this,
-     * matching how such an alist would actually be built) must still
-     * serialize as a proper JSON string key, not fall through to null. */
-    if (curry_is_symbol(v)) { write_json_string(curry_symbol(v), out, len, cap); return; }
-    if (curry_is_pair(v) && cdr_circular(v)) { j->err = "circular list"; return; }
-    if ((curry_is_vector(v) || curry_is_pair(v)) && !json_enter(j)) return;
+    if (curry_is_string(v)) { write_json_string(curry_string(v), curry_string_length(v), o); return; }
+    /* A symbol used as an alist key serializes as a JSON string key. */
+    if (curry_is_symbol(v)) { const char *s = curry_symbol(v); write_json_string(s, strlen(s), o); return; }
+    if (curry_is_pair(v) && cdr_circular(v)) { out_fail(o, "circular list"); return; }
+    if ((curry_is_vector(v) || curry_is_pair(v)) && !out_enter(o, v)) return;
     if (curry_is_vector(v)) {
         /* Vector -> JSON array */
         uint32_t n = curry_vector_length(v);
-        sb_char(out,len,cap,'[');
-        for (uint32_t i = 0; i < n; i++) {
-            if (i) sb_char(out,len,cap,',');
-            json_write_value(curry_vector_ref(v, i), out, len, cap, j);
-            if (j->err) break;
+        out_char(o, '[');
+        for (uint32_t i = 0; i < n && !o->err; i++) {
+            if (i) out_char(o, ',');
+            json_write_value(curry_vector_ref(v, i), o);
         }
-        sb_char(out,len,cap,']'); j->depth--; return;
+        out_char(o, ']'); out_leave(o); return;
     }
     if (curry_is_pair(v) && !looks_like_alist(v)) {
         /* Plain list -> JSON array, matching how vectors already map to arrays. */
-        sb_char(out,len,cap,'[');
+        out_char(o, '[');
         bool first = true;
-        while (curry_is_pair(v) && !j->err) {
-            if (!first) sb_char(out,len,cap,',');
-            json_write_value(curry_car(v), out, len, cap, j);
+        while (curry_is_pair(v) && !o->err) {
+            if (!first) out_char(o, ',');
+            json_write_value(curry_car(v), o);
             first = false;
             v = curry_cdr(v);
         }
-        sb_char(out,len,cap,']'); j->depth--; return;
+        out_char(o, ']'); out_leave(o); return;
     }
     if (curry_is_pair(v)) {
         /* Alist -> JSON object */
-        sb_char(out,len,cap,'{');
+        out_char(o, '{');
         bool first = true;
-        while (curry_is_pair(v) && !j->err) {
+        while (curry_is_pair(v) && !o->err) {
             curry_val kv = curry_car(v);
-            if (!first) sb_char(out,len,cap,',');
-            json_write_value(curry_car(kv), out, len, cap, j);
-            sb_char(out,len,cap,':');
-            json_write_value(curry_cdr(kv), out, len, cap, j);
+            if (!first) out_char(o, ',');
+            json_write_value(curry_car(kv), o);
+            out_char(o, ':');
+            json_write_value(curry_cdr(kv), o);
             first = false;
             v = curry_cdr(v);
         }
-        sb_char(out,len,cap,'}'); j->depth--; return;
+        out_char(o, '}'); out_leave(o); return;
     }
-    sb_str(out,len,cap,"null");
+    out_str(o, "null");
 }
 
 /* ---- Primitives ---- */
@@ -357,8 +248,10 @@ static void json_write_value(curry_val v, char **out, size_t *len, size_t *cap, 
 /* Parse text, then free buf (if not NULL) before raising any error. */
 static curry_val parse_text(const char *text, char *buf, const char *who) {
     const char *p = text;
-    Json j = { 0, NULL };
-    curry_val result = json_parse_value(&p, &j);
+    JsonRd j;
+    jr_init(&j, true, curry_make_bool(false), JSON_MAX_DEPTH);
+    j.allow_nul = true;   /* Scheme strings keep their length */
+    curry_val result = jr_document(&p, &j);
     free(buf);
     if (j.err) curry_error("%s: %s", who, j.err);
     return result;
@@ -366,14 +259,14 @@ static curry_val parse_text(const char *text, char *buf, const char *who) {
 
 /* v as JSON text, to be freed by the caller; raises if it has no JSON form. */
 static char *stringify(curry_val v, size_t *len, const char *who) {
-    size_t cap = 256;
-    char *buf = malloc(cap);
-    *len = 0;
-    Json j = { 0, NULL };
-    json_write_value(v, &buf, len, &cap, &j);
-    if (j.err) { free(buf); curry_error("%s: %s", who, j.err); }
-    buf[*len] = '\0';
-    return buf;
+    Out o = { malloc(256), 0, 256, 0, NULL, NULL, 0, 0 };
+    if (!o.buf) curry_error("%s: out of memory", who);
+    json_write_value(v, &o);
+    free(o.path);
+    if (o.err) { free(o.buf); curry_error("%s: %s", who, o.err); }
+    o.buf[o.len] = '\0';
+    *len = o.len;
+    return o.buf;
 }
 
 static curry_val fn_json_parse(int argc, curry_val *argv, void *ud) {
@@ -399,9 +292,14 @@ static curry_val fn_json_stringify(int argc, curry_val *argv, void *ud) {
 static char *slurp_port(curry_val port, size_t *out_len) {
     size_t cap = 256, len = 0;
     char *buf = malloc(cap);
+    if (!buf) curry_error("json-read: out of memory");
     int b;
     while ((b = curry_port_read_byte(port)) >= 0) {
-        if (len + 2 >= cap) { cap *= 2; buf = realloc(buf, cap); }
+        if (len + 2 >= cap) {
+            char *nb = realloc(buf, cap * 2);
+            if (!nb) { free(buf); curry_error("json-read: out of memory"); }
+            buf = nb; cap *= 2;
+        }
         buf[len++] = (char)b;
     }
     buf[len] = '\0';
@@ -421,7 +319,7 @@ static curry_val fn_json_write(int argc, curry_val *argv, void *ud) {
     if (!curry_is_port(argv[1])) curry_error("json-write: not a port");
     size_t len;
     char *buf = stringify(argv[0], &len, "json-write");
-    curry_port_write_string(argv[1], buf);
+    curry_port_write_string(argv[1], buf);   /* a NUL cannot be inside: the writer escapes it */
     free(buf);
     return curry_void();
 }
@@ -438,12 +336,19 @@ static curry_val fn_json_load_file(int argc, curry_val *argv, void *ud) {
     if (!fp) curry_error("json-load-file: cannot open '%s'", path);
     size_t cap = 4096, len = 0;
     char *buf = malloc(cap);
+    if (!buf) { fclose(fp); curry_error("json-load-file: out of memory"); }
     size_t n;
     while ((n = fread(buf + len, 1, cap - len, fp)) > 0) {
         len += n;
-        if (len + 4096 >= cap) { cap *= 2; buf = realloc(buf, cap); }
+        if (len + 4096 >= cap) {
+            char *nb = realloc(buf, cap * 2);
+            if (!nb) { free(buf); fclose(fp); curry_error("json-load-file: out of memory"); }
+            buf = nb; cap *= 2;
+        }
     }
+    bool read_failed = ferror(fp) != 0;
     fclose(fp);
+    if (read_failed) { free(buf); curry_error("json-load-file: cannot read '%s'", path); }
     buf[len] = '\0';
     return parse_text(buf, buf, "json-load-file");
 }
@@ -458,9 +363,12 @@ static curry_val fn_json_dump_file(int argc, curry_val *argv, void *ud) {
     char *buf = stringify(argv[0], &len, "json-dump-file");
     FILE *fp = fopen(path, "wb");
     if (!fp) { free(buf); curry_error("json-dump-file: cannot open '%s' for writing", path); }
-    fwrite(buf, 1, len, fp);
-    fclose(fp);
+    /* a short write, or a close that fails to flush, is an error: the file would
+     * be cut off and look like JSON that ended early */
+    bool ok = fwrite(buf, 1, len, fp) == len;
+    if (fclose(fp) != 0) ok = false;
     free(buf);
+    if (!ok) curry_error("json-dump-file: cannot write '%s'", path);
     return curry_void();
 }
 

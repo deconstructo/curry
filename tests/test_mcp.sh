@@ -42,6 +42,19 @@ check_contains() {
     fi
 }
 
+check_not_contains() {
+    local label="$1" haystack="$2" needle="$3"
+    if grep -qF -- "$needle" <<<"$haystack"; then
+        echo "FAIL: $label (string unexpectedly found)"
+        echo "  not looking for: $needle"
+        echo "  in: $haystack"
+        (( fail++ )) || true
+    else
+        echo "PASS: $label"
+        (( pass++ )) || true
+    fi
+}
+
 # ---- waiting for the server ----
 #
 # The SSE part talks to a server running in the background. Waiting a fixed
@@ -298,6 +311,11 @@ echo "=== JSON parser limits ==="
 LIMITS_SCM="$TMP_DIR/limits.scm"
 cat > "$LIMITS_SCM" << 'SCHEME'
 (import (curry mcp))
+(mcp-tool "len" "Length of a string argument"
+  '((s . ((type . "string") (description . "the string"))))
+  (lambda (args)
+    (let ((s (assq 's args)))
+      (mcp-text (string-append "chars=" (number->string (if s (string-length (cdr s)) -1)))))))
 (mcp-tool "info" "Describe the arguments"
   '((xs . ((type . "array") (description . "a list")))
     (n  . ((type . "integer") (description . "a number")))
@@ -324,6 +342,23 @@ DEEP=$(python3 -I -c "print('['*400)")
 DEEP_IN=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"info","arguments":{"xs":'"$DEEP"'}}}' '{"jsonrpc":"2.0","method":"tools/list","id":4,"params":{}}')
 OUT=$(printf '%s' "$DEEP_IN" | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
 check_contains "400 unclosed levels of nesting: the server still answers the next request" "$OUT" '"info"'
+
+OUT=$(limits_rpc '{"jsonrpc":"2.0","method":"tools/call","id":7,"params":{"name":"len","arguments":{"s":"\u0041\u00e9\ud83d\ude00"}}}')
+check_contains "\\u escapes and a surrogate pair are decoded (3 characters) (#806)" "$OUT" 'chars=3'
+
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":8,"params":{"name":"len","arguments":{"s":"\ud83d"}}}' '{"jsonrpc":"2.0","method":"tools/list","id":9,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_not_contains "a lone surrogate: the request is skipped" "$OUT" 'chars='
+check_contains "a lone surrogate: the next request is answered" "$OUT" '"len"'
+
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":12,"params":{"name":"len\u0000x","arguments":{"s":"x"}}}' '{"jsonrpc":"2.0","method":"tools/list","id":13,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_not_contains "a NUL in a tool name: the request is skipped, not matched to \"len\"" "$OUT" 'chars='
+check_contains "a NUL in a tool name: the next request is answered" "$OUT" '"len"'
+
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":10,"params":{"name":"len","arguments":{"s":"x",}}}' '{"jsonrpc":"2.0","method":"tools/list","id":11,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_not_contains "a trailing comma: the request is skipped" "$OUT" 'chars='
 
 OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":5,"params":{"name":"info","arguments":{"xs":"\' '{"jsonrpc":"2.0","method":"tools/list","id":6,"params":{}}' \
     | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)

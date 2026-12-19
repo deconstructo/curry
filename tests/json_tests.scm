@@ -67,10 +67,10 @@
 ;;; past the string's NUL terminator. Neither case should crash; both are
 ;;; malformed JSON, so the exact parsed value isn't the point — surviving
 ;;; without reading out of bounds is.
-(check "malformed: trailing backslash does not crash"
-  (json-parse "\"abc\\") "abc")
-(check "malformed: truncated unicode escape does not crash"
-  (json-parse "\"\\u") "")
+(check "malformed: trailing backslash is an error, not a read past the end"
+  (guard (e (#t 'raised)) (json-parse "\"abc\\") 'returned) 'raised)
+(check "malformed: truncated unicode escape is an error"
+  (guard (e (#t 'raised)) (json-parse "\"\\u") 'returned) 'raised)
 
 ;;; Port-level API (json-read/json-write) — generic curry_port_read_byte/
 ;;; curry_port_write_string based, so these should agree exactly with the

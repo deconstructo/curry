@@ -72,7 +72,13 @@
    (string-append "{\"data\":" (deep-closed 100) "}")                ; 5 nested, within the limit
    "{\"data\":[1 2]}"                                                 ; 6 missing comma
    "{\"data\":{\"a\" 1}}"                                             ; 7 missing colon
-   "{\"data\":[[1,2],[3],[]]}"))                                      ; 8 nested arrays
+   "{\"data\":[[1,2],[3],[]]}"                                        ; 8 nested arrays
+   "{\"data\":\"\\u0041\\ud83d\\ude00\\u00e9\"}"                       ; 9 \u escapes and a surrogate pair
+   "{\"data\":\"\\ud83d\"}"                                          ; 10 a lone surrogate
+   "{\"data\":[1,]}"                                                ; 11 trailing comma
+   "{\"data\":1} extra"                                             ; 12 text after the value
+   "{\"data\":01}"                                                  ; 13 leading zero
+   "{\"data\":\"a\\u0000b\"}"))                                       ; 14 a NUL in a string
 
 (define gql-listener (tcp-listen gql-port))
 
@@ -127,6 +133,15 @@
 (check "an array with a missing comma raises" (raises? ask) #t)
 (check "an object with a missing colon raises" (raises? ask) #t)
 (check "nested arrays keep their order" (ask) '((1 2) (3) ()))
+
+(check "\\u escapes and a surrogate pair are decoded (#806)"
+  (let ((s (ask))) (list (string-length s) (string-ref s 0) (char->integer (string-ref s 1)) (char->integer (string-ref s 2))))
+  (list 3 #\A #x1F600 #xE9))
+(check "a lone surrogate raises" (raises? ask) #t)
+(check "a trailing comma raises" (raises? ask) #t)
+(check "text after the value raises" (raises? ask) #t)
+(check "a number with a leading zero raises" (raises? ask) #t)
+(check "a NUL in a string raises (C code compares with strcmp)" (raises? ask) #t)
 
 (tcp-close gql-listener)
 

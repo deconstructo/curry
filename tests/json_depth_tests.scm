@@ -55,7 +55,7 @@
 
 (check "unfinished objects"
   (map (lambda (s) (raises (json-parse s))) '("{\"a\":1, " "{ " "{\"a\":1,"))
-  '(returned returned returned))
+  '(raised raised raised))
 (check "malformed containers"
   (map (lambda (s) (raises (json-parse s))) '("[x" "[1,@]" "{x:1}" "{\"a\":1 2}"))
   '(raised raised raised raised))
