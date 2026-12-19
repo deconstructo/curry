@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797711293512,
+  "lastUpdate": 1797711645091,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34484,6 +34484,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 88.653,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "87963c0e9fdd63844dab244a9286fb904b11c578",
+          "message": "Merge pull request #815 from deconstructo/fix/776-syntax-rules-circular\n\nsyntax-rules, syntax-case: refuse a cyclic template at once (#776)",
+          "timestamp": "2026-12-20T07:19:44+11:00",
+          "tree_id": "8e9bcf8af8a72859ebfc0b30b168507704e497e1",
+          "url": "https://github.com/deconstructo/curry/commit/87963c0e9fdd63844dab244a9286fb904b11c578"
+        },
+        "date": 1797711642553,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 18.971,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.988,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 147.483,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 154.747,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 55.473,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 81.289,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 70.082,
             "unit": "ms"
           }
         ]
