@@ -31,6 +31,8 @@
 #include <curry.h>
 #include <curry_checked_args.h>
 #include <math.h>
+#include <ctype.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -116,6 +118,34 @@ static void json_escape(const char *s, Buf *out) {
 
 static void val_to_json(curry_val v, Buf *out);
 
+/* Checks a variables value before any of it is written (#789). val_to_json
+ * recursed with no depth limit, so a deeply nested value overflowed the
+ * stack; looped for ever on a circular list; and called curry_car on whatever
+ * ended an improper list. Checking first also means an error leaks no buffer.
+ * The node count bounds a value that shares sublists: written out in full it
+ * can be exponentially larger than it looks. */
+#define GQL_MAX_NODES 10000000L
+#define GQL_MAX_DEPTH 500
+static void gql_check_value(curry_val v, int depth, long *budget) {
+    if (--*budget < 0) curry_error("graphql: variables are too large or circular");
+    if (depth > GQL_MAX_DEPTH) curry_error("graphql: variables are nested too deeply");
+    if (!curry_is_pair(v)) return;
+    curry_val head = curry_car(v);
+    bool alist = curry_is_pair(head) && curry_is_string(curry_car(head));
+    for (curry_val l = v; !curry_is_nil(l); l = curry_cdr(l)) {
+        if (!curry_is_pair(l)) curry_error("graphql: variables must be a proper list");
+        if (--*budget < 0) curry_error("graphql: variables are too large or circular");
+        curry_val item = curry_car(l);
+        if (alist) {
+            if (!curry_is_pair(item) || !curry_is_string(curry_car(item)))
+                curry_error("graphql: variables must be an alist of (string . value) pairs");
+            gql_check_value(curry_cdr(item), depth + 1, budget);
+        } else {
+            gql_check_value(item, depth + 1, budget);
+        }
+    }
+}
+
 /* Issue #192: val_to_json's caller only verifies the FIRST element looks
  * like an (string . value) pair before routing here -- every later
  * element's shape went unchecked, so a vars argument like
@@ -178,77 +208,125 @@ static void val_to_json(curry_val v, Buf *out) {
 }
 
 /* ---- Minimal JSON parser ---- */
+/* Reads a server response. The response is NUL-terminated and comes from the
+ * network, so every read checks for the NUL, nothing has a fixed size, and
+ * input that is not JSON raises instead of being half read (#789). */
+
+/* Per thread, and reset by gql_execute before each parse: a raise from deep
+ * inside the parser leaves the count raised. */
+static _Thread_local int g_gql_depth = 0;
 
 static const char *skip_ws(const char *p) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     return p;
 }
 
+static void gql_bad_json(const char *what) {
+    curry_error("graphql: the response is not valid JSON (%s)", what);
+}
+
 static curry_val parse_json(const char **pp);
 
 static curry_val parse_string(const char **pp) {
-    const char *p = *pp + 1;  /* skip opening " */
-    char buf[4096]; size_t n = 0;
-    while (*p && *p != '"') {
-        if (*p == '\\') {
-            p++;
-            switch (*p) {
-                case '"': buf[n++]='\"'; break; case '\\': buf[n++]='\\'; break;
-                case 'n': buf[n++]='\n'; break; case 't': buf[n++]='\t'; break;
-                case 'r': buf[n++]='\r'; break; default: buf[n++]=*p; break;
-            }
-        } else { buf[n++] = *p; }
-        if (n >= sizeof(buf)-1) break;
+    const char *p = *pp;
+    if (*p != '"') gql_bad_json("expected a string");
+    p++;
+    size_t cap = 64, n = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) curry_error("graphql: out of memory");
+    for (;;) {
+        char c = *p;
+        if (!c) { free(buf); gql_bad_json("unterminated string"); }
         p++;
+        if (c == '"') break;
+        if (c == '\\') {
+            c = *p;
+            /* A backslash that ends the input has nothing to escape. */
+            if (!c) { free(buf); gql_bad_json("unterminated string"); }
+            p++;
+            switch (c) {
+                case 'n': c = '\n'; break; case 't': c = '\t'; break;
+                case 'r': c = '\r'; break; case 'b': c = '\b'; break;
+                case 'f': c = '\f'; break;
+                default: break;   /* \" \\ \/ stand for themselves */
+            }
+        }
+        if (n + 2 > cap) {
+            size_t ncap = cap * 2;
+            char *nb = (char *)realloc(buf, ncap);
+            if (!nb) { free(buf); curry_error("graphql: out of memory"); }
+            buf = nb; cap = ncap;
+        }
+        buf[n++] = c;
     }
-    if (*p == '"') p++;
     buf[n] = '\0';
     *pp = p;
-    return curry_make_string(buf);
+    curry_val r = curry_make_string(buf);
+    free(buf);
+    return r;
+}
+
+static curry_val parse_object(const char **pp) {
+    (*pp)++;   /* { */
+    curry_val result = curry_nil();
+    *pp = skip_ws(*pp);
+    if (**pp == '}') { (*pp)++; return result; }
+    for (;;) {
+        *pp = skip_ws(*pp);
+        curry_val key = parse_string(pp);
+        *pp = skip_ws(*pp);
+        if (**pp != ':') gql_bad_json("expected ':' after a key");
+        (*pp)++;
+        curry_val val = parse_json(pp);
+        result = curry_make_pair(curry_make_pair(key, val), result);
+        *pp = skip_ws(*pp);
+        if (**pp == ',') { (*pp)++; continue; }
+        if (**pp == '}') { (*pp)++; return result; }
+        gql_bad_json("expected ',' or '}' in an object");
+    }
+}
+
+static curry_val parse_array(const char **pp) {
+    (*pp)++;   /* [ */
+    curry_val rev = curry_nil();
+    *pp = skip_ws(*pp);
+    if (**pp == ']') { (*pp)++; return curry_nil(); }
+    for (;;) {
+        rev = curry_make_pair(parse_json(pp), rev);
+        *pp = skip_ws(*pp);
+        if (**pp == ',') { (*pp)++; continue; }
+        if (**pp == ']') { (*pp)++; break; }
+        gql_bad_json("expected ',' or ']' in an array");
+    }
+    curry_val lst = curry_nil();
+    for (; curry_is_pair(rev); rev = curry_cdr(rev)) lst = curry_make_pair(curry_car(rev), lst);
+    return lst;
 }
 
 static curry_val parse_json(const char **pp) {
     *pp = skip_ws(*pp);
     char c = **pp;
-    if (c == '"') { return parse_string(pp); }
-    if (c == '{') {
-        (*pp)++;
-        curry_val result = curry_nil();
-        while ((*pp = skip_ws(*pp)), **pp != '}' && **pp) {
-            curry_val key = parse_string(pp);
-            *pp = skip_ws(*pp);
-            if (**pp == ':') (*pp)++;
-            curry_val val = parse_json(pp);
-            result = curry_make_pair(curry_make_pair(key, val), result);
-            *pp = skip_ws(*pp);
-            if (**pp == ',') (*pp)++;
-        }
-        if (**pp == '}') (*pp)++;
-        return result;
-    }
-    if (c == '[') {
-        (*pp)++;
-        curry_val result = curry_nil(); curry_val tail = curry_nil();
-        bool first = true;
-        while ((*pp = skip_ws(*pp)), **pp != ']' && **pp) {
-            curry_val v = parse_json(pp);
-            curry_val cell = curry_make_pair(v, curry_nil());
-            if (first) { result = tail = cell; first = false; }
-            else { /* append — simplified O(n) */ tail = v; (void)tail; }
-            result = curry_make_pair(v, result);
-            *pp = skip_ws(*pp);
-            if (**pp == ',') (*pp)++;
-        }
-        if (**pp == ']') (*pp)++;
-        return result;
+    if (c == '"') return parse_string(pp);
+    if (c == '{' || c == '[') {
+        if (g_gql_depth >= GQL_MAX_DEPTH) gql_bad_json("nested too deeply");
+        g_gql_depth++;
+        curry_val r = (c == '{') ? parse_object(pp) : parse_array(pp);
+        g_gql_depth--;
+        return r;
     }
     if (c == 't' && strncmp(*pp,"true",4)==0)  { *pp+=4; return curry_make_bool(true);  }
     if (c == 'f' && strncmp(*pp,"false",5)==0) { *pp+=5; return curry_make_bool(false); }
     if (c == 'n' && strncmp(*pp,"null",4)==0)  { *pp+=4; return curry_nil(); }
-    /* Number */
+    /* Number: strtod alone would also take "inf", "nan" and hex, and consume
+     * nothing at all on "x", which looped forever inside an array. */
+    if (c != '-' && !isdigit((unsigned char)c)) gql_bad_json("expected a value");
     char *end; double d = strtod(*pp, &end);
+    if (end == *pp) gql_bad_json("expected a number");
+    for (const char *q = *pp; q < end; q++)
+        if (!isdigit((unsigned char)*q) && *q != '-' && *q != '+' && *q != '.' && *q != 'e' && *q != 'E')
+            gql_bad_json("not a JSON number");
     *pp = end;
-    if (d == (double)(long)d) return curry_make_fixnum((intptr_t)d);
+    if (fabs(d) < 9.2e18 && d == floor(d)) return curry_make_fixnum((intptr_t)d);
     return curry_make_float(d);
 }
 
@@ -313,6 +391,8 @@ static curry_val fn_graphql_client(int ac, curry_val *av, void *ud) {
 
 static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars) {
     /* Build { "query": "...", "variables": {...} } */
+    long budget = GQL_MAX_NODES;
+    gql_check_value(vars, 0, &budget);
     Buf body = buf_new();
     buf_write("{\"query\":", 1, 9, &body);
     json_escape(operation, &body);
@@ -323,9 +403,16 @@ static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars
     Buf resp = gql_post(c, body.data);
     buf_free(&body);
 
-    const char *p = resp.data;
-    curry_val result = parse_json(&p);
+    /* The parser raises on input that is not JSON, and a raise does not return
+     * here to free anything. So the response is moved into a string the
+     * collector owns, and the malloc'd buffer is freed before the parse. */
+    if (resp.len >= UINT32_MAX) { buf_free(&resp); curry_error("graphql: the response is too large"); }
+    volatile curry_val text = curry_make_string_n(resp.data, (uint32_t)resp.len);
     buf_free(&resp);
+    const char *p = curry_string(text);
+    g_gql_depth = 0;
+    curry_val result = parse_json(&p);
+    (void)text;   /* read after the parse, so the string stays reachable while p points into it */
 
     /* Unwrap { "data": ..., "errors": [...] } */
     if (curry_is_pair(result)) {
@@ -333,6 +420,9 @@ static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars
         curry_val data   = curry_nil();
         for (curry_val l = result; !curry_is_nil(l); l = curry_cdr(l)) {
             curry_val pair = curry_car(l);
+            /* An array of other values is also a list: only a pair whose car is a
+             * string is a member of an object. */
+            if (!curry_is_pair(pair) || !curry_is_string(curry_car(pair))) continue;
             const char *k = curry_string(curry_car(pair));
             if (strcmp(k, "errors") == 0) errors = curry_cdr(pair);
             if (strcmp(k, "data")   == 0) data   = curry_cdr(pair);

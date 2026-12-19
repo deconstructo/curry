@@ -6,7 +6,7 @@
 ;;; regression -- a forged handle is rejected before any network access
 ;;; is ever attempted.
 
-(import (scheme base) (curry graphql))
+(import (scheme base) (scheme write) (curry graphql) (curry network) (curry sync))
 
 (define pass 0)
 (define fail 0)
@@ -48,6 +48,112 @@
   (raises? (lambda ()
     (graphql-query (graphql-client "http://example.invalid") "{x}"
                     (list (cons "a" 1) 42)))) #t)
+
+;;; ── Issue #789: the response parser and the variables writer ────────
+;;;
+;;; The response parser read past the end of the buffer on a response that
+;;; ended in a backslash, looped for ever (allocating) on "[x", cut strings
+;;; at 4095 bytes, had no depth limit, and returned arrays in the wrong
+;;; order. val_to_json had no depth or cycle check. These tests run a small
+;;; server on loopback that gives each request the next canned response.
+
+(define gql-port 17983)
+
+(define (deep-open n) (make-string n #\[))
+(define (deep-closed n) (string-append (make-string n #\[) (make-string n #\])))
+
+(define responses
+  (list
+   "{\"data\":{\"a\":[1,2,3],\"s\":\"x\\ny\"}}"                      ; 0 ordinary
+   "{\"data\":\"abc\\"                                                 ; 1 ends in a backslash
+   "[x"                                                               ; 2 not JSON
+   (string-append "{\"data\":\"" (make-string 10000 #\a) "\"}")      ; 3 long string
+   (deep-open 5000)                                                   ; 4 nested too deep
+   (string-append "{\"data\":" (deep-closed 100) "}")                ; 5 nested, within the limit
+   "{\"data\":[1 2]}"                                                 ; 6 missing comma
+   "{\"data\":{\"a\" 1}}"                                             ; 7 missing colon
+   "{\"data\":[[1,2],[3],[]]}"))                                      ; 8 nested arrays
+
+(define gql-listener (tcp-listen gql-port))
+
+(define (read-request! in)
+  ;; headers up to the blank line, then Content-Length bytes of body
+  (let loop ((len 0))
+    (let ((line (read-line in)))
+      (cond ((or (eof-object? line) (string=? line "") (string=? line "\r"))
+             (when (> len 0) (read-string len in)))
+            ((and (> (string-length line) 15)
+                  (string-ci=? (substring line 0 15) "content-length:"))
+             (loop (string->number (string-trim-both (substring line 15 (string-length line))))))
+            (else (loop len))))))
+
+(define (string-trim-both s)
+  (let loop ((a 0) (b (string-length s)))
+    (cond ((and (< a b) (memv (string-ref s a) '(#\space #\return))) (loop (+ a 1) b))
+          ((and (< a b) (memv (string-ref s (- b 1)) '(#\space #\return))) (loop a (- b 1)))
+          (else (substring s a b)))))
+
+(define gql-server
+  (spawn (lambda ()
+    (for-each
+     (lambda (body)
+       (let* ((conn (tcp-accept gql-listener))
+              (in (car conn)) (out (cdr conn)))
+         (read-request! in)
+         (write-string "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " out)
+         (write-string (number->string (string-length body)) out)
+         (write-string "\r\n\r\n" out)
+         (write-string body out)
+         (flush-output-port out)
+         (close-port in) (close-port out)))
+     responses))))
+
+(define gql-client (graphql-client (string-append "http://127.0.0.1:" (number->string gql-port) "/")))
+(define (ask) (graphql-query gql-client "{x}"))
+
+(define r0 (ask))
+(check "response: an array keeps its order" (cdr (assoc "a" r0)) '(1 2 3))
+(check "response: an escape in a string" (cdr (assoc "s" r0)) "x\ny")
+(check "response ending in a backslash raises (was a heap over-read)"
+  (raises? ask) #t)
+(check "response \"[x\" raises (was an endless loop)"
+  (raises? ask) #t)
+(check "a 10000-character string is not cut (was cut at 4095)"
+  (string-length (ask)) 10000)
+(check "5000 levels of nesting raise (was unbounded recursion)"
+  (raises? ask) #t)
+(check "100 levels of nesting are read (the innermost [] is the empty list)"
+  (let loop ((v (ask)) (n 0)) (if (pair? v) (loop (car v) (+ n 1)) n)) 99)
+(check "an array with a missing comma raises" (raises? ask) #t)
+(check "an object with a missing colon raises" (raises? ask) #t)
+(check "nested arrays keep their order" (ask) '((1 2) (3) ()))
+
+(tcp-close gql-listener)
+
+;;; The variables are checked before anything is written or sent, so these
+;;; need no server.
+(define (mentions? e text)
+  (let ((m (and (error-object? e) (error-object-message e))))
+    (and (string? m)
+         (let ((n (string-length text)))
+           (let loop ((i 0))
+             (cond ((> (+ i n) (string-length m)) #f)
+                   ((string=? (substring m i (+ i n)) text) #t)
+                   (else (loop (+ i 1)))))))))
+(define bad-client (graphql-client "http://127.0.0.1:1/"))
+(define (nest n) (if (= n 0) 1 (list (nest (- n 1)))))
+(check "variables nested 100 deep pass the check (then fail to connect)"
+  (raises? (lambda () (graphql-query bad-client "{x}" (nest 100)))) #t)
+(check "variables nested 5000 deep are refused before connecting"
+  (guard (e (#t (mentions? e "nested too deeply")))
+    (graphql-query bad-client "{x}" (nest 5000)) #f) #t)
+(define circular (list (cons "a" 1) (cons "b" 2)))
+(set-cdr! (cdr circular) circular)
+(check "a circular variables list is refused (was an endless loop)"
+  (guard (e (#t (mentions? e "circular")))
+    (graphql-query bad-client "{x}" circular) #f) #t)
+(check "an improper variables list is refused"
+  (raises? (lambda () (graphql-query bad-client "{x}" (cons (cons "a" 1) 5)))) #t)
 
 ;;; ════════════════════════════════════════════════════════════
 ;;; Summary

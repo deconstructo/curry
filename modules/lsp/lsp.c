@@ -204,7 +204,9 @@ unterminated:
 /* Caps nesting depth so a message of thousands of consecutive '[' or '{'
    can't exhaust the native stack via unbounded recursion. */
 #define JSON_MAX_DEPTH 500
-static int s_json_depth = 0;
+/* One count per thread, as in mcp.c (#788): a count shared by threads raced
+ * and could stay raised after a thread stopped mid-parse. */
+static _Thread_local int s_json_depth = 0;
 
 static curry_val parse_val(const char **p) {
     skip_ws(p);
@@ -235,17 +237,19 @@ static curry_val parse_val(const char **p) {
     }
     if (**p == '[') {
         (*p)++;
-        curry_val elems[1024]; int n = 0; skip_ws(p);
+        /* Consed on in reverse and turned round at the end: no fixed array, so no
+         * 1024-element cut with the rest misparsed (#788). */
+        curry_val rev = curry_nil(); skip_ws(p);
         if (**p != ']') {
-            while (**p && n < 1024) {
-                elems[n++] = parse_val(p); skip_ws(p);
+            while (**p) {
+                rev = curry_make_pair(parse_val(p), rev); skip_ws(p);
                 if (**p == ',') { (*p)++; continue; }
-                if (**p == ']') break;
+                break;   /* the end of the array, or something that is not JSON */
             }
         }
         if (**p == ']') (*p)++;
         curry_val lst = curry_nil();
-        for (int i = n - 1; i >= 0; i--) lst = curry_make_pair(elems[i], lst);
+        for (; curry_is_pair(rev); rev = curry_cdr(rev)) lst = curry_make_pair(curry_car(rev), lst);
         s_json_depth--;
         return lst;
     }
@@ -253,7 +257,10 @@ static curry_val parse_val(const char **p) {
     if (strncmp(*p, "false", 5) == 0) { *p += 5; return curry_make_bool(false); }
     if (strncmp(*p, "null", 4) == 0)  { *p += 4; return curry_nil(); }
     char num[64]; int i = 0; bool fp = false;
-    #define NUMW(c) do { if (i < (int)sizeof(num) - 1) num[i++] = (c); } while (0)
+    /* The argument advances *p, so it is evaluated before the length test:
+     * inside the if it was skipped past 63 characters and the rest of the
+     * number stayed in the input as the next value (#788). */
+    #define NUMW(c) do { char nw_ = (c); if (i < (int)sizeof(num) - 1) num[i++] = nw_; } while (0)
     if (**p == '-') NUMW(*(*p)++);
     while (isdigit((unsigned char)**p)) NUMW(*(*p)++);
     if (**p == '.') { fp = true; NUMW(*(*p)++); while (isdigit((unsigned char)**p)) NUMW(*(*p)++); }

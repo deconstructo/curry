@@ -279,6 +279,29 @@ check_contains "unknown method -> JSON-RPC method-not-found (-32601)" \
     "$UNKNOWN_OUT" '-32601'
 
 # ================================================================
+# JSON parser limits (#788)
+#
+# A number of more than 63 digits left the read position where it was and the
+# parser looped for ever; an array was cut at 1024 elements and the rest read
+# as something else; a request ending in a backslash read past the input.
+# ================================================================
+echo ""
+echo "=== JSON parser limits ==="
+
+DIGITS=$(python3 -I -c "print('9'*100)")
+ELEMS=$(python3 -I -c "print(','.join(['1']*3000))")
+LIMITS_OUT=$(run_session \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"n":'"$DIGITS"',"xs":['"$ELEMS"'],"after":1}}' \
+    "$SHUTDOWN" "$EXIT")
+check_contains "a 100-digit number and a 3000-element array: the server still answers" "$LIMITS_OUT" '"curry-lsp"'
+
+DEEP=$(python3 -I -c "print('['*400)")
+DEEP_OUT=$(run_session \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"xs":'"$DEEP"'}}' \
+    "$SHUTDOWN" "$EXIT")
+check_contains "400 unclosed levels of nesting: the server still answers" "$DEEP_OUT" '"curry-lsp"'
+
+# ================================================================
 # Summary
 # ================================================================
 echo ""
