@@ -103,15 +103,30 @@ static GQLClient *val_to_gql(curry_val v) {
 
 /* ---- Minimal JSON serialiser for variables ---- */
 
+/* A string as a JSON string: the quote, the backslash and every control
+ * character below U+0020 escaped (RFC 8259 7). Control characters other than
+ * \n, \r and \t used to be written as they were, which is not valid JSON (#806). */
 static void json_escape(const char *s, Buf *out) {
+    static const char hex[] = "0123456789abcdef";
     buf_write("\"", 1, 1, out);
     for (; *s; s++) {
-        if (*s == '"')       buf_write("\\\"", 1, 2, out);
-        else if (*s == '\\') buf_write("\\\\", 1, 2, out);
-        else if (*s == '\n') buf_write("\\n",  1, 2, out);
-        else if (*s == '\r') buf_write("\\r",  1, 2, out);
-        else if (*s == '\t') buf_write("\\t",  1, 2, out);
-        else                 buf_write(s, 1, 1, out);
+        unsigned char c = (unsigned char)*s;
+        switch (c) {
+        case '"':  buf_write("\\\"", 1, 2, out); break;
+        case '\\': buf_write("\\\\", 1, 2, out); break;
+        case '\n': buf_write("\\n",  1, 2, out); break;
+        case '\r': buf_write("\\r",  1, 2, out); break;
+        case '\t': buf_write("\\t",  1, 2, out); break;
+        case '\b': buf_write("\\b",  1, 2, out); break;
+        case '\f': buf_write("\\f",  1, 2, out); break;
+        default:
+            if (c < 0x20) {
+                char esc[6] = { '\\', 'u', '0', '0', hex[c >> 4], hex[c & 15] };
+                buf_write(esc, 1, 6, out);
+            } else {
+                buf_write(s, 1, 1, out);
+            }
+        }
     }
     buf_write("\"", 1, 1, out);
 }

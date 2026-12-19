@@ -78,16 +78,18 @@
    "{\"data\":[1,]}"                                                ; 11 trailing comma
    "{\"data\":1} extra"                                             ; 12 text after the value
    "{\"data\":01}"                                                  ; 13 leading zero
-   "{\"data\":\"a\\u0000b\"}"))                                       ; 14 a NUL in a string
+   "{\"data\":\"a\\u0000b\"}"                                       ; 14 a NUL in a string
+   "{\"data\":1}"))                                                 ; 15 for the request body check
 
 (define gql-listener (tcp-listen gql-port))
 
+(define last-request-body "")   ; the body of the request the server read last
 (define (read-request! in)
   ;; headers up to the blank line, then Content-Length bytes of body
   (let loop ((len 0))
     (let ((line (read-line in)))
       (cond ((or (eof-object? line) (string=? line "") (string=? line "\r"))
-             (when (> len 0) (read-string len in)))
+             (if (> len 0) (read-string len in) ""))
             ((and (> (string-length line) 15)
                   (string-ci=? (substring line 0 15) "content-length:"))
              (loop (string->number (string-trim-both (substring line 15 (string-length line))))))
@@ -105,7 +107,7 @@
      (lambda (body)
        (let* ((conn (tcp-accept gql-listener))
               (in (car conn)) (out (cdr conn)))
-         (read-request! in)
+         (set! last-request-body (read-request! in))
          (write-string "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " out)
          (write-string (number->string (string-length body)) out)
          (write-string "\r\n\r\n" out)
@@ -142,6 +144,20 @@
 (check "text after the value raises" (raises? ask) #t)
 (check "a number with a leading zero raises" (raises? ask) #t)
 (check "a NUL in a string raises (C code compares with strcmp)" (raises? ask) #t)
+
+(define (has-char? s c)
+  (let loop ((i 0)) (cond ((= i (string-length s)) #f) ((char=? (string-ref s i) c) #t) (else (loop (+ i 1))))))
+(define (contains? s sub)
+  (let ((n (string-length sub)))
+    (let loop ((i 0)) (cond ((> (+ i n) (string-length s)) #f)
+                            ((string=? (substring s i (+ i n)) sub) #t)
+                            (else (loop (+ i 1)))))))
+(graphql-query gql-client (string #\{ (integer->char 1) #\x (integer->char 31) (integer->char 8) #\}))
+(check "control characters in the query are escaped in the request (#806)"
+  (list (contains? last-request-body "\\u0001x\\u001f\\b")
+        (has-char? last-request-body (integer->char 1))
+        (has-char? last-request-body (integer->char 31)))
+  '(#t #f #f))
 
 (tcp-close gql-listener)
 
