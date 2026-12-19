@@ -784,8 +784,8 @@ static bool pop_frame(CallFrame **frame_ptr, val_t result) {
         return true;
     }
     /* Remove callee (if this frame's calling convention reserved one --
-     * see CallFrame::has_callee_slot's own comment, vm.h) + args. */
-    vm->sp = frame->slots - (frame->has_callee_slot ? 1 : 0);
+     * see CallFrame::flags' own comment, vm.h) + args. */
+    vm->sp = frame->slots - ((frame->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
     *vm->sp++ = result;
     *frame_ptr = &vm->frames[vm->frame_count - 1];
     return false;
@@ -1222,8 +1222,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
     CallFrame *frame  = &vm->frames[vm->frame_count++];
     frame->closure    = top_closure;
-    frame->entry      = FRAME_FROM_C;
-    frame->has_callee_slot = true;  /* irrelevant in practice: pop_frame's
+    frame->flags      = FRAME_CALLEE_SLOT | FRAME_FROM_C;  /* the callee bit is irrelevant in practice: pop_frame's
                                         frame_count==0 path never reads it
                                         for the outermost frame, set for
                                         consistency anyway */
@@ -1757,8 +1756,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
                 CallFrame *nf  = &vm->frames[vm->frame_count++];
                 nf->closure    = cl;
-                nf->entry      = FRAME_FROM_VM;
-                nf->has_callee_slot = true;  /* PEEK(argc2) above found the
+                nf->flags      = FRAME_CALLEE_SLOT;  /* PEEK(argc2) above found the
                                                  callee already on the
                                                  stack below the args */
                 nf->ip         = cl->chunk->code;
@@ -1866,7 +1864,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
              * up callee back onto the stack via memmove to match OP_CALL's
              * layout. That worked but measured no real performance win
              * (the memmove roughly cancelled out the dispatch savings);
-             * CallFrame::has_callee_slot (vm.h) now lets pop_frame handle
+             * CallFrame::flags (FRAME_CALLEE_SLOT) (vm.h) now lets pop_frame handle
              * a frame with no callee slot correctly, so the callee is
              * simply never pushed, matching Kaappi's own design (see
              * docs/thoughts/performance-chez-kaappi.md §4.1) and actually
@@ -1899,8 +1897,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
                     { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
                 CallFrame *nf  = &vm->frames[vm->frame_count++];
                 nf->closure    = cl;
-                nf->entry      = FRAME_FROM_VM;
-                nf->has_callee_slot = false;  /* no callee pushed above */
+                nf->flags      = 0;  /* no callee pushed above */
                 nf->ip         = cl->chunk->code;
                 nf->slots      = vm->sp - argc2;
                 nf->slot_count = vm_bind_args(cl, nf->slots, argc2);
@@ -1924,10 +1921,10 @@ val_t vm_run(BcClosure *top_closure, int argc) {
         tail_call_global:;
             /* Fused OP_LOAD_GLOBAL + OP_TAIL_CALL -- see OP_CALL_GLOBAL's
              * comment just above for the full rationale (no callee slot
-             * pushed at all, CallFrame::has_callee_slot lets pop_frame
+             * pushed at all, CallFrame::flags (FRAME_CALLEE_SLOT) lets pop_frame
              * handle it). This branch never creates a new CallFrame (a
              * tail call reuses the current one in place), so it never
-             * touches has_callee_slot -- that flag describes how the
+             * touches flags -- that flag describes how the
              * CURRENT frame was originally entered, unaffected by which
              * opcode later tail-calls within it. */
             uint8_t argc2  = READ_U8();
@@ -2587,8 +2584,7 @@ val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
     f->slots           = base;
     f->prof_start_ns   = 0;
     f->prof_cl         = NULL;
-    f->has_callee_slot = false;   /* never read: bcjit_leave pops this frame */
-    f->entry           = FRAME_FROM_C;
+    f->flags           = FRAME_FROM_C;   /* no callee bit, and never read: bcjit_leave pops this frame */
     f->slot_count      = vm_bind_args(self, base, argc);
     out->ip_addr       = &f->ip;
     return base;

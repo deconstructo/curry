@@ -66,9 +66,9 @@ typedef struct {
     int       slot_count; /* number of slots (locals + args)             */
     uint64_t  prof_start_ns; /* profiling: call entry time (level 2+)   */
     const BcClosure *prof_cl; /* procedure that time is charged to   */
-    /* Was a callee value pushed onto the stack directly below `slots`
-     * when this frame was created (true: OP_CALL's convention -- callee,
-     * then args) or not (false: OP_CALL_GLOBAL's convention -- the
+    /* FRAME_CALLEE_SLOT: was a callee value pushed onto the stack directly
+     * below `slots` when this frame was created (set: OP_CALL's convention -- callee,
+     * then args) or not (clear: OP_CALL_GLOBAL's convention -- the
      * callee is resolved by the opcode handler itself via a fused
      * lookup, never pushed at all)? pop_frame() (vm.c) needs this to
      * know how many slots to remove on return: `frame->slots - 1` only
@@ -83,19 +83,19 @@ typedef struct {
      * assumed one always existed and silently clobbered the CALLER's own
      * next-lower stack slot on every return -- see git history / PR
      * discussion for the (+ 1 (g 5)) repro that caught it. */
-    bool      has_callee_slot;
-    /* Who made this frame: the interpreter's OP_CALL / OP_CALL_GLOBAL, or C
-     * (a nested vm_run from apply_arr, or bcjit_enter for native code). A
-     * frame made from C has a C caller that a copied stack does not contain,
-     * so a continuation needs to know it: when such a frame returns after a
-     * re-entry, its result goes where the VM caller's pending call (found
-     * with chunk_pending_call) expects it, not to a C frame. Set once, when
-     * the frame is made; a tail call reuses the frame and leaves it. Nothing
-     * reads it yet except the Debug check in vm.c (full-continuations design,
-     * section 4.3). */
-    uint8_t   entry;
+    /* Who made this frame, in the same byte so that making a frame is still
+     * one store. FRAME_FROM_C: made from C (a nested vm_run from apply_arr, or
+     * bcjit_enter for native code) rather than by the interpreter's OP_CALL /
+     * OP_CALL_GLOBAL. Such a frame has a C caller that a copied stack does not
+     * contain, so a continuation needs to know it: when the frame returns
+     * after a re-entry, its result goes where the VM caller's pending call
+     * (found with chunk_pending_call) expects it, not to a C frame. Nothing
+     * reads FRAME_FROM_C yet except the Debug check in vm.c (full-continuations
+     * design, section 4.3). */
+    uint8_t   flags;   /* FRAME_CALLEE_SLOT | FRAME_FROM_C */
 } CallFrame;
-enum { FRAME_FROM_VM = 0, FRAME_FROM_C = 1 };
+/* CallFrame::flags */
+enum { FRAME_CALLEE_SLOT = 1, FRAME_FROM_C = 2 };
 
 /*
  * VmHandlerInfo — saved VM state for one OP_PUSH_HANDLER frame.
