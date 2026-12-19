@@ -418,3 +418,54 @@ void chunk_disasm(const Chunk *c, const char *label, FILE *out) {
     while (off < c->code_len)
         off = disasm_one(c, off, out);
 }
+
+/* Bytes of operands that follow the opcode at `pc`, or -1 if the opcode is
+ * one the compiler never emits (verify_chunk in scc.c refuses the same). */
+static int chunk_operand_bytes(const Chunk *c, int pc) {
+    uint8_t op = c->code[pc];
+    if (op >= OP_COUNT) return -1;
+    const int opn = opcode_narrow(op), wide = opn != op, iw = wide ? 2 : 1;
+    switch ((OpCode)opn) {
+    case OP_CONST: case OP_APPLY: case OP_TAIL_APPLY: case OP_LOAD_UP: case OP_STORE_UP:
+    case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE: case OP_CALL: case OP_TAIL_CALL:
+    case OP_SELF_TAIL_CALL: case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF:
+    case OP_MAKEVEC: case OP_BOX_LOCAL:
+        return 1;
+    case OP_VECREF: case OP_VECSET: case OP_VECLEN: case OP_SETCAR: case OP_SETCDR:
+        return -1;
+    case OP_CONST_W: case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER:
+        return 2;
+    case OP_MODULE_FORM: case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
+    case OP_DEFINED_GLOBAL: case OP_ADD: case OP_SUB: case OP_MUL: case OP_NUMEQ:
+    case OP_LT: case OP_LE: case OP_GT: case OP_GE:
+    case OP_CONS: case OP_CAR: case OP_CDR: case OP_NULLP: case OP_PAIRP:
+        return iw;
+    case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
+        return iw + 1;
+    case OP_CLOSURE: {
+        if (pc + iw >= c->code_len) return -1;   /* the operand bytes are not all there */
+        int ci = c->code[pc + 1] | (wide ? c->code[pc + 2] << 8 : 0);
+        if (ci >= c->const_len || !vis_type(c->constants[ci], T_CHUNK)) return -1;
+        return iw + 2 * vunptr(Chunk, c->constants[ci])->upval_count;
+    }
+    default:
+        return 0;
+    }
+}
+
+int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot) {
+    if (!c || !c->code || ip <= c->code || ip > c->code + c->code_len) return -1;
+    int target = (int)(ip - c->code), pc = 0, last = -1;
+    while (pc < target) {
+        int n = chunk_operand_bytes(c, pc);
+        if (n < 0 || pc + 1 + n > c->code_len) return -1;
+        last = pc;
+        pc += 1 + n;
+    }
+    if (pc != target || last < 0) return -1;
+    uint8_t op = c->code[last];
+    const int opn = opcode_narrow(op), iw = opn != op ? 2 : 1;
+    if (opn == OP_CALL)        { *argc = c->code[last + 1];      *callee_slot = true;  return 1; }
+    if (opn == OP_CALL_GLOBAL) { *argc = c->code[last + 1 + iw]; *callee_slot = false; return 1; }
+    return 0;
+}

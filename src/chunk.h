@@ -193,6 +193,17 @@ Chunk *chunk_new(void);
  * file to chunks loaded from .scc, which does not persist source_name. */
 void chunk_set_source_name_recursive(Chunk *c, const char *name);
 
+/* The call instruction that ends exactly at `ip` (the saved ip of a frame
+ * that is waiting for a call to return is the offset after the call). Returns
+ * 1 if it is OP_CALL or OP_CALL_GLOBAL(_W); 0 if the instruction before `ip`
+ * is something else (a tail call, say); -1 if the walk from the start of the
+ * code does not land on `ip`, which means `ip` is not an instruction boundary
+ * or an operand size here is wrong. For OP_CALL,
+ * *callee_slot is true (the callee was pushed below the arguments); for the
+ * global forms it is false (the callee is looked up, not pushed). The
+ * operand sizes are those of verify_chunk in scc.c. */
+int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot);
+
 /* Emit one byte; returns byte offset of the emitted byte */
 int chunk_emit(Chunk *c, uint8_t byte, int line);
 
