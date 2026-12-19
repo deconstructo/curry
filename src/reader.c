@@ -678,9 +678,7 @@ static val_t read_char_literal(val_t port) {
 
 /* ---- List reading ---- */
 
-/* Forward declarations (mutually recursive: read_list_tail's non-dot case
- * defers to read_list for the next element; read_list defers to
- * read_list_tail for everything after its own head element). */
+/* Forward declaration: the list reader calls read_datum for each element. */
 static val_t read_datum(val_t port);
 
 /* #554: what a comment (#; #| #! directive) is followed by. A comment just
@@ -864,7 +862,7 @@ static val_t read_top(val_t port) {
 }
 
 static val_t read_list(val_t port, int close_ch);
-static val_t read_list_at(val_t port, int close_ch, bool first);
+static val_t read_list_elements(val_t port, int close_ch, bool allow_dot);
 
 /* A list element whose token starts with '.': a decimal with no digits
  * before the point (".3", ".5e2" -- R7RS 7.1.1) is a number, anything
@@ -899,140 +897,73 @@ static val_t dot_token_datum(val_t port, const char *buf, uint32_t len) {
     return token_symbol(port, buf, len);   /* folded too (#550 review) */
 }
 
-/* Given the reader is positioned right after one list element (post-
- * skip_whitespace), determines and returns the *rest* of the list: a
- * dotted-pair tail if "." is immediately followed by a delimiter (read one
- * more datum, then require close_ch); an ordinary element if "." starts a
- * longer token instead (e.g. the ellipsis identifier "..."), read as this
- * list's next element via the same dot-vs-symbol check applied to
- * whatever follows *it*; or, if the current character isn't "." at all,
- * an ordinary recursive read_list continuation.
+/* The elements of a list, up to close_ch. One loop that builds the list as it
+ * goes: the reader used to call itself once per element, so a literal list
+ * of about 66,000 strings (12,000 short sub-lists under Debug and UBSan)
+ * overflowed the C stack (#771, and #129 before it).
  *
- * This one function is used both right after read_list's own head element
- * and, recursively, right after a "starts with '.'" element it reads
- * itself — previously that second case unconditionally called read_list,
- * which (having no way to know a real dotted-pair "." might immediately
- * follow) would read that dot as a *fresh* bare "." symbol rather than
- * recognizing the dotted tail, e.g. misreading "(a ... . tail)" as
- * (a ... (. tail)) instead of (a ... . tail) — because "..." itself is
- * only reachable via the "starts with '.'" branch (its own first
- * character is a literal '.'), and nothing re-checked for a genuine
- * dotted tail immediately following it. */
-static val_t read_list_tail(val_t port, int close_ch) {
-    /* Issue #129: read_list_tail and read_list (below) are mutually
-     * recursive once per list element -- a flat list of tens of
-     * thousands of elements, or a chain of dot-prefixed-symbol
-     * elements specifically (this function's own direct self-
-     * recursion just below, for "..."/".foo"-style tokens), previously
-     * exhausted the real C stack with no bound at all and SIGSEGVed,
-     * well before either of #125's own guards (eval()/ir_emit(), both
-     * compile-time) are ever reached -- read happens first. Shares
-     * check_c_stack_depth (src/runtime.c) with those two, the same way
-     * ir_emit() shares it with eval() rather than each guarding a
-     * private copy: it's the same real stack, the same "how close to
-     * the top" answer regardless of which caller asks. */
+ * allow_dot: a list may end in ". datum". A vector, a bytevector and #oct(...)
+ * may not: #(1 . 2) used to read as #(1), and #(1 . (2)) as #(2 ...) (#777).
+ *
+ * A bare "." is the dot; a token that only starts with one ("...", ".foo",
+ * ".5") is an element. A dot before the first element is an error. A comment
+ * (#;datum) is skipped wherever an element could stand, including just before
+ * the closing parenthesis and between the tail and the closing parenthesis. */
+static val_t read_list_elements(val_t port, int close_ch, bool allow_dot) {
     check_c_stack_depth("read");
-    skip_whitespace(port);
-    int elem_line = port_line(port);
-    int c = peek_char_port(port);
-    if (c == '.') {
-        next_char(port);
-        if (is_delimiter(peek_char_port(port))) {
-            /* Dotted pair: this IS the list's improper tail. */
-            skip_whitespace(port);
-            val_t cdr = datum_or_error(read_datum(port), "expected a datum after dot");
-            skip_whitespace(port);
-            /* only a comment may stand between the tail and the closing
-             * parenthesis: (a . b #;c) is (a . b) (#554) */
-            if (peek_char_port(port) != close_ch && read_datum(port) != COMMENT_MARK)
-                read_error("expected closing paren after dot");
-            skip_whitespace(port);
-            if (next_char(port) != close_ch) read_error("expected closing paren after dot");
-            return cdr;
+    val_t result = V_NIL;
+    Pair *last = NULL;
+    for (;;) {
+        skip_whitespace(port);
+        /* Source line of this element, stamped on its cons cell's hdr.flags
+         * (pairs never use flags otherwise) for compiler line tracking. */
+        int elem_line = port_line(port);
+        int c = peek_char_port(port);
+        if (c == close_ch) { next_char(port); return result; }
+        if (c == -1) read_error("unexpected EOF in list");
+
+        val_t item;
+        if (c == '.') {
+            next_char(port);
+            if (is_delimiter(peek_char_port(port))) {
+                if (!last)
+                    read_error("unexpected dot at start of list -- a datum must precede '.' in a dotted pair");
+                if (!allow_dot)
+                    read_error("a dot is not allowed in a vector or bytevector");
+                skip_whitespace(port);
+                val_t cdr = datum_or_error(read_datum(port), "expected a datum after dot");
+                skip_whitespace(port);
+                /* only a comment may stand between the tail and the closing
+                 * parenthesis: (a . b #;c) is (a . b) (#554) */
+                if (peek_char_port(port) != close_ch && read_datum(port) != COMMENT_MARK)
+                    read_error("expected closing paren after dot");
+                skip_whitespace(port);
+                if (next_char(port) != close_ch) read_error("expected closing paren after dot");
+                last->cdr = cdr;
+                return result;
+            }
+            /* a symbol or number starting with '.', built here because the
+             * dot is already read (port_unread_char does not exist) */
+            StrBuf sb; sb_init(&sb);
+            sb_push(&sb, '.');
+            while (!is_delimiter(peek_char_port(port)))
+                sb_push_utf8(&sb, (uint32_t)next_char(port));
+            sb.buf[sb.len] = '\0';
+            item = dot_token_datum(port, sb.buf, (uint32_t)sb.len);
+        } else {
+            item = read_datum(port);
+            if (item == COMMENT_MARK) continue;   /* #;datum: no element */
         }
-        /* A symbol starting with '.' (e.g. "..."); read it as this list's
-         * next element and continue — checking again for a dotted tail
-         * (or another such symbol) after it, not assuming a plain datum
-         * comes next. */
-        StrBuf sb; sb_init(&sb);
-        sb_push(&sb, '.');
-        while (!is_delimiter(peek_char_port(port))) {
-            sb_push_utf8(&sb, (uint32_t)next_char(port));
-        }
-        sb.buf[sb.len] = '\0';
-        val_t sym = dot_token_datum(port, sb.buf, (uint32_t)sb.len);
-        val_t rest = read_list_tail(port, close_ch);
         Pair *p = CURRY_NEW(Pair);
         p->hdr.type = T_PAIR; p->hdr.flags = (uint32_t)elem_line;
-        p->car = sym; p->cdr = rest;
-        return vptr(p);
+        p->car = item; p->cdr = V_NIL;
+        if (last) last->cdr = vptr(p); else result = vptr(p);
+        last = p;
     }
-    return read_list_at(port, close_ch, false);
 }
 
 static val_t read_list(val_t port, int close_ch) {
-    return read_list_at(port, close_ch, true);
-}
-
-/* first: this is the list's first element (a dot here is an error); else
- * an element after it, where read_list_tail handles a dot. */
-static val_t read_list_at(val_t port, int close_ch, bool first) {
-    /* See read_list_tail's identical comment just above (issue #129) --
-     * this function is the other half of the same mutually-recursive
-     * pair, called once per list element in both directions. */
-    check_c_stack_depth("read");
-    skip_whitespace(port);
-    int c = peek_char_port(port);
-    if (c == close_ch) { next_char(port); return V_NIL; }
-    if (c == -1)  read_error("unexpected EOF in list");
-
-    /* Source line of this element, stamped on its cons cell's hdr.flags
-       (pairs never use flags otherwise) for compiler line tracking. */
-    int elem_line = port_line(port);
-
-    /* A dot cannot be the very first token of a list: R7RS's grammar is
-     * "(datum*)" or "(datum+ . datum)" -- at least one datum must precede
-     * the dot, so "(. r)" matches neither production and is invalid,
-     * unlike "(a . r)" or a bare "r". Only read_list_tail (consulted for
-     * every element AFTER the first) has ever checked for this -- this
-     * function previously read its own head element via a plain
-     * read_datum call with no dot-awareness at all, so "(. r)" read "."
-     * itself as an ordinary one-character symbol token for the head, then
-     * "r" as an unrelated second element, silently producing the
-     * 2-element list (|.| r) instead of rejecting the input (confirmed:
-     * (pair? '(. r)) => #t, (length '(. r)) => 2).
-     *
-     * Handled with the exact same technique read_list_tail already uses
-     * for its own "starts with '.'" case just below (build the token
-     * manually via sb_push, rather than trying to "un-read" the dot back
-     * onto the port -- port_unread_char is declared in port.h but was
-     * never actually implemented anywhere, confirmed by this fix
-     * initially trying to call it and failing to link), so "..."/".foo"
-     * (a symbol merely starting with '.') read correctly as the head
-     * element here too, not just after read_list_tail; only a BARE "."
-     * with nothing else in the token is ever treated as a dot marker. */
-    val_t head;
-    if (c == '.') {
-        next_char(port);
-        if (is_delimiter(peek_char_port(port)))
-            read_error("unexpected dot at start of list -- a datum must precede '.' in a dotted pair");
-        StrBuf sb; sb_init(&sb);
-        sb_push(&sb, '.');
-        while (!is_delimiter(peek_char_port(port)))
-            sb_push_utf8(&sb, (uint32_t)next_char(port));
-        sb.buf[sb.len] = '\0';
-        head = dot_token_datum(port, sb.buf, (uint32_t)sb.len);
-    } else {
-        head = read_datum(port);
-        /* a comment just before the closing parenthesis: no element */
-        if (head == COMMENT_MARK)
-            return first ? read_list_at(port, close_ch, true) : read_list_tail(port, close_ch);
-    }
-    val_t rest = read_list_tail(port, close_ch);
-    Pair *p = CURRY_NEW(Pair);
-    p->hdr.type = T_PAIR; p->hdr.flags = (uint32_t)elem_line;
-    p->car = head; p->cdr = rest;
-    return vptr(p);
+    return read_list_elements(port, close_ch, true);
 }
 
 /* ---- Vector / bytevector ---- */
@@ -1040,7 +971,7 @@ static val_t read_list_at(val_t port, int close_ch, bool first) {
 static val_t read_vector(val_t port) {
     /* Read a list then convert to vector */
     g_read_container_depth++;
-    val_t lst = read_list(port, ')');
+    val_t lst = read_list_elements(port, ')', false);
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
@@ -1053,7 +984,7 @@ static val_t read_vector(val_t port) {
 
 static val_t read_bytevector(val_t port) {
     g_read_container_depth++;
-    val_t lst = read_list(port, ')');
+    val_t lst = read_list_elements(port, ')', false);
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
@@ -1094,7 +1025,7 @@ static val_t read_octonion(val_t port) {
     if (next_char(port) != 't' || next_char(port) != '(')
         read_error("expected #oct(");
     g_read_container_depth++;   /* as #( does: cuneiform numerals separate */
-    val_t parts = read_list(port, ')');
+    val_t parts = read_list_elements(port, ')', false);
     g_read_container_depth--;
     double e[8]; int n = 0;
     for (val_t p = parts; vis_pair(p); p = vcdr(p)) {
@@ -1340,8 +1271,8 @@ static val_t read_datum(val_t port) {
     /* Issue #129: a long chain of prefix reader macros (a few thousand
      * nested `'`/`` ` ``/`,`/`,@`) recurses through this function's own
      * quote/quasiquote/unquote cases below with no bound, the same
-     * unguarded-recursion class as read_list/read_list_tail's own
-     * per-element recursion (see their identical comment). */
+     * unguarded-recursion class the list reader had per element (#771: it
+     * is a loop now, and the depth is the nesting only). */
     check_c_stack_depth("read");
     skip_whitespace(port);
     int c = next_char(port);
