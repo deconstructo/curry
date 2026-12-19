@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+**Removed: the source JIT backend.** The JIT compiled hot closures from their saved source form with `src/llvm/codegen.cpp` until the bytecode translator became the default; the automatic path and `CURRY_JIT_BACKEND=source` went first, and the code generator now goes with them (about 2,200 lines). `curry-jit-eval` now compiles its form to bytecode and runs it, as `eval` does; `curry-jit-call` compiles a bytecode closure and calls it, and just calls any other procedure; `curry-llvm-dump-last` prints the last module the bytecode translator compiled (it printed only source-path modules before, so nothing in a default run). The ahead-of-time `.ll` / `.bc` writer `curry_emit_llvm` had no caller and is removed. Differences a user can see: the 23 `jit_src_force_*` test suites are gone (the same suites run as `jit_force_*`), and a form given to `curry-jit-eval` is no longer compiled to machine code as a whole expression. This is the first step of the full-continuations work: with one native backend, a continuation has no frames without a `CallFrame` to copy.
+
 ### 1.41.0 - 2026-12-19
 
 **Fixed: reads and writes outside an object from truncated indexes and unchecked sizes (#744, #753, #757).** Indexes and lengths were cut to 32 bits after a 64-bit value had passed the bounds check, or instead of it: `(vector-set! v 4294967296 x)` wrote to another element. `tensor-outer` could make a tensor of more than 32 dimensions, which overflowed stack arrays in `tensor-ref` and others; `tensor-reshape` did not check its size product; input ports computed `len + 1` in 32 bits; `spinor` and `image` indexes addressed another element; and `arithmetic-shift` was wrong for large counts and for negative bignums. Out-of-range values now raise. Tensors are limited to 32 dimensions and matrices to fewer than 2^31 elements. `(arithmetic-shift -n -k)` for a negative bignum rounds down, as it does for fixnums.

@@ -408,7 +408,6 @@ if(BUILD_LLVM)
     src/llvm/perf_map.cpp
     src/llvm/bcjit.cpp
     src/llvm/curry_llvm.cpp
-    src/llvm/codegen.cpp
   )
 
   target_sources(curry_core PRIVATE ${LLVM_BACKEND_SOURCES})

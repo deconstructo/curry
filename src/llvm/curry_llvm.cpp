@@ -7,7 +7,6 @@
 
 #include "curry_llvm.h"
 #include "jit.h"
-#include "codegen.h"
 #include "bcjit.h"
 
 extern "C" {
@@ -45,7 +44,7 @@ static std::recursive_mutex g_jit_mutex;
  * for them, since that work also uses LLVM objects exit() destroys. */
 static std::atomic<int> g_codegen{0};
 
-/* Last compiled module IR for debugging. */
+/* IR of the last module compiled, for (curry-llvm-dump-last). */
 static std::string g_last_ir;
 
 extern "C" {
@@ -107,91 +106,6 @@ bool curry_llvm_available(void) {
     return g_initialised.load();
 }
 
-val_t curry_jit_call(val_t thunk) {
-    if (!g_initialised.load())
-        return apply_arr(thunk, 0, nullptr);
-
-    static std::atomic<uint64_t> seq{0};
-    std::string fn_name = "curry_thunk_" + std::to_string(seq.fetch_add(1));
-
-    CodegenPhase phase;
-    if (phase.stopped()) return apply_arr(thunk, 0, nullptr);
-    try {
-        auto ctx = curry::JITSession::make_context();
-        auto *ctx_ptr = ctx.get();
-
-        auto M = curry::codegen_thunk(*ctx_ptr, thunk, fn_name);
-
-        /* The shared JIT session and g_last_ir need the lock (#547: these
-         * two entry points took none). */
-        uint64_t addr;
-        phase.leave();
-        {
-            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
-            g_last_ir.clear();
-            llvm::raw_string_ostream s(g_last_ir);
-            M->print(s, nullptr);
-            s.flush();
-            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-            addr = curry::JITSession::instance().lookup(fn_name);
-            curry::JITSession::instance().name_for_profilers("<thunk>");
-        }
-        auto *fn = reinterpret_cast<val_t (*)()>(addr);
-        return fn();
-
-    } catch (const std::exception &e) {
-        fprintf(stderr, "[curry-llvm] JIT failed (%s), falling back: %s\n",
-                fn_name.c_str(), e.what());
-        return apply_arr(thunk, 0, nullptr);
-    }
-}
-
-val_t curry_jit_eval_expr(val_t expr) {
-    /* Compile-to-bytecode-and-interpret (vm_eval) rather than tree-walk
-     * (eval()) for both the "JIT unavailable" and "JIT compile failed"
-     * paths -- part of the eval-elimination migration (see
-     * docs/archive/eval-elimination-migration-plan-2026-08-19.md's
-     * "Other eval() callers" section and the project memory). A JIT
-     * compile failure by definition already has `expr` in hand as a
-     * plain, uncompiled Scheme form (this function's own argument, not
-     * bytecode) -- vm_eval compiles it fresh against GLOBAL_ENV, exactly
-     * as eval() would have tree-walked it, just through the VM instead. */
-    if (!g_initialised.load())
-        return vm_eval(expr, GLOBAL_ENV);
-
-    static std::atomic<uint64_t> seq{0};
-    std::string fn_name = "curry_expr_" + std::to_string(seq.fetch_add(1));
-
-    CodegenPhase phase;
-    if (phase.stopped()) return vm_eval(expr, GLOBAL_ENV);
-    try {
-        auto ctx = curry::JITSession::make_context();
-        auto *ctx_ptr = ctx.get();
-
-        auto M = curry::codegen_expr(*ctx_ptr, expr, fn_name);
-
-        uint64_t addr;
-        phase.leave();
-        {
-            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);   /* #547 */
-            g_last_ir.clear();
-            llvm::raw_string_ostream s(g_last_ir);
-            M->print(s, nullptr);
-            s.flush();
-            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-            addr = curry::JITSession::instance().lookup(fn_name);
-            curry::JITSession::instance().name_for_profilers("<expr>");
-        }
-        auto *fn = reinterpret_cast<val_t (*)()>(addr);
-        return fn();
-
-    } catch (const std::exception &e) {
-        fprintf(stderr, "[curry-llvm] JIT failed (%s), falling back: %s\n",
-                fn_name.c_str(), e.what());
-        return vm_eval(expr, GLOBAL_ENV);
-    }
-}
-
 void curry_llvm_dump_last(void) {
     std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
     fprintf(stderr, "%s\n", g_last_ir.c_str());
@@ -214,48 +128,6 @@ static void jit_copy_error(char *errbuf, size_t errlen, const char *msg) {
             size_t need = (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
             if (n - (i - 1) < need) errbuf[i - 1] = '\0';
         }
-    }
-}
-
-val_t curry_llvm_jit_compile(val_t src_lambda, char *errbuf, size_t errlen) {
-    if (errbuf && errlen) errbuf[0] = '\0';
-    if (!g_initialised.load()) {
-        jit_copy_error(errbuf, errlen, "LLVM backend not initialised");
-        return V_VOID;
-    }
-
-    static std::atomic<uint64_t> seq{0};
-    std::string fn_name = "curry_jit_" + std::to_string(seq.fetch_add(1));
-
-    CodegenPhase phase;
-    if (phase.stopped()) { jit_copy_error(errbuf, errlen, "the process is exiting"); return V_VOID; }
-    try {
-        auto ctx = curry::JITSession::make_context();
-        auto *ctx_ptr = ctx.get();
-        /* IR generation uses a fresh LLVMContext per call — can run concurrently. */
-        auto M = curry::codegen_expr(*ctx_ptr, src_lambda, fn_name);
-
-        /* add_module + lookup on the shared JIT session must be serialized. */
-        uint64_t addr;
-        phase.leave();
-        {
-            std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
-            curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
-            addr = curry::JITSession::instance().lookup(fn_name);
-            curry::JITSession::instance().name_for_profilers("<source-compiled>");
-        }
-        /* Call the compiled thunk outside the lock: it may trigger more JIT. */
-        auto *fn = reinterpret_cast<val_t (*)()>(addr);
-        val_t result = fn();
-        if (vis_jitclosure(result)) return result;
-        jit_copy_error(errbuf, errlen, "compiled code did not produce a procedure");
-        return V_VOID;
-    } catch (const std::exception &e) {
-        jit_copy_error(errbuf, errlen, e.what());
-        return V_VOID;  /* keep using bytecode */
-    } catch (...) {
-        jit_copy_error(errbuf, errlen, "unknown error in the code generator");
-        return V_VOID;
     }
 }
 
@@ -290,6 +162,10 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
         phase.leave();
         {
             std::lock_guard<std::recursive_mutex> lock(g_jit_mutex);
+            g_last_ir.clear();
+            llvm::raw_string_ostream s(g_last_ir);
+            M->print(s, nullptr);
+            s.flush();
             curry::JITSession::instance().add_module(std::move(M), std::move(ctx));
             addr = curry::JITSession::instance().lookup(fn_name);
             curry::JITSession::instance().name_for_profilers(chunk_label(static_cast<const Chunk *>(chunk)));
@@ -309,19 +185,6 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
     } catch (...) {
         jit_copy_error(errbuf, errlen, "unknown error in the bytecode translator");
         return V_VOID;
-    }
-}
-
-bool curry_emit_llvm(val_t forms, const char *out_path, char fmt) {
-    auto ctx = curry::JITSession::make_context();
-    try {
-        auto M = curry::codegen_file(*ctx, forms,
-                                     out_path ? out_path : "curry_module");
-        return (fmt == 'b') ? curry::codegen_emit_bc(*M, out_path)
-                            : curry::codegen_emit_ir(*M, out_path);
-    } catch (const std::exception &e) {
-        fprintf(stderr, "[curry-llvm] emit failed: %s\n", e.what());
-        return false;
     }
 }
 
