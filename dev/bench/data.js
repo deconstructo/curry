@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797716437079,
+  "lastUpdate": 1797717629722,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34602,6 +34602,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 71.342,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c6e7d64fa5b4cc6b2176b3f4aa67d0232ecebd3b",
+          "message": "Merge pull request #819 from deconstructo/refactor/callframe-entry-mark\n\nCallFrame: mark frames made from C; decode a caller's pending call (full continuations, step 2)",
+          "timestamp": "2026-12-20T08:59:05+11:00",
+          "tree_id": "9ccd8fca106b49146da57ce2ac539cd57ef5d964",
+          "url": "https://github.com/deconstructo/curry/commit/c6e7d64fa5b4cc6b2176b3f4aa67d0232ecebd3b"
+        },
+        "date": 1797717628114,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.055,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.624,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 115.487,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 118.259,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 38.235,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 62.882,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.568,
             "unit": "ms"
           }
         ]
