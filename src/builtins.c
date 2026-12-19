@@ -701,9 +701,24 @@ static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     *tail = lst; return r;
 }
 
+/* R7RS 6.4: the optional third argument is the comparison, called as
+ * (compare obj element). */
+static bool compare_with(val_t compare, val_t a, val_t b) {
+    return apply(compare, scm_cons(a, scm_cons(b, V_NIL))) != V_FALSE;
+}
+static void check_compare(int ac, val_t *av, const char *who) {
+    if (ac >= 3 && !vis_proc(av[2]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the comparison is not a procedure", who);
+}
 static val_t prim_member(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
+    (void)ud;
+    check_compare(ac, av, "member");
     val_t obj=av[0], lst=av[1];
+    if (ac >= 3) {
+        val_t compare = av[2];
+        while (vis_pair(lst)) { if (compare_with(compare, obj, vcar(lst))) return lst; lst=vcdr(lst); }
+        return V_FALSE;
+    }
     while (vis_pair(lst)) { if (scm_equal(vcar(lst),obj)) return lst; lst=vcdr(lst); }
     return V_FALSE;
 }
@@ -728,8 +743,18 @@ static val_t alist_entry(val_t alist, const char *who) {
     return entry;
 }
 static val_t prim_assoc(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
+    (void)ud;
+    check_compare(ac, av, "assoc");
     val_t key=av[0], alist=av[1];
+    if (ac >= 3) {
+        val_t compare = av[2];
+        while (vis_pair(alist)) {
+            val_t entry = alist_entry(alist, "assoc");
+            if (compare_with(compare, key, vcar(entry))) return entry;
+            alist = vcdr(alist);
+        }
+        return V_FALSE;
+    }
     while (vis_pair(alist)) { val_t entry = alist_entry(alist, "assoc"); if (scm_equal(vcar(entry),key)) return entry; alist=vcdr(alist); }
     return V_FALSE;
 }
@@ -4585,8 +4610,8 @@ void builtins_register(val_t env) {
     DEF("make-list",  prim_make_list, 1,2);
     DEF("list-tail",  prim_list_tail, 2,2); DEF("list-head",  prim_list_head, 2,2); DEF("list-ref",   prim_list_ref,  2,2);
     DEF("list-copy",  prim_list_copy, 1,1); DEF("list-set!",  prim_list_set,  3,3);
-    DEF("member",  prim_member,  2,2); DEF("memq",   prim_memq,   2,2); DEF("memv", prim_memv, 2,2);
-    DEF("assoc",   prim_assoc,   2,2); DEF("assq",   prim_assq,   2,2); DEF("assv", prim_assv, 2,2);
+    DEF("member",  prim_member,  2,3); DEF("memq",   prim_memq,   2,2); DEF("memv", prim_memv, 2,2);
+    DEF("assoc",   prim_assoc,   2,3); DEF("assq",   prim_assq,   2,2); DEF("assv", prim_assv, 2,2);
 
     /* Arithmetic */
     DEF("+",  prim_add, 0,-1); DEF("-",  prim_sub, 1,-1);

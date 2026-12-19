@@ -474,11 +474,9 @@
                   ((apply pred (map car ls)) i)
                   (else (loop (map cdr ls) (+ i 1)))))))
 
-    ;; member/assoc with an optional 3rd-argument equality predicate --
-    ;; curry's own global member/assoc (builtins.c) don't accept one at
-    ;; all (raise "too many arguments" on a 3rd arg), so both R7RS's own
-    ;; optional-comparator form and SRFI-1's identical extension are
-    ;; unavailable without going through this library.
+    ;; member/assoc with an optional 3rd-argument equality predicate. The
+    ;; global ones (builtins.c) take it too since #760; these stay because a
+    ;; library body sees only what it imports.
     (define (member x lst . rest)
       (let ((=? (if (null? rest) equal? (car rest))))
         (let loop ((l lst))
