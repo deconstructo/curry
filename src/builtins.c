@@ -290,7 +290,7 @@ PRED1(exact_p,    num_exact_p)
 PRED1(inexact_p,  num_inexact_p)
 static val_t prim_procedure_p(int ac, val_t *av, void *ud) {
     (void)ud; (void)ac;
-    return vbool(vis_proc(av[0]) || vis_bcclosure(av[0]));
+    return vbool(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0]));   /* R7RS 6.13: a parameter object is a procedure */
 }
 PRED1(traced_p,   vis_traced)
 PRED1(port_p,     vis_port)
@@ -1844,7 +1844,7 @@ static val_t prim_write_string(int ac, val_t *av, void *ud) {
     String *s = as_str(av[0]);
     uint32_t s_n;
     const char *sd = str_view(s, &s_n);
-    val_t port = ac > 1 ? av[1] : PORT_STDOUT;
+    val_t port = ac > 1 ? av[1] : port_current_out();
     uint32_t sb, eb;
     string_range_to_bytes(s, sd, s_n, ac, av, 2, "write-string", &sb, &eb);
     port_write_string(port, sd + sb, eb - sb);
@@ -2272,14 +2272,14 @@ static val_t prim_bytes_u8_set(int ac, val_t *av, void *ud) {
 /* write/display must not loop forever on circular structure (R7RS 6.13.3);
  * write-simple may. Route through the cycle-safe write-shared machinery,
  * which curry already implements correctly. */
-static val_t prim_display(int ac, val_t *av, void *ud) {(void)ud; scm_display_shared(av[0],ac>1?av[1]:PORT_STDOUT); return V_VOID;}
-static val_t prim_write(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0],ac>1?av[1]:PORT_STDOUT); return V_VOID;}
-static val_t prim_newline(int ac, val_t *av, void *ud) {(void)ud; scm_newline(ac>0?av[0]:PORT_STDOUT); return V_VOID;}
-static val_t prim_write_char(int ac, val_t *av, void *ud) {(void)ud; port_write_char(ac>1?av[1]:PORT_STDOUT,(int)char_arg(av[0], "write-char")); return V_VOID;}
-static val_t prim_read(int ac, val_t *av, void *ud) {(void)ud; return scm_read(ac>0?av[0]:PORT_STDIN);}
-static val_t prim_read_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_read_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
-static val_t prim_peek_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_peek_char(ac>0?av[0]:PORT_STDIN); return c<0?V_EOF:vchr((uint32_t)c);}
-static val_t prim_read_line(int ac, val_t *av, void *ud) {(void)ud; return port_read_line(ac>0?av[0]:PORT_STDIN);}
+static val_t prim_display(int ac, val_t *av, void *ud) {(void)ud; scm_display_shared(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
+static val_t prim_write(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
+static val_t prim_newline(int ac, val_t *av, void *ud) {(void)ud; scm_newline(ac>0?av[0]:port_current_out()); return V_VOID;}
+static val_t prim_write_char(int ac, val_t *av, void *ud) {(void)ud; port_write_char(ac>1?av[1]:port_current_out(),(int)char_arg(av[0], "write-char")); return V_VOID;}
+static val_t prim_read(int ac, val_t *av, void *ud) {(void)ud; return scm_read(ac>0?av[0]:port_current_in());}
+static val_t prim_read_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_read_char(ac>0?av[0]:port_current_in()); return c<0?V_EOF:vchr((uint32_t)c);}
+static val_t prim_peek_char(int ac, val_t *av, void *ud) {(void)ud; int c=port_peek_char(ac>0?av[0]:port_current_in()); return c<0?V_EOF:vchr((uint32_t)c);}
+static val_t prim_read_line(int ac, val_t *av, void *ud) {(void)ud; return port_read_line(ac>0?av[0]:port_current_in());}
 static val_t prim_open_input_string(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if (!vis_string(av[0])) scm_raise(V_FALSE, "open-input-string: not a string"); { uint32_t n; const char *d = str_view(as_str(av[0]), &n); return port_open_input_string(d, n); } }
 static val_t prim_open_output_string(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return port_open_output_string();}
 static val_t prim_get_output_string(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return port_get_output_string(av[0]);}
@@ -2291,7 +2291,7 @@ static val_t prim_open_input_bytevector(int ac, val_t *av, void *ud) {
 }
 static val_t prim_open_output_bytevector(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return port_open_output_bytevector();}
 static val_t prim_get_output_bytevector(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return port_get_output_bytevector(av[0]);}
-static val_t prim_write_shared(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0], ac>1?av[1]:PORT_STDOUT); return V_VOID;}
+static val_t prim_write_shared(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0], ac>1?av[1]:port_current_out()); return V_VOID;}
 static val_t prim_open_input_file(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "open-input-file: not a string");
     val_t p = port_open_file(str_data(as_str(av[0])), PORT_INPUT);
@@ -2694,28 +2694,28 @@ static val_t prim_file_error_p(int ac, val_t *av, void *ud)  {(void)ac;(void)ud;
 /* I/O — binary byte operations */
 static val_t prim_flush_output_port(int ac, val_t *av, void *ud) {
     (void)ud;
-    val_t port = ac > 0 ? av[0] : PORT_STDOUT;
+    val_t port = ac > 0 ? av[0] : port_current_out();
     if (!vis_port(port)) scm_raise(V_FALSE, "flush-output-port: not a port");
     Port *p = as_port(port);
     /* A string port has nothing to flush, and its union holds a buffer, not a FILE* (#745). */
     if (!(p->flags & (PORT_STRING | PORT_CLOSED)) && p->u.fp) fflush(p->u.fp);
     return V_VOID;
 }
-static val_t prim_char_ready_p(int ac, val_t *av, void *ud) {(void)ud; return vbool(port_char_ready(ac>0?av[0]:PORT_STDIN));}
-static val_t prim_u8_ready_p(int ac, val_t *av, void *ud)   {(void)ud; return vbool(port_char_ready(ac>0?av[0]:PORT_STDIN));}
-static val_t prim_read_u8(int ac, val_t *av, void *ud)  {(void)ud; int b=port_read_byte(ac>0?av[0]:PORT_STDIN); return b<0?V_EOF:vfix((intptr_t)b);}
-static val_t prim_peek_u8(int ac, val_t *av, void *ud)  {(void)ud; int b=port_peek_byte(ac>0?av[0]:PORT_STDIN); return b<0?V_EOF:vfix((intptr_t)b);}
+static val_t prim_char_ready_p(int ac, val_t *av, void *ud) {(void)ud; return vbool(port_char_ready(ac>0?av[0]:port_current_in()));}
+static val_t prim_u8_ready_p(int ac, val_t *av, void *ud)   {(void)ud; return vbool(port_char_ready(ac>0?av[0]:port_current_in()));}
+static val_t prim_read_u8(int ac, val_t *av, void *ud)  {(void)ud; int b=port_read_byte(ac>0?av[0]:port_current_in()); return b<0?V_EOF:vfix((intptr_t)b);}
+static val_t prim_peek_u8(int ac, val_t *av, void *ud)  {(void)ud; int b=port_peek_byte(ac>0?av[0]:port_current_in()); return b<0?V_EOF:vfix((intptr_t)b);}
 static val_t prim_write_u8(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "write-u8: not an exact integer");
-    port_write_byte(ac>1?av[1]:PORT_STDOUT, byte_arg(av[0], "write-u8"));
+    port_write_byte(ac>1?av[1]:port_current_out(), byte_arg(av[0], "write-u8"));
     return V_VOID;
 }
 static val_t prim_read_string(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "read-string: k must be exact integer");
     intptr_t k = vunfix(av[0]);
-    val_t port = ac > 1 ? av[1] : PORT_STDIN;
+    val_t port = ac > 1 ? av[1] : port_current_in();
     val_t out = port_open_output_string();
     intptr_t count = 0; int cp;
     while (count < k && (cp = port_read_char(port)) >= 0) { port_write_char(out, cp); count++; }
@@ -2732,7 +2732,7 @@ static val_t prim_read_bytevector(int ac, val_t *av, void *ud) {
     if (ik < 0 || ik > (intptr_t)INT_MAX)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "read-bytevector: invalid size");
     int k = (int)ik;
-    val_t port = ac > 1 ? av[1] : PORT_STDIN;
+    val_t port = ac > 1 ? av[1] : port_current_in();
     Bytevector *bv = CURRY_NEW_FLEX_ATOM(Bytevector, (uint32_t)k);
     bv->hdr.type = T_BYTEVECTOR; bv->hdr.flags = 0; bv->len = 0;
     int b;
@@ -2743,7 +2743,7 @@ static val_t prim_read_bytevector_bang(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_bytes(av[0])) scm_raise(V_FALSE, "read-bytevector!: not a bytevector");
     Bytevector *bv = as_bytes(av[0]);
-    val_t port = ac > 1 ? av[1] : PORT_STDIN;
+    val_t port = ac > 1 ? av[1] : port_current_in();
     uint32_t s, e;
     validate_index_range(ac, av, 2, bv->len, "read-bytevector!", &s, &e);
     int count = 0, b;
@@ -2754,13 +2754,13 @@ static val_t prim_write_bytevector(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_bytes(av[0])) scm_raise(V_FALSE, "write-bytevector: not a bytevector");
     Bytevector *bv = as_bytes(av[0]);
-    val_t port = ac > 1 ? av[1] : PORT_STDOUT;
+    val_t port = ac > 1 ? av[1] : port_current_out();
     uint32_t s, e;
     validate_index_range(ac, av, 2, bv->len, "write-bytevector", &s, &e);
     for (uint32_t i = s; i < e; i++) port_write_byte(port, bv->data[i]);
     return V_VOID;
 }
-static val_t prim_write_simple(int ac, val_t *av, void *ud) {(void)ud; scm_write(av[0], ac>1?av[1]:PORT_STDOUT); return V_VOID;}
+static val_t prim_write_simple(int ac, val_t *av, void *ud) {(void)ud; scm_write(av[0], ac>1?av[1]:port_current_out()); return V_VOID;}
 
 /* File operations */
 static val_t prim_delete_file(int ac, val_t *av, void *ud) {
@@ -2796,22 +2796,33 @@ static val_t prim_call_with_output_file(int ac, val_t *av, void *ud) {
     wind_pop_cleanup(wf);
     return result;
 }
-/* Cleanup shared by the with-...-file forms: put the saved port back and close
- * the file's.  Run by the form itself, or by wind_unwind_to when a continuation
- * escapes through it (#428). */
-typedef struct { val_t saved; val_t port; } PortRedirect;
-static void restore_stdin_close(void *a)  { PortRedirect *r = a; PORT_STDIN  = r->saved; port_close(r->port); }
-static void restore_stdout_close(void *a) { PortRedirect *r = a; PORT_STDOUT = r->saved; port_close(r->port); }
-static void restore_stdout(void *a)       { PORT_STDOUT = *(val_t *)a; }
+/* with-input-from-file, with-output-to-file and with-output-to-string bind the
+ * standard-port parameter for the extent of the call, as parameterize does
+ * (R7RS 6.13.1; #797). The binding is this thread's, and leaving puts the
+ * binding list back as it was, whether the form returns, raises or a
+ * continuation escapes through it (#428). Before, they assigned the PORT_STD*
+ * global, which every thread saw. */
+typedef struct { val_t bindings; val_t port; bool close; } PortBinding;
+static void restore_port_binding(void *a) {
+    PortBinding *r = a;
+    if (vm) vm->param_bindings = r->bindings;
+    if (r->close) port_close(r->port);
+}
+static WindFrame *bind_port(PortBinding *r, val_t param, val_t port, bool close) {
+    r->bindings = vm ? vm->param_bindings : V_NIL;
+    r->port = port; r->close = close;
+    WindFrame *wf = wind_push_cleanup(restore_port_binding, r);
+    if (vm) vm->param_bindings = scm_cons(scm_cons(param, port), vm->param_bindings);
+    return wf;
+}
 
 static val_t prim_with_input_from_file(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "with-input-from-file: not a string");
     val_t port = port_open_file(str_data(as_str(av[0])), PORT_INPUT);
     if (port == V_FALSE) scm_raise(S_FILE_ERROR, "with-input-from-file: cannot open '%s'", str_data(as_str(av[0])));
-    PortRedirect r = { PORT_STDIN, port };
-    PORT_STDIN = port;
-    WindFrame *wf = wind_push_cleanup(restore_stdin_close, &r);
+    PortBinding r;
+    WindFrame *wf = bind_port(&r, PORT_PARAM_IN, port, true);
     val_t result = apply(av[1], V_NIL);
     wind_pop_cleanup(wf);
     return result;
@@ -2821,9 +2832,8 @@ static val_t prim_with_output_to_file(int ac, val_t *av, void *ud) {
     if (!vis_string(av[0])) scm_raise(V_FALSE, "with-output-to-file: not a string");
     val_t port = port_open_file(str_data(as_str(av[0])), PORT_OUTPUT);
     if (port == V_FALSE) scm_raise(S_FILE_ERROR, "with-output-to-file: cannot open '%s'", str_data(as_str(av[0])));
-    PortRedirect r = { PORT_STDOUT, port };
-    PORT_STDOUT = port;
-    WindFrame *wf = wind_push_cleanup(restore_stdout_close, &r);
+    PortBinding r;
+    WindFrame *wf = bind_port(&r, PORT_PARAM_OUT, port, true);
     val_t result = apply(av[1], V_NIL);
     wind_pop_cleanup(wf);
     return result;
@@ -2972,15 +2982,33 @@ static val_t prim_port_file_descriptor(int ac, val_t *av, void *ud) {
     int fd = fileno(p->u.fp);
     return fd >= 0 ? vfix(fd) : V_FALSE;
 }
-static val_t prim_current_input_port(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return PORT_STDIN;}
-static val_t prim_current_output_port(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return PORT_STDOUT;}
-static val_t prim_current_error_port(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return PORT_STDERR;}
+/* The three standard-port parameters (#797): parameter objects, so parameterize
+ * can rebind them. Their converters refuse a value of the wrong kind, as R7RS
+ * asks of a port parameter. */
+static val_t prim_check_input_port(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    if (!vis_port(av[0]) || !port_is_input(av[0]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "current-input-port: not an input port");
+    return av[0];
+}
+static val_t prim_check_output_port(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    if (!vis_port(av[0]) || !port_is_output(av[0]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "current-output-port: not an output port");
+    return av[0];
+}
+static val_t make_port_parameter(val_t env, const char *name, uint32_t kind, val_t initial, val_t converter) {
+    Parameter *p = CURRY_NEW(Parameter);
+    p->hdr.type = T_PARAMETER; p->hdr.flags = kind;
+    p->init = initial; p->converter = converter;
+    env_define(env, sym_intern_cstr(name), vptr(p));
+    return vptr(p);
+}
 static val_t prim_with_output_to_string(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t port = port_open_output_string();
-    val_t saved = PORT_STDOUT;
-    PORT_STDOUT = port;
-    WindFrame *wf = wind_push_cleanup(restore_stdout, &saved);
+    PortBinding r;
+    WindFrame *wf = bind_port(&r, PORT_PARAM_OUT, port, false);
     apply(av[0], V_NIL);
     wind_pop_cleanup(wf);
     return port_get_output_string(port);
@@ -4762,9 +4790,15 @@ void builtins_register(val_t env) {
     DEF("textual-port?",prim_textual_port_p,1,1); DEF("binary-port?",prim_binary_port_p,1,1);
     DEF("port-line",prim_port_line,1,1); DEF("port-position",prim_port_position,1,1);
     DEF("port-file-descriptor",prim_port_file_descriptor,1,1);
-    DEF("current-input-port",prim_current_input_port,0,0);
-    DEF("current-output-port",prim_current_output_port,0,0);
-    DEF("current-error-port",prim_current_error_port,0,0);
+    DEF("%check-input-port",prim_check_input_port,1,1);
+    DEF("%check-output-port",prim_check_output_port,1,1);
+    {
+        val_t in_check  = env_lookup(env, sym_intern_cstr("%check-input-port"));
+        val_t out_check = env_lookup(env, sym_intern_cstr("%check-output-port"));
+        PORT_PARAM_IN  = make_port_parameter(env, "current-input-port",  PARAM_PORT_IN,  PORT_STDIN,  in_check);
+        PORT_PARAM_OUT = make_port_parameter(env, "current-output-port", PARAM_PORT_OUT, PORT_STDOUT, out_check);
+        PORT_PARAM_ERR = make_port_parameter(env, "current-error-port",  PARAM_PORT_ERR, PORT_STDERR, out_check);
+    }
     DEF("with-output-to-string",prim_with_output_to_string,1,1);
 
     /* Control */

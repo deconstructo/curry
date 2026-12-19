@@ -862,7 +862,14 @@ typedef struct {
     val_t val;     /* thunk or forced value */
 } Promise;
 
-/* Dynamic parameter (make-parameter) */
+/* Dynamic parameter (make-parameter). hdr.flags of the three standard-port
+ * parameters (current-input-port, current-output-port, current-error-port)
+ * says which one it is: with no binding they read the PORT_STD* global, not
+ * init, so a module that redirects that global (the Jupyter kernel) still
+ * works (#797). */
+#define PARAM_PORT_IN  1u
+#define PARAM_PORT_OUT 2u
+#define PARAM_PORT_ERR 3u
 typedef struct {
     Hdr   hdr;
     val_t init;

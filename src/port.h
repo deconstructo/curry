@@ -41,6 +41,18 @@ val_t port_wrap_file_owned(FILE *fp, int flags);
 extern val_t PORT_STDIN, PORT_STDOUT, PORT_STDERR;
 void port_init(void);
 
+/* The current-input-port, current-output-port and current-error-port
+ * parameter objects (R7RS 6.13.1), made by builtins_register; V_FALSE before. */
+extern val_t PORT_PARAM_IN, PORT_PARAM_OUT, PORT_PARAM_ERR;
+/* The port the default argument of display, read-char, ... stands for: this
+ * thread's parameterize binding of that parameter, else the PORT_STD* global. */
+val_t port_current_in(void);
+val_t port_current_out(void);
+val_t port_current_err(void);
+/* For a parameter whose hdr.flags is PARAM_PORT_IN/OUT/ERR, the PORT_STD*
+ * global it reads when it has no binding; NULL for any other value. */
+val_t *port_param_global(uint32_t kind);
+
 /* ---- Predicates ---- */
 bool port_is_input(val_t p);
 bool port_is_output(val_t p);
