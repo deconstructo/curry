@@ -896,6 +896,17 @@ static void compile_begin(Compiler *c, val_t body, bool tail, int line) {
     compile_seq(c, body, tail, line);
 }
 
+/* What (include ...) compiles once a file's forms are read: them, in place, as
+ * a (begin ...). It runs while the including file's directory context is the
+ * included file's own, so an include inside it is found from there. */
+typedef struct { Compiler *c; bool tail; int line; } IncludeCompile;
+static volatile bool g_included_file = false;
+bool compiler_included_file(void) { return g_included_file; }
+static void include_compile_forms(void *ud, val_t forms) {
+    IncludeCompile *ic = ud;
+    compile_begin(ic->c, forms, ic->tail, ic->line);
+}
+
 static void compile_and(Compiler *c, val_t args, bool tail, int line) {
     if (vis_nil(args)) { emit(c, OP_TRUE, line); return; }
 
@@ -2511,6 +2522,8 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_IF) return SF_IF;
     if (head == S_BEGIN) return SF_BEGIN;
     if (head == S_COND_EXPAND) return SF_COND_EXPAND;
+    if (head == S_INCLUDE || head == S_INCLUDE_CI) return SF_INCLUDE;
+    if (head == S_SYNTAX_ERROR) return SF_SYNTAX_ERROR;
     if (head == S_DEFINE) return SF_DEFINE;
     if (head == S_DEFINE_VALUES) return SF_DEFINE_VALUES;
     if (head == S_DEFINED_P) return SF_DEFINED_P;
@@ -2690,6 +2703,39 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         if (!matched) scm_raise(V_FALSE, "cond-expand: no matching clause");
         compile_begin(c, body, tail, line);
         return;
+    }
+
+    /* (include "file" ...) and (include-ci "file" ...) (R7RS 4.1.7): the
+     * forms of the files are read now and compiled in place as (begin ...).
+     * A relative name is looked up from the directory of the file being
+     * compiled, as a library's include declaration is. */
+    case SF_INCLUDE: {
+        bool fold = vcar(expr) == S_INCLUDE_CI;
+        const char *who = fold ? "include-ci" : "include";
+        if (!vis_pair(args)) scm_raise(V_FALSE, "%s: needs at least one file name", who);
+        /* every name is checked before any file is read */
+        for (val_t a = args; vis_pair(a); a = vcdr(a))
+            if (!vis_string(vcar(a))) scm_raise(V_FALSE, "%s: a file name must be a string", who);
+        g_included_file = true;
+        for (val_t a = args; vis_pair(a); a = vcdr(a)) {
+            IncludeCompile ic = { c, tail && vis_nil(vcdr(a)), line };
+            scm_with_included_forms(str_data(as_str(vcar(a))), fold, include_compile_forms, &ic);
+            if (vis_pair(vcdr(a))) emit(c, OP_POP, line);   /* only the last file's value is the value */
+        }
+        return;
+    }
+
+    /* (syntax-error "message" form ...) (R7RS 4.3.3): reaching it while
+     * compiling is the error; in a syntax-rules template, that is a use of the
+     * macro the template does not allow. */
+    case SF_SYNTAX_ERROR: {
+        if (!vis_pair(args) || !vis_string(vcar(args)))
+            scm_raise(V_FALSE, "syntax-error: the first argument must be a message string");
+        ErrorObj *e = CURRY_NEW(ErrorObj);
+        e->hdr.type = T_ERROR; e->hdr.flags = 0;
+        e->message = vcar(args); e->irritants = vcdr(args); e->kind = S_ERROR;
+        e->backtrace = V_NIL; e->code = V_FALSE;
+        scm_raise_val(vptr(e));
     }
 
     /* define -- the one case where IR_OR_CLASSIC's fallback path is

@@ -29,6 +29,12 @@ typedef struct Compiler Compiler;
 /* Compile a single top-level expression; returns a Closure (val_t). */
 val_t compiler_compile(val_t expr);
 
+/* True once any (include ...) or (include-ci ...) was compiled in this process.
+ * The .scc cache is keyed on the script's own text, so code that has another
+ * file's forms compiled into it must not be cached: the file could change
+ * and the cache would still run the old forms. */
+bool compiler_included_file(void);
+
 /* Set the source name (file path, "<repl>", "<expr>", ...) stamped onto
    every chunk compiled from this point on, for use in backtraces. The
    string must outlive any chunk compiled while it is set (pass a literal

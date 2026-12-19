@@ -324,6 +324,13 @@ val_t scm_load(const char *path, val_t env);
 void load_push_dir(const char *path);
 int  load_dir_mark(void);
 void load_dir_release(int mark);
+/* (include "file") and (include-ci "file") (R7RS 4.1.7): read every form of the
+ * file (with #!fold-case on for include-ci), then call fn(ud, forms) with
+ * them as a list. The name is looked up from the directory of the file being
+ * loaded or compiled, and fn runs with the included file's own directory as
+ * the context, so an include it makes is found from there. */
+typedef void (*IncludeFn)(void *ud, val_t forms);
+void scm_with_included_forms(const char *path, bool fold_case, IncludeFn fn, void *ud);
 /* Release the directory context back to `mark` and close the port; the
  * wind_push_cleanup callback of a load (#428), arg is a LoadCleanup. */
 typedef struct { int mark; val_t port; } LoadCleanup;
