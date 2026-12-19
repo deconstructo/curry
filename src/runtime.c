@@ -742,10 +742,14 @@ val_t apply(val_t proc, val_t args) {
         /* A binding made by parameterize on this thread wins over the
          * default (#504). Setting changes the binding if there is one. */
         val_t b = vm_param_binding(proc);
-        if (vis_nil(args)) return vis_pair(b) ? vcdr(b) : p->init;
+        /* The standard-port parameters read the PORT_STD* global when nothing
+         * binds them (#797). */
+        val_t *port_global = port_param_global(p->hdr.flags);
+        if (vis_nil(args)) return vis_pair(b) ? vcdr(b) : port_global ? *port_global : p->init;
         val_t newval = vcar(args);
         if (!vis_false(p->converter)) newval = apply(p->converter, make_pair(newval, V_NIL));
         if (vis_pair(b)) gc_wb_slot(&as_pair(b)->cdr, newval);
+        else if (port_global) *port_global = newval;
         else gc_wb_slot(&p->init, newval);
         return V_VOID;
     }

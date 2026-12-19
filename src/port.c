@@ -5,6 +5,7 @@
 #include "numeric.h"
 #include "symbol.h"
 #include "eval.h"
+#include "vm.h"
 #include "reader.h"
 #include <string.h>
 #include <errno.h>
@@ -56,6 +57,28 @@ static val_t make_port(int flags) {
     p->line      = 1;
     p->lock      = 0;
     return vptr(p);
+}
+
+val_t PORT_PARAM_IN = 0, PORT_PARAM_OUT = 0, PORT_PARAM_ERR = 0;
+
+static val_t port_current(val_t param, val_t fallback) {
+    if (param) {
+        val_t b = vm_param_binding(param);
+        if (vis_pair(b)) return vcdr(b);
+    }
+    return fallback;
+}
+val_t port_current_in(void)  { return port_current(PORT_PARAM_IN,  PORT_STDIN);  }
+val_t port_current_out(void) { return port_current(PORT_PARAM_OUT, PORT_STDOUT); }
+val_t port_current_err(void) { return port_current(PORT_PARAM_ERR, PORT_STDERR); }
+
+val_t *port_param_global(uint32_t kind) {
+    switch (kind) {
+        case PARAM_PORT_IN:  return &PORT_STDIN;
+        case PARAM_PORT_OUT: return &PORT_STDOUT;
+        case PARAM_PORT_ERR: return &PORT_STDERR;
+        default:             return NULL;
+    }
 }
 
 void port_init(void) {
