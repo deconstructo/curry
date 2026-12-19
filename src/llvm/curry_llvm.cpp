@@ -150,7 +150,7 @@ val_t curry_jit_eval_expr(val_t expr) {
     /* Compile-to-bytecode-and-interpret (vm_eval) rather than tree-walk
      * (eval()) for both the "JIT unavailable" and "JIT compile failed"
      * paths -- part of the eval-elimination migration (see
-     * docs/thoughts/eval-elimination-migration-plan-2026-07-23.md's
+     * docs/archive/eval-elimination-migration-plan-2026-08-19.md's
      * "Other eval() callers" section and the project memory). A JIT
      * compile failure by definition already has `expr` in hand as a
      * plain, uncompiled Scheme form (this function's own argument, not

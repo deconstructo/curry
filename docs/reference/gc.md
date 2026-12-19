@@ -20,7 +20,7 @@ was removed: it moved objects that other threads could still see (issue
 #286), and measured no faster than Boehm. Passing either option now exits
 with an error that says so. The full reasons, the measurements and the
 alternatives considered are in
-[`docs/thoughts/generational-gc-removal.md`](../thoughts/generational-gc-removal.md).
+[`docs/archive/generational-gc-removal.md`](../archive/generational-gc-removal.md).
 
 ---
 
@@ -270,7 +270,7 @@ use `curry_gc_thread_park()` / `curry_gc_thread_unpark()` from `curry.h`.
 
 The goal is collection without stopping all threads at once. The plan,
 from the discussion that led to removing the generational backend (see
-[`generational-gc-removal.md`](../thoughts/generational-gc-removal.md)):
+[`generational-gc-removal.md`](../archive/generational-gc-removal.md)):
 
 1. **Write-barrier audit and checker.** Route every pointer store into an
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that

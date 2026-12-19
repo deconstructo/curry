@@ -31,7 +31,7 @@
 #include <pthread.h>
 
 /*
- * GC classification for moving collectors (see docs/gc-moving-design.md §3).
+ * GC classification for moving collectors (see docs/archive/gc-moving-design.md §3).
  * No current collector moves objects; the tags record which types could
  * move under a future one:
  *

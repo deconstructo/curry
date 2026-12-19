@@ -3,7 +3,7 @@
 Status: **approved 2026-11-15; phase 0 in progress**. Written 2026-11-15.
 
 This replaces the Tier 2.6 plan
-(`tier2-6-llvm-ir-retargeting-plan-2026-08-25.md`). That plan kept the JIT
+(`../archive/tier2-6-llvm-ir-retargeting-plan-2026-08-25.md`). That plan kept the JIT
 compiling from Scheme source and moved it onto the compiler's IR. This plan
 makes the JIT compile from the bytecode the VM already runs.
 

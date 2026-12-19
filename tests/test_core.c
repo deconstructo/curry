@@ -1503,7 +1503,7 @@ static void test_compiler_ir_lower_for_jit(void) {
     }
 }
 
-/* Tier 2.6 Phase A groundwork (docs/thoughts/tier2-6-llvm-ir-retargeting-
+/* Tier 2.6 Phase A groundwork (docs/archive/tier2-6-llvm-ir-retargeting-
  * plan-2026-08-25.md): compiler_ir_session_new_root/new_child/lower_next,
  * the interleaved-lowering API a future LLVM codegen dispatcher will
  * drive to lower a whole function body one form at a time. Covers what's

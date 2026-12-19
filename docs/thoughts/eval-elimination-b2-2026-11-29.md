@@ -1,6 +1,6 @@
 # Phase B2: finish eval elimination (design note)
 
-Status: decided 2026-11-29 (decisions 1A, 2A, 3A below, taken from the recommendations). No code has changed. Replaces the status table in `eval-elimination-migration-plan-2026-08-19.md`, which is out of date; that note stays as the background. Facts below come from an audit of `main` after B1 (file and line numbers are from that audit).
+Status: decided 2026-11-29 (decisions 1A, 2A, 3A below, taken from the recommendations). No code has changed. Replaces the status table in `../archive/eval-elimination-migration-plan-2026-08-19.md`, which is out of date; that note stays as the background. Facts below come from an audit of `main` after B1 (file and line numbers are from that audit).
 
 ## What is left
 

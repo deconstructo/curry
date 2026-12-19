@@ -822,7 +822,7 @@ read freed memory (#226). Its correctness also depended on rules every C
 function had to follow (#285, #286 and fourteen earlier issues), and it
 was not faster than Boehm in our benchmarks. The full reasons, the
 measurements and the plan for a collector without global pauses are in
-`docs/thoughts/generational-gc-removal.md`.
+`docs/archive/generational-gc-removal.md`.
 
 - `--gc generational` and `--gc-nursery-size` now exit with an error that
   says the backend was removed. `--gc boehm` still works.

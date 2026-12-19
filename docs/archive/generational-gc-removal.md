@@ -224,4 +224,4 @@ Steps 2–5 have not started.
   #286 (single-threaded failures), and the earlier list in section 2.
 - PRs: #287 (fix for #285), #290 (removal).
 - `docs/reference/gc.md` — the collector as it is now.
-- `docs/gc-moving-design.md` — the original design, kept as history.
+- `gc-moving-design.md` — the original design, kept as history.

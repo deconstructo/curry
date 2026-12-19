@@ -1499,7 +1499,7 @@ IRNode *compiler_ir_lower_for_jit(val_t expr, IRArena **out_arena) {
     return result;
 }
 
-/* Tier 2.6 (docs/thoughts/tier2-6-llvm-ir-retargeting-plan-2026-08-25.md,
+/* Tier 2.6 (docs/archive/tier2-6-llvm-ir-retargeting-plan-2026-08-25.md,
  * "Phase A"): compiler_ir_lower_for_jit above lowers exactly one top-level
  * expression per call, against a throwaway Compiler that never survives
  * past that single call -- fine for a JIT-eligible chunk's own top-level

@@ -11,7 +11,7 @@ numbering" section below. Updated 2026-09-08: added a "CAS memoization:
 scoped cache invalidation" entry under "Active work outside the phase
 numbering" for issue #195. Updated 2026-10-16 for v1.27.0: the
 generational GC was removed — see
-`docs/thoughts/generational-gc-removal.md`. Updated 2026-10-18 after the
+`docs/archive/generational-gc-removal.md`. Updated 2026-10-18 after the
 v1.27.0 release: the opening paragraph and the "Where we are now" rows
 for work shipped since v1.23.3 were rewritten. Updated 2026-11-02 for
 v1.28.0: one entry added to the opening list. Updated 2026-11-04 for
@@ -35,7 +35,7 @@ has shipped; `CHANGELOG.md` has the dated list.
   fixes for `call/cc` with multiple values and for composed accessors
   (`cadr` and similar).
 - **v1.27.0:** the experimental generational GC was removed and Boehm is
-  the only collector (see `docs/thoughts/generational-gc-removal.md`);
+  the only collector (see `docs/archive/generational-gc-removal.md`);
   `(gc-stats)` reports stop-the-world pauses; deep non-tail recursion
   works (the VM stacks are large reserved regions, #292); the compiler
   reports an error where it used to produce wrong code at its one-byte
@@ -122,7 +122,7 @@ dependency, not ambition; each phase unblocks the phases above it.
 | User rewrite rules (`define-rule`, `define-ruleset`) | ✓ **v1.4.0 Phase 4a** |
 | User algebra declarations (`define-algebra`, `with-assumptions`) | ✓ **v1.4.0 Phase 4b** |
 | **Extensible CAS — polynomial, Groebner, Risch (partial), special functions** | ✓ **v1.4.0 Phase 4c–4g, complete** |
-| **Generational GC** (nursery+tenured Cheney, write barriers, safepoints) | ✗ **removed in v1.27.0** — experimental from v1.5.0; moved objects other threads still held (#226), no measured benefit. See `docs/thoughts/generational-gc-removal.md` |
+| **Generational GC** (nursery+tenured Cheney, write barriers, safepoints) | ✗ **removed in v1.27.0** — experimental from v1.5.0; moved objects other threads still held (#226), no measured benefit. See `docs/archive/generational-gc-removal.md` |
 | **Real error backtraces + machine-legible error codes** | ✓ **v1.7.0** |
 | **`(curry sets)` + `(curry logic)` modules** (multisets, 6 pluggable logics) | ✓ **v1.7.0** — partial, differently-shaped realization of "pluggable set theory foundations" below |
 | **Interactive debugger** (breakpoints, step/next/finish/continue, locals, backtrace) | ✓ **v1.8.0** — a slice of Phase 8 below, arrived standalone/early |
@@ -261,7 +261,7 @@ now collection without stopping all threads at once, through a
 collector that never moves objects: write-barrier audit → own non-moving
 mark-sweep (BiBOP segments) → concurrent marking with short pauses →
 per-thread handshakes. Reasons, measurements and the step list are in
-`docs/thoughts/generational-gc-removal.md`. None of these steps has
+`docs/archive/generational-gc-removal.md`. None of these steps has
 started.
 
 ### SRFI compatibility
@@ -618,7 +618,7 @@ parallel ensemble → Qt/PLplot visualisation.
 ## Phase 6 — v2.0: Generational GC + Green Threads + Pluggable Scheduler
 
 **Status: the generational GC shipped as an experiment (v1.5.0) and was
-removed in v1.27.0 — see `docs/thoughts/generational-gc-removal.md`.
+removed in v1.27.0 — see `docs/archive/generational-gc-removal.md`.
 Green threads, hot reload, and the pluggable scheduler are still entirely
 unstarted.** This phase originally bundled all of these into one breaking
 "v2.0" release where the GC needed to understand green-thread stacks. In
@@ -630,7 +630,7 @@ practice the GC work shipped alone, non-breaking, four versions ago:
 it moved objects that other threads still held (#226), its correctness
 depended on rules every C function had to follow (#285, #286 and earlier),
 and it was not faster than Boehm. See
-`docs/thoughts/generational-gc-removal.md`.*
+`docs/archive/generational-gc-removal.md`.*
 
 What actually got built, and how it differs from the sketch below:
 - **Two generations, not three** — nursery (2 MB `mmap`, bump-pointer) and
@@ -1250,7 +1250,7 @@ GR/QM library the original mapping promised for that slot):
 | ~~**v1.24.0**~~ | SRFI-61 (`cond`'s extended `(generator guard => receiver)` arrow clause) implemented directly in both the compiler and tree-walker, closing the "Blocked" item above; a related compile-time C-stack-depth guard gap in `compile_cond` found and fixed | ✓ shipped |
 | ~~**v1.25.0–1.25.2**~~ | Jupyter kernel (`curry_jupyter`, xeus-based, installable through Homebrew); inline image display with in-place updates for notebook animation | ✓ shipped |
 | ~~**v1.26.0**~~ | SRFI 28/29/120/176/189/208/224/225/272/273; FFI variadic functions, callbacks and struct-by-value; `call/cc` multiple-value and composed-accessor fixes | ✓ shipped |
-| **v1.27.0** | Experimental generational GC removed (Boehm is the only collector; see `docs/thoughts/generational-gc-removal.md`); `(gc-stats)` reports stop-the-world pauses; deep non-tail recursion (VM stacks are reserved regions, #292); compiler one-byte limit errors (#297); LLVM JIT correctness fixes (#288, #289, #291, #293-#295); open-upvalue and work-pool fixes (#299, #300, #302) | ✓ shipped 2026-10-18 |
+| **v1.27.0** | Experimental generational GC removed (Boehm is the only collector; see `docs/archive/generational-gc-removal.md`); `(gc-stats)` reports stop-the-world pauses; deep non-tail recursion (VM stacks are reserved regions, #292); compiler one-byte limit errors (#297); LLVM JIT correctness fixes (#288, #289, #291, #293-#295); open-upvalue and work-pool fixes (#299, #300, #302) | ✓ shipped 2026-10-18 |
 
 Remaining phases, in the dependency order from the top of this document —
 not pinned to specific version numbers, since the original numbering
@@ -1289,7 +1289,7 @@ available since v1.1.0.
 
 | Interface | Backends |
 |---|---|
-| GC | Boehm only (v1.27.0). Semispace (v1.3.0) and generational (v1.5.0, experimental) were removed — see `docs/thoughts/generational-gc-removal.md` |
+| GC | Boehm only (v1.27.0). Semispace (v1.3.0) and generational (v1.5.0, experimental) were removed — see `docs/archive/generational-gc-removal.md` |
 | Scheduler (`curry_sched_ops_t`) | not started (Phase 6 remainder) |
 | Set foundations | `(curry sets)` + `(curry logic)`, pure Scheme (v1.7.0) — no C-level `curry_foundations_ops_t` vtable exists or is currently planned to be needed |
 | Profiling backend | in-process call-count/wall-clock only (basic); Tracy/Perfetto not started (Phase 8 remainder) |

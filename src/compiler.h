@@ -143,7 +143,7 @@ bool compiler_ir_inline_fired_check(val_t expr);
  * see ir.h's own header comment). */
 IRNode *compiler_ir_lower_for_jit(val_t expr, IRArena **out_arena);
 
-/* Tier 2.6 Phase A (docs/thoughts/tier2-6-llvm-ir-retargeting-plan-
+/* Tier 2.6 Phase A (docs/archive/tier2-6-llvm-ir-retargeting-plan-
  * 2026-08-25.md): an interleaved-lowering session for a caller (an LLVM
  * codegen dispatcher) that needs to lower a WHOLE function body one form
  * at a time, immediately consuming each form's IR before lowering the
