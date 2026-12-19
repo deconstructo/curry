@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797708718894,
+  "lastUpdate": 1797709614294,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34307,6 +34307,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 51.391,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cd70ccd6ba29229a240fa7f59b6c08e8d938dd01",
+          "message": "Merge pull request #812 from deconstructo/fix/779-include-syntax-error\n\nAdd include, include-ci and syntax-error as special forms (#779)",
+          "timestamp": "2026-12-20T06:45:56+11:00",
+          "tree_id": "a756c2f408ad6ff5390ebdfc4ffaefd1ea07cb09",
+          "url": "https://github.com/deconstructo/curry/commit/cd70ccd6ba29229a240fa7f59b6c08e8d938dd01"
+        },
+        "date": 1797709612487,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 21.156,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.15,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 195.301,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 187.521,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 54.74,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 102.051,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 89.236,
             "unit": "ms"
           }
         ]
