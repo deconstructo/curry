@@ -1834,14 +1834,18 @@ static val_t compile_one_pass(void *arg) {
  * as on the current path or done, so every pair is visited once and a cycle
  * is an edge back to a pair on the path. */
 #define ACYC_FAST_BUDGET 10000
-typedef struct { val_t seen; long budget; } AcycWalk;
+typedef struct {
+    val_t seen; long budget;
+    bool all;               /* data too: no (quote d) or case skipping, and vectors are walked */
+    const char *what;       /* names the thing checked in the error */
+} AcycWalk;
 
 static bool acyc_is(val_t h, val_t sym) {
     return h == sym || (vis_synobj(h) && as_synobj(h)->name == sym);
 }
 
-static void acyc_raise(void) {
-    scm_raise(V_FALSE, "compile: the form contains a circular list");
+static void acyc_raise(AcycWalk *w) {
+    scm_raise(V_FALSE, "%s: contains a circular list", w->what);
 }
 
 static bool acyc_walk(AcycWalk *w, val_t v);
@@ -1853,7 +1857,7 @@ static bool acyc_each(AcycWalk *w, val_t body) {
     for (val_t b = body; vis_pair(b); b = vcdr(b)) {
         if (w->seen == V_FALSE && --w->budget < 0) return false;
         if (!acyc_walk(w, vcar(b))) return false;
-        if (step) { slow = vcdr(slow); if (slow == vcdr(b) && vis_pair(slow)) acyc_raise(); }
+        if (step) { slow = vcdr(slow); if (slow == vcdr(b) && vis_pair(slow)) acyc_raise(w); }
         step = !step;
     }
     return true;
@@ -1885,22 +1889,40 @@ static bool acyc_case_clauses(AcycWalk *w, val_t clauses) {
     return true;
 }
 
+/* A vector, when data is walked too: each element is a child. */
+static bool acyc_vector(AcycWalk *w, val_t v) {
+    if (w->seen != V_FALSE) {
+        val_t st = hash_ref(w->seen, v, V_FALSE);
+        if (st == vfix(2)) return true;
+        if (st == vfix(1)) acyc_raise(w);
+        hash_set(w->seen, v, vfix(1));
+    } else if (--w->budget < 0) {
+        return false;
+    }
+    Vector *vec = as_vec(v);
+    for (uint32_t i = 0; i < vec->len; i++)
+        if (!acyc_walk(w, vec->data[i])) return false;
+    if (w->seen != V_FALSE) hash_set(w->seen, v, vfix(2));
+    return true;
+}
+
 static bool acyc_walk(AcycWalk *w, val_t v) {
     check_c_stack_depth("compile");
+    if (w->all && vis_vector(v)) return acyc_vector(w, v);
     if (!vis_pair(v)) return true;
     val_t head = vcar(v);
     /* (quote d), exactly: its datum is data and may be circular. */
-    if (acyc_is(head, S_QUOTE) && vis_pair(vcdr(v)) && vis_nil(vcdr(vcdr(v)))) return true;
+    if (!w->all && acyc_is(head, S_QUOTE) && vis_pair(vcdr(v)) && vis_nil(vcdr(vcdr(v)))) return true;
     val_t start = v, slow = v;
     bool step = false;
-    bool is_case = acyc_is(head, S_CASE) && vis_pair(vcdr(v)) &&
+    bool is_case = !w->all && acyc_is(head, S_CASE) && vis_pair(vcdr(v)) &&
                    acyc_case_shaped(vcdr(vcdr(v)));
     int pos = 0;
     while (vis_pair(v)) {
         if (w->seen != V_FALSE) {
             val_t st = hash_ref(w->seen, v, V_FALSE);
             if (st == vfix(2)) break;            /* done: the rest was checked */
-            if (st == vfix(1)) acyc_raise();     /* on the current path */
+            if (st == vfix(1)) acyc_raise(w);     /* on the current path */
             hash_set(w->seen, v, vfix(1));
         } else if (--w->budget < 0) {
             return false;
@@ -1917,10 +1939,12 @@ static bool acyc_walk(AcycWalk *w, val_t v) {
         v = vcdr(v);
         pos++;
         if (w->seen == V_FALSE) {
-            if (step) { slow = vcdr(slow); if (slow == v && vis_pair(v)) acyc_raise(); }
+            if (step) { slow = vcdr(slow); if (slow == v && vis_pair(v)) acyc_raise(w); }
             step = !step;
         }
     }
+    /* a vector as the tail of a dotted list is a child too */
+    if (w->all && vis_vector(v) && !acyc_walk(w, v)) return false;
     if (w->seen != V_FALSE)                      /* this chain is done */
         for (val_t c = start; vis_pair(c) && c != v; c = vcdr(c)) {
             if (hash_ref(w->seen, c, V_FALSE) == vfix(2)) break;
@@ -1930,8 +1954,18 @@ static bool acyc_walk(AcycWalk *w, val_t v) {
 }
 
 void compiler_check_acyclic(val_t v) {
-    AcycWalk w = { V_FALSE, ACYC_FAST_BUDGET };
+    AcycWalk w = { V_FALSE, ACYC_FAST_BUDGET, false, "compile: the form" };
     if (acyc_walk(&w, v)) return;
+    w.seen = hash_make(SET_CMP_EQ);
+    acyc_walk(&w, v);
+}
+
+/* The pairs and vectors of a datum, quoted parts included, form no cycle. The
+ * syntax-rules and syntax-case expanders copy a template, quoted data and all,
+ * so a template with a cycle in it never finished (#776). Every node is
+ * visited once, so shared structure is cheap. */
+void compiler_check_finite_datum(val_t v, const char *what) {
+    AcycWalk w = { V_FALSE, 0, true, what };
     w.seen = hash_make(SET_CMP_EQ);
     acyc_walk(&w, v);
 }
