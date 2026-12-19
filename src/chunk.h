@@ -194,6 +194,13 @@ Chunk *chunk_new(void);
  * file to chunks loaded from .scc, which does not persist source_name. */
 void chunk_set_source_name_recursive(Chunk *c, const char *name);
 
+/* Does the code contain a non-tail call instruction (OP_CALL, OP_CALL_GLOBAL)?
+ * Only such a frame can be waiting for a call to return, so only its slots can
+ * be restored from a captured continuation (full-continuations design, 4.1);
+ * the compiler boxes the assigned locals of exactly these functions. The
+ * answer is cached in the chunk; call it only once the chunk is complete. */
+bool chunk_has_call(Chunk *c);
+
 /* The call instruction that ends exactly at `ip` (the saved ip of a frame
  * that is waiting for a call to return is the offset after the call). Returns
  * 1 if it is OP_CALL or OP_CALL_GLOBAL(_W); 0 if the instruction before `ip`
@@ -203,13 +210,6 @@ void chunk_set_source_name_recursive(Chunk *c, const char *name);
  * *callee_slot is true (the callee was pushed below the arguments); for the
  * global forms it is false (the callee is looked up, not pushed). The
  * operand sizes are those of verify_chunk in scc.c. */
-/* Does the code contain a non-tail call instruction (OP_CALL, OP_CALL_GLOBAL)?
- * Only such a frame can be waiting for a call to return, so only its slots can
- * be restored from a captured continuation (full-continuations design, 4.1);
- * the compiler boxes the assigned locals of exactly these functions. The
- * answer is cached in the chunk; call it only once the chunk is complete. */
-bool chunk_has_call(Chunk *c);
-
 int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot);
 
 /* Emit one byte; returns byte offset of the emitted byte */

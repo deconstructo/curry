@@ -810,6 +810,7 @@ typedef struct FullCont {
     int       nframes;     /* frames copied                                  */
     int       nslots;      /* value-stack slots copied; the result goes here */
     int       handlers;    /* vm->handler_count at capture                   */
+    VmHandlerInfo *hsnap;  /* copy of vm->handler_stack[0 .. handlers)       */
     int       ctl;         /* ctl_depth() at capture                         */
     CallFrame *frames;     /* copy; slots holds an offset from vm->stack     */
     val_t     *stack;      /* copy of vm->stack[0 .. nslots)                 */
@@ -843,6 +844,8 @@ static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int en
     fc->nframes  = nframes;
     fc->nslots   = (int)(end - vm->stack);
     fc->handlers = vm->handler_count;
+    fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
+    memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
     fc->ctl      = ctl_depth();
     fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes ? nframes : 1) * sizeof(CallFrame));
     fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots ? fc->nslots : 1) * sizeof(val_t));
@@ -869,6 +872,19 @@ static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, Call
     full_cont_check_site(entry_depth);
     if (vm->handler_count != fc->handlers || ctl_depth() != fc->ctl)
         full_cont_refuse("entered under a different exception handler or control record than it was captured under");
+    /* The same number of handlers is not the same handlers. A handler's catch
+     * code and its jmp_buf belong to one vm_run activation, and its record
+     * names a frame and an offset; once the frames are replaced, a raise would
+     * jump to that offset in whatever function the copied frame now holds.
+     * Enter only under the very handlers the continuation was captured under. */
+    for (int i = 0; i < fc->handlers; i++) {
+        const VmHandlerInfo *a = &vm->handler_stack[i], *b = &fc->hsnap[i];
+        if (a->run_id != b->run_id || a->frame_idx != b->frame_idx ||
+            a->frame_count != b->frame_count || a->sp != b->sp ||
+            a->catch_offset != b->catch_offset)
+            full_cont_refuse("entered under a different exception handler than it was captured under "
+                             "(for example, from another top-level form)");
+    }
     vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
     if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
         scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
@@ -876,6 +892,10 @@ static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, Call
     for (int i = 0; i < fc->nframes; i++) {
         vm->frames[i] = fc->frames[i];
         vm->frames[i].slots = vm->stack + (intptr_t)fc->frames[i].slots;
+        /* Profiling state is a start time taken at the original call; the
+         * time since then is not this procedure's. prof_cl is the validity key. */
+        vm->frames[i].prof_cl = NULL;
+        vm->frames[i].prof_start_ns = 0;
     }
     vm->frame_count = fc->nframes;
     vm->sp = vm->stack + fc->nslots;
@@ -1349,6 +1369,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
 
     ExnHandler vm_exn_handlers[VM_HANDLERS_MAX];
     (void)vm_exn_handlers; /* suppress unused-var warning if no handlers pushed */
+    const uint32_t my_run = ++vm->run_serial;   /* identifies this activation in handler records */
 
     int entry_depth = vm->frame_count;  /* used to detect return from nested calls */
     int module_ci = 0;                  /* operand of OP_MODULE_FORM(_W) */
@@ -2526,6 +2547,7 @@ retry_tailg:
             vm->handler_stack[hi].open_upvalues = vm->open_upvalues;
             vm->handler_stack[hi].catch_offset  = catch_off;
             vm->handler_stack[hi].frame_idx     = (int)(frame - vm->frames);
+            vm->handler_stack[hi].run_id        = my_run;
             vm->handler_count++;
 
             /* Record the ExnHandler in the control records.  The jmp_buf
