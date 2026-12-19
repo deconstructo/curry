@@ -199,7 +199,7 @@ struct Compiler {
  * ordinary call or a special form/macro use"). */
 typedef enum {
     SF_NONE = 0,    /* none of the below matched -- an ordinary call */
-    SF_QUOTE, SF_QUASIQUOTE, SF_IF, SF_BEGIN, SF_COND_EXPAND, SF_DEFINE,
+    SF_QUOTE, SF_QUASIQUOTE, SF_IF, SF_BEGIN, SF_COND_EXPAND, SF_INCLUDE, SF_SYNTAX_ERROR, SF_DEFINE,
     SF_DEFINE_VALUES, SF_DEFINED_P, SF_SET, SF_LAMBDA, SF_LET, SF_LET_STAR,
     SF_LETREC, SF_LET_VALUES, SF_LET_STAR_VALUES, SF_AND, SF_OR, SF_COND,
     SF_CASE, SF_WHEN, SF_UNLESS, SF_DELAY, SF_DELAY_FORCE, SF_DO,

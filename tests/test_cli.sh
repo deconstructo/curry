@@ -1091,6 +1091,30 @@ check_contains_file ",env survives concurrent GLOBAL_ENV mutation from other act
 check_contains_file ",env survives concurrent GLOBAL_ENV mutation from other actors (issue #152) -- actors ran to completion afterward" \
   "$ENV152_OUT" "env152-defines-done"
 
+# ─── include is not cached (#779) ─────────────────────────────────────────────
+#
+# The cache is keyed on the script's own text, so a script with another file's
+# forms compiled into it must not be cached: change the file and the old forms
+# would still run.
+
+INC_DATA="$TMPDIR_CLI/inc_data.scm"
+INC_MAIN="$TMPDIR_CLI/inc_main.scm"
+printf '(define inc-value 1)\n' > "$INC_DATA"
+printf '(include "inc_data.scm")\n(display inc-value)\n(newline)\n' > "$INC_MAIN"
+rm -f "$(cache_of inc_main)"
+out=$("$CURRY" "$INC_MAIN" 2>&1)
+check "include: first run" "$out" "1"
+if [ -e "$(cache_of inc_main)" ]; then
+    echo "FAIL: include: no .scc is written for a script that includes a file"
+    (( fail++ )) || true
+else
+    echo "PASS: include: no .scc is written for a script that includes a file"
+    (( pass++ )) || true
+fi
+printf '(define inc-value 2)\n' > "$INC_DATA"
+out=$("$CURRY" "$INC_MAIN" 2>&1)
+check "include: a change in the included file is seen on the next run" "$out" "2"
+
 # ─── Summary ──────────────────────────────────────────────────────────────────
 
 echo

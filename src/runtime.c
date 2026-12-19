@@ -1556,4 +1556,27 @@ val_t scm_load(const char *path, val_t env) {
     return result;
 }
 
+void scm_with_included_forms(const char *path, bool fold_case, IncludeFn fn, void *ud) {
+    char resolved[4096];
+    if (path[0] != '/' && load_dir_depth > 0 && load_dir_stack[load_dir_depth - 1]) {
+        snprintf(resolved, sizeof(resolved), "%s/%s", load_dir_stack[load_dir_depth - 1], path);
+        path = resolved;
+    }
+    val_t port = port_open_file(path, PORT_INPUT);
+    if (vis_false(port))
+        scm_raise(S_FILE_ERROR, "include: cannot open file: %s", path);
+    if (fold_case) as_port(port)->flags |= PORT_FOLD_CASE;
+
+    LoadCleanup lc = { load_dir_mark(), port };
+    load_push_dir(path);
+    WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
+    /* consed on in reverse and turned round, as the reader does for a list */
+    val_t rev = V_NIL, v;
+    while (!vis_eof((v = scm_read(port)))) rev = scm_cons(v, rev);
+    val_t forms = V_NIL;
+    for (; vis_pair(rev); rev = vcdr(rev)) forms = scm_cons(vcar(rev), forms);
+    fn(ud, forms);
+    wind_pop_cleanup(wf);
+}
+
 void eval_init(void) { lang_registry_init(); symbolic_init(); surreal_init(); }

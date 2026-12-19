@@ -1035,14 +1035,15 @@ static int curry_main(int argc, char **argv) {
                      * write_pending_scc_atexit: vm_run may never return. */
                     /* Not cached if it used datum labels: .scc does not keep
                      * shared structure, so eq? would differ from the cache. */
-                    g_pending_scc_armed  = !(as_port(port)->flags & PORT_HAS_LABELS);
+                    g_pending_scc_armed  = !(as_port(port)->flags & PORT_HAS_LABELS)
+                                        && !compiler_included_file();   /* the included file may change */
                     g_pending_scc_chunks = chunks;
                     g_pending_scc_n      = n_chunks;
                     vm_run(bc, 0);
                     if (curry_timings_enabled)
                         curry_timing_execute_ns += profiling_now_ns() - _t0;
                 }
-                if (!(as_port(port)->flags & PORT_HAS_LABELS))
+                if (!(as_port(port)->flags & PORT_HAS_LABELS) && !compiler_included_file())
                     scc_write_key(&g_pending_scc_key, chunks, n_chunks);
                 port_close(port);
                 g_pending_scc_armed = false;   /* already written — don't also write at exit */
