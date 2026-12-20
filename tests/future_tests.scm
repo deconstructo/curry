@@ -247,7 +247,7 @@
 
 ;;; ---- parallel map inside a future still works ----
 (check "map inside a future"
-       (future-get (pool-submit (lambda () (map (lambda (x) (* x 2)) (range 100)))))
+       (future-get (pool-submit (lambda () (map/par (lambda (x) (* x 2)) (range 100)))))
        (map (lambda (x) (* x 2)) (range 100)))
 
 (newline)

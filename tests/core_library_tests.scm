@@ -1,6 +1,7 @@
 ;; The Scheme core library (src/core.scm): map, for-each and vector-map are
 ;; Scheme closures, not C primitives, so a continuation captured inside them can
-;; be re-entered (call/cc-full), and map/par is the explicit parallel map.
+;; be re-entered (call/cc-full), and map/par is the explicit parallel map. map is
+;; sequential unless the program turns the pool on with set-map-parallel-threshold!.
 ;; Plan and status: docs/reference/core-library-plan.md, step 5.
 ;;
 ;; Errors keep the messages the C versions gave; list_traversal_arguments_tests.scm
@@ -21,10 +22,15 @@
 (define (ends-with? s suffix)
   (let ((n (string-length s)) (m (string-length suffix)))
     (and (>= n m) (string=? (substring s (- n m) n) suffix))))
+(define (contains? s part)
+  (let ((n (string-length s)) (m (string-length part)))
+    (let loop ((i 0))
+      (cond ((> (+ i m) n) #f) ((string=? (substring s i (+ i m)) part) #t) (else (loop (+ i 1)))))))
 (define (range n) (let loop ((i (- n 1)) (acc '())) (if (< i 0) acc (loop (- i 1) (cons i acc)))))
 (define (sq x) (* x x))
 
 ;; ---- what they are, and that they still compute ----
+(define (symbol->string* x) (if (string? x) x "entered"))
 (define (shown x) (let ((p (open-output-string))) (display x p) (get-output-string p)))
 (check "map is a Scheme procedure" (shown map) "#<procedure map>")
 (check "for-each is a Scheme procedure" (shown for-each) "#<procedure for-each>")
@@ -51,7 +57,7 @@
 
 ;; ---- the pool: 8 elements or more, and map/par ----
 (define long (range 200))
-(check "map, a long list (the pool)" (map sq long) (map/seq sq long))
+(check "map, a long list" (map sq long) (map/seq sq long))
 (check "map, a long list under a handler (sequential)"
        (with-exception-handler (lambda (e) 0) (lambda () (map sq long))) (map/seq sq long))
 (check "map/par equals map/seq" (map/par sq long) (map/seq sq long))
@@ -62,7 +68,27 @@
        (map/par (lambda (x) (apply + (map/par sq (range 10)))) (range 20))
        (map/seq (lambda (x) 285) (range 20)))
 (check "map/par: not a list" (ends-with? (message-of (lambda () (map/par sq 5))) "map/par: not a list") #t)
-(check "map-parallel-threshold is still 8" (map-parallel-threshold) 8)
+(check "map-parallel-threshold is 8" (map-parallel-threshold) 8)
+
+;; ---- map is sequential unless the program turns the pool on ----
+;; A continuation captured on a pool thread cannot be entered from this one, which
+;; tells the two apart.
+(define (probe-long-map)
+  (let ((k #f))
+    (map (lambda (x) (call/cc-full (lambda (c) (if (= x 5) (set! k c)) x))) long)
+    (guard (e (#t (error-object-message e))) (k 0) 'entered)))
+(check "map of a long list runs on this thread by default" (contains? (symbol->string* (probe-long-map)) "different thread") #f)
+(set-map-parallel-threshold! 8)
+(check "after (set-map-parallel-threshold! 8), map uses the pool" (contains? (symbol->string* (probe-long-map)) "different thread") #t)
+(check "the pool's result is the same" (map sq long) (map/seq sq long))
+(set-map-parallel-threshold! 300)
+(check "below the threshold it stays on this thread" (contains? (symbol->string* (probe-long-map)) "different thread") #f)
+(set-map-parallel-threshold! #f)
+(check "#f turns it off again" (contains? (symbol->string* (probe-long-map)) "different thread") #f)
+(check "the threshold itself is kept (reduce and for-each/par use it)" (map-parallel-threshold) 300)
+(set-map-parallel-threshold! 8)
+(set-map-parallel-threshold! #f)
+(check "set-map-parallel-threshold!: 0 is refused" (ends-with? (message-of (lambda () (set-map-parallel-threshold! 0))) "expected positive integer or #f") #t)
 
 ;; ---- errors, as the C versions gave them ----
 (check "map: too few arguments" (ends-with? (message-of (lambda () (map car))) "too few arguments (got 1, need at least 2)") #t)
@@ -104,9 +130,11 @@
 (check "a generator over two-list map" (drain (make-generator (lambda (yield) (map (lambda (a b) (yield (+ a b))) '(1 2) '(10 20))))) '(11 22))
 (check "a generator over vector-map" (drain (make-generator (lambda (yield) (vector-map yield #(x y z))))) '(x y z))
 (check "a generator over a long list, for-each" (length (drain (make-generator (lambda (yield) (for-each yield long))))) 200)
-;; map on one list of 8 or more elements runs f on the thread pool, where a
-;; continuation cannot be re-entered from this thread; map/seq is the same
-;; procedure without the pool.
+;; map is sequential unless the pool was turned on (set-map-parallel-threshold!), so
+;; a generator can pass through a long list. With the pool on, f runs on worker
+;; threads, where a continuation cannot be re-entered from this thread; map/seq
+;; is the same procedure without the pool.
+(check "a generator over a long list, map" (length (drain (make-generator (lambda (yield) (map yield long))))) 200)
 (check "a generator over a long list, map/seq" (length (drain (make-generator (lambda (yield) (map/seq yield long))))) 200)
 (check "map/seq: a long list gives what map gives" (map/seq sq long) (map sq long))
 (check "two generators interleaved"

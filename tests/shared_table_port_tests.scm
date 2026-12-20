@@ -1,7 +1,7 @@
 ;;; Hash tables, sets and string ports shared by several threads (#452, #453).
 ;;;
-;;; map runs in parallel above 8 elements, so a lambda that writes one table or
-;;; one port runs on several threads without the caller asking. A rehash
+;;; map/par runs on several threads (map did above 8 elements until the pool was made
+;;; opt-in), so a lambda that writes one table or one port runs on several threads. A rehash
 ;;; replaced the arrays under a probing thread and the process never finished;
 ;;; a string port grew its capacity before its buffer, and another thread wrote
 ;;; past the old buffer. Results go through globals: a set! on a captured local
@@ -27,7 +27,7 @@
 
 ;;; ---- a hash table written from a parallel map ----
 (define h1 (make-hash-table))
-(map (lambda (i) (hash-table-set! h1 i (* i i))) (range 20000))
+(map/par (lambda (i) (hash-table-set! h1 i (* i i))) (range 20000))
 (check "20000 parallel writes: size" (hash-table-size h1) 20000)
 (check "20000 parallel writes: every value" (count-missing h1 20000) 0)
 
@@ -37,14 +37,14 @@
 
 ;;; The same keys written many times at once: one entry each.
 (define h3 (make-hash-table))
-(map (lambda (i) (hash-table-set! h3 (modulo i 50) (* (modulo i 50) (modulo i 50)))) (range 20000))
+(map/par (lambda (i) (hash-table-set! h3 (modulo i 50) (* (modulo i 50) (modulo i 50)))) (range 20000))
 (check "repeated keys, size" (hash-table-size h3) 50)
 (check "repeated keys, values" (count-missing h3 50) 0)
 
 ;;; Writes, deletes and reads together.
 (define h4 (make-hash-table))
-(map (lambda (i) (hash-table-set! h4 i i)) (range 4000))
-(map (lambda (i)
+(map/par (lambda (i) (hash-table-set! h4 i i)) (range 4000))
+(map/par (lambda (i)
        (cond ((even? i) (hash-table-delete! h4 i))
              (else (hash-table-set! h4 (+ i 100000) i))
              ))
@@ -59,7 +59,7 @@
 (define h5 (make-hash-table))
 (define listing-ok #t)
 (define (distinct? lst) (= (length lst) (set-size (list->set lst))))
-(map (lambda (i)
+(map/par (lambda (i)
        (hash-table-set! h5 i i)
        (if (= 0 (modulo i 200))
            (let ((ks (hash-table-keys h5)) (al (hash-table->alist h5)))
@@ -73,7 +73,7 @@
 
 ;;; Equal-hash tables with structured keys.
 (define h6 (make-hash-table))
-(map (lambda (i) (hash-table-set! h6 (list i (number->string i)) i)) (range 3000))
+(map/par (lambda (i) (hash-table-set! h6 (list i (number->string i)) i)) (range 3000))
 (check "structured keys" (hash-table-ref h6 (list 2999 "2999") (lambda () #f)) 2999)
 (check "structured keys: size" (hash-table-size h6) 3000)
 
@@ -90,24 +90,24 @@
 
 ;;; ---- sets ----
 (define s1 (make-set))
-(map (lambda (i) (set-add! s1 i)) (range 20000))
+(map/par (lambda (i) (set-add! s1 i)) (range 20000))
 (check "set written in parallel: size" (set-size s1) 20000)
 (check "set: members" (let loop ((i 0)) (cond ((= i 20000) #t) ((set-member? s1 i) (loop (+ i 1))) (else i))) #t)
-(map (lambda (i) (if (even? i) (set-delete! s1 i))) (range 20000))
+(map/par (lambda (i) (if (even? i) (set-delete! s1 i))) (range 20000))
 (check "set after parallel deletes" (set-size s1) 10000)
 (check "set->list length" (length (set->list s1)) 10000)
 
 ;;; ---- a string port written from a parallel map ----
 (define sp1 (open-output-string))
-(map (lambda (i) (write-string "0123456789" sp1)) (range 4000))
+(map/par (lambda (i) (write-string "0123456789" sp1)) (range 4000))
 (check "string port, write-string" (string-length (get-output-string sp1)) 40000)
 
 (define sp2 (open-output-string))
-(map (lambda (i) (write-char #\x sp2)) (range 20000))
+(map/par (lambda (i) (write-char #\x sp2)) (range 20000))
 (check "string port, write-char" (string-length (get-output-string sp2)) 20000)
 
 (define sp3 (open-output-string))
-(map (lambda (i) (write-char #\λ sp3)) (range 5000))
+(map/par (lambda (i) (write-char #\λ sp3)) (range 5000))
 (check "string port, a multi-byte character is never split"
        (let ((s (get-output-string sp3)))
          (and (= (string-length s) 5000)
@@ -115,13 +115,13 @@
        #t)
 
 (define bp (open-output-bytevector))
-(map (lambda (i) (write-u8 65 bp)) (range 20000))
+(map/par (lambda (i) (write-u8 65 bp)) (range 20000))
 (check "binary port, write-u8" (bytevector-length (get-output-bytevector bp)) 20000)
 
 ;;; Reading the port while it grows.
 (define sp4 (open-output-string))
 (define lens-ok #t)
-(map (lambda (i)
+(map/par (lambda (i)
        (write-string "abcd" sp4)
        (if (= 0 (modulo i 100))
            (let ((s (get-output-string sp4)))

@@ -18,6 +18,7 @@
 #include "symbol.h"
 #include "numeric.h"
 #include "port.h"
+#include <limits.h>
 #include "eval.h"
 #include "vm.h"
 #include "gc.h"
@@ -1450,6 +1451,11 @@ static val_t prim_define_global_bang(int ac, val_t *av, void *ud) {
 /* ---- Parallel map, reduce, for-each/par — backed by work-stealing pool ---- */
 
 static int map_par_threshold = 8;
+/* Whether `map` uses the pool by itself, and from how many elements: 0 is never,
+ * which is the default. (set-map-parallel-threshold! n) turns it on at n,
+ * (set-map-parallel-threshold! #f) off again. reduce and for-each/par keep using
+ * map_par_threshold, and map/par uses the pool whatever this is. */
+static int map_auto_threshold = 0;
 
 /* Shared wait pattern: submit, wait, check errors.
  * Issue #200 Phase A: the submitting thread's wait here is unbounded from
@@ -1547,14 +1553,15 @@ static const char *core_who_arg(val_t code) {
 
 /* (%map-pool f lst): the part of `map` that is not Scheme. Checks that lst is
  * a proper list (the same errors as before), then maps it on the thread pool
- * if that applies (8 elements or more, not on a worker, not under a
+ * if the program asked for that (map_auto_threshold: off by default) and it
+ * applies (enough elements, not on a worker, not under a
  * with-exception-handler) and returns the result; otherwise returns #f and
  * the caller maps it in Scheme. A result is a list, so #f is never one. */
 static val_t prim_map_pool(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     scm_check_list_args("map", 1, av + 1);
     int n = scm_list_length(av[1]);
-    if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return V_FALSE;
+    if (map_auto_threshold == 0 || n < map_auto_threshold || pool_is_worker || under_exception_handler()) return V_FALSE;
     return map_pool("map", av[0], av[1], n);
 }
 
@@ -1669,9 +1676,11 @@ static val_t prim_get_map_threshold(int ac, val_t *av, void *ud) {
 
 static val_t prim_set_map_threshold(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (!vis_fixnum(av[0]) || vunfix(av[0]) < 1)
-        scm_raise(V_FALSE, "set-map-parallel-threshold!: expected positive integer");
+    if (vis_false(av[0])) { map_auto_threshold = 0; return V_VOID; }
+    if (!vis_fixnum(av[0]) || vunfix(av[0]) < 1 || vunfix(av[0]) > INT_MAX)
+        scm_raise(V_FALSE, "set-map-parallel-threshold!: expected positive integer or #f");
     map_par_threshold = (int)vunfix(av[0]);
+    map_auto_threshold = map_par_threshold;
     return V_VOID;
 }
 
