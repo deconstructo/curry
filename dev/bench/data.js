@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797764114184,
+  "lastUpdate": 1797773955347,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35603,6 +35603,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 102.295,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c54b7933e0bb7e4a5d334abed0c559492094b2b5",
+          "message": "Merge pull request #840 from deconstructo/docs/architecture-note\n\ndocs: architecture direction (r7rs-benchmarks against Chez, Gambit, Racket, Chicken)",
+          "timestamp": "2026-12-21T00:38:28+11:00",
+          "tree_id": "87b6b66ac8498a5ea77401c14acb65933e5aadb3",
+          "url": "https://github.com/deconstructo/curry/commit/c54b7933e0bb7e4a5d334abed0c559492094b2b5"
+        },
+        "date": 1797773952957,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 20.124,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 5.382,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 152.833,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 169.672,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 66.79,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 82.7,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 75.022,
             "unit": "ms"
           }
         ]
