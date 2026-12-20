@@ -964,6 +964,10 @@ endif()
 
 if(BUILD_MODULE_SYNC)
   curry_c_module(sync)
+  # The C half is (curry sync-core); (curry sync) is the Scheme library
+  # lib/curry/modules/curry/sync.scm over it, which defines with-mutex over
+  # dynamic-wind so a continuation can be captured inside it.
+  set_target_properties(curry_sync PROPERTIES OUTPUT_NAME "sync-core")
   message(STATUS "Building sync module (pthreads mutex/condvar/semaphore)")
 endif()
 

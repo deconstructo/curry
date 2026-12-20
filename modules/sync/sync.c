@@ -105,8 +105,6 @@ static curry_val fn_mutex_p(int ac, curry_val *av, void *ud) {
     return curry_make_bool(has_tag(av[0], "mutex"));
 }
 
-static void unlock_mutex_cleanup(void *m) { pthread_mutex_unlock((pthread_mutex_t *)m); }
-
 /* Call thunk with `cleanup(arg)` on the wind list, so it runs on a normal
  * return, on an exception (re-raised afterwards) and on a continuation escape
  * (#428). `on_ok`, if not NULL, runs after a normal return and before the
@@ -120,15 +118,9 @@ static curry_val call_with_cleanup(curry_val thunk, void (*cleanup)(void *), voi
     return result;
 }
 
-/* (with-mutex mutex thunk) — lock, call thunk, always unlock: on a normal
- * return, an exception, or a continuation escape (#428) */
-static curry_val fn_with_mutex(int ac, curry_val *av, void *ud) {
-    (void)ac; (void)ud;
-    pthread_mutex_t *m = get_mutex(av[0], "with-mutex");
-    if (!curry_is_procedure(av[1])) curry_error("with-mutex: expected procedure");
-    pthread_mutex_lock(m);
-    return call_with_cleanup(av[1], unlock_mutex_cleanup, m, NULL);
-}
+/* with-mutex is not here: it is Scheme in lib/curry/modules/curry/sync.scm, over
+ * mutex-lock!, mutex-unlock! and dynamic-wind, so that a full continuation can
+ * be captured inside the thunk and re-enter it (the lock is taken again). */
 
 /* ---- Condition variable ---- */
 static curry_val wrap_cond(pthread_cond_t *cv) {
@@ -528,7 +520,6 @@ void curry_module_init(CurryVM *vm) {
     DEF("mutex-unlock!",      fn_mutex_unlock,      1, 1);
     DEF("mutex-trylock!",     fn_mutex_trylock,     1, 1);
     DEF("mutex?",             fn_mutex_p,           1, 1);
-    DEF("with-mutex",         fn_with_mutex,        2, 2);
     /* Condition variable */
     DEF("make-condvar",       fn_cond_make,         0, 0);
     DEF("condvar-destroy!",   fn_cond_destroy,      1, 1);
