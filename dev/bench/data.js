@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797733196640,
+  "lastUpdate": 1797735401146,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34838,6 +34838,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 135.956,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "173e66db5447123260dbbc8eb80ed311628643e4",
+          "message": "Merge pull request #824 from deconstructo/feat/core-library-map\n\nCore library (step 5a): map, map/seq, for-each, vector-map in Scheme; map/par",
+          "timestamp": "2026-12-20T13:55:24+11:00",
+          "tree_id": "739dfaa664e8509aa88a221205289c7d562e3c2d",
+          "url": "https://github.com/deconstructo/curry/commit/173e66db5447123260dbbc8eb80ed311628643e4"
+        },
+        "date": 1797735399499,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 12.872,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.928,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 106.906,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 112.43,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 36.34,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 58.031,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 50.399,
             "unit": "ms"
           }
         ]
