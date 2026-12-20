@@ -89,34 +89,36 @@ case $got in
     *) [ "$(printf %s "$got" | tail -1)" = 5 ] || { echo "FAIL: without a JIT the same program gave: $got"; bad=1; } ;;
 esac
 
-# A global that is call/cc when the call is made and a closure when the capture is
-# made looks like call plumbing to the frame classifier. The escape continuation
-# call/cc installed (its jmp_buf is in a C frame that entering would abandon)
-# must not be left on the control stack: entering is refused (found in the
-# security review of step 4).
+# A call/cc that has not returned has an escape record (its jmp_buf is in a C frame).
+# Entering a full continuation from deeper in the C stack abandons that frame, so the
+# record must go with it: if it stayed, calling the escape continuation later would
+# longjmp into a frame that no longer exists (found in the security review of step 4,
+# which refused the entry; since call/cc is the full continuation, the entry is made
+# and the record dropped). The global `g` is call/cc when the call is made and a
+# closure when the capture is made, so the frame classifier takes the C frame for
+# call plumbing. Entering must work, and calling `saved` afterwards must re-enter
+# its copy instead of jumping.
 cat > "$dir/stale.scm" <<'SCM'
 (define g call/cc)
 (define saved #f)
 (define kk #f)
+(define n 0)
 (define (t)
   (g (lambda (esc)
        (set! saved esc)
        (set! g (lambda (x) x))
        (call/cc-full (lambda (k) (set! kk k)))
-       (kk 1)
-       1)))
-(display "start") (newline)
-(begin (t) (saved 5))
-(display "survived") (newline)
+       (set! n (+ n 1))
+       (if (= n 1) (kk 1))
+       n)))
+(define m 0)
+(define r (t))
+(set! m (+ m 1))
+(if (< m 2) (saved 50))
+(display (list m r n)) (newline)
 SCM
 got=$("$curry" --clear-cache "$dir/stale.scm" 2>&1)
-case $got in
-    *"control records installed"*|*"C frame"*) ;;
-    *) echo "FAIL: entering with a stale escape continuation was not refused: $got"; bad=1 ;;
-esac
-case $got in
-    *survived*) echo "FAIL: the script went on after the refusal: $got"; bad=1 ;;
-esac
+[ "$got" = "(1 50 2)" ] || { echo "FAIL: entering with a live call/cc, then calling its continuation, gave: $got"; bad=1; }
 
 rm -rf "$dir"
 [ $bad = 0 ] && echo "full continuations handlers test passed"

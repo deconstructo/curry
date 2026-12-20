@@ -146,6 +146,12 @@ typedef struct VM {
     uint32_t      run_serial;                     /* vm_run activations started (a handler's jmp_buf lives in one) */
     val_t         pend_k;                         /* a full continuation being entered from deep in the C stack ... */
     val_t         pend_val;                       /* ... and the value it is given (read by the outermost vm_run) */
+    /* A call of call/cc that the interpreter or native code has already copied the
+     * VM for (see vm_special_call): prim_call_cc takes it, if the stack is still as
+     * it was, and gives the continuation its escape record as well. */
+    val_t         pend_cc;
+    val_t        *pend_cc_sp;                     /* vm->sp at the call; NULL when nothing is pending */
+    int           pend_cc_frames;                 /* vm->frame_count at the call */
 
     /* Registry of live VMs, read by the GC root callback in vm.c. Only
      * changed while holding Boehm's allocation lock. */
@@ -202,6 +208,7 @@ val_t vm_run(BcClosure *closure, int argc);
    primitive itself (vm_special_call); this body only runs when it is called
    some other way, and raises. */
 val_t prim_call_cc_full(int ac, val_t *av, void *ud);
+val_t prim_call_cc(int ac, val_t *av, void *ud);   /* builtins.c */
 
 /* Convenience: compile and run a top-level expression */
 val_t vm_eval(val_t expr, val_t env);

@@ -920,7 +920,7 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     fc->handlers = vm->handler_count;
     fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
     memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
-    fc->ctl      = ctl_depth();
+    fc->ctl      = ctl_depth_noescape();
     fc->wind     = current_wind;
     fc->nwind    = wind_length(current_wind);
     fc->ret      = ret;
@@ -1021,7 +1021,7 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
          * frame the classification above took for plumbing when it was not
          * (see vm_frames_barrier). Its record would outlive its frame. A
          * Scheme dynamic-wind frame belongs to no C frame and may stay. */
-        if (!ctl_only_scheme_winds_above(rr))
+        if (!ctl_only_winds_and_escapes_above(rr))
             full_cont_refuse("entered from deeper in the C stack while a C primitive has control records "
                              "installed (call/cc, with-mutex, ...)");
     }
@@ -1029,6 +1029,7 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
      * stack of the call that entered, before the copy replaces it. */
     wind_rewind(fc->wind, fc->nwind);
     if (deep) {
+        ctl_drop_escapes_above(rr);   /* their C frames are abandoned just below */
         vm->pend_k = vptr(k);
         vm->pend_val = result;
         _longjmp(rr->jb, 1);
@@ -1064,7 +1065,19 @@ static int __attribute__((noinline)) vm_special_call(val_t callee, int argc, boo
         *callee_out = proc;
         return 1;
     }
-    if (vis_cont(callee) && as_cont(callee)->full) {
+    if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc && argc == 1) {
+        /* Plain call/cc: copy the VM now, so that the continuation can be
+         * entered again after the call/cc has returned; prim_call_cc takes the
+         * copy and adds the escape record that today's behaviour needs. Under a
+         * C frame that cannot be re-entered there is no copy: escape-only. */
+        if (!vm_frames_barrier() && vis_proc(vm->sp[-1])) {
+            vm->pend_cc        = full_cont_capture(argc, has_callee_slot, tail);
+            vm->pend_cc_sp     = vm->sp;
+            vm->pend_cc_frames = vm->frame_count;
+        }
+        return 0;
+    }
+    if (vis_cont(callee) && as_cont(callee)->full && !(as_cont(callee)->jmpbuf && cc_is_live(as_cont(callee)))) {
         val_t result;
         val_t *args = vm->sp - argc;
         if (argc == 1) result = args[0];
@@ -1362,7 +1375,7 @@ static const char *vm_frames_barrier(void) {
             if (!slot) return "used through a C frame (the callee is not bound)";
             callee = gslot_load(slot);
         }
-        if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full) continue;
+        if (vis_prim(callee) && (as_prim(callee)->fn == prim_call_cc_full || as_prim(callee)->fn == prim_call_cc)) continue;
         if (!vis_bcclosure(callee))
             return "used through a C frame (a primitive such as map, apply or for-each)";
     }
@@ -3092,7 +3105,18 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
      * as the interpreter handles them in vm_special_call. */
     if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full && argc == 1)
         return bcjit_call_cc_full(args);
-    if (vis_cont(callee) && as_cont(callee)->full) {
+    if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc && argc == 1) {
+        /* plain call/cc from native code: the copy as vm_special_call makes it */
+        const CallFrame *top = &vm->frames[vm->frame_count - 1];
+        int pargc = 0; bool pslot = false;
+        int kind = chunk_pending_call(top->closure->chunk, top->ip, &pargc, &pslot, NULL);
+        if (kind >= 1 && pargc == 1 && args + 1 == vm->sp && vis_proc(args[0]) && !vm_frames_barrier()) {
+            vm->pend_cc        = full_cont_capture(1, pslot, kind == 2);
+            vm->pend_cc_sp     = vm->sp;
+            vm->pend_cc_frames = vm->frame_count;
+        }
+    }
+    if (vis_cont(callee) && as_cont(callee)->full && !(as_cont(callee)->jmpbuf && cc_is_live(as_cont(callee)))) {
         val_t result;
         if (argc == 1) result = args[0];
         else {

@@ -3318,13 +3318,25 @@ static val_t prim_error_to_string(int ac, val_t *av, void *ud) {
  * All variables read in the longjmp path (cont, saved_*) are in callee-saved
  * registers and are therefore valid after longjmp restores the register file. */
 __attribute__((noinline))
-static val_t prim_call_cc(int ac, val_t *av, void *ud) {
+val_t prim_call_cc(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t proc = av[0];
-    Continuation *cont = CURRY_NEW_PINNED(Continuation);
-    cont->hdr.type = T_CONTINUATION; cont->hdr.flags = 0;
+    Continuation *cont = NULL;
+    /* The interpreter or native code may have copied the VM for this very call
+     * (vm_special_call, bcjit_call). Take the copy only if the stack is still
+     * as it was then; anything else that got here (an error before the call, a
+     * call through apply) must not pick up a stale one. */
+    if (vm->pend_cc_sp) {
+        if (vm->pend_cc_sp == vm->sp && vm->pend_cc_frames == vm->frame_count && vis_cont(vm->pend_cc))
+            cont = as_cont(vm->pend_cc);
+        vm->pend_cc_sp = NULL; vm->pend_cc = V_FALSE;
+    }
+    if (!cont) {
+        cont = CURRY_NEW_PINNED(Continuation);
+        cont->hdr.type = T_CONTINUATION; cont->hdr.flags = 0;
+        cont->result   = V_VOID;
+    }
     cont->jmpbuf   = gc_alloc_raw_pinned(sizeof(jmp_buf));
-    cont->result   = V_VOID;
     int saved_fc   = vm->frame_count;
     val_t *saved_sp = vm->sp;
     /* Mirrors SCM_PROTECT's own save/restore (eval.h) and eval_call_cc's

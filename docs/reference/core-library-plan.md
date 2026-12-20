@@ -6,8 +6,9 @@ reasoning, the measurements and the decision history are in
 [`../thoughts/full-continuations-design-2026-12-19.md`](../thoughts/full-continuations-design-2026-12-19.md)
 and
 [`../thoughts/core-library-and-ffi-audit-2026-12-19.md`](../thoughts/core-library-and-ffi-audit-2026-12-19.md).
-Nothing here changes what `call/cc` does today (see
-[`language.md`](language.md)): `call/cc` is still escape-only.
+Plain `call/cc` is the full continuation since step 6 (see
+[`language.md`](language.md)); `call/cc-full` is the same capture without the
+escape record.
 
 ## Why
 
@@ -162,7 +163,7 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 5b | `apply` and `call-with-values` run their function as a VM frame (`OP_APPLY`, `OP_TAIL_APPLY`, `OP_VALUES_TO_LIST`); `map` and `for-each` over four or more lists and `vector-map` over three or more vectors; see "Step 5b" below | Done in the 5b PR |
 | 5c-1 | `dynamic-wind` in Scheme and wind-list re-entry (see "Step 5c-1" below) | Done in the 5c-1 PR |
 | 5c-2 | `with-mutex` in Scheme over `dynamic-wind`; the C module is `(curry sync-core)` under a Scheme library `(curry sync)` | Done in the 5c-2 PR |
-| 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
+| 6 | Make plain `call/cc` the full one, both at once (see decision 1 below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Done in the step 6 PR |
 
 Decisions for step 5 (2026-12-20): the core library is loaded from source at
 start-up first, then measured, and then cached per user or built into a
@@ -188,12 +189,19 @@ calls still pays (+45% JIT, +22% interpreter on a body that is nothing but
 
 ### Decisions still open
 
-1. **Plain `call/cc`: full, or full with a fallback?** Once step 6 makes
-   `call/cc` the full one, a capture under a barrier (inside C `sort`, say)
-   cannot be re-entered. Either it raises at capture, which breaks code that
-   uses `call/cc` for early exit through `sort` today, or it falls back to an
-   escape-only continuation when a barrier is on the stack. The second keeps
-   old code working and makes the failure appear only on re-entry.
+1. **Plain `call/cc`: decided (Scáth, 2026-12-20): both at once.** A first
+   try, `call/cc` as the full capture with an escape-only fallback when a
+   barrier is on the stack at capture time, broke 22 tests, all of them
+   escapes that work today: the full entry refuses to leave a C cleanup
+   (`with-output-to-file`), to enter under other handlers, and to leave a
+   `guard` body. So the fallback has to be at entry. Plain `call/cc` keeps
+   its `setjmp` and `CTL_ESCAPE` record, and also takes the copy: a live
+   continuation escapes exactly as before, and a returned one is entered from
+   the copy. The price is that every capture costs O(depth) (1.1 µs at depth
+   0, 88 µs at depth 10000, against 0.8 µs at any depth). The other choices
+   were a full-only `call/cc` whose entry also does everything an escape does
+   (cleanups, handlers; faster but a large change in the riskiest code), and
+   leaving `call/cc` escape-only.
 2. **`map` over a long list.** The C `map` runs on the thread pool for one
    list of 8 or more elements (`map_par_threshold`). A Scheme `map` can keep
    that by calling a C pool primitive for that case, in which case a

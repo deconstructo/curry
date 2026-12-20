@@ -76,6 +76,7 @@ add_test(NAME core_library COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME full_continuations_apply COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_apply_tests.scm)
 add_test(NAME full_continuations_wind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_wind_tests.scm)
 add_test(NAME full_continuations_native COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_native_tests.scm)
+add_test(NAME call_cc_full COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/call_cc_full_tests.scm)
 add_test(NAME full_continuations_handlers
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_handlers_test.sh $<TARGET_FILE:curry>)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
@@ -522,7 +523,7 @@ if(BUILD_LLVM)
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop jit_warm_type_errors invalid_input import_sets)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop jit_warm_type_errors invalid_input import_sets call_cc_full)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")

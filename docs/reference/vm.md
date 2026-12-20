@@ -534,7 +534,7 @@ the program entered them:
 |------|-----------|---------|
 | `CTL_HANDLER` | `with-exception-handler`, `guard`, `SCM_PROTECT` in C | A place a raise can jump to |
 | `CTL_WIND` | `dynamic-wind`, and C primitives that need cleanup (`with-mutex`, `with-output-to-string`, the `with-*-file` family, `call-with-port`, `atomically`, ...) | An `after` action that must run when the extent is left |
-| `CTL_ESCAPE` | `call/cc` | The continuation is live while its record is on the stack |
+| `CTL_ESCAPE` | `call/cc` | The continuation can be escaped to while its record is on the stack; after that it can be entered from its copy, if it has one |
 | `CTL_SKIP` | the unwinder | A stretch of the stack that was jumped over |
 
 A raise finds the newest handler, **unwinds** the control stack to it (running
@@ -548,26 +548,31 @@ stack agree (`ctl_check`).
 `guard` compiles to `OP_CALL_CC` plus a handler, which is why the JIT refuses
 a function that contains one.
 
-## Continuations today, and what is planned
+## Continuations
 
-**`call/cc` is an escape continuation.** `prim_call_cc` does a `setjmp` and
-pushes a `CTL_ESCAPE` record; the continuation object holds the `jmp_buf`.
-Calling it while the record is live unwinds to it with `longjmp`. After the
-`call/cc` has returned the record is gone, and calling the continuation raises
-`continuation-expired`. That covers early exit, `guard`, and `dynamic-wind`
-interaction. It does not cover generators, coroutines, backtracking (`amb`)
-or re-entering a procedure that has returned.
+**`call/cc` is both an escape and a full continuation.** The interpreter (and
+native code, in `bcjit_call`) copies the VM's frames and value stack
+(`full_cont_capture`) when it sees a call of `prim_call_cc` and no C frame that
+cannot be re-entered lies on the stack (`vm_frames_barrier`). `prim_call_cc`
+takes that copy (`vm->pend_cc`, checked against `sp` and the frame count) and
+adds what it always had: a `setjmp` and a `CTL_ESCAPE` record. Entering the
+continuation:
 
-**Full (multi-shot) continuations are planned**, and a prototype exists. The
-design copies the VM's frames and value stack into the continuation object
-and restores them on entry, so it can be entered any number of times. That is
-possible because the interpreter keeps every frame's resume point in
-`frame->ip` and every value on the VM stack, and the JIT keeps native frames
-in the same form. What stays in C is the capture and the re-entry; `dynamic-wind`,
-`with-mutex`, `map`, `for-each` and `vector-map` move into a Scheme library
-so that no C frame sits between a capture and a re-entry. See
-[`core-library-plan.md`](core-library-plan.md) for the design, the status of
-each step and the decisions still open.
+- while the record is live is the escape it always was (`longjmp`, unwinding
+  the control stack), so every escape that worked still does;
+- after the `call/cc` has returned (no record) enters the copy
+  (`full_cont_enter`): the wind list is rewound, the frames and stack are
+  replaced, and the value is delivered. From deeper in the C stack (a nested
+  `vm_run`, native code) it first abandons those C frames with a `longjmp` to
+  the outermost `vm_run`; the `call/cc` records they leave are dropped
+  (`ctl_drop_escapes_above`), because those frames will never run again.
+
+A `call/cc` with no copy (under a barrier such as `filter`, through `apply`,
+from `OP_CALL_CC` for `guard`) is escape-only, as before. A capture costs
+O(depth); a segmented stack that shares frames between captures is the known
+way to make it cheaper. `call/cc-full` is the same capture without the escape
+record (`prim_call_cc_full`), kept for the tests. See
+[`core-library-plan.md`](core-library-plan.md) for the design and the steps.
 
 ---
 
@@ -595,11 +600,9 @@ each step and the decisions still open.
 
 ## Known limitations
 
-- **`call/cc`**: escape (upward-only) continuations work from both the VM and
-  `prim_call_cc`, which uses `setjmp`/`longjmp` and
-  saves/restores the VM stack state.  Full first-class (re-entrant)
-  continuations are not implemented yet; the design is in
-  [`core-library-plan.md`](core-library-plan.md).
+- **`call/cc`**: full re-entrant continuations, except one captured under a
+  C primitive that calls back into Scheme or through `apply`, which is an
+  escape only (see "Continuations today" above and `language.md`).
 - **Jump range**: jump targets are 16-bit absolute offsets, limiting chunk
   size to 65535 bytes.  Extremely large generated functions may hit this
   limit.
