@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797739582570,
+  "lastUpdate": 1797742155602,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35015,6 +35015,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 57.869,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d4f42043773a49f7526a671d79300932dcb6b818",
+          "message": "Merge pull request #827 from deconstructo/feat/dynamic-wind\n\nFull continuations step 5c-1: dynamic-wind in Scheme; re-entry across wind frames",
+          "timestamp": "2026-12-20T15:48:41+11:00",
+          "tree_id": "ffe79aef5797b2acccba6b71f0e54c061a800966",
+          "url": "https://github.com/deconstructo/curry/commit/d4f42043773a49f7526a671d79300932dcb6b818"
+        },
+        "date": 1797742154133,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.785,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 2.918,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 92.252,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 91.947,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 37.689,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 49.901,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 44.169,
             "unit": "ms"
           }
         ]
