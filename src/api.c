@@ -204,11 +204,15 @@ typedef struct HandleEntry { void *p; char tag[40]; struct HandleEntry *next; } 
 static HandleEntry    *handle_tab[HANDLE_BUCKETS];
 static pthread_mutex_t handle_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static unsigned handle_hash(const void *p) { return (unsigned)(((uintptr_t)p >> 4) * 2654435761u) % HANDLE_BUCKETS; }
+static unsigned handle_hash(const void *p) {
+    uint64_t x = (uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull;   /* mixes the high bits down: aligned pointers spread */
+    return (unsigned)(x >> 40) % HANDLE_BUCKETS;
+}
 
 /* Recording a pointer that is already recorded under the tag does nothing (a
  * module may make a handle for the same object more than once). */
 void curry_handle_restore(void *p, const char *tag) {
+    if (strlen(tag) >= sizeof((HandleEntry *)0)->tag) curry_error("handle tag too long: %s", tag);
     HandleEntry *e = malloc(sizeof *e);
     if (!e) curry_error("out of memory recording a handle");
     e->p = p;

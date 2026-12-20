@@ -47,6 +47,7 @@ for m in "$@"; do
         expect_refused sqlite "(sqlite-close $(forged sqlite-db))"
         expect_refused sqlite "(sqlite-step $(forged sqlite-stmt))"
         expect_refused sqlite "(sqlite-exec $(forged sqlite-stmt) \"select 1\")"   # right shape, wrong kind
+        expect_refused sqlite "(let* ((d (sqlite-open-memory)) (s (sqlite-prepare d \"select 1\"))) (sqlite-close s))"   # a live statement is not a database
         expect_refused sqlite "(let ((d (sqlite-open-memory))) (sqlite-close d) (sqlite-close d))"
         expect_refused sqlite "(let ((d (sqlite-open-memory))) (sqlite-close d) (sqlite-exec d \"select 1\"))"
         expect_value sqlite "(let ((d (sqlite-open-memory))) (let ((r (sqlite-exec d \"select 1 as x\"))) (sqlite-close d) r))" "(((x . 1)))"
