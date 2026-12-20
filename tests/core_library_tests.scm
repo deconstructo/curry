@@ -30,6 +30,7 @@
 (check "for-each is a Scheme procedure" (shown for-each) "#<procedure for-each>")
 (check "vector-map is a Scheme procedure" (shown vector-map) "#<procedure vector-map>")
 (check "the Akkadian names are the same procedures" (list (eq? šutakūlum-nindabî map) (eq? 𒈷𒅆 map) (eq? ana-kālāma for-each) (eq? šutakūlum-ṣindim vector-map)) '(#t #t #t #t))
+(check "map/seq is a Scheme procedure" (shown map/seq) "#<procedure map/seq>")
 (check "map, one list" (map sq '(1 2 3 4)) '(1 4 9 16))
 (check "map, empty" (map sq '()) '())
 (check "map, two lists, the shorter ends it" (map + '(1 2 3) '(10 20)) '(11 22))
@@ -64,6 +65,10 @@
 (check "map-parallel-threshold is still 8" (map-parallel-threshold) 8)
 
 ;; ---- errors, as the C versions gave them ----
+(check "map: too few arguments" (ends-with? (message-of (lambda () (map car))) "too few arguments (got 1, need at least 2)") #t)
+(check "for-each: too few arguments" (ends-with? (message-of (lambda () (for-each car))) "too few arguments (got 1, need at least 2)") #t)
+(check "vector-map: too few arguments" (ends-with? (message-of (lambda () (vector-map car))) "too few arguments (got 1, need at least 2)") #t)
+(check "map/seq: not a list" (ends-with? (message-of (lambda () (map/seq car 5))) "map: not a list") #t)
 (check "map: not a list" (ends-with? (message-of (lambda () (map car 5))) "map: not a list") #t)
 (check "map: improper list" (ends-with? (message-of (lambda () (map car '(1 . 2)))) "map: not a proper list") #t)
 (check "map: improper tail, two lists" (ends-with? (message-of (lambda () (map + '(1 2) '(1 . 2)))) "map: not a proper list") #t)
@@ -98,7 +103,12 @@
 (check "a generator over map" (drain (make-generator (lambda (yield) (map yield '(1 2 3 4))))) '(1 2 3 4))
 (check "a generator over two-list map" (drain (make-generator (lambda (yield) (map (lambda (a b) (yield (+ a b))) '(1 2) '(10 20))))) '(11 22))
 (check "a generator over vector-map" (drain (make-generator (lambda (yield) (vector-map yield #(x y z))))) '(x y z))
-(check "a generator over a long list" (length (drain (make-generator (lambda (yield) (for-each yield long))))) 200)
+(check "a generator over a long list, for-each" (length (drain (make-generator (lambda (yield) (for-each yield long))))) 200)
+;; map on one list of 8 or more elements runs f on the thread pool, where a
+;; continuation cannot be re-entered from this thread; map/seq is the same
+;; procedure without the pool.
+(check "a generator over a long list, map/seq" (length (drain (make-generator (lambda (yield) (map/seq yield long))))) 200)
+(check "map/seq: a long list gives what map gives" (map/seq sq long) (map sq long))
 (check "two generators interleaved"
        (let ((g1 (make-generator (lambda (yield) (for-each yield '(1 2 3)))))
              (g2 (make-generator (lambda (yield) (for-each yield '(a b c))))))
@@ -128,9 +138,30 @@
   (import (scheme base))
   (begin (define (lib-map f l) (map f l))))
 (import (core-library-test))
+(define (reverse . args) 'the-users-reverse)
+(define (car . args) 'the-users-car)
+(define (min . args) 'the-users-min)
+(define (apply . args) 'the-users-apply)
+(define (cdr . args) 'the-users-cdr)
 (define (map . args) 'the-users-map)
 (check "a user may redefine map" (map sq '(1 2)) 'the-users-map)
 (check "a library still uses the core map" (lib-map sq '(1 2 3)) '(1 4 9))
+
+;; the core procedures do not call the script's reverse, car, cdr, min or apply either
+;; (the script's own map is the one defined above, so reach the core ones as a
+;; library does)
+(define-library (core-library-test2)
+  (export lib-for-each lib-vector-map lib-map-many lib-map2)
+  (import (scheme base))
+  (begin
+    (define (lib-for-each f l) (for-each f l))
+    (define (lib-vector-map f v) (vector-map f v))
+    (define (lib-map-many f . ls) (apply map f ls))
+    (define (lib-map2 f a b) (map f a b))))
+(import (core-library-test2))
+(check "a library's vector-map, after the script redefined min and reverse" (lib-vector-map (lambda (x) (+ x 1)) #(1 2 3)) #(2 3 4))
+(check "a library's two-list map, after the script redefined car, cdr and reverse" (lib-map2 + '(1 2) '(10 20)) '(11 22))
+(check "a library's for-each" (let ((acc '())) (lib-for-each (lambda (x) (set! acc (cons x acc))) '(1 2 3)) acc) '(3 2 1))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

@@ -9,6 +9,11 @@
 ;;; (docs/reference/core-library-plan.md).
 ;;;
 ;;; Rules for this file:
+;;;  - It is compiled against its own environment, a copy of the builtins made
+;;;    before it loads (core_library.c), as a define-library body is, so the
+;;;    names it calls (reverse, car, apply, ...) are the builtins even when a
+;;;    script redefines them. The definitions are then copied into the global
+;;;    environment, from where the core frame is sealed.
 ;;;  - A name that is not R7RS or curry API starts with %.
 ;;;  - The result of `map` is built with a fresh cons per element and a
 ;;;    NON-destructive reverse: a continuation captured inside f may return
@@ -29,6 +34,26 @@
 
 ;; ---- map ----
 
+;; Two lists or more, shared by map and map/seq.
+(define (%map-rest f l rest)
+  (if (null? (cdr rest))
+      (%map2 f l (car rest))
+      (if (null? (cddr rest))
+          (%map3 f l (car rest) (cadr rest))
+          (%map-many f l rest))))
+
+;; Always sequential, and a continuation captured in f can be re-entered:
+;; use it for a long list when map's thread pool (below) would get in the way.
+(define (map/seq f l . rest)
+  (if (null? rest)
+      (begin
+        (%check-lists 0 l)
+        (let loop ((l l) (acc '()))
+          (if (pair? l)
+              (let ((v (f (car l)))) (loop (cdr l) (cons v acc)))
+              (begin (%list-end 0 l) (reverse acc)))))
+      (%map-rest f l rest)))
+
 (define (%map2 f a b)
   (%check-lists 0 a b)
   (let loop ((a a) (b b) (acc '()))
@@ -44,7 +69,9 @@
         (begin (%list-end 0 a) (%list-end 0 b) (%list-end 0 c) (reverse acc)))))
 
 ;; One list of 8 elements or more is mapped on the thread pool (%map-pool) unless
-;; this is a worker thread or a with-exception-handler is active.
+;; this is a worker thread or a with-exception-handler is active. f then runs on
+;; worker threads, where a continuation cannot be re-entered from this thread:
+;; map/seq is the same procedure without the pool.
 ;; The one-list loop is written out here, not in a helper: a call costs more than
 ;; it saves (measured, docs/reference/core-library-plan.md). It reads the cdr
 ;; after the call to f, as the C version did.
@@ -57,11 +84,7 @@
               (if (pair? l)
                   (let ((v (f (car l)))) (loop (cdr l) (cons v acc)))
                   (begin (%list-end 0 l) (reverse acc))))))
-      (if (null? (cdr rest))
-          (%map2 f l (car rest))
-          (if (null? (cddr rest))
-              (%map3 f l (car rest) (cadr rest))
-              (%map-many f l rest)))))
+      (%map-rest f l rest)))
 
 ;; ---- for-each ----
 

@@ -1469,7 +1469,7 @@ static int map_par_threshold = 8;
         pthread_cond_destroy(&(done_cond_var)); \
     } while (0)
 
-/* Sequential map — also exported as map/seq */
+/* Sequential map: %map-c, which core.scm calls for four or more lists */
 static val_t prim_map_seq(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
@@ -1587,16 +1587,6 @@ static val_t prim_list_end(int ac, val_t *av, void *ud) {
     if (!vis_pair(av[1]) && !vis_nil(av[1]))
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a proper list", core_who_arg(av[0]));
     return V_VOID;
-}
-
-static val_t prim_map(int ac, val_t *av, void *ud) {
-    if (ac != 2) return prim_map_seq(ac, av, ud);
-    val_t proc = av[0], lst = av[1];
-    /* -1: not a proper list (the counting loop never ended on a circular
-     * one); prim_map_seq reports it. */
-    int n = scm_list_length(lst);
-    if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_map_seq(ac, av, ud);
-    return map_pool("map", proc, lst, n);
 }
 
 /* (reduce f ridentity lst)
@@ -2141,11 +2131,10 @@ void builtins_curry_register(val_t env) {
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */
-    /* map, for-each and vector-map are Scheme (src/core.scm, loaded at start-up) so
-     * that a continuation can be captured inside them. These are the C
-     * versions that file falls back on, and its helpers. */
-    DEF("%map-c",                     prim_map,               2,-1);
-    DEF("map/seq",                    prim_map_seq,           2,-1);
+    /* map, map/seq, for-each and vector-map are Scheme (src/core.scm, loaded at
+     * start-up) so that a continuation can be captured inside them. These are
+     * the C versions that file falls back on, and its helpers. */
+    DEF("%map-c",                     prim_map_seq,           2,-1);
     DEF("map/par",                    prim_map_par,           2,-1);
     DEF("%map-pool",                  prim_map_pool,          2, 2);
     DEF("%check-lists",               prim_check_lists,       2,-1);

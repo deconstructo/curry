@@ -254,6 +254,23 @@ What it costs at run time, Release, steady state, a procedure of one addition
 | `for-each`, 7 elements | +44% | +13% |
 | `vector-map`, 3 elements | +156% | +114% |
 
+**Isolation.** The definitions are compiled against a private copy of the
+builtins (`core_library.c`), as a `define-library` body is, so a script that
+redefines `reverse`, `car` or `apply` in the global environment does not change
+what `map` does, for the script or for a library (found in review: with the
+definitions in the global environment, `(define (reverse l) 'oops)` made `map`
+return `oops`).
+
+**A limit that depends on list length.** `map` keeps its automatic pool path
+for one list of 8 or more elements (Scáth's decision of 2026-12-20), and a
+function running on a pool thread cannot have its continuation re-entered from
+the calling thread. So a generator over `map` works for 4 elements and not for
+20. `map/seq` is Scheme with no pool and works for any length. If this turns
+out to bite, the alternative is to make `map` sequential and leave the pool to
+`map/par` (a breaking change in speed for programs that rely on the automatic
+pool, which is up to 9 times slower for a cheap function and faster for an
+expensive one).
+
 This is more than the 17-25% measured before 5a (`bench_map_in_scheme.scm`,
 a recursive `map` without the checks). The extra is the `%map-pool` call that
 keeps the thread-pool path and the error messages, the `reverse` that keeps a

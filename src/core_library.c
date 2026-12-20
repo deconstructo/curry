@@ -2,9 +2,18 @@
  *
  * core.scm is compiled into core_scm.c by CMake (core_library_source). It is
  * read and compiled on every start, form by form, as a script is without its
- * cache; docs/reference/core-library-plan.md has the measured cost and the
- * options for precompiling it (a per-user cache, or a .scc built with curry).
+ * cache; docs/reference/core-library-plan.md has the measured cost (0.7 ms)
+ * and the options for precompiling it if that grows.
+ *
+ * The forms are compiled against a private environment, as a define-library
+ * body is (Chunk::target_env, chunk.h): a copy of the builtins as they are
+ * before core.scm loads. Its closures resolve every global they call there,
+ * so a script that redefines `reverse` or `car` in the global environment
+ * does not change what `map` does, for the script or for a library. What
+ * core.scm defines is then copied into the global environment, which
+ * modules_seal_core() snapshots for the libraries.
  */
+#include <stdio.h>
 #include <string.h>
 
 #include "core_library.h"
@@ -19,9 +28,27 @@
 void builtins_realias(val_t env);
 
 void core_library_load(void) {
+    val_t lib = env_new_root();
+    val_t *syms, *vals;
+    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
+    for (uint32_t i = 0; i < n; i++) frame_define(as_env(lib), syms[i], vals[i]);
+
     val_t port = port_open_input_string(core_library_source, (uint32_t)strlen(core_library_source));
     val_t form;
-    while (!vis_eof((form = scm_read(port))))
-        vm_eval(form, GLOBAL_ENV);
+    int index = 0;
+    while (!vis_eof((form = scm_read(port)))) {
+        ExnHandler h;
+        SCM_PROTECT(h, vm_eval(form, lib),
+                    { fprintf(stderr, "core.scm: form %d failed to load\n", index); scm_raise_val(h.exn); });
+        index++;
+    }
+
+    /* Publish: every binding that is new or different. */
+    val_t *nsyms, *nvals;
+    uint32_t m = frame_snapshot_bindings(as_env(lib), &nsyms, &nvals);
+    for (uint32_t i = 0; i < m; i++) {
+        val_t old = env_lookup_or_false(GLOBAL_ENV, nsyms[i]);
+        if (old != nvals[i]) env_define(GLOBAL_ENV, nsyms[i], nvals[i]);
+    }
     builtins_realias(GLOBAL_ENV);
 }
