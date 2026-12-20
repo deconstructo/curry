@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797742155602,
+  "lastUpdate": 1797742969006,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35074,6 +35074,63 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 44.169,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "edgers_reviews_11@icloud.com",
+            "name": "Wanderer"
+          },
+          "committer": {
+            "email": "edgers_reviews_11@icloud.com",
+            "name": "Wanderer"
+          },
+          "distinct": true,
+          "id": "edb0c43d1f0d28772302356f142b1eeaae154b71",
+          "message": "cleaning up some old documentation",
+          "timestamp": "2026-12-20T16:02:08+11:00",
+          "tree_id": "78211f563f5bd698c7042b67ccf3d61b130c24a2",
+          "url": "https://github.com/deconstructo/curry/commit/edb0c43d1f0d28772302356f142b1eeaae154b71"
+        },
+        "date": 1797742967529,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.975,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.005,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 91.319,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 87.89,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 34.126,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 48.337,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 41.744,
             "unit": "ms"
           }
         ]
