@@ -124,7 +124,7 @@ How it works, and where it stops:
   - A `call/cc` made *inside* a C primitive that calls back into Scheme (`filter`, `fold-left`, `call-with-port`, ...; `sort` from `(srfi 95)` is Scheme and is not one of them), or called as a value from C (`call/cc` handed to a C primitive that calls it), has no copy. It is an escape only: calling it after its `call/cc` has returned raises `continuation-expired`. `map`, `for-each`, `vector-map`, `apply`, `call-with-values`, `dynamic-wind` and `with-mutex` are not in that list.
   - A continuation captured on a `map/par` worker or a pool thread cannot be entered from another thread.
 - State outside the VM is not restored: the current output port, the MPFR precision and other thread-local runtime state are what they are at the time of the call.
-- A capture copies the frames and the value stack, so its cost grows with the depth of the call (Release build, one `call/cc` per call: 1.1 µs at depth 0, 8 µs at depth 100, 27 µs at depth 1000, 88 µs at depth 10000; plain escape-only `call/cc` was 0.8 µs at any depth).
+- A capture copies the frames and the value stack that have run since the previous capture and shares the rest with it, so it costs about 1 µs at any depth (Release build, one `call/cc` per call). Entering a continuation after its `call/cc` returned copies the whole stack back, so that costs O(depth).
 - Every copy stays alive while its continuation does, so a recursion that calls `call/cc` at every level of depth n holds O(n²) memory.
 - `call/cc-full` is the same capture without the escape record, kept for the tests. Use `call/cc`.
 
