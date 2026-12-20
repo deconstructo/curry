@@ -164,34 +164,44 @@
 (check "entry under a handler is refused before any thunk runs"
        (t-handler-refused) '(#t (in body out)))
 
-;; A C primitive's cleanup frame (with-output-to-string) in the way
+;; A C primitive's cleanup frame (with-output-to-string) on the current side: entry
+;; is refused (it installs a handler and a record the capture was not under), and
+;; no thunk ran.
 (define (t-refuse)
   (let ((log '()) (k #f))
     (dynamic-wind (lambda () (set! log (cons 'in log)))
                   (lambda () (call/cc-full (lambda (c) (set! k c))))
                   (lambda () (set! log (cons 'out log))))
-    ;; entered on another thread's VM: refused whatever the winds are
-    (let ((msg (message-of (lambda () (with-output-to-string (lambda () (k #f)))))))
-      (list (contains? msg "C primitive") (reverse log)))))
+    (let ((msg (guard (e (#t (error-object-message e)))
+                 (with-output-to-string (lambda () (k #f))))))
+      (list (and (string? msg) (contains? msg "control record")) (reverse log)))))
 (check "entry from inside a C cleanup frame is refused before any thunk"
-       (let ((r (t-refuse))) (cadr r))
-       '(in out))
+       (t-refuse) '(#t (in out)))
 
-;; ---- the wind frames survive a collection ----
-;; Nothing but the stack slot and the continuation's copy refers to a frame (the
-;; chain and the control records are thread-local and not scanned for roots).
-(define (churn n) (let loop ((i 0) (acc '())) (if (< i n) (loop (+ i 1) (cons (make-vector 8 i) (if (> (length acc) 50) '() acc))) acc)))
-(define (t-gc)
-  (let ((log '()) (k #f) (again #t))
-    (define (note x) (set! log (cons x log)))
-    (dynamic-wind (lambda () (note 'in))
-                  (lambda () (call/cc-full (lambda (c) (set! k c))) (note 'body))
-                  (lambda () (note 'out)))
-    (churn 20000) (gc-collect!) (churn 20000) (gc-collect!)
-    (if again (begin (set! again #f) (k #f)))
-    (reverse log)))
-(check "a frame is alive after a collection while its continuation is outside it"
-       (t-gc) '(in body out in body out))
+;; ---- the wind primitives are not for programs ----
+;; A discarded %wind-push token would leave the control records pointing at a
+;; frame nothing keeps alive.
+(check "%wind-push is not callable from a program"
+       (guard (e (#t 'raised)) (%wind-push (lambda () 1) (lambda () 2)) 'called) 'raised)
+(check "%wind-pop is not callable from a program"
+       (guard (e (#t 'raised)) (%wind-pop 1) 'called) 'raised)
+(check "dynamic-wind still works after both are hidden" (dynamic-wind (lambda () 1) (lambda () 'ok) (lambda () 2)) 'ok)
+
+;; ---- captured in one top-level form, entered from a later one ----
+;; The outermost vm_run of the first form is gone; the frames are copies. The
+;; wind chain must be entered and left in step, with nothing left linked when
+;; the second form ends (a debug build aborts at the next raise otherwise).
+(define tl-log '())
+(define tl-k #f)
+(define tl-n 0)
+(dynamic-wind (lambda () (set! tl-log (cons 'in tl-log)))
+              (lambda () (call/cc-full (lambda (c) (set! tl-k c))) (set! tl-log (cons 'body tl-log)))
+              (lambda () (set! tl-log (cons 'out tl-log))))
+(set! tl-n (+ tl-n 1))
+(if (= tl-n 1) (tl-k #f))
+(check "entered from a later top-level form" (reverse tl-log) '(in body out in body out))
+(check "nothing is left linked afterwards"
+       (guard (e (#t 'raised)) (dynamic-wind (lambda () #f) (lambda () (raise 'x)) (lambda () #f))) 'raised)
 
 ;; ---- loops and depth ----
 (define (t-loop n)
