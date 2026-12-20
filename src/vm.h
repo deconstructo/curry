@@ -143,6 +143,15 @@ typedef struct VM {
 
     VmHandlerInfo handler_stack[VM_HANDLERS_MAX]; /* exception save state */
     int           handler_count;                  /* active handler depth */
+    /* Full-continuation captures share what has not run since the last one
+     * (vm.c, full_cont_capture). cap_low is the lowest frame_count reached
+     * since then: the frame at index cap_low-1 was running, so frames with an
+     * index below cap_low-1 have not changed; a capture shares those below
+     * cap_low-2 (one fewer, see full_cont_capture). Everything that lowers or replaces
+     * frame_count sets it (pop_frame and bcjit_leave to the new count, the
+     * rest to 0, which turns sharing off until the next capture). */
+    int           cap_low;
+    void         *last_cap;                       /* FullCont of the last capture, or NULL */
     uint32_t      run_serial;                     /* vm_run activations started (a handler's jmp_buf lives in one) */
     val_t         pend_k;                         /* a full continuation being entered from deep in the C stack ... */
     val_t         pend_val;                       /* ... and the value it is given (read by the outermost vm_run) */
@@ -179,6 +188,15 @@ typedef struct VM {
 
 /* Per-thread VM instance — each thread must call vm_init() before use */
 extern CURRY_THREAD_LOCAL VM *vm;
+
+/* Call this before setting vm->frame_count to `n` by anything but a return (an
+ * escape, a restore after an error). Lowering it is a return of the frames
+ * above, as far as full-continuation sharing is concerned; raising it brings
+ * back frames the mark knows nothing about, so sharing is turned off. */
+static inline void vm_frames_set_note(int n) {
+    if (n > vm->frame_count || n < 0) vm->cap_low = 0;
+    else if (n < vm->cap_low) vm->cap_low = n;
+}
 
 /* Lifecycle */
 void vm_init(void);

@@ -62,9 +62,10 @@ Entry:
    it at the destination of the pending call of the top frame, and continue
    at the frame's `ip`.
 
-Capture costs O(depth). A segmented stack that shares frames between
-continuations (as Chez does) is a later optimisation, to be done only if a
-benchmark asks for it.
+A capture copies only what has run since the previous one and links to the
+previous capture for the rest (see "Captures share" in `vm.md`), so it costs
+what the top frames cost, not O(depth). Entering a continuation still copies
+the whole stack back.
 
 Two properties come out of the design and belong in the user documentation:
 
@@ -197,8 +198,9 @@ calls still pays (+45% JIT, +22% interpreter on a body that is nothing but
    `guard` body. So the fallback has to be at entry. Plain `call/cc` keeps
    its `setjmp` and `CTL_ESCAPE` record, and also takes the copy: a live
    continuation escapes exactly as before, and a returned one is entered from
-   the copy. The price is that every capture costs O(depth) (1.1 µs at depth
-   0, 88 µs at depth 10000, against 0.8 µs at any depth). The other choices
+   the copy. The price, before captures shared frames, was that every capture
+   cost O(depth) (1.1 µs at depth 0, 88 µs at depth 10000, against 0.8 µs at
+   any depth); with sharing it is about 1 µs at any depth. The other choices
    were a full-only `call/cc` whose entry also does everything an escape does
    (cleanups, handlers; faster but a large change in the riskiest code), and
    leaving `call/cc` escape-only.

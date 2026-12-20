@@ -326,6 +326,7 @@ static void cmd_print(const CallFrame *fr, const char *text) {
         vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
         vm->sp            = saved_sp;
         vm->frame_count   = saved_fc;
+        vm->cap_low       = 0;
         vm->handler_count = saved_hc;
         vm_relax_landing();
         printf("  error: ");

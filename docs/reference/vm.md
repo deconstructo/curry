@@ -568,10 +568,27 @@ continuation:
   (`ctl_drop_escapes_above`), because those frames will never run again.
 
 A `call/cc` with no copy (under a barrier such as `filter`, called by a C
-primitive, or from `OP_CALL_CC` for `guard`) is escape-only, as before. A capture costs
-O(depth); a segmented stack that shares frames between captures is the known
-way to make it cheaper. `call/cc-full` is the same capture without the escape
-record (`prim_call_cc_full`), kept for the tests. See
+primitive, or from `OP_CALL_CC` for `guard`) is escape-only, as before.
+`call/cc-full` is the same capture without the escape record
+(`prim_call_cc_full`), kept for the tests.
+
+**Captures share.** A frame changes only while it is the running one, and every
+return goes through `pop_frame` or `bcjit_leave`. `vm->cap_low` is the lowest
+`frame_count` since the last capture (the return paths keep it; a capture sets
+it to the current count), so the frames below `cap_low - 2` have not run since
+then. A capture copies frames and slots from there up, and its `FullCont` points
+at the node of the previous capture's chain that holds the last shared frame
+(`parent`, with `sf` and `ss`, the first frame and slot held here). Nodes that
+hold only frames above the shared ones are left out, so a generator that yields
+a million times keeps a chain no longer than the stack is deep, and a chain
+longer than `FULL_CONT_CHAIN_MAX` is copied whole by the next capture.
+`vm_frames_barrier` starts its scan at the same place: those frames passed it at
+the last capture. Anything that sets `frame_count` other than a return sets
+`cap_low` to 0 (no sharing for the next capture) or, for an escape, lowers it as
+a return does (`vm_frames_set_note`); entering a continuation also forgets the
+last capture. A capture costs about 1 µs at any depth; entering one copies the
+whole stack back. `tests/call_cc_share_tests.scm` re-enters old continuations
+after later captures shared with them. See
 [`core-library-plan.md`](core-library-plan.md) for the design and the steps.
 
 ---
