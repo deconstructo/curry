@@ -1413,7 +1413,10 @@ static const char *vm_frames_barrier(void) {
      * classified from its caller's code. */
     if (vm_debug_active) return "the debugger is active";
     /* Frames below cap_low-2 have not run since the last capture, which was made
-     * only because every frame then passed this check: start above them. */
+     * only because every frame then passed this check: start above them. (The
+     * verdict for a frame made from C looks up its callee global as it is now,
+     * so a global rebound since then is not looked at again; the full scan was
+     * no better, since it also read the current binding.) */
     int from = 1;
     if (vm->last_cap && vm->cap_low - 2 > 1) from = vm->cap_low - 2;
     for (int i = from; i < vm->frame_count; i++) {

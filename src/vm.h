@@ -145,8 +145,9 @@ typedef struct VM {
     int           handler_count;                  /* active handler depth */
     /* Full-continuation captures share what has not run since the last one
      * (vm.c, full_cont_capture). cap_low is the lowest frame_count reached
-     * since then: the frame at index cap_low-1 was running, so frames below
-     * cap_low-1 have not changed. Everything that lowers or replaces
+     * since then: the frame at index cap_low-1 was running, so frames with an
+     * index below cap_low-1 have not changed; a capture shares those below
+     * cap_low-2 (one fewer, see full_cont_capture). Everything that lowers or replaces
      * frame_count sets it (pop_frame and bcjit_leave to the new count, the
      * rest to 0, which turns sharing off until the next capture). */
     int           cap_low;
