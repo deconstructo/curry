@@ -73,6 +73,7 @@ add_test(NAME invalid_input COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME import_sets COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/import_sets_tests.scm)
 add_test(NAME full_continuations COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_tests.scm)
 add_test(NAME core_library COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/core_library_tests.scm)
+add_test(NAME full_continuations_apply COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_apply_tests.scm)
 add_test(NAME full_continuations_native COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_native_tests.scm)
 add_test(NAME full_continuations_handlers
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_handlers_test.sh $<TARGET_FILE:curry>)

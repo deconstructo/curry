@@ -145,7 +145,7 @@ Scheme code, checked on the current build with `(jit-refusal-reason f)`:
 
 | Compiles | Refused (stays on bytecode) |
 |---|---|
-| closures that capture variables, `set!` on captured variables, named `let` including non-tail self calls, `cond`, `case`, `do`, `call/cc` as an ordinary call, `not`, `eq?`, `eqv?`, `/`, `abs`, `vector-ref`, `string-length`, `display` (they compile as global calls) | `apply` (`APPLY`, `TAIL_APPLY`), `values` (`VALUES`), `call-with-values` (`TAIL_CALL_WITH_VALUES`), and `guard` / `with-exception-handler` / `raise` (`PUSH_HANDLER`, `CALL_CC`, `RAISE`) |
+| closures that capture variables, `set!` on captured variables, named `let` including non-tail self calls, `cond`, `case`, `do`, `call/cc` as an ordinary call, `not`, `eq?`, `eqv?`, `/`, `abs`, `vector-ref`, `string-length`, `display` (they compile as global calls) | `apply` (`APPLY`, `TAIL_APPLY`), `values` (`VALUES`), `call-with-values` (`APPLY`, `TAIL_APPLY`, `VALUES_TO_LIST`), and `guard` / `with-exception-handler` / `raise` (`PUSH_HANDLER`, `CALL_CC`, `RAISE`) |
 
 The refused set is the biggest gap and the next thing to widen. The
 exception opcodes need a `setjmp` in the compiled frame or a nested

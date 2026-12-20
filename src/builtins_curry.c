@@ -1475,7 +1475,7 @@ static int map_auto_threshold = 0;
         pthread_cond_destroy(&(done_cond_var)); \
     } while (0)
 
-/* Sequential map: %map-c, which core.scm calls for four or more lists */
+/* Sequential map over any number of lists: map/par falls back on it */
 static val_t prim_map_seq(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
@@ -1585,6 +1585,37 @@ static val_t prim_check_lists(int ac, val_t *av, void *ud) {
     scm_check_list_args(core_who_arg(av[0]), ac - 1, av + 1);
     return V_VOID;
 }
+
+/* (%lists-done? code lists): `lists` is a list of the lists a map or for-each
+ * over four or more lists is walking. True when one has run out; it is an
+ * error if one ended with something other than the empty list (as
+ * scm_list_args_done reports it). */
+static val_t prim_lists_done(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    const char *who = core_who_arg(av[0]);
+    bool done = false;
+    for (val_t p = av[1]; vis_pair(p); p = vcdr(p)) {
+        val_t l = vcar(p);
+        if (vis_pair(l)) continue;
+        if (!vis_nil(l)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a proper list", who);
+        done = true;
+    }
+    return done ? V_TRUE : V_FALSE;
+}
+
+/* (%cars lists), (%cdrs lists): the cars, or the cdrs, of a list of pairs. Only
+ * called after %lists-done? has said every list is a pair. */
+static val_t lists_part(val_t lists, bool car) {
+    val_t acc = V_NIL;
+    for (val_t p = lists; vis_pair(p); p = vcdr(p)) {
+        val_t l = vcar(p);
+        if (!vis_pair(l)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "not a proper list");
+        acc = scm_cons(car ? vcar(l) : vcdr(l), acc);
+    }
+    return scm_reverse(acc);
+}
+static val_t prim_cars(int ac, val_t *av, void *ud) { (void)ac; (void)ud; return lists_part(av[0], true); }
+static val_t prim_cdrs(int ac, val_t *av, void *ud) { (void)ac; (void)ud; return lists_part(av[0], false); }
 
 /* (%list-end code list): called when a loop over a list has stopped: the list
  * must have ended with the empty list. (map f '(1 2 . 3)) is an error at the
@@ -2143,7 +2174,9 @@ void builtins_curry_register(val_t env) {
     /* map, map/seq, for-each and vector-map are Scheme (src/core.scm, loaded at
      * start-up) so that a continuation can be captured inside them. These are
      * the C versions that file falls back on, and its helpers. */
-    DEF("%map-c",                     prim_map_seq,           2,-1);
+    DEF("%lists-done?",               prim_lists_done,        2, 2);
+    DEF("%cars",                      prim_cars,              1, 1);
+    DEF("%cdrs",                      prim_cdrs,              1, 1);
     DEF("map/par",                    prim_map_par,           2,-1);
     DEF("%map-pool",                  prim_map_pool,          2, 2);
     DEF("%check-lists",               prim_check_lists,       2,-1);

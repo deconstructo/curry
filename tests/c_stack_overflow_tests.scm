@@ -18,12 +18,14 @@
 (define (overflow-code thunk)
   (guard (e ((error-object? e) (error-object-code e)) (#t 'other)) (thunk) 'no-error))
 
-;;; apply
+;;; apply. A closure called by apply runs as a VM frame (step 5b), so this is the
+;;; VM's frame limit (1048576 frames), where it used to be the C stack; rc and rd
+;;; alternate, so one million calls of rc is about one million frames: go past it.
 (define (rc n) (if (= n 0) 0 (+ 1 (rd (- n 1)))))
 (define (rd n) (if (= n 0) 0 (+ 1 (apply rc (list (- n 1))))))
 (check "apply recursion, shallow" (rc 100) 100)
 (check "apply recursion, far too deep: a stack-overflow error"
-       (overflow-code (lambda () (rc 1000000))) 'stack-overflow)
+       (overflow-code (lambda () (rc 3000000))) 'stack-overflow)
 (check "the interpreter is usable afterwards" (rc 100) 100)
 
 ;;; map and for-each
@@ -56,20 +58,20 @@
 (define sem (make-semaphore 0))
 (define actor-result #f)
 (spawn (lambda ()
-         (set! actor-result (overflow-code (lambda () (rc 1000000))))
+         (set! actor-result (overflow-code (lambda () (rc 3000000))))
          (sem-post! sem)))
 (sem-wait! sem)
 (check "the same in an actor" actor-result 'stack-overflow)
 
 ;;; in a compiled loop, repeated: the error leaves nothing behind
-(define (repeat n) (if (= n 0) 'done (begin (overflow-code (lambda () (rc 1000000))) (repeat (- n 1)))))
+(define (repeat n) (if (= n 0) 'done (begin (overflow-code (lambda () (rc 3000000))) (repeat (- n 1)))))
 (check "ten overflows in a row" (repeat 10) 'done)
 (check "and the interpreter still works" (rc 50) 50)
 
 ;;; after the functions are hot enough for the JIT to compile them
 (let loop ((i 0)) (if (< i 3000) (begin (rc 20) (loop (+ i 1)))))
 (check "warmed apply recursion: a stack-overflow error"
-       (overflow-code (lambda () (rc 1000000))) 'stack-overflow)
+       (overflow-code (lambda () (rc 3000000))) 'stack-overflow)
 (check "warmed apply recursion still returns" (rc 100) 100)
 
 ;;; force

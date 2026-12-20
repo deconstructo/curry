@@ -3041,22 +3041,6 @@ static val_t prim_apply(int ac, val_t *av, void *ud) {
     (void)args;
     return apply(proc, last);
 }
-static val_t prim_for_each(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t proc = av[0];
-    int nlists = ac - 1;
-    val_t *lists = av + 1;
-    scm_check_list_args("for-each", nlists, lists);
-    for (;;) {
-        if (scm_list_args_done("for-each", nlists, lists)) return V_VOID;
-        val_t args = V_NIL;
-        for (int i = nlists - 1; i >= 0; i--)
-            args = scm_cons(vcar(lists[i]), args);
-        apply(proc, args);
-        for (int i = 0; i < nlists; i++)
-            lists[i] = vcdr(lists[i]);
-    }
-}
 static val_t prim_make_list(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "make-list: not an exact integer");
@@ -4808,7 +4792,7 @@ void builtins_register(val_t env) {
     DEF("null-environment",prim_null_environment,1,1);
     DEF("scheme-report-environment",prim_report_environment,1,1);
     DEF("apply",prim_apply,2,-1);
-    DEF("%for-each-c",prim_for_each,2,-1);   /* for-each is Scheme (src/core.scm) */
+    /* for-each, map and vector-map are Scheme (src/core.scm) */
     DEF("filter",prim_filter,2,2); DEF("fold-left",prim_fold,3,3); DEF("fold-right",prim_fold_right,3,3);
     DEF("not",prim_not,1,1);
     DEF("force",prim_force,1,1); DEF("make-promise",prim_make_promise,1,1);

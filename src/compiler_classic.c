@@ -2862,7 +2862,16 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         compile(c, vcar(vcdr(args)), false, line);
         reserve_pending_slot(c);
         release_pending_slots(c, saved);
-        emit(c, tail ? OP_TAIL_CALL_WITH_VALUES : OP_CALL_WITH_VALUES, line);
+        /* The stack holds [producer, consumer]. Call the producer with an ordinary
+         * call, turn what it returned into an argument list, and apply the
+         * consumer to it with OP_APPLY, which runs a closure as a VM frame: no C
+         * frame is left under either call, so a continuation can be captured and
+         * re-entered inside them. (OP_CALL_WITH_VALUES / OP_TAIL_CALL_WITH_VALUES
+         * stay in the VM for chunks cached before format version 0x10.) */
+        emit(c, OP_SWAP, line);                 /* [consumer, producer]          */
+        emit_ab(c, OP_CALL, 0, line);           /* [consumer, produced]          */
+        emit(c, OP_VALUES_TO_LIST, line);       /* [consumer, (v ...)]           */
+        emit_ab(c, tail ? OP_TAIL_APPLY : OP_APPLY, 2, line);
         return;
     }
 

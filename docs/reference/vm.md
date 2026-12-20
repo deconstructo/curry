@@ -398,9 +398,10 @@ conditional jump must not emit a separate `OP_POP` for the test value.
 
 | Opcode | Operand | Notes |
 |--------|---------|-------|
-| `OP_APPLY` | A | `(apply fn arg… list)`; A = total stack items including fn; flattens last list |
+| `OP_APPLY`, `OP_TAIL_APPLY` | A | `(apply fn arg… list)`; A = total stack items including fn; flattens last list, then runs fn as an ordinary call (a closure gets a VM frame, no C frame) |
 | `OP_VALUES` | A | bundle A values; no-op if A = 1 |
-| `OP_CALL_WITH_VALUES` | – | `(call-with-values thunk consumer)` |
+| `OP_VALUES_TO_LIST` | – | replace the top of the stack (a multiple-values object, or one value) with a list; `(call-with-values p c)` is `c p SWAP; CALL 0; VALUES_TO_LIST; APPLY 2` |
+| `OP_CALL_WITH_VALUES`, `OP_TAIL_CALL_WITH_VALUES` | – | no longer emitted (kept so the VM still runs old bytecode) |
 
 ### Exception handling
 

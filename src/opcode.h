@@ -261,6 +261,11 @@ typedef enum {
     OP_CALL_GLOBAL_W,      /* B: callee, then 1 byte argc */
     OP_TAIL_CALL_GLOBAL_W,
 
+    OP_VALUES_TO_LIST, /* replace TOS, a multiple-values object or a plain value,
+                          with the list of its values; (call-with-values p c)
+                          compiles to  c p SWAP CALL 0 VALUES_TO_LIST APPLY 2
+                          so neither call is a C call (full continuations)   */
+
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;
 
