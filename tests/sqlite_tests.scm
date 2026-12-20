@@ -83,6 +83,27 @@
 (check-error "sqlite-open-rejects-non-string (was a reproducible SIGSEGV)"
   (lambda () (sqlite-open 42)))
 
+;; sqlite-close with a statement still live (#834). sqlite3_close refuses such a close
+;; (SQLITE_BUSY) and the module ignored that, so the connection stayed open for the life
+;; of the process. An exclusive lock on a file database is held until the connection
+;; really closes, so a second connection can write only once it has.
+(define close-file (string-append "/tmp/curry-sqlite-close-" (number->string (current-jiffy)) ".db"))
+(define d1 (sqlite-open close-file))
+(sqlite-exec d1 "PRAGMA locking_mode=EXCLUSIVE")
+(sqlite-exec d1 "CREATE TABLE t (a)")
+(sqlite-exec d1 "INSERT INTO t VALUES (1)")
+(define live-stmt (sqlite-prepare d1 "SELECT a FROM t"))
+(sqlite-close d1)
+(check "a statement still works after its database was closed"
+       (sqlite-step live-stmt) '((a . 1)))
+(sqlite-finalize live-stmt)
+(define d2 (sqlite-open close-file))
+(check "the connection is closed once the last statement is finalized"
+       (guard (e (#t 'locked)) (sqlite-exec d2 "INSERT INTO t VALUES (2)") 'written)
+       'written)
+(sqlite-close d2)
+(delete-file close-file)
+
 (newline)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
