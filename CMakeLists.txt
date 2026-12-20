@@ -968,6 +968,11 @@ if(BUILD_MODULE_SYNC)
   # lib/curry/modules/curry/sync.scm over it, which defines with-mutex over
   # dynamic-wind so a continuation can be captured inside it.
   set_target_properties(curry_sync PROPERTIES OUTPUT_NAME "sync-core")
+  # A build directory made before the split still has sync.so; the loader tries
+  # .so before .scm, so it would hide sync.scm. Remove it after each build.
+  add_custom_command(TARGET curry_sync POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove -f
+      "${CMAKE_BINARY_DIR}/mods/curry/sync.so" "${CMAKE_BINARY_DIR}/mods/curry/sync.dylib")
   message(STATUS "Building sync module (pthreads mutex/condvar/semaphore)")
 endif()
 

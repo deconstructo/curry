@@ -96,6 +96,25 @@
 (check "nested mutexes are both locked again on re-entry"
        (t-nested) '(((locked locked) (locked locked)) unlocked unlocked))
 
+;; a stack overflow in Scheme recursion is the VM's frame limit; the C stack is
+;; fine, so the after thunk runs and the mutex is released (it is skipped only
+;; when the C stack itself is used up, see the module documentation)
+(define (deep n) (+ 1 (deep (+ n 1))))
+(check "unlocked after a stack overflow in the thunk"
+       (let ((mx (make-mutex)))
+         (guard (e (#t 'overflow)) (with-mutex mx (lambda () (deep 0))))
+         (try-lock-state mx))
+       'unlocked)
+
+;; raise-continuable: the handler runs with the mutex held, and returns into the thunk
+(check "raise-continuable inside with-mutex"
+       (let ((mx (make-mutex)))
+         (let ((r (with-exception-handler
+                    (lambda (e) (list 'handled (try-lock-state mx)))
+                    (lambda () (with-mutex mx (lambda () (raise-continuable 'c)))))))
+           (list r (try-lock-state mx))))
+       '((handled locked) unlocked))
+
 ;; a loop of with-mutex calls
 (check "20000 with-mutex calls"
        (let ((mx (make-mutex)) (n 0))
