@@ -189,6 +189,7 @@ val_t condition_with_restarts(val_t restarts, val_t thunk) {
     vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
     vm->sp            = saved_sp;
     vm->frame_count   = saved_frame_count;
+    vm->cap_low       = 0;
     vm->handler_count = saved_handler_count;
     vm_relax_landing();
 

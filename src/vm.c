@@ -406,6 +406,7 @@ void vm_init(void) {
     }
     vm->sp = vm->stack;
     vm->frame_count = 0;
+    vm->cap_low = 0; vm->last_cap = NULL;
     vm->open_upvalues = NULL;
     vm->handler_count = 0;
     vm->sr_local_macros = V_NIL;   /* #600 */
@@ -555,6 +556,7 @@ void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues) {
     (void)open_upvalues;
     vm_close_upvalues((val_t *)sp);
     vm->frame_count = frame_count;
+    vm->cap_low = 0;
     vm->sp = (val_t *)sp;
     vm_relax_landing();
     vm_release_overflow_pages();
@@ -564,6 +566,7 @@ void vm_reset(void) {
     vm_close_upvalues(vm->stack);
     vm->sp = vm->stack;
     vm->frame_count = 0;
+    vm->cap_low = 0; vm->last_cap = NULL;
     vm->open_upvalues = NULL;
     vm->handler_count = 0;
     vm_relax_landing();
@@ -791,6 +794,7 @@ static bool __attribute__((noinline, cold)) pop_frame_fixup(CallFrame **frame_pt
         prof_frame_end(caller);
         vm_close_upvalues(caller->slots);
         vm->frame_count--;
+        if (vm->frame_count < vm->cap_low) vm->cap_low = vm->frame_count;
         if (vm->frame_count == 0) {
             vm->sp = vm->stack;
             *vm->sp++ = result;
@@ -809,6 +813,7 @@ static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_pt
     prof_frame_end(frame);
     vm_close_upvalues(frame->slots);
     vm->frame_count--;
+    if (__builtin_expect(vm->frame_count < vm->cap_low, 0)) vm->cap_low = vm->frame_count;
     if (vm->frame_count == 0) {
         /* Restore stack to clean state and signal top-level return */
         vm->sp = vm->stack;
@@ -866,9 +871,20 @@ typedef struct FullCont {
     int       nwind;
     bool      ret;         /* the continuation is the return of the top frame (a tail call made
                               from a frame that has a C caller): deliver the value, then return */
-    CallFrame *frames;     /* copy; slots holds an offset from vm->stack     */
-    val_t     *stack;      /* copy of vm->stack[0 .. nslots)                 */
+    /* The copy is in pieces. This node holds frames [sf, nframes) and stack
+     * slots [ss, nslots); frames [0, sf) and slots [0, ss) are the parent's
+     * (and the parent's own parents'), which this capture found unchanged
+     * since the parent was made. A node's frames are immutable. */
+    struct FullCont *parent;
+    int       sf, ss;      /* first frame and first slot held here           */
+    int       depth;       /* nodes below this one in the chain              */
+    CallFrame *frames;     /* frames [sf, nframes), indexed from 0; slots holds an offset from vm->stack */
+    val_t     *stack;      /* vm->stack[ss .. nslots), indexed from 0         */
 } FullCont;
+
+/* A chain longer than this is flattened by the next capture (copied whole),
+ * which bounds the work of entering one and what a long chain keeps alive. */
+#define FULL_CONT_CHAIN_MAX 512
 
 /* What the outermost vm_run (one that starts with no frames) leaves on the
  * control stack: the target of a full continuation entered from deeper in the
@@ -924,13 +940,45 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     fc->wind     = current_wind;
     fc->nwind    = wind_length(current_wind);
     fc->ret      = ret;
-    fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes ? nframes : 1) * sizeof(CallFrame));
-    fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots ? fc->nslots : 1) * sizeof(val_t));
-    memcpy(fc->stack, vm->stack, (size_t)fc->nslots * sizeof(val_t));
-    for (int i = 0; i < nframes; i++) {
-        fc->frames[i] = vm->frames[i];
-        fc->frames[i].slots = (val_t *)(intptr_t)(vm->frames[i].slots - vm->stack);
+    /* Share what has not run since the last capture. Frames below cap_low-1
+     * are unchanged (a frame only changes while it is the running one, and
+     * the lowest running index since then is cap_low-1); take one frame fewer
+     * than that, so that the slot where the first copied frame starts is
+     * read from a frame that is itself unchanged. The parent is the node of
+     * the last capture's chain that holds the last shared frame; nodes that
+     * hold only frames above it are left out, or a generator that yields a
+     * million times would keep a million nodes. */
+    int sf = 0;
+    FullCont *parent = NULL;
+    FullCont *last = (FullCont *)vm->last_cap;
+    if (last && last->depth < FULL_CONT_CHAIN_MAX) {
+        int lim = vm->cap_low - 2;
+        if (lim > last->nframes) lim = last->nframes;
+        if (lim > nframes) lim = nframes;
+        if (lim > 0) {
+            FullCont *n = last;
+            while (n && n->sf >= lim) n = n->parent;
+            if (n) { parent = n; sf = lim; }
+        }
     }
+    int ss = 0;
+    if (parent) {
+        CallFrame *f = &vm->frames[sf];
+        ss = (int)(f->slots - vm->stack) - ((f->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+    }
+    fc->parent   = parent;
+    fc->sf       = sf;
+    fc->ss       = ss;
+    fc->depth    = parent ? parent->depth + 1 : 0;
+    fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes - sf ? nframes - sf : 1) * sizeof(CallFrame));
+    fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots - ss ? fc->nslots - ss : 1) * sizeof(val_t));
+    memcpy(fc->stack, vm->stack + ss, (size_t)(fc->nslots - ss) * sizeof(val_t));
+    for (int i = sf; i < nframes; i++) {
+        fc->frames[i - sf] = vm->frames[i];
+        fc->frames[i - sf].slots = (val_t *)(intptr_t)(vm->frames[i].slots - vm->stack);
+    }
+    vm->last_cap = fc;
+    vm->cap_low  = vm->frame_count;
     Continuation *k = CURRY_NEW_PINNED(Continuation);
     k->hdr.type = T_CONTINUATION; k->hdr.flags = 0;
     k->jmpbuf = NULL; k->result = V_VOID; k->full = fc;
@@ -945,10 +993,20 @@ static bool __attribute__((noinline)) full_cont_install(FullCont *fc, val_t resu
     vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
     if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
         scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
-    memcpy(vm->stack, fc->stack, (size_t)fc->nslots * sizeof(val_t));
+    /* The pieces, newest first: each holds the indices from its own start up
+     * to where the piece above it starts. */
+    int up_f = fc->nframes, up_s = fc->nslots;
+    for (FullCont *n = fc; n; n = n->parent) {
+        memcpy(vm->stack + n->ss, n->stack, (size_t)(up_s - n->ss) * sizeof(val_t));
+        for (int i = n->sf; i < up_f; i++) {
+            vm->frames[i] = n->frames[i - n->sf];
+            vm->frames[i].slots = vm->stack + (intptr_t)n->frames[i - n->sf].slots;
+        }
+        up_f = n->sf; up_s = n->ss;
+    }
+    vm->last_cap = NULL;   /* the frames are rebuilt: share nothing with the next capture */
+    vm->cap_low  = 0;
     for (int i = 0; i < fc->nframes; i++) {
-        vm->frames[i] = fc->frames[i];
-        vm->frames[i].slots = vm->stack + (intptr_t)fc->frames[i].slots;
         /* Profiling state is a start time taken at the original call; the
          * time since then is not this procedure's. prof_cl is the validity key. */
         vm->frames[i].prof_cl = NULL;
@@ -1354,7 +1412,14 @@ static const char *vm_frames_barrier(void) {
      * the saved ip is not after a call, so a frame it starts cannot be
      * classified from its caller's code. */
     if (vm_debug_active) return "the debugger is active";
-    for (int i = 1; i < vm->frame_count; i++) {
+    /* Frames below cap_low-2 have not run since the last capture, which was made
+     * only because every frame then passed this check: start above them. (The
+     * verdict for a frame made from C looks up its callee global as it is now,
+     * so a global rebound since then is not looked at again; the full scan was
+     * no better, since it also read the current binding.) */
+    int from = 1;
+    if (vm->last_cap && vm->cap_low - 2 > 1) from = vm->cap_low - 2;
+    for (int i = from; i < vm->frame_count; i++) {
         const CallFrame *f = &vm->frames[i];
         if (!(f->flags & FRAME_FROM_C) || (f->flags & FRAME_FIXUP)) continue;
         const CallFrame *caller = &vm->frames[i - 1];
@@ -2776,6 +2841,7 @@ retry_tailg:
                 vm_close_upvalues(vm->handler_stack[chi].sp);
                 vm->handler_count = chi;
                 vm->frame_count   = vm->handler_stack[chi].frame_count;
+                vm->cap_low       = 0;
                 /* Bytecode that popped below the handler's saved stack
                  * pointer (a loaded file can: #518) leaves slots between sp
                  * and the saved one that the collector did not scan, so
@@ -2972,6 +3038,7 @@ val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
 void bcjit_leave(val_t *slots, val_t *entry_sp) {
     vm_close_upvalues(slots);
     vm->frame_count--;
+    if (__builtin_expect(vm->frame_count < vm->cap_low, 0)) vm->cap_low = vm->frame_count;
     vm->sp = entry_sp;
 }
 
