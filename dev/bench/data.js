@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797721539813,
+  "lastUpdate": 1797733196640,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34779,6 +34779,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 70.537,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c3c9ede0b9dd03252cfea81599fe4273e175306c",
+          "message": "Merge pull request #822 from deconstructo/feat/continuations-native\n\nFull continuations step 4: native frames and nested vm_runs under a capture",
+          "timestamp": "2026-12-20T13:19:05+11:00",
+          "tree_id": "874b727dfbd15dabce34337317d48b468e275d79",
+          "url": "https://github.com/deconstructo/curry/commit/c3c9ede0b9dd03252cfea81599fe4273e175306c"
+        },
+        "date": 1797733194527,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 29.545,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 10.545,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 330.05,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 256.309,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 62.315,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 191.709,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 135.956,
             "unit": "ms"
           }
         ]
