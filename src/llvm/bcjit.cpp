@@ -9,7 +9,7 @@
  * starts from the bytecode the VM already runs, it has no view of its own
  * on what a Scheme form means: macros are expanded, locals, upvalues and
  * globals are resolved, tail calls are marked. See
- * docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md.
+ * docs/archive/jit-bytecode-translator-plan-2026-11-15.md.
  *
  * Phase 1 (this file as it stands): correctness and coverage, not speed.
  *

@@ -1,5 +1,5 @@
 ;;; Captured and assigned variables live in a box (#448,
-;;; docs/thoughts/assignment-conversion-448-2026-11-29.md). These checks are
+;;; docs/archive/assignment-conversion-448-2026-11-29.md). These checks are
 ;;; about the compiler: every shape that binds a variable, captures it and
 ;;; assigns it must behave as before, and only those variables pay for a box.
 

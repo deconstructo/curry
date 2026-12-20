@@ -1,4 +1,4 @@
-;;; The exception and escape contract (phase B1, docs/thoughts/exception-model-design.md).
+;;; The exception and escape contract (phase B1, docs/archive/exception-model-design.md).
 ;;;
 ;;; Every scenario is one expression that records what happens through (note x)
 ;;; and returns a value. It runs three ways: as compiled code, through

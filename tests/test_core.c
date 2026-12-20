@@ -320,7 +320,7 @@ static void test_guard(void) {
     CHECK(r == sym_intern_cstr("caught"), "guard catches error");
 }
 
-/* Tier 2.1 IR (src/ir.h, docs/thoughts/performance-chez-kaappi.md §5):
+/* Tier 2.1 IR (src/ir.h, docs/archive/performance-chez-kaappi.md §5):
  * compiler_ir_self_check(expr) compiles expr both via the existing direct
  * compile() path and via the new ir_lower+ir_emit path and asserts the
  * resulting bytecode is byte-for-byte identical. Covers the bounded
@@ -580,7 +580,7 @@ static void test_ir_self_check(void) {
     }
 }
 
-/* Tier 2.2 (docs/thoughts/performance-chez-kaappi.md §5, item 2.2):
+/* Tier 2.2 (docs/archive/performance-chez-kaappi.md §5, item 2.2):
  * compiler_ir_optimize_check(expr) actually RUNS both the classic and the
  * ir_lower+ir_optimize+ir_emit compiled forms and compares RESULTS, not
  * bytecode -- dead-branch elimination is only worth having if it produces

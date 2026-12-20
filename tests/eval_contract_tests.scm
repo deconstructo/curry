@@ -1,4 +1,4 @@
-;;; What only eval() provides today (phase B2, docs/thoughts/eval-elimination-b2-2026-11-29.md).
+;;; What only eval() provides today (phase B2, docs/archive/eval-elimination-b2-2026-11-29.md).
 ;;; Every check here must give the same result after the tree-walker is gone:
 ;;; `eval` in the global and in other environments, `load` of a file with
 ;;; macros and internal defines, `import` and `define-library` through `eval`,

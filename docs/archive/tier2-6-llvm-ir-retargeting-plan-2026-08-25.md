@@ -2,7 +2,7 @@
 
 Status: **planning, not yet started implementing**. Written 2026-08-25 to
 track this across multiple sessions — see
-`docs/thoughts/performance-chez-kaappi.md` item 2.6 for the one-paragraph
+`docs/archive/performance-chez-kaappi.md` item 2.6 for the one-paragraph
 summary and this file for the actual working plan.
 
 ## The goal (recap)

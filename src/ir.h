@@ -7,7 +7,7 @@
 #include "value.h"
 
 /*
- * ir.h — the Tier 2.1 tree IR (docs/thoughts/performance-chez-kaappi.md
+ * ir.h — the Tier 2.1 tree IR (docs/archive/performance-chez-kaappi.md
  * §5, item 2.1) and its arena allocator.
  *
  * This header intentionally holds ONLY the node representation and the

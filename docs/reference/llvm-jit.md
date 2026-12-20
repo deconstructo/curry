@@ -150,7 +150,7 @@ Scheme code, checked on the current build with `(jit-refusal-reason f)`:
 The refused set is the biggest gap and the next thing to widen. The
 exception opcodes need a `setjmp` in the compiled frame or a nested
 `vm_run`; the plan is in the translator plan,
-[`../thoughts/jit-bytecode-translator-plan-2026-11-15.md`](../thoughts/jit-bytecode-translator-plan-2026-11-15.md).
+[`../archive/jit-bytecode-translator-plan-2026-11-15.md`](../archive/jit-bytecode-translator-plan-2026-11-15.md).
 
 ### Open-coded arithmetic
 
@@ -279,8 +279,8 @@ the default, was equal or faster on every benchmark, and compiled more code
 source backend, its selector `CURRY_JIT_BACKEND=source`, and the ahead-of-time
 `.ll` / `.bc` writer (which nothing called) were removed. The plan and the
 phases that made the translator fast are in
-[`../thoughts/jit-bytecode-translator-plan-2026-11-15.md`](../thoughts/jit-bytecode-translator-plan-2026-11-15.md)
-and [`../thoughts/b2b-jit-default-2026-11-29.md`](../thoughts/b2b-jit-default-2026-11-29.md).
+[`../archive/jit-bytecode-translator-plan-2026-11-15.md`](../archive/jit-bytecode-translator-plan-2026-11-15.md)
+and [`../archive/b2b-jit-default-2026-11-29.md`](../archive/b2b-jit-default-2026-11-29.md).
 
 ## Speed
 

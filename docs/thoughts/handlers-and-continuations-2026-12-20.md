@@ -5,7 +5,7 @@ captured or entered where an exception handler (`guard`,
 `with-exception-handler`) is installed. This note was written for Scáth to
 choose from. Nothing here is decided and no code has changed.
 
-Follows `full-continuations-design-2026-12-19.md` and
+Follows `../archive/full-continuations-design-2026-12-19.md` and
 `docs/reference/core-library-plan.md` (steps 0–6, done), and #836
 (captures share frames).
 

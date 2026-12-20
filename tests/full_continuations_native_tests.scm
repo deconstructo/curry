@@ -1,5 +1,5 @@
 ;; Full continuations through native (JIT) frames: step 4 of
-;; docs/thoughts/full-continuations-design-2026-12-19.md.
+;; docs/archive/full-continuations-design-2026-12-19.md.
 ;;
 ;; A capture and a re-entry may have native frames and nested vm_runs of plain
 ;; call plumbing (bcjit_call, apply_arr, jit_invoke) under them. Capture copies

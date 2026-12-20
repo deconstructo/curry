@@ -95,7 +95,7 @@ typedef enum {
     OP_NOT,         /* push (not pop())                                  */
 
     /* ── Pairs / lists ──────────────────────────────────────────────── */
-    /* Tier 2.5 step 1 (open-coding, docs/thoughts/performance-chez-kaappi.md
+    /* Tier 2.5 step 1 (open-coding, docs/archive/performance-chez-kaappi.md
      * §5): A = const-pool index of the symbol ('car/'cdr/'cons/'pair?/
      * 'null?, same convention OP_CALL_GLOBAL's own `ci` operand uses --
      * looked up via the same glob_cache infrastructure, load_global_cached,
@@ -236,7 +236,7 @@ typedef enum {
                        call/cc: see compile_guard)                      */
 
     /* Boxes for a variable that is captured by a closure and assigned
-     * (#448, docs/thoughts/assignment-conversion-448-2026-11-29.md). A box is
+     * (#448, docs/archive/assignment-conversion-448-2026-11-29.md). A box is
      * a pair used as a cell: its car is the value. Added after OP_CALL_CC so
      * that the numbers above do not change. */
     OP_BOX_LOCAL,   /* A: replace the value in local slot A with a box

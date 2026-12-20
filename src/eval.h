@@ -296,7 +296,7 @@ void vm_handler_count_set(int n);
 }
 #endif
 
-/* ---- Control records (phase B1, docs/thoughts/exception-model-design.md) ----
+/* ---- Control records (phase B1, docs/archive/exception-model-design.md) ----
  *
  * One thread-local stack, in the order frames were entered, with one record
  * for each ExnHandler, WindFrame and live call/cc on this thread. The wind

@@ -1,6 +1,6 @@
 ;; Full (multi-shot) continuations, prototype: call/cc-full copies the VM's
 ;; frames and value stack, so a continuation can be entered more than once.
-;; Design: docs/thoughts/full-continuations-design-2026-12-19.md
+;; Design: docs/archive/full-continuations-design-2026-12-19.md
 ;;
 ;; Primitives that call back into Scheme (vector-for-each, string-for-each, ...) are still C
 ;; frames, so a capture or call through them is refused. apply, call-with-values,

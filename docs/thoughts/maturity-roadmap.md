@@ -4,7 +4,7 @@
 curry v1.21.0 / `main`.
 
 *2026-07-16, updated 2026-08-18 — companion to
-[performance-chez-kaappi.md](performance-chez-kaappi.md), which covers
+[performance-chez-kaappi.md](../archive/performance-chez-kaappi.md), which covers
 execution speed. This document covers everything else that makes an
 implementation feel production-grade: debuggability, conformance confidence,
 CI, tooling, and API stability.*

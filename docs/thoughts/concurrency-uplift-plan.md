@@ -69,7 +69,7 @@ This is not simply unstarted — `docs/roadmap.md` Phase 6 already documents
 a real blocker: the continuation strategy green threads would depend on
 (`(yield)`, coroutine frames as GC roots, LLVM coroutine intrinsics per
 Cill's own sketch) has never been reconciled with the hybrid `call/cc`
-decision already made in `docs/thoughts/performance-chez-kaappi.md` §4.4
+decision already made in `docs/archive/performance-chez-kaappi.md` §4.4
 (VM frame-stack copying for multi-shot capture, native + `setjmp` for the
 escape-only case — explicitly **not** CPS). LLVM coroutines and that
 continuation strategy are not obviously the same underlying mechanism, and
@@ -113,7 +113,7 @@ Chase-Lev work-stealing deque rather than a new pool implementation.
 
 ### Phase 3 (separate initiative, not part of this uplift) — Green threads reconciliation note
 One page: does the `call/cc` hybrid strategy in
-`performance-chez-kaappi.md` §4.4 support LLVM-coroutine-based green
+`../archive/performance-chez-kaappi.md` §4.4 support LLVM-coroutine-based green
 thread frames, need modification, or rule them out in favor of a different
 mechanism? Answer this before any green-thread implementation work starts.
 *Estimate: not scoped here — belongs to whoever picks up Phase 6.*

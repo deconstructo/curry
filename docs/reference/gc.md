@@ -276,7 +276,7 @@ from the discussion that led to removing the generational backend (see
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that
    finds stores that bypass it.
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
-   (BiBOP, see `docs/thoughts/performance-chez-kaappi.md` §3.2), per-thread
+   (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;
    replaces Boehm.
 3. **Concurrent marking** with short start/end pauses that do not grow with

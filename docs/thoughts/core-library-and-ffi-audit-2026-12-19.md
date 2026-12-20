@@ -1,6 +1,6 @@
 # Core library and FFI audit (2026-12-19)
 
-Written for the full-continuations work (`full-continuations-design-2026-12-19.md`, section 10) and for Scáth's wish to move modules that are built against a C library onto the FFI, except where keeping the C module makes sense. This is an audit and a proposal. No code has moved. Nothing here is decided except where it says "decided".
+Written for the full-continuations work (`../archive/full-continuations-design-2026-12-19.md`, section 10) and for Scáth's wish to move modules that are built against a C library onto the FFI, except where keeping the C module makes sense. This is an audit and a proposal. No code has moved. Nothing here is decided except where it says "decided".
 
 How the lists were made: a script attributed every call into Scheme (`apply`, `apply_arr`, `curry_apply`, `vm_run`, `call_foreign`, and similar names) to its enclosing C function in `src/*.c`, `src/*.cpp` and `modules/*/*`, then looked up the Scheme names those functions are registered under. A callback made through a helper with another name is missed. 104 functions were found. Treat the lists as a floor.
 

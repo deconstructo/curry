@@ -94,7 +94,7 @@ All symbols are interned — pointer equality is identity. Pre-interned special-
 
 ### Evaluator (`src/runtime.c`, `src/eval.h`, `src/vm.c`)
 
-The bytecode compiler (`src/compiler*.c`) and the VM (`src/vm.c`) are the only evaluator: `eval`, `load`, module loading and `import`/`define-library` all compile and run (`vm_eval`); the tree-walking interpreter (`eval()`, `tree-eval`) was removed in phase B2 (`docs/thoughts/eval-elimination-b2-2026-11-29.md`). A compile error in a special form raises a Scheme error. Exception handling: one thread-local stack of control records (`src/runtime.c`, `CTL_*`: handlers, wind frames, live call/cc); `SCM_PROTECT` pushes a handler record around a `setjmp`, and raise unwinds through the records. `call/cc` gives upward-only escape continuations (full first-class continuations are deferred).
+The bytecode compiler (`src/compiler*.c`) and the VM (`src/vm.c`) are the only evaluator: `eval`, `load`, module loading and `import`/`define-library` all compile and run (`vm_eval`); the tree-walking interpreter (`eval()`, `tree-eval`) was removed in phase B2 (`docs/archive/eval-elimination-b2-2026-11-29.md`). A compile error in a special form raises a Scheme error. Exception handling: one thread-local stack of control records (`src/runtime.c`, `CTL_*`: handlers, wind frames, live call/cc); `SCM_PROTECT` pushes a handler record around a `setjmp`, and raise unwinds through the records. `call/cc` gives upward-only escape continuations (full first-class continuations are deferred).
 
 CL-style condition system (`src/condition.h`): `handler-bind` installs non-unwinding handlers; `with-restarts` / `invoke-restart` provide restarts. `with-restarts` snapshots VM state before the body and restores it before running a restart thunk.
 

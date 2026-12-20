@@ -1,6 +1,6 @@
 # Full continuations: design
 
-Status: design note, 2026-12-19. **No code has changed.** It records the decisions taken on 2026-12-19, the facts checked against `main` (052a907b), the design that follows, and what is still unverified. It answers questions Q2, Q3 and Q8 of `concurrency-continuations-b3-2026-11-30.md`. Questions Q1, Q4, Q5, Q6 and Q7 of that note (green threads, an `ExecContext`, scheduling, cancellation) are **not** decided here and are not started.
+Status: design note, 2026-12-19. **No code has changed.** It records the decisions taken on 2026-12-19, the facts checked against `main` (052a907b), the design that follows, and what is still unverified. It answers questions Q2, Q3 and Q8 of `../thoughts/concurrency-continuations-b3-2026-11-30.md`. Questions Q1, Q4, Q5, Q6 and Q7 of that note (green threads, an `ExecContext`, scheduling, cancellation) are **not** decided here and are not started.
 
 ## 1. Decisions (Scáth, 2026-12-19)
 

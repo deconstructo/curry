@@ -127,7 +127,7 @@
 - `equal?` no longer recurses on the C stack, so deeply nested data is compared instead of raising `stack-overflow`. In a GCC 16 Release build the limit had been under 100,000 levels (#652).
 - Built with GNU readline, the REPL no longer writes prompts and echoes to stdout when input is piped (#653).
 
-**New: for developers.** Test suites `do_loop` (#644), `add_mul_first_arg` (#643, #650), `fixnum_gcd_add` (#646, #655) and `gc_defaults` (#645), each also run with `CURRY_JIT=force`. `docs/thoughts/performance-profile-2026-12.md` records what was done for each item of the profile.
+**New: for developers.** Test suites `do_loop` (#644), `add_mul_first_arg` (#643, #650), `fixnum_gcd_add` (#646, #655) and `gc_defaults` (#645), each also run with `CURRY_JIT=force`. `docs/archive/performance-profile-2026-12.md` records what was done for each item of the profile.
 
 **Known limits.** `(+ -0.0 0)` is `0.0` where treating the exact `0` as an identity would give `-0.0`; undecided (#650). `(gcd 4.0 6)` and `(lcm 32.0 -36)` raise where R7RS gives `2.0` and `288.0` (#661). The `sampler` test failed once on a loaded Linux runner with `CURRY_JIT=force` (#660), and the `mcp` test waits fixed times for its server and fails on a heavily loaded machine (#656).
 
@@ -137,7 +137,7 @@
 
 **Fixed.** The sampler no longer holds the thread registry lock while it waits for samples, which could stall a thread starting or ending during a sample (#640). Function names are cut at a character boundary, keeping 63 bytes, and the stack key is built with a bounds-checked append.
 
-**New: for developers.** `tests/bench_numeric.scm` benchmarks the numeric tower and core calls, and `docs/thoughts/performance-profile-2026-12.md` records the profile of the core and numeric tower with the experiments tried (#647).
+**New: for developers.** `tests/bench_numeric.scm` benchmarks the numeric tower and core calls, and `docs/archive/performance-profile-2026-12.md` records the profile of the core and numeric tower with the experiments tried (#647).
 
 ### 1.37.0 - 2026-12-12
 

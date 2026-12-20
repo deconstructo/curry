@@ -1,7 +1,7 @@
 /*
  * Runtime support for Curry Scheme (formerly the surviving half of eval.c;
  * the tree-walking evaluator was deleted in phase B2,
- * docs/thoughts/eval-elimination-b2-2026-11-29.md).
+ * docs/archive/eval-elimination-b2-2026-11-29.md).
  *
  * This file holds everything eval.h exposes: the control records and the
  * exception/condition system, dynamic-wind, the JIT call-depth guard,
@@ -1174,7 +1174,7 @@ bool jit_arith_tainted(void) {
  *                  refused
  *
  * The JIT translates the chunk's bytecode (src/llvm/bcjit.cpp); see
- * docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md. There used to
+ * docs/archive/jit-bytecode-translator-plan-2026-11-15.md. There used to
  * be a second backend that compiled hot closures from their source form
  * (CURRY_JIT_BACKEND=source); it is gone, with src/llvm/codegen.cpp.
  *

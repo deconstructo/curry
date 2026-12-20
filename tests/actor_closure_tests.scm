@@ -1,6 +1,6 @@
 ;;; What an actor sees of the variables its closure captures (#448), once a
 ;;; captured variable that is assigned lives in a heap box
-;;; (docs/thoughts/assignment-conversion-448-2026-11-29.md): the parent and
+;;; (docs/archive/assignment-conversion-448-2026-11-29.md): the parent and
 ;;; the actor share it, however the closure got to the actor. These checks
 ;;; describe the behaviour after that change; the file is registered in
 ;;; tests/CMakeLists.txt when the change lands.
