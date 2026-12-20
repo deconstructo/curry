@@ -993,16 +993,24 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
     if (deep) {
         const char *why = vm_frames_barrier();
         if (why) full_cont_refuse(why);
-        ReentryRec *rr = (ReentryRec *)ctl_find_reentry();
-        if (!rr) full_cont_refuse("there is no outermost vm_run to return to");
         /* The handlers' jmp_bufs are in the dispatch loops' C frames, which
          * are about to be abandoned (all of them, the outermost loop too). */
         if (vm->handler_count != 0)
             full_cont_refuse("entered from deeper in the C stack (a nested vm_run or native code) "
                              "while an exception handler is installed");
+        ReentryRec *rr = (ReentryRec *)ctl_find_reentry();
+        if (!rr) full_cont_refuse("there is no outermost vm_run to return to");
+        /* Plumbing pushes no control records, so any record above the
+         * outermost vm_run's belongs to a C frame that is about to be
+         * abandoned (an escape continuation's jmp_buf, a wind action): a
+         * frame the classification above took for plumbing when it was not
+         * (see vm_frames_barrier). Its record would outlive its frame. */
+        if (!ctl_is_top(rr))
+            full_cont_refuse("entered from deeper in the C stack while a C primitive has control records "
+                             "installed (call/cc, dynamic-wind, with-mutex, ...)");
         vm->pend_k = vptr(k);
         vm->pend_val = result;
-        longjmp(rr->jb, 1);
+        _longjmp(rr->jb, 1);
     }
     return full_cont_install(fc, result, frame_out);
 }
@@ -1295,14 +1303,22 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
  * and if that call is of a bytecode closure, the C frames between are
  * plumbing; any other callee (a primitive such as map) is a C function with
  * state of its own. A frame already marked FRAME_FIXUP lost its C caller in a
- * re-entry. (A global callee is looked up now, so a program that redefines
- * the global during the call can make a barrier look like plumbing; the stack
- * layout is the same either way, so the worst result is a wrong answer, not
- * a bad access.)
+ * re-entry. (A global callee is looked up now, not when the call was made, so
+ * a program that redefines a global during the call can make a barrier look
+ * like plumbing. A callee that was pushed is read from the stack and is exact.
+ * The cost of the mistake is bounded where it would matter: entering from
+ * deeper refuses unless the outermost vm_run's record is the newest control
+ * record, which a primitive that installed one (call/cc, dynamic-wind, a
+ * handler) would not leave true; one that only holds a lock or a pinned
+ * buffer is abandoned and leaks it.)
  *
  * `(call/cc-full f)` with a global call/cc-full is plumbing too: the frame of
  * f hangs off the capture, and call/cc-full itself has no C frame. */
 static const char *vm_frames_barrier(void) {
+    /* The debugger's hook runs Scheme (vm_eval) between two instructions, where
+     * the saved ip is not after a call, so a frame it starts cannot be
+     * classified from its caller's code. */
+    if (vm_debug_active) return "the debugger is active";
     for (int i = 1; i < vm->frame_count; i++) {
         const CallFrame *f = &vm->frames[i];
         if (!(f->flags & FRAME_FROM_C) || (f->flags & FRAME_FIXUP)) continue;
@@ -1514,7 +1530,7 @@ val_t vm_run(BcClosure *top_closure, int argc) {
     rr.jit_depth = g_jit_call_depth;
     ctl_push(CTL_REENTRY, &rr);
     volatile bool resume = false;
-    if (setjmp(rr.jb) != 0) {
+    if (_setjmp(rr.jb) != 0) {   /* _setjmp: no signal mask to save or restore (a syscall on macOS) */
         resume = true;
         g_jit_call_depth = rr.jit_depth;
     }
@@ -1552,10 +1568,11 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
             { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
         frame             = &vm->frames[vm->frame_count++];
         frame->closure    = top_closure;
-        frame->flags      = FRAME_CALLEE_SLOT | FRAME_FROM_C;  /* the callee bit is irrelevant in practice: pop_frame's
-                                            frame_count==0 path never reads it
-                                            for the outermost frame, set for
-                                            consistency anyway */
+        frame->flags      = FRAME_CALLEE_SLOT | FRAME_FROM_C;  /* the outermost frame: pop_frame's
+                                            frame_count==0 path never reads the
+                                            callee bit; FROM_C is read by
+                                            vm_frames_barrier, but only for
+                                            frames above index 0 */
         frame->ip         = top_closure->chunk->code;
         frame->slots      = vm->sp - argc;
         frame->slot_count = vm_bind_args(top_closure, frame->slots, argc);

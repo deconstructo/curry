@@ -132,6 +132,8 @@ void *ctl_top_handler(void);
  * outermost vm_run is live; being a record, it goes away with whatever
  * unwinds past it, exactly as a handler's jmp_buf does. */
 void *ctl_find_reentry(void);
+/* True when p's record is the newest one: nothing was entered after it. */
+bool ctl_is_top(void *p);
 void *ctl_handler_below(void *h);
 #ifdef __cplusplus
 }

@@ -140,8 +140,8 @@
          (b (amb-list '(1 2 3 4 5))))
     (if (not (and (< a b) (= (+ a b) 7) (= (* a b) 12))) (fail!))
     (list a b)))
-;; Kept small on purpose: a function called 50 times is compiled to native
-;; code, and a native frame under a continuation is not supported yet.
+;; (full_continuations_native_tests.scm runs the same kind of search through
+;; native frames.)
 (check "amb finds two numbers with sum 7 and product 12" (t-amb) '(3 4))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

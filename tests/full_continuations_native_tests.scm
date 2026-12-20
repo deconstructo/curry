@@ -113,6 +113,29 @@
 (if (= cnt7 1) (saved 9))
 (check "tail capture in a nested vm_run, re-entered" r7 10)
 
+;; 9. A restored native frame whose caller is waiting on a TAIL call: the caller
+;; returns the value too (pop_frame's fixup loop). `cold9` is refused by the JIT
+;; (apply) and tail-calls the native `hot9`, which captures in a non-tail position.
+(define saved9 #f)
+(define (hot9) (+ 1 (call/cc-full (lambda (k) (set! saved9 k) 1))))
+(define (cold9) (apply + '(0)) (hot9))
+(warm hot9 100)
+(check-native "hot9 became native" hot9)
+(warm cold9 100)
+(if jit-wanted (check "cold9 is refused by the JIT" (string? (jit-refusal-reason cold9)) #t))
+(define cnt9 0)
+(define r9 (+ 100 (cold9)))
+(set! cnt9 (+ cnt9 1))
+(if (= cnt9 1) (saved9 6))
+(check "restored native frame under a tail-calling caller" r9 107)
+;; Two such callers in a chain.
+(define (cold9b) (apply + '(0)) (cold9))
+(define cnt9b 0)
+(define r9b (+ 1000 (cold9b)))
+(set! cnt9b (+ cnt9b 1))
+(if (= cnt9b 1) (saved9 7))
+(check "restored native frame under a chain of tail-calling callers" r9b 1008)
+
 ;; 8. Backtracking with a search that runs well past the JIT threshold.
 (define fail-stack '())
 (define (fail!) (if (null? fail-stack) (error "no more choices")

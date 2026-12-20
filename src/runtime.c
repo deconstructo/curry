@@ -155,6 +155,10 @@ static int ctl_find_catch(void) {
     return -1;
 }
 
+bool ctl_is_top(void *p) {
+    return ctl_stack.n > 0 && ctl_stack.recs[ctl_stack.n - 1].p == p;
+}
+
 void *ctl_find_reentry(void) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_REENTRY) return ctl_stack.recs[i].p;

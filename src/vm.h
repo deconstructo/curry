@@ -90,7 +90,8 @@ typedef struct {
      * contain, so a continuation needs to know it: when the frame returns
      * after a re-entry, its result goes where the VM caller's pending call
      * (found with chunk_pending_call) expects it, not to a C frame. Nothing
-     * reads FRAME_FROM_C only to classify a stack (vm_frames_barrier).
+     * but vm_frames_barrier (which classifies a stack for capture and entry)
+     * and the code that sets FRAME_FIXUP below.
      * FRAME_FIXUP: set on a FRAME_FROM_C frame when a full continuation is
      * entered. Its C caller is gone, so when it returns, pop_frame also
      * removes the operands of the caller's pending call (found with
