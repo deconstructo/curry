@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797759415253,
+  "lastUpdate": 1797759883627,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35485,6 +35485,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 103.4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7da71f178d41630b84e453ccf796450582a82d14",
+          "message": "Merge pull request #837 from deconstructo/fix/sqlite-stmt-db\n\nsqlite: close with sqlite3_close_v2, so a close under a live statement is not lost (#834)",
+          "timestamp": "2026-12-20T20:43:32+11:00",
+          "tree_id": "faae2cf3f14f62a6cc76d9a6be0473e3be15f772",
+          "url": "https://github.com/deconstructo/curry/commit/7da71f178d41630b84e453ccf796450582a82d14"
+        },
+        "date": 1797759882342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.357,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.765,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 107.791,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 118.693,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 44.137,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 60.332,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 53.253,
             "unit": "ms"
           }
         ]
