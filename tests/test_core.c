@@ -14,6 +14,7 @@
 #include "opcode.h"
 #include "vm.h"
 #include "builtins.h"
+#include "core_library.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -45,6 +46,8 @@ static void init(void) {
      * case, which segfaulted on a NULL _Thread_local `vm` (vm.c) -- this
      * gap was always latent, just never previously exercised. */
     fprintf(stderr, "vm_init\n"); vm_init();
+    /* map, for-each and vector-map are Scheme definitions (src/core.scm). */
+    fprintf(stderr, "core_library_load\n"); core_library_load();
     fprintf(stderr, "init done\n");
 }
 

@@ -4743,7 +4743,7 @@ void builtins_register(val_t env) {
     DEF("list->vector",prim_list_to_vector,1,1); DEF("vector-fill!",prim_vector_fill,2,4);
     DEF("vector-copy",prim_vector_copy,1,3);
     DEF("vector-copy!",prim_vector_copy_bang,3,5);
-    DEF("vector-map",prim_vector_map,2,-1);
+    DEF("%vector-map-c",prim_vector_map,2,-1);   /* vector-map is Scheme (src/core.scm) */
     DEF("vector-for-each",prim_vector_for_each,2,-1);
     DEF("vec3-project-batch",prim_vec3_project_batch,8,8);
 
@@ -4808,7 +4808,7 @@ void builtins_register(val_t env) {
     DEF("null-environment",prim_null_environment,1,1);
     DEF("scheme-report-environment",prim_report_environment,1,1);
     DEF("apply",prim_apply,2,-1);
-    DEF("for-each",prim_for_each,2,-1);
+    DEF("%for-each-c",prim_for_each,2,-1);   /* for-each is Scheme (src/core.scm) */
     DEF("filter",prim_filter,2,2); DEF("fold-left",prim_fold,3,3); DEF("fold-right",prim_fold_right,3,3);
     DEF("not",prim_not,1,1);
     DEF("force",prim_force,1,1); DEF("make-promise",prim_make_promise,1,1);
