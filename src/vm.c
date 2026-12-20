@@ -2340,7 +2340,7 @@ retry_tail:
              * CallFrame::flags (FRAME_CALLEE_SLOT) (vm.h) now lets pop_frame handle
              * a frame with no callee slot correctly, so the callee is
              * simply never pushed, matching Kaappi's own design (see
-             * docs/thoughts/performance-chez-kaappi.md §4.1) and actually
+             * docs/archive/performance-chez-kaappi.md §4.1) and actually
              * delivering the dispatch-iteration saving. Every non-
              * BcClosure callee still goes through call_foreign here
              * exactly as OP_CALL itself does, which is what makes this

@@ -166,7 +166,7 @@ sections.
 
 ### Performance
 
-Full status lives in `docs/thoughts/performance-chez-kaappi.md` (version
+Full status lives in `docs/archive/performance-chez-kaappi.md` (version
 2, 2026-08-18, verified against v1.21.0) — check that document directly
 before starting any performance work rather than trusting a summary here
 to stay current. As of this roadmap's own update (2026-08-29), one thing
@@ -198,7 +198,7 @@ Still not implemented — `setjmp`/`longjmp` escape-only `call/cc` remains
 the whole story (covers `call/ec`, `guard`, `dynamic-wind` exits; does
 not cover re-entering a continuation after its dynamic extent has
 returned). The target strategy was decided in
-`docs/thoughts/performance-chez-kaappi.md` §4.4 — VM frame-stack copying
+`docs/archive/performance-chez-kaappi.md` §4.4 — VM frame-stack copying
 for genuine multi-shot capture, CPS conversion explicitly rejected (see
 "Decided against") — but blocked on Tier 4 above: the frame-copying
 approach needs `eval()`'s remaining callers gone first, since a
@@ -661,7 +661,7 @@ What actually got built, and how it differs from the sketch below:
 
 **The actual current GC roadmap was a separate, more ambitious rewrite**
 planned on the `gc-rewrite`/`gc-perf` branches, informed by
-`docs/thoughts/performance-chez-kaappi.md` (Chez/Kaappi lessons,
+`docs/archive/performance-chez-kaappi.md` (Chez/Kaappi lessons,
 2026-07-16): P0 benchmarking+CI → P1 LLVM statepoints → P2 safepoint
 protocol → P3 three-zone/BiBOP heap (homogeneous type+generation segments,
 replacing the ad hoc two-generation `mmap` regions above) → P4 precise
@@ -689,7 +689,7 @@ Nothing below has a branch, a commit, or a design doc yet. Kept as the
 original design sketch since it's still the intended shape, but note one
 open dependency: the continuation strategy this depends on (`(yield)`,
 coroutine frames as GC roots) needs to be checked against the hybrid
-`call/cc` decision in `docs/thoughts/performance-chez-kaappi.md` §4.4
+`call/cc` decision in `docs/archive/performance-chez-kaappi.md` §4.4
 (VM frame-stack copying for multi-shot capture, native + `setjmp` for the
 escape-only case, explicitly **not** CPS) before implementation starts —
 see "Decided against" below. LLVM coroutines and that continuation
@@ -1175,7 +1175,7 @@ LLM integration + sharing).
 
 Not everything below "not started" is simply un-gotten-to. Three things
 were evaluated and explicitly ruled out, recorded in
-`docs/thoughts/performance-chez-kaappi.md` (2026-07-16, surveying Chez
+`docs/archive/performance-chez-kaappi.md` (2026-07-16, surveying Chez
 Scheme and the Kaappi implementation for lessons applicable to curry):
 
 - **No NaN-boxing migration.** Kaappi's flonum-unboxing win comes from

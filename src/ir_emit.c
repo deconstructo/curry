@@ -538,7 +538,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         if (vis_symbol(head) && !is_keyword_symbol(head) &&
             (n->as.call.global_only ||
              (resolve_local(c, head) < 0 && resolve_upvalue(c, head) < 0))) {
-            /* Tier 2.5 step 1 (docs/thoughts/performance-chez-kaappi.md §5,
+            /* Tier 2.5 step 1 (docs/archive/performance-chez-kaappi.md §5,
              * item 2.5): open-code car/cdr instead of the ordinary fused-
              * global-call path below, when the call shape matches their
              * own fixed 1-arg arity exactly -- see OP_CAR/OP_CDR's own

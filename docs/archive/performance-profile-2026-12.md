@@ -6,7 +6,7 @@ confirmed, and which changes to make first. It changes no VM or numeric code. Th
 "after" numbers are in `performance-profile-2026-12-experiments.patch` and are not production code (see
 "How far to trust the experiments").
 
-Earlier plans: `performance-chez-kaappi.md` (priorities from Chez and Kaappi) and `profiling-uplift-plan.md`
+Earlier plans: `performance-chez-kaappi.md` (priorities from Chez and Kaappi) and `../thoughts/profiling-uplift-plan.md`
 (profiling tools). This document does not repeat them. It adds measurements.
 
 ## Summary
@@ -359,7 +359,7 @@ options on both sides.
 9. **Flonum unboxing and inline flonum arithmetic in the bytecode JIT** (Tier 4 of `performance-chez-kaappi.md`). After
    findings 1, 2 and 5, flonum loops still allocate a box per operation. This is the way to a large further gain for
    numeric kernels, and also the largest piece of work.
-10. **Tier attribution in the sampling profiler** (phase 3 of `profiling-uplift-plan.md`), so JIT time is no longer
+10. **Tier attribution in the sampling profiler** (phase 3 of `../thoughts/profiling-uplift-plan.md`), so JIT time is no longer
     charged to the bytecode caller. It does not make curry faster; it makes the next round of measurements easier.
 
 ### Not recommended now

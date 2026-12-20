@@ -1643,7 +1643,7 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
 /* ── Public API ──────────────────────────────────────────────────────── */
 
 /* ── Boxes for captured, assigned variables (#448) ──────────────────────
- * docs/thoughts/assignment-conversion-448-2026-11-29.md. A variable that a
+ * docs/archive/assignment-conversion-448-2026-11-29.md. A variable that a
  * closure captures and a set! assigns lives in a box (a pair used as a
  * cell), so every closure on every thread shares it. Whether a variable is
  * both is known only after the whole top-level form is compiled, so the form

@@ -477,7 +477,7 @@ typedef struct Continuation {
     val_t result;    /* written before longjmp */
     void *full;      /* FullCont (vm.c): a copy of the VM frames and stack, which
                         can be entered more than once; NULL for an escape-only
-                        continuation. See docs/thoughts/full-continuations-design-2026-12-19.md */
+                        continuation. See docs/archive/full-continuations-design-2026-12-19.md */
 } Continuation;
 
 /* Message queue (ring buffer, grown as needed) */

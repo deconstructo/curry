@@ -207,7 +207,7 @@ each step useful on its own:
    stores that bypass it.
 3. Write our own non-moving collector, still stopping all threads:
    memory divided into segments of one object size each (BiBOP, see
-   `docs/thoughts/performance-chez-kaappi.md` §3.2), per-thread
+   `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links.
    It replaces Boehm.
 4. Mark while threads keep running, with short pauses only at the start

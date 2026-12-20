@@ -3,7 +3,7 @@
 **Status: a plan, partly built.** This page says what exists, what is
 planned, and what is still undecided. It is a reference for the design. The
 reasoning, the measurements and the decision history are in
-[`../thoughts/full-continuations-design-2026-12-19.md`](../thoughts/full-continuations-design-2026-12-19.md)
+[`../archive/full-continuations-design-2026-12-19.md`](../archive/full-continuations-design-2026-12-19.md)
 and
 [`../thoughts/core-library-and-ffi-audit-2026-12-19.md`](../thoughts/core-library-and-ffi-audit-2026-12-19.md).
 Plain `call/cc` is the full continuation since step 6 (see

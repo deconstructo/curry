@@ -19,7 +19,7 @@
  * JITC_BYTECODE in JitClosure.hdr.flags says which one a T_JITCLOSURE
  * holds; jit_invoke below passes the right third argument.
  *
- * See docs/thoughts/jit-bytecode-translator-plan-2026-11-15.md.
+ * See docs/archive/jit-bytecode-translator-plan-2026-11-15.md.
  */
 
 #include <stdint.h>

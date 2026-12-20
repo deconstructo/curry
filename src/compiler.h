@@ -111,7 +111,7 @@ bool compiler_ir_optimize_check(val_t expr);
  * compiler.c for the full contract. */
 bool compiler_ir_inline_fired_check(val_t expr);
 
-/* Tier 2.6 step 1 (docs/thoughts/performance-chez-kaappi.md §5, item 2.6):
+/* Tier 2.6 step 1 (docs/archive/performance-chez-kaappi.md §5, item 2.6):
  * exposes ir_lower()+ir_optimize() as a public entry point, real
  * groundwork toward eventually pointing src/llvm/codegen.cpp at the IR
  * instead of raw S-expressions -- but NOT, on its own, a tree codegen.cpp

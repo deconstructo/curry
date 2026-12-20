@@ -94,7 +94,7 @@ imports.
 ## The IR
 
 `src/ir.h` defines a small tree IR. It is called "Tier 2.1" in the
-performance plan (`docs/thoughts/performance-chez-kaappi.md`, section 5).
+performance plan (`docs/archive/performance-chez-kaappi.md`, section 5).
 
 | Node | Meaning |
 |------|---------|

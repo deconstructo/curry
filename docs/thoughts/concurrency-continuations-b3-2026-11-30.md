@@ -2,7 +2,7 @@
 
 Status: discussion note, 2026-11-30. **No decisions are made here and no code has changed.** The note lists the questions, the facts that bear on each, the options, and what each option costs. A short section at the end says where I lean, marked as an opinion.
 
-Plan reference: phase B3 of the deficiencies plan; phase E (multi-shot `call/cc`, fibres, green threads) cannot start until these questions have answers. Earlier documents this joins: `fibres-design.md` (thread-backed fibres), `concurrency-uplift-plan.md` (stages and the green-thread blocker), `performance-chez-kaappi.md` section 4.4 (the continuation strategy chosen in June), `exception-model-design.md` (B1, now built).
+Plan reference: phase B3 of the deficiencies plan; phase E (multi-shot `call/cc`, fibres, green threads) cannot start until these questions have answers. Earlier documents this joins: `fibres-design.md` (thread-backed fibres), `concurrency-uplift-plan.md` (stages and the green-thread blocker), `../archive/performance-chez-kaappi.md` section 4.4 (the continuation strategy chosen in June), `../archive/exception-model-design.md` (B1, now built).
 
 ## 1. Why this note exists
 
@@ -62,7 +62,7 @@ Options:
 
 - **A. Stay escape-only.** Fibres as in `fibres-design.md` (one parked OS thread per fibre). No VM change. R7RS non-conformance stays listed.
 - **B. One-shot first, multi-shot later.** Covers every item in the table except backtracking and full conformance, at a fraction of the cost. The record layout from B1 does not rule multi-shot out.
-- **C. Multi-shot straight away.** One mechanism for everything, as in the June decision record (`performance-chez-kaappi.md` section 4.4: copy the VM frame stack, keep `setjmp` for escapes, keep continuation-free code native). Highest cost and risk, and it forces question 3 immediately.
+- **C. Multi-shot straight away.** One mechanism for everything, as in the June decision record (`../archive/performance-chez-kaappi.md` section 4.4: copy the VM frame stack, keep `setjmp` for escapes, keep continuation-free code native). Highest cost and risk, and it forces question 3 immediately.
 
 ### Q3. What does a continuation do across a C frame?
 
