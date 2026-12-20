@@ -772,7 +772,39 @@ static inline void prof_frame_tail(CallFrame *frame, const BcClosure *cl) {
 
 /* Pop the current frame and push `result` onto the caller's stack.
    Returns true if this was the outermost frame (caller should return). */
-static bool pop_frame(CallFrame **frame_ptr, val_t result) {
+/* The rare part of pop_frame: `frame` was restored by a full continuation and
+ * was made from C, and it has just been popped (vm->sp is below it). Its C
+ * caller is gone, so the caller is a VM frame waiting for a call, and the
+ * operands of that call are still on the stack: remove them. If the pending
+ * call was a tail call the caller returns this value too, so go on. */
+static bool __attribute__((noinline, cold)) pop_frame_fixup(CallFrame **frame_ptr, val_t result) {
+    for (;;) {
+        CallFrame *caller = &vm->frames[vm->frame_count - 1];
+        int pargc = 0; bool pslot = false;
+        int kind = chunk_pending_call(caller->closure->chunk, caller->ip, &pargc, &pslot, NULL);
+        if (kind < 1 || vm->sp - vm->stack < pargc + (pslot ? 1 : 0))
+            scm_raise_code(EC_CONTINUATION_EXPIRED,
+                           "full continuation: a restored frame has no call to return to (internal error)");
+        vm->sp -= pargc + (pslot ? 1 : 0);
+        if (kind == 1) break;
+        /* A tail call: the caller returns too. */
+        prof_frame_end(caller);
+        vm_close_upvalues(caller->slots);
+        vm->frame_count--;
+        if (vm->frame_count == 0) {
+            vm->sp = vm->stack;
+            *vm->sp++ = result;
+            return true;
+        }
+        vm->sp = caller->slots - ((caller->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+        if (!(caller->flags & FRAME_FIXUP)) break;
+    }
+    *vm->sp++ = result;
+    *frame_ptr = &vm->frames[vm->frame_count - 1];
+    return false;
+}
+
+static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_ptr, val_t result) {
     CallFrame *frame = *frame_ptr;
     prof_frame_end(frame);
     vm_close_upvalues(frame->slots);
@@ -785,7 +817,9 @@ static bool pop_frame(CallFrame **frame_ptr, val_t result) {
     }
     /* Remove callee (if this frame's calling convention reserved one --
      * see CallFrame::flags' own comment, vm.h) + args. */
-    vm->sp = frame->slots - ((frame->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+    uint8_t flags = frame->flags;
+    vm->sp = frame->slots - ((flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+    if (__builtin_expect(flags & FRAME_FIXUP, 0)) return pop_frame_fixup(frame_ptr, result);
     *vm->sp++ = result;
     *frame_ptr = &vm->frames[vm->frame_count - 1];
     return false;
@@ -795,16 +829,29 @@ static bool pop_frame(CallFrame **frame_ptr, val_t result) {
  *
  * A full continuation is a copy of the VM's frames and value stack. The
  * interpreter keeps every frame's resume point in frame->ip (nothing is
- * cached in a C local across a call), so the copy is a complete snapshot.
- * Open upvalues are closed first: a captured-and-assigned variable is boxed
- * by the compiler (#448), so closing copies a value that cannot change.
+ * cached in a C local across a call), and native code (bcjit.cpp) keeps its
+ * values in the same stack slots and marks frame->ip before every call, so
+ * the copy is a complete snapshot of both. Open upvalues are closed first: a
+ * captured-and-assigned variable is boxed by the compiler (#448), so closing
+ * copies a value that cannot change.
  *
- * Prototype limits, each raising continuation-expired with a message that
- * names it: the capture and the call must happen in the outermost vm_run
- * (entry_depth 0, so no C frame is between them and the base of the
- * stack); no native frame (g_jit_call_depth 0); and the same exception
- * handler and control-record depth at the call as at the capture. Wind
- * lists are not copied yet. */
+ * C frames. A frame made from C (FRAME_FROM_C: a nested vm_run, or native
+ * code) has a C caller that a copy does not contain. Two kinds exist.
+ *  - Plumbing: the caller's pending call names a bytecode closure, so the C
+ *    frames between are bcjit_call, apply_arr, jit_invoke, a nested vm_run
+ *    and a native function. They hold no state of their own. A continuation
+ *    may be captured through them and entered from them: entering abandons
+ *    them (a longjmp to the outermost vm_run) and resumes every restored
+ *    frame in the interpreter, and a restored FROM_C frame is marked
+ *    FRAME_FIXUP so that pop_frame also removes the caller's pending operands.
+ *  - Barriers: the pending call names anything else, a primitive such as map,
+ *    apply or for-each. Its C frame holds state, so capture and entry are
+ *    refused (continuation-expired, naming the limit) until it is converted.
+ *
+ * Other prototype limits: the same exception handlers and control-record
+ * depth at the call as at the capture, and no exception handler installed
+ * when entering from deeper in the C stack (the handlers' jmp_bufs are in the
+ * frames that are abandoned). Wind lists are not copied yet. */
 typedef struct FullCont {
     VM       *owner;       /* the VM (thread) it was captured on             */
     int       nframes;     /* frames copied                                  */
@@ -812,31 +859,53 @@ typedef struct FullCont {
     int       handlers;    /* vm->handler_count at capture                   */
     VmHandlerInfo *hsnap;  /* copy of vm->handler_stack[0 .. handlers)       */
     int       ctl;         /* ctl_depth() at capture                         */
+    bool      ret;         /* the continuation is the return of the top frame (a tail call made
+                              from a frame that has a C caller): deliver the value, then return */
     CallFrame *frames;     /* copy; slots holds an offset from vm->stack     */
     val_t     *stack;      /* copy of vm->stack[0 .. nslots)                 */
 } FullCont;
 
+/* What the outermost vm_run (one that starts with no frames) leaves on the
+ * control stack: the target of a full continuation entered from deeper in the
+ * C stack. Being a record, it is gone when anything unwinds past that vm_run,
+ * so it is never found stale. The jmp_buf is in vm_run, not in the dispatch
+ * loop: a setjmp in that function slowed tight loops by 2%. The cost is that
+ * the loop's own C frame is abandoned too, and the handlers of
+ * OP_PUSH_HANDLER keep their jmp_bufs in it, so entering from deeper is
+ * refused while one is installed. */
+typedef struct ReentryRec {
+    jmp_buf  jb;
+    int      jit_depth;    /* g_jit_call_depth when the vm_run started */
+} ReentryRec;
+
+static const char *vm_frames_barrier(void);
+
 static void full_cont_refuse(const char *why) {
     scm_raise_code(EC_CONTINUATION_EXPIRED, "full continuation: %s (prototype limit)", why);
-}
-
-static void full_cont_check_site(int entry_depth) {
-    if (entry_depth != 0) full_cont_refuse("used through a C frame (map, for-each, apply, ...)");
-    if (g_jit_call_depth != 0) full_cont_refuse("used with native code on the stack");
 }
 
 /* The continuation of the call at the top frame: `argc` operands (and the
  * callee if has_callee_slot) are still on the stack and are not part of it;
  * its result goes where they are. If `tail`, the call is the frame's last
  * act, so the continuation is the frame's own return. */
-static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int entry_depth) {
-    full_cont_check_site(entry_depth);
+static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_callee_slot, bool tail) {
+    const char *why = vm_frames_barrier();
+    if (why) full_cont_refuse(why);
     CallFrame *top = &vm->frames[vm->frame_count - 1];
     int nframes = vm->frame_count;
     val_t *end  = vm->sp - argc - (has_callee_slot ? 1 : 0);
+    bool ret = false;
     if (tail) {
-        nframes -= 1;
-        end = top->slots - ((top->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+        if (top->flags & FRAME_FROM_C) {
+            /* Native code makes a tail call as a call followed by a return,
+             * and a nested vm_run frame has a C caller. Keep the frame: the
+             * value is delivered to it and it returns, which pop_frame does
+             * with the caller's pending-call fixup. */
+            ret = true;
+        } else {
+            nframes -= 1;
+            end = top->slots - ((top->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+        }
     }
     vm_close_upvalues(vm->stack);
     FullCont *fc = (FullCont *)gc_alloc(sizeof *fc);
@@ -847,6 +916,7 @@ static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int en
     fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
     memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
     fc->ctl      = ctl_depth();
+    fc->ret      = ret;
     fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes ? nframes : 1) * sizeof(CallFrame));
     fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots ? fc->nslots : 1) * sizeof(val_t));
     memcpy(fc->stack, vm->stack, (size_t)fc->nslots * sizeof(val_t));
@@ -860,16 +930,51 @@ static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail, int en
     return vptr(k);
 }
 
-/* Enter a full continuation with `result`. Returns true if the vm_run
- * must return the value now (the continuation is the end of the program
- * or of the form), false if the interpreter continues in the new top frame. */
-static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, CallFrame **frame_out) {
+/* Put the copy in place of the VM's frames and stack and give it `result`.
+ * Returns true if the vm_run must return the value now (the continuation is
+ * the end of the program or of the form), false if the interpreter continues
+ * in the new top frame (*frame_out). */
+static bool __attribute__((noinline)) full_cont_install(FullCont *fc, val_t result, CallFrame **frame_out) {
+    vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
+    if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
+        scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
+    memcpy(vm->stack, fc->stack, (size_t)fc->nslots * sizeof(val_t));
+    for (int i = 0; i < fc->nframes; i++) {
+        vm->frames[i] = fc->frames[i];
+        vm->frames[i].slots = vm->stack + (intptr_t)fc->frames[i].slots;
+        /* Profiling state is a start time taken at the original call; the
+         * time since then is not this procedure's. prof_cl is the validity key. */
+        vm->frames[i].prof_cl = NULL;
+        vm->frames[i].prof_start_ns = 0;
+        /* The C caller of a frame made from C is not in the copy; when this
+         * frame returns, pop_frame must remove the caller's pending operands. */
+        if (i > 0 && (vm->frames[i].flags & FRAME_FROM_C)) vm->frames[i].flags |= FRAME_FIXUP;
+    }
+    vm->frame_count = fc->nframes;
+    vm->sp = vm->stack + fc->nslots;
+    *vm->sp++ = result;
+    if (fc->nframes == 0) return true;
+    *frame_out = &vm->frames[fc->nframes - 1];
+    if (fc->ret) {
+        val_t r = *--vm->sp;
+        bool done = pop_frame(frame_out, r);
+        return done;
+    }
+    return false;
+}
+
+/* Enter a full continuation with `result`. `deep` is true when C frames of
+ * the current stack lie between here and the outermost vm_run (a nested
+ * vm_run, or native code): they are plumbing (checked), so they are
+ * abandoned by a longjmp to the outermost vm_run, which then installs the
+ * copy. Otherwise the interpreter installs it in place. Returns as
+ * full_cont_install; with `deep` it does not return. */
+static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t result, bool deep, CallFrame **frame_out) {
     FullCont *fc = (FullCont *)k->full;
     /* The frames and slots are a copy of one thread's VM. Another thread has
      * its own stack and its own control records, and copying these in would
      * run this thread on frames of a different one. */
     if (fc->owner != vm) full_cont_refuse("called on a different thread than it was captured on");
-    full_cont_check_site(entry_depth);
     if (vm->handler_count != fc->handlers || ctl_depth() != fc->ctl)
         full_cont_refuse("entered under a different exception handler or control record than it was captured under");
     /* The same number of handlers is not the same handlers. A handler's catch
@@ -885,30 +990,35 @@ static bool full_cont_enter(Continuation *k, val_t result, int entry_depth, Call
             full_cont_refuse("entered under a different exception handler than it was captured under "
                              "(for example, from another top-level form)");
     }
-    vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
-    if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
-        scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
-    memcpy(vm->stack, fc->stack, (size_t)fc->nslots * sizeof(val_t));
-    for (int i = 0; i < fc->nframes; i++) {
-        vm->frames[i] = fc->frames[i];
-        vm->frames[i].slots = vm->stack + (intptr_t)fc->frames[i].slots;
-        /* Profiling state is a start time taken at the original call; the
-         * time since then is not this procedure's. prof_cl is the validity key. */
-        vm->frames[i].prof_cl = NULL;
-        vm->frames[i].prof_start_ns = 0;
+    if (deep) {
+        const char *why = vm_frames_barrier();
+        if (why) full_cont_refuse(why);
+        /* The handlers' jmp_bufs are in the dispatch loops' C frames, which
+         * are about to be abandoned (all of them, the outermost loop too). */
+        if (vm->handler_count != 0)
+            full_cont_refuse("entered from deeper in the C stack (a nested vm_run or native code) "
+                             "while an exception handler is installed");
+        ReentryRec *rr = (ReentryRec *)ctl_find_reentry();
+        if (!rr) full_cont_refuse("there is no outermost vm_run to return to");
+        /* Plumbing pushes no control records, so any record above the
+         * outermost vm_run's belongs to a C frame that is about to be
+         * abandoned (an escape continuation's jmp_buf, a wind action): a
+         * frame the classification above took for plumbing when it was not
+         * (see vm_frames_barrier). Its record would outlive its frame. */
+        if (!ctl_is_top(rr))
+            full_cont_refuse("entered from deeper in the C stack while a C primitive has control records "
+                             "installed (call/cc, dynamic-wind, with-mutex, ...)");
+        vm->pend_k = vptr(k);
+        vm->pend_val = result;
+        _longjmp(rr->jb, 1);
     }
-    vm->frame_count = fc->nframes;
-    vm->sp = vm->stack + fc->nslots;
-    *vm->sp++ = result;
-    if (fc->nframes == 0) return true;
-    *frame_out = &vm->frames[fc->nframes - 1];
-    return false;
+    return full_cont_install(fc, result, frame_out);
 }
 
 val_t prim_call_cc_full(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;
     scm_raise_code(EC_CONTINUATION_EXPIRED,
-                   "call/cc-full: not called directly from the interpreter (prototype limit)");
+                   "call/cc-full: not called directly from the interpreter or native code (prototype limit)");
 }
 
 /* What the call opcodes do with a callee that is not a bytecode closure and
@@ -919,11 +1029,13 @@ val_t prim_call_cc_full(int ac, val_t *av, void *ud) {
  *   2  callee was a full continuation: the interpreter is in the new top
  *      frame (*frame_out), the result is pushed
  *   3  the same, but vm_run must return the pushed value
- *   0  neither */
-static int vm_special_call(val_t callee, int argc, bool has_callee_slot, bool tail,
+ *   0  neither
+ * `entry_depth` is the vm_run's: not 0 means C frames lie between this loop
+ * and the outermost vm_run. */
+static int __attribute__((noinline)) vm_special_call(val_t callee, int argc, bool has_callee_slot, bool tail,
                            int entry_depth, CallFrame **frame_out, val_t *callee_out) {
     if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full && argc == 1) {
-        val_t k = full_cont_capture(argc, has_callee_slot, tail, entry_depth);
+        val_t k = full_cont_capture(argc, has_callee_slot, tail);
         val_t proc = vm->sp[-1];
         if (!vis_proc(proc)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "call/cc-full: not a procedure");
         vm->sp[-1] = k;                                  /* the argument is k  */
@@ -941,7 +1053,7 @@ static int vm_special_call(val_t callee, int argc, bool has_callee_slot, bool ta
             result = make_values_from_list(lst);
         }
         vm->sp -= argc + (has_callee_slot ? 1 : 0);
-        return full_cont_enter(as_cont(callee), result, entry_depth, frame_out) ? 3 : 2;
+        return full_cont_enter(as_cont(callee), result, entry_depth != 0, frame_out) ? 3 : 2;
     }
     return 0;
 }
@@ -1184,6 +1296,58 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
     return gslot_load(slot);
 }
 
+/* Why the C frames under the current VM frames cannot be abandoned or copied,
+ * or NULL when there are none that matter. A frame made from C has a C caller
+ * that is on the C stack now, and what that caller is decides everything:
+ * the frame below it (its caller in the frame stack) is waiting for a call,
+ * and if that call is of a bytecode closure, the C frames between are
+ * plumbing; any other callee (a primitive such as map) is a C function with
+ * state of its own. A frame already marked FRAME_FIXUP lost its C caller in a
+ * re-entry. (A global callee is looked up now, not when the call was made, so
+ * a program that redefines a global during the call can make a barrier look
+ * like plumbing. A callee that was pushed is read from the stack and is exact.
+ * The cost of the mistake is bounded where it would matter: entering from
+ * deeper refuses unless the outermost vm_run's record is the newest control
+ * record, which a primitive that installed one (call/cc, dynamic-wind, a
+ * handler) would not leave true; one that only holds a lock or a pinned
+ * buffer is abandoned and leaks it.)
+ *
+ * `(call/cc-full f)` with a global call/cc-full is plumbing too: the frame of
+ * f hangs off the capture, and call/cc-full itself has no C frame. */
+static const char *vm_frames_barrier(void) {
+    /* The debugger's hook runs Scheme (vm_eval) between two instructions, where
+     * the saved ip is not after a call, so a frame it starts cannot be
+     * classified from its caller's code. */
+    if (vm_debug_active) return "the debugger is active";
+    for (int i = 1; i < vm->frame_count; i++) {
+        const CallFrame *f = &vm->frames[i];
+        if (!(f->flags & FRAME_FROM_C) || (f->flags & FRAME_FIXUP)) continue;
+        const CallFrame *caller = &vm->frames[i - 1];
+        int argc = 0, gci = -1; bool cslot = false;
+        int kind = chunk_pending_call(caller->closure->chunk, caller->ip, &argc, &cslot, &gci);
+        if (kind < 1) return "used through a C frame that is not a call";
+        if (!cslot && gci == CHUNK_CALLEE_SELF) continue;   /* the running closure called itself */
+        val_t callee;
+        if (cslot) {
+            const val_t *ops_top = f->slots - ((f->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
+            if (ops_top - vm->stack < argc + 1) return "used through a C frame (unexpected stack layout)";
+            callee = ops_top[-argc - 1];
+        } else {
+            const Chunk *ch = caller->closure->chunk;
+            if (gci < 0 || gci >= ch->const_len) return "used through a C frame (unexpected call site)";
+            EnvFrame *root = as_env(ch->target_env == V_VOID ? GLOBAL_ENV : ch->target_env);
+            uint32_t ver; bool inherited;
+            val_t *slot = lookup_global_slot_for_load(root, ch->constants[gci], &ver, &inherited);
+            if (!slot) return "used through a C frame (the callee is not bound)";
+            callee = gslot_load(slot);
+        }
+        if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full) continue;
+        if (!vis_bcclosure(callee))
+            return "used through a C frame (a primitive such as map, apply or for-each)";
+    }
+    return NULL;
+}
+
 /* Tier 2.5 step 1: shared fast path for every open-coded 1-argument
  * primitive opcode (OP_CAR/OP_CDR/OP_NULLP/OP_PAIRP) -- see opcode.h's
  * own comment on this whole opcode group for the full redefinition-
@@ -1327,7 +1491,7 @@ static inline BcClosure *make_closure_capturing(BcClosure *encl, val_t *slots,
  * the call site knows: the argument count. A disagreement means the saved ip
  * is not the offset after the call, or an operand size in the decoder is
  * wrong, and a re-entered continuation would put its result in the wrong
- * slot. 0 (a tail call, an apply) is fine. Only every 64th call is checked
+ * slot. 0 (an apply, say) is fine. Only every 64th call is checked
  * after the first 4096, because the decoder walks the caller's code from its
  * start. */
 static void vm_check_pending_call(int argc) {
@@ -1337,8 +1501,8 @@ static void vm_check_pending_call(int argc) {
     if (vm->frame_count < 1) return;
     const CallFrame *caller = &vm->frames[vm->frame_count - 1];
     int dargc = 0; bool slot = false;
-    int r = chunk_pending_call(caller->closure->chunk, caller->ip, &dargc, &slot);
-    if (r < 0 || (r == 1 && dargc != argc)) {
+    int r = chunk_pending_call(caller->closure->chunk, caller->ip, &dargc, &slot, NULL);
+    if (r < 0 || ((r == 1 || r == 2) && dargc != argc)) {
         fprintf(stderr, "curry: pending call at ip offset %d of %s decoded as %d (argc %d, expected %d)\n",
                 (int)(caller->ip - caller->closure->chunk->code),
                 caller->closure->chunk->name ? caller->closure->chunk->name : "?", r, dargc, argc);
@@ -1351,7 +1515,31 @@ static void vm_check_pending_call(int argc) {
 
 /* ── Main dispatch loop ──────────────────────────────────────────────── */
 
+static val_t vm_run_loop(BcClosure *top_closure, int argc) __attribute__((noinline));
+
+/* vm_run starts a dispatch loop for top_closure. The one that starts with no
+ * frames, the outermost, also leaves a CTL_REENTRY record: a full continuation
+ * entered from deeper in the C stack (a nested vm_run, native code) abandons
+ * those frames, the outermost loop's own among them, with a longjmp to it,
+ * and a new loop installs the continuation (top_closure NULL). The record
+ * lives with this activation and is removed here; an exception that unwinds
+ * past it removes it with the other control records. */
 val_t vm_run(BcClosure *top_closure, int argc) {
+    if (__builtin_expect(vm->frame_count != 0, 1)) return vm_run_loop(top_closure, argc);
+    ReentryRec rr;
+    rr.jit_depth = g_jit_call_depth;
+    ctl_push(CTL_REENTRY, &rr);
+    volatile bool resume = false;
+    if (_setjmp(rr.jb) != 0) {   /* _setjmp: no signal mask to save or restore (a syscall on macOS) */
+        resume = true;
+        g_jit_call_depth = rr.jit_depth;
+    }
+    val_t r = resume ? vm_run_loop(NULL, 0) : vm_run_loop(top_closure, argc);
+    ctl_remove(&rr);
+    return r;
+}
+
+static val_t vm_run_loop(BcClosure *top_closure, int argc) {
     /* jmp_bufs for OP_PUSH_HANDLER frames active in this vm_run invocation.
      * Indexed by vm->handler_count at push time.  Must live on this C frame
      * so that longjmp targets remain valid for the duration of this call.
@@ -1371,21 +1559,33 @@ val_t vm_run(BcClosure *top_closure, int argc) {
     (void)vm_exn_handlers; /* suppress unused-var warning if no handlers pushed */
     const uint32_t my_run = ++vm->run_serial;   /* identifies this activation in handler records */
 
-    int entry_depth = vm->frame_count;  /* used to detect return from nested calls */
+    int entry_depth = top_closure ? vm->frame_count : 0;  /* used to detect return from nested calls */
     int module_ci = 0;                  /* operand of OP_MODULE_FORM(_W) */
     int global_ci = 0;                  /* callee of OP_(TAIL_)CALL_GLOBAL(_W) */
-    if (vm->frame_count >= vm->frames_max)
-        { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
-    CallFrame *frame  = &vm->frames[vm->frame_count++];
-    frame->closure    = top_closure;
-    frame->flags      = FRAME_CALLEE_SLOT | FRAME_FROM_C;  /* the callee bit is irrelevant in practice: pop_frame's
-                                        frame_count==0 path never reads it
-                                        for the outermost frame, set for
-                                        consistency anyway */
-    frame->ip         = top_closure->chunk->code;
-    frame->slots      = vm->sp - argc;
-    frame->slot_count = vm_bind_args(top_closure, frame->slots, argc);
-    prof_frame_begin(frame, top_closure, true);
+    CallFrame *frame;
+    if (top_closure) {
+        if (vm->frame_count >= vm->frames_max)
+            { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
+        frame             = &vm->frames[vm->frame_count++];
+        frame->closure    = top_closure;
+        frame->flags      = FRAME_CALLEE_SLOT | FRAME_FROM_C;  /* the outermost frame: pop_frame's
+                                            frame_count==0 path never reads the
+                                            callee bit; FROM_C is read by
+                                            vm_frames_barrier, but only for
+                                            frames above index 0 */
+        frame->ip         = top_closure->chunk->code;
+        frame->slots      = vm->sp - argc;
+        frame->slot_count = vm_bind_args(top_closure, frame->slots, argc);
+        prof_frame_begin(frame, top_closure, true);
+    } else {
+        /* vm_run's longjmp from full_cont_enter: the C frames above it are gone,
+         * and so is the loop that was running. Install the continuation that
+         * was being entered and go on in its top frame. */
+        Continuation *rk = as_cont(vm->pend_k);
+        val_t rv = vm->pend_val;
+        vm->pend_k = vm->pend_val = V_FALSE;
+        if (full_cont_install((FullCont *)rk->full, rv, &frame)) return *--vm->sp;
+    }
 
 #define READ_U8()    (*frame->ip++)
 #define READ_U16()   (frame->ip += 2, \
@@ -2854,6 +3054,26 @@ val_t bcjit_cons(Chunk *ch, int32_t ci, val_t a, val_t b) {
     return open_coded_cons(ch, ci, a, b);
 }
 
+/* (call/cc-full proc) made by native code. The frame on top of the VM stack is
+ * the native function's; its saved ip is the offset after the call, so the
+ * decoder says whether the callee was pushed and whether the call is a tail
+ * call. The operands are at args (with the callee just below when pushed),
+ * and vm->sp is just above them. Then proc is called with k as the interpreter
+ * does it: k replaces proc as the argument and proc takes the callee slot. */
+static val_t bcjit_call_cc_full(val_t *args) {
+    const CallFrame *top = &vm->frames[vm->frame_count - 1];
+    int pargc = 0; bool pslot = false;
+    int kind = chunk_pending_call(top->closure->chunk, top->ip, &pargc, &pslot, NULL);
+    if (kind < 1 || pargc != 1 || args + 1 != vm->sp)
+        full_cont_refuse("native code made the call in a way that cannot be captured");
+    val_t k = full_cont_capture(1, pslot, kind == 2);
+    val_t proc = args[0];
+    if (!vis_proc(proc)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "call/cc-full: not a procedure");
+    args[0] = k;
+    if (pslot) args[-1] = proc;
+    return bcjit_call(proc, 1, args);
+}
+
 val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
     /* One more level of C stack: apply_arr may run a nested vm_run, whose
      * frame is large (its handler table). Counting it here, as the source
@@ -2883,6 +3103,22 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
             *depth -= 2;
             return r;
         }
+    }
+    /* call/cc-full and a full continuation are native code's own to handle,
+     * as the interpreter handles them in vm_special_call. */
+    if (vis_prim(callee) && as_prim(callee)->fn == prim_call_cc_full && argc == 1)
+        return bcjit_call_cc_full(args);
+    if (vis_cont(callee) && as_cont(callee)->full) {
+        val_t result;
+        if (argc == 1) result = args[0];
+        else {
+            val_t lst = V_NIL;
+            for (int i = argc - 1; i >= 0; i--) lst = scm_cons(args[i], lst);
+            result = make_values_from_list(lst);
+        }
+        CallFrame *unused = NULL;
+        full_cont_enter(as_cont(callee), result, true, &unused);   /* does not return */
+        scm_raise_code(EC_CONTINUATION_EXPIRED, "full continuation: could not be entered from native code");
     }
     (*depth)++;
     val_t r = apply_arr(callee, argc, args);

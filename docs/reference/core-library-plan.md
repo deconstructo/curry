@@ -85,19 +85,34 @@ frame must go where the *VM caller's pending call* expects it. Two pieces
 exist for that:
 
 - `CallFrame::flags` has a `FRAME_FROM_C` bit, set where such frames are made.
-- `chunk_pending_call(chunk, ip, &argc, &callee_slot)` walks a chunk's code to
-  the instruction that ends at a saved `ip` and says whether it is `OP_CALL`
-  or `OP_CALL_GLOBAL`, with its argument count. A Debug build checks it
+- `chunk_pending_call(chunk, ip, &argc, &callee_slot, &global_ci)` walks a
+  chunk's code to the instruction that ends at a saved `ip`. It returns 1 for
+  `OP_CALL` and `OP_CALL_GLOBAL`, 2 for the tail forms (`OP_TAIL_CALL`,
+  `OP_TAIL_CALL_GLOBAL`, `OP_SELF_TAIL_CALL`), 0 for any other instruction
+  and -1 when `ip` is not an instruction boundary. It gives the argument
+  count, whether the callee was pushed, and the global's constant index
+  (`CHUNK_CALLEE_SELF` for a self tail call). A Debug build checks it
   against the real argument count at every sampled call from the
   interpreter and from native code, which also tests that the saved `ip` is
   the offset after the call in both.
 
 C code that merely forwards a call (`bcjit_call`, `apply_arr`, `jit_invoke`)
 is **transparent**: a continuation passes through it. Whether a C frame is
-transparent is decided when a continuation is captured, from the caller's
-pending call: if its callee is a bytecode closure the frame in between is
-plumbing; if it is a primitive such as `map` it is a barrier. This costs
-nothing on the call path.
+transparent is decided when a continuation is captured or entered
+(`vm_frames_barrier`), from the caller's pending call: if its callee is a
+bytecode closure the frame in between is plumbing; if it is a primitive such
+as `map` it is a barrier. This costs nothing on the call path.
+
+Entering a continuation from deeper in the C stack abandons the plumbing
+frames with a `longjmp` to a `CTL_REENTRY` record that the outermost `vm_run`
+pushes; a new dispatch loop installs the continuation. A restored frame that
+was made from C is marked `FRAME_FIXUP`: when it returns, `pop_frame` also
+removes its caller's pending operands and, for a tail call, returns from the
+caller too. The entry is refused while an exception handler is installed
+(the handlers keep their `jmp_buf` in the abandoned loops), when the
+outermost `vm_run`'s record is not the newest control record (a primitive
+that installed one, such as `call/cc`, is not plumbing), and while the
+debugger is active.
 
 ### Native code
 
@@ -142,13 +157,16 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 1 | Regression tests for what works today | Done (`continuation_expired`, `escape_restores`, `guard_reraise`, `after_thunk_unwind`, `exception_model`) |
 | 2 | `CallFrame` mark for frames made from C, and `chunk_pending_call`, with a Debug check | Done (#819) |
 | 3 | The continuation object; capture and re-entry for VM frames; barriers for everything else; `call/cc-full` as a separate name | Prototype passes 11 checks (re-entry, generator, `amb`, refusals); the PR is next |
-| 4 | Native frames under a capture (the transparent-frame rule above) | Not started |
+| 4 | Native frames under a capture (the transparent-frame rule above) | Done in the step 4 PR |
 | 5 | The core Scheme library: `dynamic-wind` and wind re-entry, `with-mutex`, `map`, `for-each`, `vector-map`; `apply` and `call-with-values` opcodes | Not started |
 | 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
 
-Until step 4 a function called 50 times is compiled to native code, and a
-call to a continuation from native code is refused with a message that says
-so; the prototype's tests keep their searches small for that reason.
+Decisions for step 5 (2026-12-20): the core library is loaded from source at
+start-up first, then measured, and then cached per user or built into a
+shipped `.scc`; builds without LLVM accept the cost of one Scheme `map`;
+`map` stays automatic on the thread pool for a single list of 8 or more
+elements (not on a worker, not under a handler) and an explicit `map/par` is
+added.
 
 ### The compiler's boxing rule (step 3)
 

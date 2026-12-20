@@ -72,6 +72,7 @@ add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME invalid_input COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/invalid_input_tests.scm)
 add_test(NAME import_sets COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/import_sets_tests.scm)
 add_test(NAME full_continuations COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_tests.scm)
+add_test(NAME full_continuations_native COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_native_tests.scm)
 add_test(NAME full_continuations_handlers
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_handlers_test.sh $<TARGET_FILE:curry>)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)

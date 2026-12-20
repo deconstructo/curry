@@ -203,14 +203,21 @@ bool chunk_has_call(Chunk *c);
 
 /* The call instruction that ends exactly at `ip` (the saved ip of a frame
  * that is waiting for a call to return is the offset after the call). Returns
- * 1 if it is OP_CALL or OP_CALL_GLOBAL(_W); 0 if the instruction before `ip`
- * is something else (a tail call, say); -1 if the walk from the start of the
+ * 1 if it is OP_CALL or OP_CALL_GLOBAL(_W); 2 if it is OP_TAIL_CALL or
+ * OP_TAIL_CALL_GLOBAL(_W) (native code makes a tail call as a call followed
+ * by a return, so a frame can wait on one: when the callee returns, this
+ * frame returns the same value); 0 if the instruction before `ip` is
+ * something else; -1 if the walk from the start of the
  * code does not land on `ip`, which means `ip` is not an instruction boundary
  * or an operand size here is wrong. For OP_CALL,
  * *callee_slot is true (the callee was pushed below the arguments); for the
- * global forms it is false (the callee is looked up, not pushed). The
- * operand sizes are those of verify_chunk in scc.c. */
-int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot);
+ * global forms it is false (the callee is looked up, not pushed), and
+ * *global_ci (if not NULL) is the constant-pool index of the callee's name;
+ * it is -1 for OP_CALL and OP_TAIL_CALL, and CHUNK_CALLEE_SELF for
+ * OP_SELF_TAIL_CALL (the callee is the running closure; kind 2, no callee
+ * slot). The operand sizes are those of verify_chunk in scc.c. */
+#define CHUNK_CALLEE_SELF (-2)
+int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci);
 
 /* Emit one byte; returns byte offset of the emitted byte */
 int chunk_emit(Chunk *c, uint8_t byte, int line);

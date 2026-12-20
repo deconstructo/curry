@@ -4,17 +4,12 @@
 ;;
 ;; call-with-values, map, for-each and apply are still C frames, so a capture
 ;; or call through them is refused until they move into the VM.
-;; What the prototype covers: capture and call in the outermost vm_run, with
-;; no native (JIT) frame on the stack. Everything else raises
-;; continuation-expired with a message naming the limit. An assigned local is
+;; Native (JIT) frames and plain call plumbing under a capture are covered by
+;; full_continuations_native_tests.scm; this file covers the basics and the
+;; refusals. Anything that cannot be copied raises continuation-expired with
+;; a message naming the limit. An assigned local is
 ;; boxed when its function contains a call (compiler.c), because the copy
 ;; restores unboxed stack slots and would undo a set!.
-
-;; CURRY_JIT=force compiles every function to native code, and a native frame
-;; under a capture is not supported yet (see the design note), so skip there.
-(when (equal? (get-environment-variable "CURRY_JIT") "force")
-  (display "skipped: native frames are not supported yet") (newline)
-  (exit 0))
 
 (define pass 0) (define fail 0)
 (define (check name got want)
@@ -145,8 +140,8 @@
          (b (amb-list '(1 2 3 4 5))))
     (if (not (and (< a b) (= (+ a b) 7) (= (* a b) 12))) (fail!))
     (list a b)))
-;; Kept small on purpose: a function called 50 times is compiled to native
-;; code, and a native frame under a continuation is not supported yet.
+;; (full_continuations_native_tests.scm runs the same kind of search through
+;; native frames.)
 (check "amb finds two numbers with sum 7 and product 12" (t-amb) '(3 4))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
