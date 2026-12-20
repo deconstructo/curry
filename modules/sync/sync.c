@@ -70,11 +70,25 @@ static bool handle_live(void *p, const char *kind) {
     pthread_mutex_unlock(&handle_lock);
     return found;
 }
-static void handle_unregister(void *p) {
+/* True when this call removed the entry: of two threads destroying the same
+ * object at once, only one gets true and may free it. A destroy that cannot go
+ * on (the object is in use) puts the entry back with handle_register. */
+static bool handle_unregister(void *p) {
+    bool removed = false;
     pthread_mutex_lock(&handle_lock);
     for (HandleEntry **pp = &handle_tab[handle_hash(p)]; *pp; pp = &(*pp)->next)
-        if ((*pp)->p == p) { HandleEntry *e = *pp; *pp = e->next; free(e); break; }
+        if ((*pp)->p == p) { HandleEntry *e = *pp; *pp = e->next; free(e); removed = true; break; }
     pthread_mutex_unlock(&handle_lock);
+    return removed;
+}
+/* The destroys take the entry first: a second destroy, or a use that starts
+ * after it, then fails the lookup. They give it back if the object is busy. */
+static void handle_take(void *p, const char *kind, const char *ctx) {
+    if (!handle_unregister(p)) curry_error("%s: not a live %s (destroyed, or not made by make-%s)", ctx, kind, kind);
+}
+static void handle_busy(void *p, const char *kind, const char *ctx, const char *why) {
+    handle_register(p, kind);
+    curry_error("%s: %s", ctx, why);
 }
 
 /* The predicates (mutex?, condvar?, ...) ask the same question without raising. */
@@ -141,8 +155,9 @@ static curry_val fn_mutex_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_mutex_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_mutex_t *m = get_mutex(av[0], "mutex-destroy!");
-    if (pthread_mutex_destroy(m) == EBUSY) curry_error("mutex-destroy!: the mutex is locked");
-    handle_unregister(m); free(m);
+    handle_take(m, "mutex", "mutex-destroy!");
+    if (pthread_mutex_destroy(m) == EBUSY) handle_busy(m, "mutex", "mutex-destroy!", "the mutex is locked");
+    free(m);
     return curry_void();
 }
 static curry_val fn_mutex_lock(int ac, curry_val *av, void *ud) {
@@ -192,7 +207,9 @@ static curry_val fn_with_mutex(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_mutex_t *m = get_mutex(av[0], "with-mutex");
     if (!curry_is_procedure(av[1])) curry_error("with-mutex: expected procedure");
-    pthread_mutex_lock(m);
+    int lrc = pthread_mutex_lock(m);
+    if (lrc == EDEADLK) curry_error("with-mutex: this thread already holds the mutex");
+    if (lrc != 0) curry_error("with-mutex: error %d", lrc);
     return call_with_cleanup(av[1], unlock_mutex_cleanup, m, NULL);
 }
 
@@ -217,8 +234,9 @@ static curry_val fn_cond_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_cond_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_cond_t *cv = get_cond(av[0], "condvar-destroy!");
-    handle_unregister(cv);
-    pthread_cond_destroy(cv); free(cv);
+    handle_take(cv, "condvar", "condvar-destroy!");
+    if (pthread_cond_destroy(cv) == EBUSY) handle_busy(cv, "condvar", "condvar-destroy!", "a thread is waiting on it");
+    free(cv);
     return curry_void();
 }
 static curry_val fn_cond_wait(int ac, curry_val *av, void *ud) {
@@ -240,6 +258,7 @@ static curry_val fn_cond_wait_timeout(int ac, curry_val *av, void *ud) {
     pthread_mutex_t *m  = get_mutex(av[1], "cond-wait-timeout!");
     double secs = curry_is_fixnum(av[2]) ? (double)checked_fixnum(av[2], 3, "cond-wait-timeout!") : checked_float(av[2], 3, "cond-wait-timeout!");
     (void)ac;
+    if (secs < 0) secs = 0;     /* a negative interval would make tv_nsec negative: EINVAL */
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec  += (time_t)secs;
@@ -293,8 +312,8 @@ static curry_val fn_sem_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_sem_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmSem *s = get_sem(av[0], "semaphore-destroy!");
-    handle_unregister(s);
-    pthread_cond_destroy(&s->cnd);
+    handle_take(s, "semaphore", "semaphore-destroy!");
+    if (pthread_cond_destroy(&s->cnd) == EBUSY) handle_busy(s, "semaphore", "semaphore-destroy!", "a thread is waiting on it");
     pthread_mutex_destroy(&s->mtx);
     free(s);
     return curry_void();
@@ -370,7 +389,11 @@ static curry_val fn_rwlock_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_rwlock_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_rwlock_t *l = get_rwlock(av[0], "rwlock-destroy!");
-    handle_unregister(l);
+    /* a lock a thread holds (with-read-lock keeps the pointer in its cleanup) must not go */
+    handle_take(l, "rwlock", "rwlock-destroy!");
+    int trc = pthread_rwlock_trywrlock(l);
+    if (trc != 0) handle_busy(l, "rwlock", "rwlock-destroy!", "the lock is held");
+    pthread_rwlock_unlock(l);
     pthread_rwlock_destroy(l); free(l);
     return curry_void();
 }
@@ -472,8 +495,13 @@ static curry_val fn_once_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_once_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmOnce *o = get_once(av[0], "once-destroy!");
-    handle_unregister(o);
-    pthread_cond_destroy(&o->cnd);
+    /* once! keeps the pointer in its cleanup while the thunk runs */
+    pthread_mutex_lock(&o->mtx);
+    int running = (o->state == ONCE_RUNNING);
+    pthread_mutex_unlock(&o->mtx);
+    if (running) curry_error("once-destroy!: its thunk is running");
+    handle_take(o, "once", "once-destroy!");
+    if (pthread_cond_destroy(&o->cnd) == EBUSY) handle_busy(o, "once", "once-destroy!", "a thread is waiting on it");
     pthread_mutex_destroy(&o->mtx);
     free(o);
     return curry_void();
@@ -563,8 +591,8 @@ static curry_val fn_barrier_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_barrier_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmBarrier *b = get_barrier(av[0], "barrier-destroy!");
-    handle_unregister(b);
-    pthread_cond_destroy(&b->cnd);
+    handle_take(b, "barrier", "barrier-destroy!");
+    if (pthread_cond_destroy(&b->cnd) == EBUSY) handle_busy(b, "barrier", "barrier-destroy!", "a thread is waiting at it");
     pthread_mutex_destroy(&b->mtx);
     free(b);
     return curry_void();

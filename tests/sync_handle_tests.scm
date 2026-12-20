@@ -110,5 +110,37 @@
          (let ((r (cond-wait-timeout! c m 0.01))) (mutex-unlock! m) r))
        #f)
 
+;; ---- what a thunk running under a cleanup record must not be able to free ----
+(check "with-mutex on a mutex this thread holds raises and keeps the lock"
+       (let ((m (make-mutex)))
+         (mutex-lock! m)
+         (let ((msg (message-of (lambda () (with-mutex m (lambda () 'ran))))))
+           (let ((still-held (not (mutex-trylock! m))))
+             (mutex-unlock! m)
+             (list (contains? msg "already holds") still-held))))
+       '(#t #t))
+(check "rwlock-destroy! inside with-read-lock is refused"
+       (let ((l (make-rwlock)))
+         (let ((msg (message-of (lambda () (with-read-lock l (lambda () (rwlock-destroy! l)))))))
+           (rwlock-destroy! l)    ; and works once nothing holds it
+           (contains? msg "held")))
+       #t)
+(check "rwlock-destroy! inside with-write-lock is refused"
+       (let ((l (make-rwlock)))
+         (let ((msg (message-of (lambda () (with-write-lock l (lambda () (rwlock-destroy! l)))))))
+           (rwlock-destroy! l)
+           (contains? msg "held")))
+       #t)
+(check "once-destroy! inside once! is refused"
+       (let ((o (make-once)))
+         (let ((msg (message-of (lambda () (once! o (lambda () (once-destroy! o)))))))
+           (list (contains? msg "running") (once-done? o) (begin (once-destroy! o) (once? o)))))
+       '(#t #f #f))   ; the thunk raised, so the once is not used up
+(check "a negative timeout is a timeout of zero"
+       (let ((m (make-mutex)) (c (make-condvar)))
+         (mutex-lock! m)
+         (let ((r (cond-wait-timeout! c m -5))) (mutex-unlock! m) r))
+       #f)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
