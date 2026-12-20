@@ -23,7 +23,7 @@
 
 /* ---- DB wrapper ---- */
 typedef struct { sqlite3 *db; } ScmDB;
-typedef struct { sqlite3_stmt *stmt; ScmDB *db; } ScmStmt;
+typedef struct { sqlite3_stmt *stmt; } ScmStmt;
 
 /* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
  * if sqlite-open/prepare made it under this tag and sqlite-close/finalize has not
@@ -96,7 +96,11 @@ static curry_val fn_open_memory(int ac, curry_val *av, void *ud) {
 static curry_val fn_close(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     ScmDB *w = (ScmDB *)curry_handle_release(av[0], "sqlite-db", "sqlite-close");
-    sqlite3_close(w->db); free(w);
+    /* _v2, not sqlite3_close: that one refuses (SQLITE_BUSY) while a statement made from the
+     * connection is unfinalized, and leaves it open for good once the wrapper is freed (#834).
+     * This one marks the connection closed and frees it when the last statement is finalized;
+     * those statements keep working until then. */
+    sqlite3_close_v2(w->db); free(w);
     return curry_void();
 }
 
@@ -146,7 +150,7 @@ static curry_val fn_prepare(int ac, curry_val *av, void *ud) {
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db->db, checked_string(av[1], 2, "sqlite-prepare"), -1, &stmt, NULL);
     if (rc != SQLITE_OK) curry_error("sqlite-prepare: %s", sqlite3_errmsg(db->db));
-    ScmStmt *w = malloc(sizeof(ScmStmt)); w->stmt = stmt; w->db = db;
+    ScmStmt *w = malloc(sizeof(ScmStmt)); w->stmt = stmt;
     return make_opaque(w, "sqlite-stmt");
 }
 
