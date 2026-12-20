@@ -2,8 +2,9 @@
 ;; frames and value stack, so a continuation can be entered more than once.
 ;; Design: docs/thoughts/full-continuations-design-2026-12-19.md
 ;;
-;; call-with-values, map, for-each and apply are still C frames, so a capture
-;; or call through them is refused until they move into the VM.
+;; Primitives that call back into Scheme (vector-for-each, string-for-each, ...) are still C
+;; frames, so a capture or call through them is refused. apply, call-with-values,
+;; map and for-each are VM frames now.
 ;; Native (JIT) frames and plain call plumbing under a capture are covered by
 ;; full_continuations_native_tests.scm; this file covers the basics and the
 ;; refusals. Anything that cannot be copied raises continuation-expired with
@@ -85,12 +86,13 @@
 (define saved-k #f)
 (define (grab) (call/cc-full (lambda (c) (set! saved-k c) 0)))
 (grab)
-(check "apply of a full continuation names the C frame"
-       (mentions? (message-of (lambda () (apply saved-k '(1)))) "C frame") #t)
-;; map over one to three lists is Scheme now (tests/core_library_tests.scm); four or
-;; more lists still go through the C version.
-(check "map of a full continuation, four lists, names the C frame"
-       (mentions? (message-of (lambda () (map saved-k '(1) '(2) '(3) '(4)))) "C frame") #t)
+;; apply, call-with-values, map and for-each run a closure as a VM frame (see
+;; core_library_tests.scm and full_continuations_apply_tests.scm), so they are no
+;; longer refusals. A primitive that calls back into Scheme still is one:
+(check "vector-for-each of a full continuation names the C frame"
+       (mentions? (message-of (lambda () (vector-for-each saved-k (vector 1)))) "C frame") #t)
+(check "string-for-each of a full continuation names the C frame"
+       (mentions? (message-of (lambda () (string-for-each saved-k "ab"))) "C frame") #t)
 
 ;; another thread has its own VM: entering this copy there must be refused
 (define (t-thread)

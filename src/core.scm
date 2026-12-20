@@ -20,17 +20,45 @@
 ;;;    again, and R7RS says the earlier results must not change.
 ;;;  - Errors (not a list, not a proper list) come from the C helpers, so the
 ;;;    messages are the ones the C versions gave.
-;;;  - Shapes that are not written in Scheme yet (map over four or more lists,
-;;;    vector-map over three or more vectors) call the C version, which stays a
-;;;    barrier for continuations until `apply` is in the VM.
+;;;  - `apply` is an opcode that runs a closure as an ordinary frame (step 5b), so
+;;;    the shapes with many lists or vectors, written with it, are as open to
+;;;    continuations as the others.
 
-;; ---- the shapes that are still C ----
-;; In helpers, not inline: the JIT does not translate TAIL_APPLY, and a function
-;; with one is not compiled. (`apply` moves into the VM in step 5b.)
+;; ---- four or more lists, three or more vectors ----
+;; In helpers, not inline: the JIT does not translate APPLY, and a function with
+;; one is not compiled.
 
-(define (%map-many f l rest) (apply %map-c f l rest))
-(define (%for-each-many f l rest) (apply %for-each-c f l rest))
-(define (%vector-map-many f v rest) (apply %vector-map-c f v rest))
+(define (%map-many f l rest)
+  (let ((lists (cons l rest)))
+    (apply %check-lists 0 lists)
+    (let loop ((ls lists) (acc '()))
+      (if (%lists-done? 0 ls)
+          (reverse acc)
+          (let ((v (apply f (%cars ls))))
+            (loop (%cdrs ls) (cons v acc)))))))
+
+(define (%for-each-many f l rest)
+  (let ((lists (cons l rest)))
+    (apply %check-lists 1 lists)
+    (let loop ((ls lists))
+      (if (%lists-done? 1 ls)
+          (%list-end 1 '())
+          (begin (apply f (%cars ls))
+                 (loop (%cdrs ls)))))))
+
+;; Every argument must be a vector: otherwise the C version raises the error
+;; before f is called. The vectors are mapped as lists, which stops at the
+;; shortest.
+(define (%vector-map-many f v rest)
+  (let check ((r (cons v rest)))
+    (if (pair? r)
+        (if (vector? (car r))
+            (check (cdr r))
+            (apply %vector-map-c f v rest))
+        (let conv ((r rest) (acc '()))
+          (if (pair? r)
+              (conv (cdr r) (cons (vector->list (car r)) acc))
+              (list->vector (%map-many f (vector->list v) (reverse acc))))))))
 
 ;; ---- map ----
 

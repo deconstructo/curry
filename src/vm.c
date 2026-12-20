@@ -1667,6 +1667,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         [OP_CALL_CC]     = &&L_OP_CALL_CC,
         [OP_BOX_LOCAL]   = &&L_OP_BOX_LOCAL,   [OP_UNBOX]        = &&L_OP_UNBOX,
         [OP_BOX_SET]     = &&L_OP_BOX_SET,
+        [OP_VALUES_TO_LIST] = &&L_OP_VALUES_TO_LIST,
     };
 #   define CASE(op)  L_##op:
 #   define NEXT      goto L_DISPATCH
@@ -2448,170 +2449,125 @@ retry_tailg:
         }
 
         /* ── apply ───────────────────────────────────────────────────── */
+        /* (apply f a ... list): the A operands are [f, a, ..., list]. Both opcodes
+         * lay the flattened arguments out on the stack as an ordinary call has them
+         * (no callee slot) and then run f without a C frame: a closure gets a VM
+         * frame, so a continuation captured inside it can be copied and re-entered
+         * (full continuations, step 5b); call/cc-full and full continuations are
+         * handled as OP_CALL handles them (vm_special_call); anything else is a
+         * primitive and is called directly. Before 5b OP_APPLY went through
+         * call_foreign, which starts a nested vm_run for a closure.
+         *
+         * OP_APPLY does not hand a hot closure to its native code, as OP_TAIL_APPLY
+         * never did: the number of arguments is only known at run time, which the
+         * decoder of a pending call (chunk_pending_call) cannot see, so a native
+         * frame under it could not be classified. The closure runs in the
+         * interpreter; vm_maybe_jit still counts the call. */
+#define APPLY_FLATTEN()                                                              \
+            uint8_t total = READ_U8();                                               \
+            /* (apply f) compiles to operand 1: the function would be the list */    \
+            if (total < 2)                                                           \
+                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,                         \
+                               "apply: needs a procedure and a list of arguments");  \
+            val_t *base     = vm->sp - total;                                        \
+            val_t callee    = base[0];                                               \
+            val_t last_list = base[total - 1];                                       \
+            int   n_fixed   = (int)total - 2;   /* between f and the list */         \
+            /* The last argument must be a proper list: a non-list was silently */   \
+            /* ignored ((apply + 5) was 0), and a circular one counted forever. */   \
+            /* scm_list_length is -1 for both (#389). */                             \
+            int n_tail = scm_list_length(last_list);                                 \
+            if (n_tail < 0)                                                          \
+                scm_raise_code(EC_WRONG_TYPE_ARGUMENT,                               \
+                               "apply: the last argument must be a proper list");    \
+            int argc2 = n_fixed + n_tail;                                            \
+            /* The arguments take the place of the operands, from base. The value */ \
+            /* stack is bounded by vm_push for every other call; this path writes */ \
+            /* it directly, and the list is data-controlled. */                      \
+            if (base + argc2 > vm->stack + vm->stack_max)                            \
+                { vm_note_overflow();                                                \
+                  scm_raise_code(EC_STACK_OVERFLOW,                                  \
+                                 "value stack overflow (max %d slots)", vm->stack_max); } \
+            for (int k = 0; k < n_fixed; k++) base[k] = base[1 + k];                 \
+            { val_t lp = last_list;                                                  \
+              for (int k = 0; k < n_tail; k++) { base[n_fixed + k] = vcar(lp); lp = vcdr(lp); } } \
+            vm->sp = base + argc2
+
         CASE(OP_APPLY) {
-            /* Stack: [fn, arg1, …, argN-1, last-list]
-               total = argc operand (includes fn + all args).
-               Result: call fn with (append (list arg1..argN-1) last-list). */
-            uint8_t total    = READ_U8();
-            /* (apply f) compiles to operand 1: with the function taken as the
-             * list, n_fixed below is -1 and the copy loop wrote call_args[-1]. */
-            if (total < 2)
-                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
-                               "apply: needs a procedure and a list of arguments");
-            val_t *base      = vm->sp - total;
-            val_t fn         = base[0];
-            val_t last_list  = base[total - 1];
-            int n_fixed      = (int)total - 2;   /* items between fn and last-list */
-
-            /* Count tail list */
-            /* The last argument must be a proper list: a non-list was
-             * silently ignored ((apply + 5) was 0), and a circular one
-             * counted forever. scm_list_length is -1 for both (#389). */
-            int n_tail = scm_list_length(last_list);
-            if (n_tail < 0)
-                scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "apply: the last argument must be a proper list");
-
-            int total_args = n_fixed + n_tail;
-            /* Use a stack-local buffer for small calls; GC heap otherwise. */
-            val_t buf[64];
-            val_t *call_args = (total_args <= 64)
-                ? buf
-                : (val_t *)gc_alloc_raw_pinned((size_t)total_args * sizeof(val_t));
-
-            for (int k = 0; k < n_fixed; k++) call_args[k] = base[1 + k];
-            val_t lp = last_list;
-            for (int k = 0; k < n_tail; k++) { call_args[n_fixed + k] = vcar(lp); lp = vcdr(lp); }
-
-            vm->sp -= total;
-            val_t result = call_foreign(fn, total_args, call_args);
-            PUSH(result);
+            APPLY_FLATTEN();
+        retry_apply:
+            if (vis_bcclosure(callee)) {
+                BcClosure *cl = as_bcclosure(callee);
+                vm_maybe_jit(cl);
+                if (vm->frame_count >= vm->frames_max)
+                    { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "call stack overflow (max %d frames)", vm->frames_max); }
+                CallFrame *nf  = &vm->frames[vm->frame_count++];
+                nf->closure    = cl;
+                nf->flags      = 0;              /* no callee slot below the arguments */
+                nf->ip         = cl->chunk->code;
+                nf->slots      = vm->sp - argc2;
+                nf->slot_count = vm_bind_args(cl, nf->slots, argc2);
+                prof_frame_begin(nf, cl, true);
+                frame = nf;
+            } else {
+                int special = vm_special_call(callee, argc2, false, false, entry_depth, &frame, &callee);
+                if (special == 1) goto retry_apply;
+                if (special == 2) NEXT;
+                if (special == 3) return *--vm->sp;
+                val_t result = call_foreign(callee, argc2, vm->sp - argc2);
+                vm->sp -= argc2;
+                PUSH(result);
+            }
             NEXT;
         }
 
+        /* A tail call, as OP_TAIL_CALL: a closure reuses the current frame (this
+         * opcode not existing was issue #102: an apply-based loop hit the C stack). */
         CASE(OP_TAIL_APPLY) {
-            /* Same argument-flattening as OP_APPLY (see its own comment
-             * just above) -- the only difference is what happens once
-             * `fn` and the flattened `call_args` are known: a BcClosure
-             * reuses the current frame exactly like OP_TAIL_CALL, instead
-             * of always going through call_foreign (which recurses into
-             * a brand-new nested vm_run() for a BcClosure argument,
-             * accumulating one C stack frame per apply-based iteration --
-             * this opcode not existing was issue #102, confirmed via a
-             * self-recursive case-lambda accumulator stack-overflowing at
-             * a few hundred iterations instead of looping).
-             *
-             * Deliberately does NOT attempt the tiered-JIT native fast
-             * path OP_TAIL_CALL has (the jit_val/GC_REVEAL_POINTER
-             * branch). NOTE: an earlier version of this comment claimed
-             * that path's calling convention requires call_args to
-             * already be live at `vm->sp - argc2` -- independent review
-             * found that claim false (the native function is called as
-             * jit_fn(argc, call_args, caps), an ordinary read-only
-             * contiguous-array pointer; apply_arr already passes an
-             * arbitrary caller-supplied argv into this exact fast path
-             * today, including THIS opcode's own buf[64]/
-             * gc_alloc_raw_pinned array via the non-tail OP_APPLY case
-             * above). The real reason to skip it here is simpler: that
-             * branch is a non-tail C call bounded by
-             * JIT_CALL_DEPTH_LIMIT, which partly defeats the point of a
-             * dedicated tail opcode. vm_maybe_jit(cl) still lets the
-             * closure warm up normally for whatever future calls DO
-             * reach it via an ordinary (non-apply) call site -- though a
-             * hot apply-based loop itself never benefits at this call
-             * site specifically, since it never dispatches through the
-             * compiled code. */
-            uint8_t total = READ_U8();
-            if (total < 2)   /* see OP_APPLY */
-                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
-                               "apply: needs a procedure and a list of arguments");
-            val_t *base      = vm->sp - total;
-            val_t fn         = base[0];
-            val_t last_list  = base[total - 1];
-            int n_fixed      = (int)total - 2;
-
-            /* The last argument must be a proper list: a non-list was
-             * silently ignored ((apply + 5) was 0), and a circular one
-             * counted forever. scm_list_length is -1 for both (#389). */
-            int n_tail = scm_list_length(last_list);
-            if (n_tail < 0)
-                scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "apply: the last argument must be a proper list");
-
-            int total_args = n_fixed + n_tail;
-            val_t buf[64];
-            val_t *call_args = (total_args <= 64)
-                ? buf
-                : (val_t *)gc_alloc_raw_pinned((size_t)total_args * sizeof(val_t));
-
-            for (int k = 0; k < n_fixed; k++) call_args[k] = base[1 + k];
-            val_t lp = last_list;
-            for (int k = 0; k < n_tail; k++) { call_args[n_fixed + k] = vcar(lp); lp = vcdr(lp); }
-
-            vm->sp -= total; /* discard this OP_TAIL_APPLY's own stack contribution */
-
-            if (vis_bcclosure(fn)) {
-                BcClosure *cl = as_bcclosure(fn);
-                /* Both checks found by independent review, both
-                 * confirmed-exploitable (real SIGSEGV) before this fix:
-                 *
-                 * 1. total_args can be NEGATIVE: "(apply f)" (a
-                 *    one-argument apply call, total==1) gives n_fixed =
-                 *    total-2 = -1, n_tail = 0, total_args = -1. OP_APPLY
-                 *    never hits this because it defers to call_foreign ->
-                 *    apply_arr, which validates arity via vm_check_arity
-                 *    BEFORE touching memory. This opcode used to copy
-                 *    total_args into frame->slots and derive vm->sp from
-                 *    it before ever validating anything, so a plain user
-                 *    typo like "(apply f)" in tail position produced
-                 *    memmove(..., (size_t)(-1) * sizeof(val_t)) -- a
-                 *    SIGSEGV instead of the clean, catchable
-                 *    "too few arguments" the equivalent non-tail call
-                 *    already raised.
-                 * 2. Even with a correctly non-negative total_args,
-                 *    nothing bounded it against the actual value stack
-                 *    size: OP_APPLY's own flattened call_args always
-                 *    eventually reaches call_foreign -> apply_arr, which
-                 *    pushes each argument via vm_push() -- and vm_push
-                 *    DOES check vm->sp against VM_STACK_MAX (vm.h). This
-                 *    opcode's direct memmove into frame->slots bypassed
-                 *    that check entirely: a long enough applied list
-                 *    (n_tail unbounded, entirely data-controlled) ran
-                 *    straight through frame->slots, the frame array, and
-                 *    the handler stack, out past the whole VM struct.
-                 *
-                 * vm_check_arity both validates the callee can actually
-                 * accept total_args (raising the same clean
-                 * wrong-number-of-arguments error a negative or
-                 * otherwise-invalid count hits through the normal call
-                 * path) and, running before any memory is touched,
-                 * naturally rejects the negative-total_args case too (no
-                 * valid arity accepts -1 arguments). The explicit
-                 * stack-bounds check right after it is the second,
-                 * independent guard for the unbounded-list case,
-                 * mirroring vm_push's own VM_STACK_MAX check since this
-                 * path bypasses vm_push entirely. */
-                vm_check_arity(cl, total_args);
-                if (total_args < 0 || frame->slots + total_args > vm->stack + vm->stack_max)
-                    { vm_note_overflow(); scm_raise_code(EC_STACK_OVERFLOW, "value stack overflow (max %d slots)", vm->stack_max); }
+            APPLY_FLATTEN();
+        retry_tail_apply:
+            if (vis_bcclosure(callee)) {
+                BcClosure *cl = as_bcclosure(callee);
                 vm_maybe_jit(cl);
-                /* frame->slots <= base < (old) vm->sp always holds -- this
-                 * frame's own slot region sits below wherever OP_APPLY's
-                 * operands were pushed, so overwriting it in place and
-                 * shrinking vm->sp back down to it is safe, same
-                 * invariant OP_TAIL_CALL relies on. call_args never
-                 * aliases frame->slots (it's a distinct C-stack or GC-heap
-                 * buffer), so a plain copy suffices. */
+                /* The arguments are at vm->sp - argc2, at or above this frame's slots
+                 * (the stack bound was checked above), so moving them down stays
+                 * inside the stack. vm_bind_args checks the arity: a negative count
+                 * cannot get here ((apply f) is refused above). */
+                val_t *new_args = vm->sp - argc2;
                 vm_close_upvalues(frame->slots);
-                memmove(frame->slots, call_args, (size_t)total_args * sizeof(val_t));
-                vm->sp            = frame->slots + total_args;
+                memmove(frame->slots, new_args, (size_t)argc2 * sizeof(val_t));
+                vm->sp            = frame->slots + argc2;
                 frame->closure    = cl;
                 frame->ip         = cl->chunk->code;
-                frame->slot_count = vm_bind_args(cl, frame->slots, total_args);
+                frame->slot_count = vm_bind_args(cl, frame->slots, argc2);
                 prof_frame_tail(frame, cl);
             } else {
-                val_t result = call_foreign(fn, total_args, call_args);
+                int special = vm_special_call(callee, argc2, false, true, entry_depth, &frame, &callee);
+                if (special == 1) goto retry_tail_apply;
+                if (special == 2) NEXT;
+                if (special == 3) return *--vm->sp;
+                val_t result = call_foreign(callee, argc2, vm->sp - argc2);
+                vm->sp -= argc2;
                 if (pop_frame(&frame, result)) return *--vm->sp;
                 if (vm->frame_count == entry_depth) return *--vm->sp;
             }
+            NEXT;
+        }
+#undef APPLY_FLATTEN
+
+        /* [consumer, v] -> [consumer, (v ...)]: v is what a producer returned, a
+         * multiple-values object or a single value. (call-with-values p c) is
+         * c p SWAP CALL 0 VALUES_TO_LIST APPLY 2. */
+        CASE(OP_VALUES_TO_LIST) {
+            val_t top = vm->sp[-1];
+            val_t lst = V_NIL;
+            if (vis_values(top)) {
+                Values *mv = as_vals(top);
+                for (int i = (int)mv->count - 1; i >= 0; i--) lst = scm_cons(mv->vals[i], lst);
+            } else {
+                lst = scm_cons(top, V_NIL);
+            }
+            vm->sp[-1] = lst;
             NEXT;
         }
 
@@ -2986,6 +2942,10 @@ void bcjit_poll(void) {
         scm_raise_code(EC_INTERRUPTED, "interrupted");
 }
 
+/* Aligned to a cache line: this runs once per iteration of a compiled loop, and a
+ * change elsewhere in this file that moved it by a few bytes made such loops 20%
+ * slower (5b: 7.9 against 6.6 ns an iteration, identical instructions). */
+__attribute__((aligned(64)))
 void bcjit_self_tail(BcClosure *self, val_t *slots, int32_t argc, val_t *new_args) {
     vm_close_upvalues(slots);
     memmove(slots, new_args, (size_t)argc * sizeof(val_t));

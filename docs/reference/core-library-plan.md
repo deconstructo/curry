@@ -159,7 +159,7 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 3 | The continuation object; capture and re-entry for VM frames; barriers for everything else; `call/cc-full` as a separate name | Prototype passes 11 checks (re-entry, generator, `amb`, refusals); the PR is next |
 | 4 | Native frames under a capture (the transparent-frame rule above) | Done in the step 4 PR |
 | 5a | The core library (`src/core.scm`, loaded at start-up): `map`, `for-each`, `vector-map` in Scheme, and `map/par` | Done in the 5a PR |
-| 5b | `apply`, `call-with-values` and `values` as VM opcodes (then `map` over four or more lists and `vector-map` over three or more vectors move to Scheme) | Not started |
+| 5b | `apply` and `call-with-values` run their function as a VM frame (`OP_APPLY`, `OP_TAIL_APPLY`, `OP_VALUES_TO_LIST`); `map` and `for-each` over four or more lists and `vector-map` over three or more vectors; see "Step 5b" below | Done in the 5b PR |
 | 5c | `dynamic-wind`, `with-mutex`, and wind-list re-entry | Not started |
 | 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
 
@@ -396,3 +396,47 @@ it was named.
 - [`compiler-ir.md`](compiler-ir.md) — the boxing pass and the `.scc` cache
 - [`language.md`](language.md) — what `call/cc` guarantees today
 - [`concurrency.md`](concurrency.md) — actors and the pool, which continuations never cross
+
+## Step 5b: `apply` and `call-with-values` in the VM
+
+`(apply f a ... list)` compiles to `OP_APPLY` (`OP_TAIL_APPLY` in tail
+position). The handler flattens the arguments onto the value stack as an
+ordinary call has them, then runs `f` the way `OP_CALL` does: a closure gets a
+VM frame (a tail call reuses the frame), `call/cc-full` and full continuations
+go through `vm_special_call`, and anything else is a primitive called
+directly. Before this, `OP_APPLY` called `call_foreign`, which starts a nested
+`vm_run` for a closure: a C frame a continuation cannot be copied through.
+
+`(call-with-values p c)` compiles to `c p SWAP; CALL 0; VALUES_TO_LIST; APPLY 2`
+(`TAIL_APPLY 2` in tail position), so the producer runs as an ordinary call
+and the consumer through `OP_APPLY`. `OP_VALUES_TO_LIST` turns the producer's
+result (a multiple-values object or one value) into a list. `let-values`,
+`receive` and `define-values` compile to the same form. The old
+`OP_CALL_WITH_VALUES` and `OP_TAIL_CALL_WITH_VALUES` handlers stay in the VM so
+a cached `.scc` of an older compiler still runs; the format version is
+bumped, so that case should not arise.
+
+`map` and `for-each` over four or more lists, and `vector-map` over three or
+more vectors, are Scheme loops over `apply` in `src/core.scm`, helped by the C
+primitives `%cars`, `%cdrs` and `%lists-done?`. The C `%map-c` and
+`%for-each-c` routes are gone (`map/par` falls back to the C sequential map,
+`%vector-map-c` stays for the "not a vector" error).
+
+Limits that remain:
+
+- `apply` and `call-with-values` called as values (`(map apply fs argss)`,
+  `(define my-apply apply)`) still go through the C primitive and a nested
+  `vm_run`, so they stay barriers. Only a call written as `(apply ...)` or
+  `(call-with-values ...)`, with the global name, is an opcode. Making the
+  primitives special for `OP_CALL` as well is not done.
+- A closure called through `OP_APPLY` is not given to its native code
+  (`jit_invoke`): the number of arguments is only known at run time, and
+  `chunk_pending_call` cannot classify a native frame under a call it cannot
+  decode. It runs in the interpreter and `vm_maybe_jit` still counts the call.
+  A tail `apply` never had the fast path. The cost measured with identical
+  CMake options is within noise (see the PR).
+- The value stack is bounded by an explicit check, because the handler writes
+  the flattened arguments directly: a list longer than the stack raises
+  `stack-overflow`. The call-depth limit is the VM's frame limit (1048576
+  frames) now, so a recursion through `apply` raises `stack-overflow` at that
+  depth, where it used to run out of C stack first.

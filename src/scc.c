@@ -68,8 +68,13 @@
  * v15: no change to the layout. An assigned local that no closure captures is
  * boxed when its function contains a call (full continuations); cached code
  * from an older binary keeps it in a plain slot, which a re-entered
- * continuation would restore to its old value. */
-#define SCC_FMT_VER     '\x0f'   /* v8: persist Chunk.uses_local_macro (issue
+ * continuation would restore to its old value.
+ * v16: no change to the layout. New opcode OP_VALUES_TO_LIST, appended;
+ * (call-with-values p c) compiles to a call, a conversion and an OP_APPLY
+ * instead of OP_CALL_WITH_VALUES, and OP_APPLY counts as a call for the
+ * boxing rule. Cached code from an older binary would keep the C-frame
+ * versions, which a continuation cannot pass through. */
+#define SCC_FMT_VER     '\x10'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -925,7 +930,7 @@ static bool verify_stack(const Chunk *c, const int *next) {
         case OP_NULLP: case OP_PAIRP: case OP_STRINGLEN: case OP_CHARTOFIX:
         case OP_FIXTOCHAR: case OP_NUMBERP: case OP_STRINGP: case OP_SYMBOLP:
         case OP_CHARP: case OP_BOOLP: case OP_PROCP: case OP_VECTORP:
-        case OP_UNBOX: case OP_VALUES_REF: case OP_CALL_CC:
+        case OP_UNBOX: case OP_VALUES_REF: case OP_CALL_CC: case OP_VALUES_TO_LIST:
         case OP_DISPLAY: case OP_WRITE:
             pops = 1; pushes = 1; break;
         case OP_MAKEVEC: case OP_APPLY:

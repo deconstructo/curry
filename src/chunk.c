@@ -43,6 +43,7 @@ const char *opcode_name[OP_COUNT] = {
     [OP_CLOSURE_W]      = "CLOSURE_W",
     [OP_CALL_GLOBAL_W]  = "CALL_GLOBAL_W",
     [OP_TAIL_CALL_GLOBAL_W] = "TAIL_CALL_GLOBAL_W",
+    [OP_VALUES_TO_LIST] = "VALUES_TO_LIST",
     [OP_CONST_W]        = "CONST_W",
     [OP_TRUE]           = "TRUE",
     [OP_FALSE]          = "FALSE",
@@ -495,7 +496,9 @@ bool chunk_has_call(Chunk *c) {
         int n = chunk_operand_bytes(c, pc);
         if (n < 0) { found = true; break; }          /* not decodable: assume the worst */
         int opn = opcode_narrow(c->code[pc]);
-        if (opn == OP_CALL || opn == OP_CALL_GLOBAL) { found = true; break; }
+        /* OP_APPLY runs the callee as an ordinary frame, so a continuation can be
+         * captured under it, as under OP_CALL */
+        if (opn == OP_CALL || opn == OP_CALL_GLOBAL || opn == OP_APPLY) { found = true; break; }
         pc += 1 + n;
     }
     c->call_scan = found ? 2 : 1;
