@@ -243,7 +243,7 @@ Move into Scheme everything in C that calls back into Scheme: `filter`, the fold
 - the continuation barriers and the escape-only cases go away;
 - `call/cc` can use a segmented stack, as in Chez, at the cost of a few stores.
 
-This only pays off after step 2. When `map` was written in Scheme on today's VM, it was slower than the C version (`tests/bench_map_in_scheme.scm`).
+This only pays off after step 2. When `map` was written in Scheme on today's VM, it was slower than the C version (`../archive/full-continuations-design-2026-12-19.md`, section 10).
 
 Behaviour stays the same, except that error messages from these procedures may change.
 
