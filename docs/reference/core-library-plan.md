@@ -161,7 +161,7 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 5a | The core library (`src/core.scm`, loaded at start-up): `map`, `for-each`, `vector-map` in Scheme, and `map/par` | Done in the 5a PR |
 | 5b | `apply` and `call-with-values` run their function as a VM frame (`OP_APPLY`, `OP_TAIL_APPLY`, `OP_VALUES_TO_LIST`); `map` and `for-each` over four or more lists and `vector-map` over three or more vectors; see "Step 5b" below | Done in the 5b PR |
 | 5c-1 | `dynamic-wind` in Scheme and wind-list re-entry (see "Step 5c-1" below) | Done in the 5c-1 PR |
-| 5c-2 | `with-mutex` in Scheme over `dynamic-wind` (needs a Scheme layer over the C module `(curry sync)`) | Not started |
+| 5c-2 | `with-mutex` in Scheme over `dynamic-wind`; the C module is `(curry sync-core)` under a Scheme library `(curry sync)` | Done in the 5c-2 PR |
 | 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
 
 Decisions for step 5 (2026-12-20): the core library is loaded from source at
@@ -500,3 +500,32 @@ Cost: measured with identical CMake options it is level with the C version.
 
 Not done: `with-mutex` (5c-2), `atomically` and every C primitive with a cleanup
 record stay barriers.
+
+## Step 5c-2: `with-mutex`
+
+A module name maps to one file, so a C module cannot also have a Scheme part.
+`modules/sync/sync.c` is built as `(curry sync-core)` (`OUTPUT_NAME` in
+`CMakeLists.txt`) and `lib/curry/modules/curry/sync.scm` defines `(curry sync)`:
+it re-exports the C names and defines
+
+```scheme
+(define (with-mutex mutex thunk)
+  (dynamic-wind (lambda () (mutex-lock! mutex)) thunk (lambda () (mutex-unlock! mutex))))
+```
+
+Re-entry of a continuation captured inside locks again (decided 2026-12-19).
+Cost: two closures and a `dynamic-wind` for each call, about 0.2 microseconds
+(300000 calls with a trivial thunk: 43 to 61 ms in C, 107 to 127 ms in Scheme,
+identical CMake options). The websocket, ros and SRFI 18 libraries call it; each
+call there does I/O or waits, which costs far more.
+
+Differences from the C primitive: a mutex that is not a mutex fails with
+`mutex-lock!`'s message; a thunk that is not a procedure fails after the lock is
+taken and releases it (the C version checked first); and an unwinding `after`
+thunk is skipped when the C stack is used up (#598), where the C cleanup always
+ran. `with-read-lock`, `with-write-lock`, `once!`, `atomically` and the other C
+primitives that register a cleanup record stay barriers.
+
+An old installation keeps its `sync.so` next to the new `sync.scm`, and the
+loader tries `.so` before `.scm`: remove `lib/curry/modules/curry/sync.so` (or
+`.dylib`) after upgrading in place.
