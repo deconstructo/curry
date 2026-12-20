@@ -172,5 +172,12 @@
   (let loop ((i 0)) (if (< i n) (begin (loop-escape-full) (loop (+ i 1))) i)))
 (check "escape loop with a body, 100000 passes" (escape-loop-unit 100000) 100000)
 
+;; the same through two global functions that tail-call each other
+;; (OP_TAIL_CALL_GLOBAL, not the named-let self call above)
+(define (ping i n) (if (< i n) (begin (loop-escape-full) (pong (+ i 1) n)) i))
+(define (pong i n) (if (< i n) (begin (loop-escape-full) (ping (+ i 1) n)) i))
+(check "ping-pong warm-up" (ping 0 100) 100)
+(check "ping-pong escape loop, 100000 passes" (ping 0 100000) 100000)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
