@@ -8,6 +8,12 @@ Low-level synchronisation primitives: mutex, condition variable, counting semaph
 
 > **Consider higher-level models first.** Curry provides actors (`spawn` / `send!` / `receive`), CSP channels (`make-channel` / `channel-send!` / `channel-recv!`), and Software Transactional Memory (`atomically` / `tvar-read` / `tvar-write!`). Use this module when you specifically need explicit mutex/condvar/semaphore control — e.g. to interoperate with C libraries or to build higher-level synchronisation structures. See the [concurrency reference](concurrency.md) for guidance.
 
+## Handles
+
+A mutex, condition variable, semaphore, read-write lock, once or barrier is a handle: a pair whose cdr holds a C pointer. Every handle a `make-*` procedure returns is recorded, and an operation accepts a handle only if its pointer is recorded with the kind the handle names. A handle built by hand, one made for another kind, and one whose object was destroyed all raise (`not a live mutex`), and the predicates (`mutex?`, ...) answer `#f` for them. Destroying an object twice raises. As with pthreads, a handle must not be destroyed while another thread may still be using it.
+
+Mutexes are error-checking: unlocking a mutex the calling thread does not hold, locking one it already holds, and destroying a locked one raise an error, and `cond-wait!` on a mutex the thread does not hold raises.
+
 ## Import
 
 ```scheme

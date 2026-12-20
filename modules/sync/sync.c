@@ -38,11 +38,60 @@ static void *unpack_ptr(curry_val bv) {
     return ptr;
 }
 
+/* ---- live handles (#828) ----
+ * A handle is a pair (tag . 8 bytes holding the C pointer), and a program can
+ * build one with any 8 bytes, or keep one after the object was destroyed. So
+ * the tag and the length are not enough: every pointer made by a make-*
+ * procedure is recorded here with its kind, and a handle is accepted only if
+ * its pointer is recorded with the tag it carries. A destroy removes the entry
+ * before it frees, so a second destroy or a use after it raises. The check does
+ * not make a use that races a destroy on another thread safe: as with pthreads,
+ * the caller must not destroy an object another thread may still be using. */
+typedef struct HandleEntry { void *p; const char *kind; struct HandleEntry *next; } HandleEntry;
+#define HANDLE_BUCKETS 512
+static HandleEntry *handle_tab[HANDLE_BUCKETS];
+static pthread_mutex_t handle_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t handle_hash(void *p) { return ((uintptr_t)p >> 4) % HANDLE_BUCKETS; }
+
+static void handle_register(void *p, const char *kind) {
+    HandleEntry *e = malloc(sizeof *e);
+    if (!e) curry_error("%s: out of memory", kind);
+    e->p = p; e->kind = kind;
+    pthread_mutex_lock(&handle_lock);
+    size_t h = handle_hash(p);
+    e->next = handle_tab[h]; handle_tab[h] = e;
+    pthread_mutex_unlock(&handle_lock);
+}
+static bool handle_live(void *p, const char *kind) {
+    bool found = false;
+    pthread_mutex_lock(&handle_lock);
+    for (HandleEntry *e = handle_tab[handle_hash(p)]; e; e = e->next)
+        if (e->p == p) { found = strcmp(e->kind, kind) == 0; break; }
+    pthread_mutex_unlock(&handle_lock);
+    return found;
+}
+static void handle_unregister(void *p) {
+    pthread_mutex_lock(&handle_lock);
+    for (HandleEntry **pp = &handle_tab[handle_hash(p)]; *pp; pp = &(*pp)->next)
+        if ((*pp)->p == p) { HandleEntry *e = *pp; *pp = e->next; free(e); break; }
+    pthread_mutex_unlock(&handle_lock);
+}
+
+/* The predicates (mutex?, condvar?, ...) ask the same question without raising. */
+static int is_live_handle(curry_val v, const char *tag);
+
 /* ---- tag check helper ---- */
 static int has_tag(curry_val v, const char *tag) {
     return curry_is_pair(v) &&
            curry_is_symbol(curry_car(v)) &&
            strcmp(curry_symbol(curry_car(v)), tag) == 0;
+}
+
+static int is_live_handle(curry_val v, const char *tag) {
+    if (!has_tag(v, tag)) return 0;
+    curry_val bv = curry_cdr(v);
+    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *)) return 0;
+    return handle_live(unpack_ptr(bv), tag);
 }
 
 /* Issue #165: has_tag checked the car, but every get_mutex/get_cond/
@@ -57,11 +106,15 @@ static void *checked_unpack_ptr(curry_val v, const char *tag, const char *ctx) {
     curry_val bv = curry_cdr(v);
     if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
         curry_error("%s: expected %s", ctx, tag);
-    return unpack_ptr(bv);
+    void *p = unpack_ptr(bv);
+    if (!handle_live(p, tag))
+        curry_error("%s: not a live %s (destroyed, or not made by make-%s)", ctx, tag, tag);
+    return p;
 }
 
 /* ---- Mutex ---- */
 static curry_val wrap_mutex(pthread_mutex_t *m) {
+    handle_register(m, "mutex");
     return curry_make_pair(curry_make_symbol("mutex"), pack_ptr(m));
 }
 static pthread_mutex_t *get_mutex(curry_val v, const char *ctx) {
@@ -72,7 +125,15 @@ static curry_val fn_mutex_make(int ac, curry_val *av, void *ud) {
     (void)ac; (void)av; (void)ud;
     pthread_mutex_t *m = malloc(sizeof(pthread_mutex_t));
     if (!m) curry_error("make-mutex: out of memory");
-    if (pthread_mutex_init(m, NULL) != 0) {
+    /* An error-checking mutex: unlocking one the thread does not hold, locking
+     * one it already holds, and destroying a locked one fail with an error code
+     * where a default mutex has undefined behaviour (#828). */
+    pthread_mutexattr_t attr;
+    if (pthread_mutexattr_init(&attr) != 0) { free(m); curry_error("make-mutex: pthread_mutexattr_init failed"); }
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK);
+    int irc = pthread_mutex_init(m, &attr);
+    pthread_mutexattr_destroy(&attr);
+    if (irc != 0) {
         free(m); curry_error("make-mutex: pthread_mutex_init failed");
     }
     return wrap_mutex(m);
@@ -80,17 +141,22 @@ static curry_val fn_mutex_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_mutex_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_mutex_t *m = get_mutex(av[0], "mutex-destroy!");
-    pthread_mutex_destroy(m); free(m);
+    if (pthread_mutex_destroy(m) == EBUSY) curry_error("mutex-destroy!: the mutex is locked");
+    handle_unregister(m); free(m);
     return curry_void();
 }
 static curry_val fn_mutex_lock(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    pthread_mutex_lock(get_mutex(av[0], "mutex-lock!"));
+    int rc = pthread_mutex_lock(get_mutex(av[0], "mutex-lock!"));
+    if (rc == EDEADLK) curry_error("mutex-lock!: this thread already holds the mutex");
+    if (rc != 0) curry_error("mutex-lock!: error %d", rc);
     return curry_void();
 }
 static curry_val fn_mutex_unlock(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    pthread_mutex_unlock(get_mutex(av[0], "mutex-unlock!"));
+    int rc = pthread_mutex_unlock(get_mutex(av[0], "mutex-unlock!"));
+    if (rc == EPERM) curry_error("mutex-unlock!: this thread does not hold the mutex");
+    if (rc != 0) curry_error("mutex-unlock!: error %d", rc);
     return curry_void();
 }
 static curry_val fn_mutex_trylock(int ac, curry_val *av, void *ud) {
@@ -102,7 +168,7 @@ static curry_val fn_mutex_trylock(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_mutex_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "mutex"));
+    return curry_make_bool(is_live_handle(av[0], "mutex"));
 }
 
 static void unlock_mutex_cleanup(void *m) { pthread_mutex_unlock((pthread_mutex_t *)m); }
@@ -132,6 +198,7 @@ static curry_val fn_with_mutex(int ac, curry_val *av, void *ud) {
 
 /* ---- Condition variable ---- */
 static curry_val wrap_cond(pthread_cond_t *cv) {
+    handle_register(cv, "condvar");
     return curry_make_pair(curry_make_symbol("condvar"), pack_ptr(cv));
 }
 static pthread_cond_t *get_cond(curry_val v, const char *ctx) {
@@ -150,6 +217,7 @@ static curry_val fn_cond_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_cond_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_cond_t *cv = get_cond(av[0], "condvar-destroy!");
+    handle_unregister(cv);
     pthread_cond_destroy(cv); free(cv);
     return curry_void();
 }
@@ -160,8 +228,9 @@ static curry_val fn_cond_wait(int ac, curry_val *av, void *ud) {
     /* Issue #200 Phase A: an untimed wait can block indefinitely -- park
      * so a future GC safepoint doesn't wait on this thread meanwhile. */
     curry_gc_thread_park();
-    pthread_cond_wait(cv, m);
+    int rc = pthread_cond_wait(cv, m);
     curry_gc_thread_unpark();
+    if (rc != 0) curry_error("cond-wait!: error %d (does this thread hold the mutex?)", rc);
     return curry_void();
 }
 /* (cond-wait-timeout! cv mutex seconds) → #t signalled, #f timed out */
@@ -181,6 +250,7 @@ static curry_val fn_cond_wait_timeout(int ac, curry_val *av, void *ud) {
     curry_gc_thread_park();
     int rc = pthread_cond_timedwait(cv, m, &ts);
     curry_gc_thread_unpark();
+    if (rc != 0 && rc != ETIMEDOUT) curry_error("cond-wait-timeout!: error %d (does this thread hold the mutex?)", rc);
     return curry_make_bool(rc != ETIMEDOUT);
 }
 static curry_val fn_cond_signal(int ac, curry_val *av, void *ud) {
@@ -195,7 +265,7 @@ static curry_val fn_cond_broadcast(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_cond_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "condvar"));
+    return curry_make_bool(is_live_handle(av[0], "condvar"));
 }
 
 /* ---- Counting semaphore (mutex+condvar — portable; avoids sem_init which
@@ -203,6 +273,7 @@ static curry_val fn_cond_p(int ac, curry_val *av, void *ud) {
 typedef struct { pthread_mutex_t mtx; pthread_cond_t cnd; unsigned count; } ScmSem;
 
 static curry_val wrap_sem(ScmSem *s) {
+    handle_register(s, "semaphore");
     return curry_make_pair(curry_make_symbol("semaphore"), pack_ptr(s));
 }
 static ScmSem *get_sem(curry_val v, const char *ctx) {
@@ -222,6 +293,7 @@ static curry_val fn_sem_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_sem_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmSem *s = get_sem(av[0], "semaphore-destroy!");
+    handle_unregister(s);
     pthread_cond_destroy(&s->cnd);
     pthread_mutex_destroy(&s->mtx);
     free(s);
@@ -270,7 +342,7 @@ static curry_val fn_sem_value(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_sem_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "semaphore"));
+    return curry_make_bool(is_live_handle(av[0], "semaphore"));
 }
 
 /* ---- Read-write lock ----
@@ -280,6 +352,7 @@ static curry_val fn_sem_p(int ac, curry_val *av, void *ud) {
  * answer #f. Unlocking a lock the thread does not hold is an error where the
  * platform reports it. */
 static curry_val wrap_rwlock(pthread_rwlock_t *l) {
+    handle_register(l, "rwlock");
     return curry_make_pair(curry_make_symbol("rwlock"), pack_ptr(l));
 }
 static pthread_rwlock_t *get_rwlock(curry_val v, const char *ctx) {
@@ -297,6 +370,7 @@ static curry_val fn_rwlock_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_rwlock_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     pthread_rwlock_t *l = get_rwlock(av[0], "rwlock-destroy!");
+    handle_unregister(l);
     pthread_rwlock_destroy(l); free(l);
     return curry_void();
 }
@@ -347,7 +421,7 @@ static curry_val fn_rwlock_unlock(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_rwlock_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "rwlock"));
+    return curry_make_bool(is_live_handle(av[0], "rwlock"));
 }
 static void unlock_rwlock_cleanup(void *l) { pthread_rwlock_unlock((pthread_rwlock_t *)l); }
 /* (with-read-lock rwlock thunk) and (with-write-lock rwlock thunk): take the
@@ -380,6 +454,7 @@ typedef struct {
 } ScmOnce;
 
 static curry_val wrap_once(ScmOnce *o) {
+    handle_register(o, "once");
     return curry_make_pair(curry_make_symbol("once"), pack_ptr(o));
 }
 static ScmOnce *get_once(curry_val v, const char *ctx) {
@@ -397,6 +472,7 @@ static curry_val fn_once_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_once_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmOnce *o = get_once(av[0], "once-destroy!");
+    handle_unregister(o);
     pthread_cond_destroy(&o->cnd);
     pthread_mutex_destroy(&o->mtx);
     free(o);
@@ -450,7 +526,7 @@ static curry_val fn_once_done_p(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_once_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "once"));
+    return curry_make_bool(is_live_handle(av[0], "once"));
 }
 
 /* ---- Barrier ----
@@ -467,6 +543,7 @@ typedef struct {
 } ScmBarrier;
 
 static curry_val wrap_barrier(ScmBarrier *b) {
+    handle_register(b, "barrier");
     return curry_make_pair(curry_make_symbol("barrier"), pack_ptr(b));
 }
 static ScmBarrier *get_barrier(curry_val v, const char *ctx) {
@@ -486,6 +563,7 @@ static curry_val fn_barrier_make(int ac, curry_val *av, void *ud) {
 static curry_val fn_barrier_destroy(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     ScmBarrier *b = get_barrier(av[0], "barrier-destroy!");
+    handle_unregister(b);
     pthread_cond_destroy(&b->cnd);
     pthread_mutex_destroy(&b->mtx);
     free(b);
@@ -515,7 +593,7 @@ static curry_val fn_barrier_parties(int ac, curry_val *av, void *ud) {
 }
 static curry_val fn_barrier_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(has_tag(av[0], "barrier"));
+    return curry_make_bool(is_live_handle(av[0], "barrier"));
 }
 
 /* ---- Module init ---- */

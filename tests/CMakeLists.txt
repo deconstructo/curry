@@ -407,6 +407,9 @@ if(BUILD_MODULE_SYNC AND TARGET curry_sync)
     add_test(NAME sync_rwlock_once_barrier COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sync_rwlock_once_barrier_tests.scm)
     set_tests_properties(sync_rwlock_once_barrier PROPERTIES TIMEOUT 120
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    add_test(NAME sync_handles COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sync_handle_tests.scm)
+    set_tests_properties(sync_handles PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
 
 if(BUILD_MODULE_FUTURE AND BUILD_MODULE_SYNC AND TARGET curry_future AND TARGET curry_sync)
