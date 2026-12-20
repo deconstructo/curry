@@ -21,7 +21,8 @@
 ;;; ---- map ----
 (check "map over a list" (map id '(1 2 3)) '(1 2 3))
 (check "map over the empty list" (map id '()) '())
-(check "map over a long list (parallel path)" (map (lambda (x) (* 2 x)) long) (map/seq (lambda (x) (* 2 x)) long))
+(check "map over a long list" (map (lambda (x) (* 2 x)) long) (map/seq (lambda (x) (* 2 x)) long))
+(check "map/par over a long list (parallel path)" (map/par (lambda (x) (* 2 x)) long) (map/seq (lambda (x) (* 2 x)) long))
 (check "map stops at the shortest list" (map + '(1 2 3) '(10 20)) '(11 22))
 (check "map with a circular list next to a finite one" (map + '(1 2 3 4) circ) '(2 4 6 5))
 (check "map: a number" (raises? (lambda () (map car 5))) #t)
@@ -107,6 +108,7 @@
 (check "for-each: a cycle after a prefix" (raises? (lambda () (for-each id lasso))) #t)
 (define long-improper (let ((l (list-copy long))) (set-cdr! (list-tail l 49) 'end) l))   ; 50 pairs, parallel path
 (check "map: a long improper list" (raises? (lambda () (map id long-improper))) #t)
+(check "map/par: a long improper list" (raises? (lambda () (map/par id long-improper))) #t)
 (check "reduce: a long improper list" (raises? (lambda () (reduce + 0 long-improper))) #t)
 (check "for-each/par: a long improper list" (raises? (lambda () (for-each/par id long-improper))) #t)
 (check "fold-left: an improper list" (raises? (lambda () (fold-left + 0 '(1 2 . 3)))) #t)

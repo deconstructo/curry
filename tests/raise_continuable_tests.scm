@@ -303,7 +303,7 @@
 ;;; while a with-exception-handler is active, so the values come back (#429).
 (define big (let loop ((i 99) (acc '())) (if (< i 0) acc (loop (- i 1) (cons i acc)))))
 (check "parallel map under with-exception-handler"
-       (wch (lambda () (apply + (map (lambda (i) (raise-continuable i)) big))))
+       (wch (lambda () (apply + (map/par (lambda (i) (raise-continuable i)) big))))
        1000)
 (check "for-each/par under with-exception-handler"
        (let ((n 0))
@@ -351,13 +351,13 @@
            r))
        '(11 w))
 (check "a guard around a parallel map still gets every element (and does not stop the pool)"
-       (guard (e (#t 'caught)) (apply + (map (lambda (i) (* i 2)) big)))
+       (guard (e (#t 'caught)) (apply + (map/par (lambda (i) (* i 2)) big)))
        9900)
 (check "a guard with an outer with-exception-handler: raise-continuable in map returns"
-       (wch (lambda () (guard (e ((string? e) 'no)) (apply + (map (lambda (i) (raise-continuable i)) big)))))
+       (wch (lambda () (guard (e ((string? e) 'no)) (apply + (map/par (lambda (i) (raise-continuable i)) big)))))
        1000)
-(check "map outside a handler is still parallel-capable and correct"
-       (apply + (map (lambda (i) (* i 2)) big))
+(check "map/par outside a handler is parallel-capable and correct"
+       (apply + (map/par (lambda (i) (* i 2)) big))
        9900)
 
 (newline)

@@ -68,10 +68,10 @@
         (let ((v (f (car a) (car b) (car c)))) (loop (cdr a) (cdr b) (cdr c) (cons v acc)))
         (begin (%list-end 0 a) (%list-end 0 b) (%list-end 0 c) (reverse acc)))))
 
-;; One list of 8 elements or more is mapped on the thread pool (%map-pool) unless
-;; this is a worker thread or a with-exception-handler is active. f then runs on
-;; worker threads, where a continuation cannot be re-entered from this thread:
-;; map/seq is the same procedure without the pool.
+;; map is sequential. A program can turn the thread pool on for one list of
+;; enough elements with (set-map-parallel-threshold! n) (%map-pool does that,
+;; and checks the list), and (map/par f lst) always uses it. f then runs on
+;; worker threads, where a continuation cannot be re-entered from this thread.
 ;; The one-list loop is written out here, not in a helper: a call costs more than
 ;; it saves (measured, docs/reference/core-library-plan.md). It reads the cdr
 ;; after the call to f, as the C version did.

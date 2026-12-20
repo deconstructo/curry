@@ -166,9 +166,10 @@ Each step is its own pull request; VM and compiler changes go through review.
 Decisions for step 5 (2026-12-20): the core library is loaded from source at
 start-up first, then measured, and then cached per user or built into a
 shipped `.scc`; builds without LLVM accept the cost of one Scheme `map`;
-`map` stays automatic on the thread pool for a single list of 8 or more
-elements (not on a worker, not under a handler) and an explicit `map/par` is
-added.
+`map` was first to stay automatic on the thread pool; later the same day it was
+made sequential by default, with an explicit `map/par` and
+`set-map-parallel-threshold!` to turn the automatic pool on (see "Isolation"
+below).
 
 ### The compiler's boxing rule (step 3)
 
@@ -261,15 +262,16 @@ what `map` does, for the script or for a library (found in review: with the
 definitions in the global environment, `(define (reverse l) 'oops)` made `map`
 return `oops`).
 
-**A limit that depends on list length.** `map` keeps its automatic pool path
-for one list of 8 or more elements (Scáth's decision of 2026-12-20), and a
-function running on a pool thread cannot have its continuation re-entered from
-the calling thread. So a generator over `map` works for 4 elements and not for
-20. `map/seq` is Scheme with no pool and works for any length. If this turns
-out to bite, the alternative is to make `map` sequential and leave the pool to
-`map/par` (a breaking change in speed for programs that rely on the automatic
-pool, which is up to 9 times slower for a cheap function and faster for an
-expensive one).
+**`map` is sequential by default (Scáth, 2026-12-20, replacing the earlier
+decision to keep it automatic).** A function running on a pool thread cannot
+have its continuation re-entered from the calling thread, so an automatic pool
+made a generator over `map` work for 4 elements and fail for 20. The pool was
+also about 9 times slower than sequential for a cheap function, and hid data
+races in functions that write shared state. Now `map` runs on the pool only
+after `(set-map-parallel-threshold! n)` (one list of `n` or more elements,
+not on a worker, not under a handler), and `map/par` always uses it.
+`reduce` and `for-each/par` are unchanged. `map/seq` is the same procedure as
+`map`.
 
 This is more than the 17-25% measured before 5a (`bench_map_in_scheme.scm`,
 a recursive `map` without the checks). The extra is the `%map-pool` call that

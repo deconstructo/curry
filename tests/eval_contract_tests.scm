@@ -114,9 +114,9 @@
        (let ((f (eval '(lambda (x) (* x 3)) (interaction-environment))))
          (list (map f '(1 2 3)) (vector->list (vector-map f #(1 2))) (apply f '(5))))
        '((3 6 9) (3 6) 15))
-(check "evaluated closure in a parallel map (above the threshold)"
+(check "evaluated closure in a parallel map (map/par)"
        (let ((f (eval '(lambda (x) (+ x 1)) (interaction-environment))))
-         (apply + (map f (iota 100))))
+         (apply + (map/par f (iota 100))))
        5050)
 
 ;;; Compiled eval raises on a malformed form (B2 step 6): the compiler reports a
