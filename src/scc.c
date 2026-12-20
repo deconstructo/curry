@@ -745,6 +745,16 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (c->const_len && !c->constants) return false;
     for (int i = 0; i < c->const_len; i++)
         if (!read_const(f, &c->constants[i])) return false;
+    /* The caches that chunk_add_const grows alongside constants[]: a chunk read
+     * from the cache had none, so every global load, global call and open-coded
+     * primitive did a full environment lookup, every time. Zeroed: filled lazily. */
+    if (c->const_len) {
+        c->glob_cache = (GlobCacheEntry *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(GlobCacheEntry));
+        c->module_form_cache = (val_t *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(val_t));
+        if (!c->glob_cache || !c->module_form_cache) return false;
+        memset(c->glob_cache, 0, (size_t)c->const_len * sizeof(GlobCacheEntry));
+        memset(c->module_form_cache, 0, (size_t)c->const_len * sizeof(val_t));
+    }
 
     /* Local-variable debug table (v3+) */
     if (!ri32(f, &c->local_debug_len)) return false;
