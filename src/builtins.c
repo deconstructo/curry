@@ -3385,26 +3385,22 @@ static val_t prim_with_exception_handler(int ac, val_t *av, void *ud) {
     return result;
 }
 
-static val_t prim_dynamic_wind(int ac, val_t *av, void *ud) {
+/* dynamic-wind is Scheme (src/core.scm) over these two. The wind frame is
+ * returned as a c-pointer token that the dynamic-wind closure keeps in a stack
+ * slot: nothing else owns it (see wind_scheme_push in eval.h). */
+static val_t prim_wind_push(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    val_t before = av[0], thunk = av[1], after = av[2];
+    CPtr *c = CURRY_NEW(CPtr);   /* scanned, so the pointer keeps the frame alive */
+    c->hdr.type = T_CPTR; c->hdr.flags = 0;
+    c->ptr = wind_scheme_push(av[0], av[1]);
+    return vptr(c);
+}
 
-    apply(before, V_NIL);
-
-    /* GC-heap allocation: longjmp cannot invalidate a stack frame we no
-     * longer own, so WindFrame must outlive any potential escape longjmp. */
-    WindFrame *wf = gc_alloc_raw_pinned(sizeof(WindFrame));
-    wf->before = before;
-    wf->after  = after;
-    wf->prev   = current_wind;
-    CTL_LINK_WIND(wf);
-
-    /* A raise or an escape through here runs `after` from the unwinder (ctl_pop_to),
-     * with this frame already popped; this is the normal exit. */
-    val_t result = apply(thunk, V_NIL);
-    CTL_UNLINK_WIND(wf);
-    apply(after, V_NIL);
-    return result;
+static val_t prim_wind_pop(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_cptr(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%wind-pop: not a wind frame");
+    wind_scheme_pop((WindFrame *)as_cptr(av[0])->ptr);
+    return V_VOID;
 }
 
 static val_t prim_call_with_port(int ac, val_t *av, void *ud) {
@@ -4807,7 +4803,9 @@ void builtins_register(val_t env) {
     DEF("read-error?",prim_read_error_p,1,1); DEF("file-error?",prim_file_error_p,1,1);
     DEF("error-object->string",prim_error_to_string,1,1);
     DEF("with-exception-handler",prim_with_exception_handler,2,2);
-    DEF("dynamic-wind",           prim_dynamic_wind,           3,3);
+    DEF("%wind-push",             prim_wind_push,              2,2);
+    DEF("%wind-pop",              prim_wind_pop,               1,1);
+    /* dynamic-wind is Scheme (src/core.scm) */
     DEF("call-with-port",         prim_call_with_port,         2,2);
     DEF("values",prim_values,0,-1);
     DEF("call-with-values",prim_call_with_values,2,2);

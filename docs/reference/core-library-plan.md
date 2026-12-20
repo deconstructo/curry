@@ -160,7 +160,8 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 4 | Native frames under a capture (the transparent-frame rule above) | Done in the step 4 PR |
 | 5a | The core library (`src/core.scm`, loaded at start-up): `map`, `for-each`, `vector-map` in Scheme, and `map/par` | Done in the 5a PR |
 | 5b | `apply` and `call-with-values` run their function as a VM frame (`OP_APPLY`, `OP_TAIL_APPLY`, `OP_VALUES_TO_LIST`); `map` and `for-each` over four or more lists and `vector-map` over three or more vectors; see "Step 5b" below | Done in the 5b PR |
-| 5c | `dynamic-wind`, `with-mutex`, and wind-list re-entry | Not started |
+| 5c-1 | `dynamic-wind` in Scheme and wind-list re-entry (see "Step 5c-1" below) | Done in the 5c-1 PR |
+| 5c-2 | `with-mutex` in Scheme over `dynamic-wind` (needs a Scheme layer over the C module `(curry sync)`) | Not started |
 | 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
 
 Decisions for step 5 (2026-12-20): the core library is loaded from source at
@@ -442,3 +443,60 @@ Limits that remain:
   `stack-overflow`. The call-depth limit is the VM's frame limit (1048576
   frames) now, so a recursion through `apply` raises `stack-overflow` at that
   depth, where it used to run out of C stack first.
+
+## Step 5c-1: `dynamic-wind` and re-entry across wind frames
+
+`dynamic-wind` is a Scheme procedure in `src/core.scm`:
+
+```scheme
+(define (dynamic-wind before thunk after)
+  (before)
+  (let ((w (%wind-push before after)))
+    (let ((v (thunk)))
+      (%wind-pop w)
+      (after)
+      v)))
+```
+
+`%wind-push` links a `WindFrame` (the same record the C version made: a control
+record and `current_wind`) and returns it as a c-pointer token that the closure
+keeps in the stack slot `w`. That slot, and a full continuation's copy of the
+stack, are what keep the frame alive: the chain and the control records are
+thread-local and not scanned. `v` may be a multiple-values object; it is handed
+on as it is, as the C version handled its result. A raise or an escape still
+runs `after` from the unwinder (`ctl_pop_to`) through the control record, so
+`guard`, `call/cc` and `raise` behave as before. The thunk is a VM frame, so a
+continuation captured in it copies.
+
+A full continuation records the wind chain it was captured under
+(`FullCont::wind`, `nwind`). The frames are immutable and chained by `prev`, so
+the record is a pointer. On entry (`full_cont_enter`):
+
+1. `wind_rewind_check` finds the newest frame the current and the target chain
+   share. It refuses (before any thunk runs) when a frame being left or entered
+   is a C primitive's cleanup (`with-output-to-string`, `with-mutex`, ...), when
+   the frames being left are not the newest control records, or when the
+   control-record depth the entry would give differs from the capture's.
+2. `wind_rewind` runs the `after` thunks of the frames being left, newest first
+   (the unwinder does it, as for an escape), then the `before` thunks of the
+   frames being entered, oldest first, each with the frames outside it linked.
+   The frames the chains share are not run (R7RS 6.10).
+3. The copy replaces the stack as before.
+
+The thunks run on the stack of the call that entered, so one that raises raises
+there, with the chain in step at every point. The refusal for a different
+exception handler is unchanged and comes before the thunks.
+
+From deeper in the C stack (a nested `vm_run` or native code), the control
+records above the outermost `vm_run`'s may now be Scheme wind frames: they belong
+to no C frame, so they stay across the `longjmp`
+(`ctl_only_scheme_winds_above`). Any other record above it still refuses.
+
+Visible differences from the C `dynamic-wind`: a recursion through `dynamic-wind`
+runs out at the VM's frame limit, not the C stack's; an error in a wrong-typed
+argument names the procedure that was called (`(dynamic-wind 1 f g)` fails at
+`(before)`); `dynamic-wind` is a closure (it prints as `#<procedure dynamic-wind>`).
+Cost: measured with identical CMake options it is level with the C version.
+
+Not done: `with-mutex` (5c-2), `atomically` and every C primitive with a cleanup
+record stay barriers.

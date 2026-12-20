@@ -168,3 +168,20 @@
       (if (and (null? (cdr rest)) (vector? v) (vector? (car rest)))
           (%vector-map2 f v (car rest))
           (%vector-map-many f v rest))))
+
+;; ---- dynamic-wind ----
+;; The wind frame belongs to the closure's stack slot `w` (not to a C frame), so
+;; a continuation captured in `thunk` copies it and can be entered again: the
+;; unwinder (a raise, an escape) runs `after` from the control record, and a
+;; full continuation entered from outside runs `before` again (R7RS).
+;; %wind-push links the frame after `before` has run; %wind-pop unlinks it
+;; before `after` runs, so `after` runs outside the extent, as R7RS says.
+(define (dynamic-wind before thunk after)
+  (before)
+  (let ((w (%wind-push before after)))
+    ;; v is whatever thunk returned, a multiple-values object included: it is
+    ;; handed on as it is, as the C version did with its result.
+    (let ((v (thunk)))
+      (%wind-pop w)
+      (after)
+      v)))

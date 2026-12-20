@@ -21,6 +21,7 @@
 #include "eval.h"
 #include "port.h"
 #include "reader.h"
+#include "symbol.h"
 #include "vm.h"
 
 /* Akkadian names for the procedures this file redefines: the aliases made when
@@ -51,4 +52,15 @@ void core_library_load(void) {
         if (old != nvals[i]) env_define(GLOBAL_ENV, nsyms[i], nvals[i]);
     }
     builtins_realias(GLOBAL_ENV);
+
+    /* Internal primitives a program must not call. The wind frame that
+     * %wind-push links is kept alive only by the token it returns, which
+     * dynamic-wind keeps in a stack slot: a program that dropped the token
+     * would leave the control records pointing at a frame the collector may
+     * free. core.scm's closures look their globals up in `lib`, where the real
+     * primitives stay; the global environment gets a value that is not a
+     * procedure. */
+    static const char *const hidden[] = { "%wind-push", "%wind-pop" };
+    for (size_t i = 0; i < sizeof hidden / sizeof hidden[0]; i++)
+        env_define(GLOBAL_ENV, sym_intern(hidden[i], (uint32_t)strlen(hidden[i])), V_FALSE);
 }
