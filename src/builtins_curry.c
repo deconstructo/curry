@@ -1511,14 +1511,10 @@ static bool under_exception_handler(void) {
     return false;
 }
 
-static val_t prim_map(int ac, val_t *av, void *ud) {
-    if (ac != 2) return prim_map_seq(ac, av, ud);
-    val_t proc = av[0], lst = av[1];
-    /* -1: not a proper list (the counting loop never ended on a circular
-     * one); prim_map_seq reports it. */
-    int n = scm_list_length(lst);
-    if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_map_seq(ac, av, ud);
-
+/* The thread-pool path of map for one proper list of n elements: the function
+ * is applied to chunks of the list on the worker threads, the results are put
+ * back in order. `who` names the caller in the error message. */
+static val_t map_pool(const char *who, val_t proc, val_t lst, int n) {
     val_t *elems   = gc_alloc_raw_pinned(n * sizeof(val_t));
     val_t *results = gc_alloc_raw_pinned(n * sizeof(val_t));
     { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
@@ -1532,12 +1528,75 @@ static val_t prim_map(int ac, val_t *av, void *ud) {
     POOL_WAIT(n_done, nchunks, mu, cv);
 
     for (int c = 0; c < nchunks; c++)
-        if (items[c]->error) scm_raise(V_FALSE, "map: error in parallel worker");
+        if (items[c]->error) scm_raise(V_FALSE, "%s: error in parallel worker", who);
 
     val_t result = V_NIL;
     for (int i = n - 1; i >= 0; i--)
         result = scm_cons(results[i], result);
     return result;
+}
+
+/* Names for the helpers below, which Scheme (src/core.scm) calls with a code. */
+static const char *const core_who[] = { "map", "for-each", "map/par" };
+
+static const char *core_who_arg(val_t code) {
+    if (!vis_fixnum(code) || vunfix(code) < 0 || vunfix(code) >= (intptr_t)(sizeof core_who / sizeof *core_who))
+        scm_raise(V_FALSE, "internal: bad procedure code");
+    return core_who[vunfix(code)];
+}
+
+/* (%map-pool f lst): the part of `map` that is not Scheme. Checks that lst is
+ * a proper list (the same errors as before), then maps it on the thread pool
+ * if that applies (8 elements or more, not on a worker, not under a
+ * with-exception-handler) and returns the result; otherwise returns #f and
+ * the caller maps it in Scheme. A result is a list, so #f is never one. */
+static val_t prim_map_pool(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    scm_check_list_args("map", 1, av + 1);
+    int n = scm_list_length(av[1]);
+    if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return V_FALSE;
+    return map_pool("map", av[0], av[1], n);
+}
+
+/* (map/par f lst): like map on one list, but it is always the pool when the
+ * pool can be used (2 elements or more), whatever the threshold is. With
+ * several lists, or where the pool cannot be used (on a worker, under a
+ * with-exception-handler), it is map/seq. f must not depend on the order of
+ * the calls, and must be safe to call from several threads at once. */
+static val_t prim_map_par(int ac, val_t *av, void *ud) {
+    if (ac != 2) return prim_map_seq(ac, av, ud);
+    scm_check_list_args("map/par", 1, av + 1);
+    int n = scm_list_length(av[1]);
+    if (n < 2 || pool_is_worker || under_exception_handler()) return prim_map_seq(ac, av, ud);
+    return map_pool("map/par", av[0], av[1], n);
+}
+
+/* (%check-lists code list ...): the checks a map or for-each over several
+ * lists makes before it applies anything. */
+static val_t prim_check_lists(int ac, val_t *av, void *ud) {
+    (void)ud;
+    scm_check_list_args(core_who_arg(av[0]), ac - 1, av + 1);
+    return V_VOID;
+}
+
+/* (%list-end code list): called when a loop over a list has stopped: the list
+ * must have ended with the empty list. (map f '(1 2 . 3)) is an error at the
+ * point where the list ends. */
+static val_t prim_list_end(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_pair(av[1]) && !vis_nil(av[1]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a proper list", core_who_arg(av[0]));
+    return V_VOID;
+}
+
+static val_t prim_map(int ac, val_t *av, void *ud) {
+    if (ac != 2) return prim_map_seq(ac, av, ud);
+    val_t proc = av[0], lst = av[1];
+    /* -1: not a proper list (the counting loop never ended on a circular
+     * one); prim_map_seq reports it. */
+    int n = scm_list_length(lst);
+    if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_map_seq(ac, av, ud);
+    return map_pool("map", proc, lst, n);
 }
 
 /* (reduce f ridentity lst)
@@ -1978,6 +2037,8 @@ static val_t prim_curry_version_alist(int ac, val_t *av, void *ud) {
     return curry_version_alist();
 }
 
+void builtins_realias(val_t env);
+
 void builtins_curry_register(val_t env) {
     pool_init();   /* start the work-stealing thread pool */
 
@@ -2080,8 +2141,15 @@ void builtins_curry_register(val_t env) {
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */
-    DEF("map",                        prim_map,               2,-1);
+    /* map, for-each and vector-map are Scheme (src/core.scm, loaded at start-up) so
+     * that a continuation can be captured inside them. These are the C
+     * versions that file falls back on, and its helpers. */
+    DEF("%map-c",                     prim_map,               2,-1);
     DEF("map/seq",                    prim_map_seq,           2,-1);
+    DEF("map/par",                    prim_map_par,           2,-1);
+    DEF("%map-pool",                  prim_map_pool,          2, 2);
+    DEF("%check-lists",               prim_check_lists,       2,-1);
+    DEF("%list-end",                  prim_list_end,          2, 2);
     DEF("reduce",                     prim_reduce,            3, 3);
     DEF("reduce/seq",                 prim_reduce_seq,        3, 3);
     DEF("map-parallel-threshold",     prim_get_map_threshold,    0, 0);
@@ -2217,17 +2285,22 @@ void builtins_curry_register(val_t env) {
 
     /* Second AKK_PR pass — registers Akkadian aliases for CAS, surreal, quantum,
      * multivector, and quaternion procedures that are defined after the first pass. */
-    {
+    builtins_realias(env);
+}
+
+/* Bind every Akkadian name (transliterated and cuneiform) to the current value
+ * of its English name. Run once when the builtins are registered, and again
+ * after core.scm has replaced some of them (core_library.c). */
+void builtins_realias(val_t env) {
 #define AKK(e, t, c)
 #define AKK_SF(e, t, c)
 #define AKK_PR(e, t, c) \
-        { \
-            val_t _v = env_lookup_or_false(env, sym_intern_cstr(e)); \
-            if (!vis_false(_v)) { \
-                env_define(env, sym_intern_cstr(t), _v); \
-                env_define(env, sym_intern_cstr(c), _v); \
-            } \
-        }
-#include "akkadian_names.h"
+    { \
+        val_t _v = env_lookup_or_false(env, sym_intern_cstr(e)); \
+        if (!vis_false(_v)) { \
+            env_define(env, sym_intern_cstr(t), _v); \
+            env_define(env, sym_intern_cstr(c), _v); \
+        } \
     }
+#include "akkadian_names.h"
 }

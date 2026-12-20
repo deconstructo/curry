@@ -1198,13 +1198,15 @@ Continuations interact correctly with `dynamic-wind`: invoking an escape continu
 
 ## Parallel map, reduce, and for-each
 
-`map` and `reduce` automatically parallelise over multiple CPU cores when the list is long enough. `for-each/par` is an explicit opt-in parallel variant of `for-each` for independent side effects. The multi-list form of `map` and `for-each/par` always runs sequentially; parallelism applies to the single-list form only.
+`map` and `reduce` automatically parallelise over multiple CPU cores when the list is long enough; `map/par` does it whatever the length. `map`, `for-each` and `vector-map` are written in Scheme (`src/core.scm`), so a continuation captured by `call/cc-full` inside them can be re-entered. `for-each/par` is an explicit opt-in parallel variant of `for-each` for independent side effects. The multi-list form of `map` and `for-each/par` always runs sequentially; parallelism applies to the single-list form only.
 
 | Procedure | Description |
 |-----------|-------------|
 | `(map f lst)` | Parallel map when `(length lst) ≥ threshold`; sequential otherwise |
 | `(map f lst1 lst2 ...)` | Always sequential (multi-list form) |
 | `(map/seq f lst ...)` | Always sequential; same contract as R7RS `map` |
+| `(map/par f lst)` | Parallel whenever the pool can be used (2 elements or more, whatever the threshold), unless on a worker thread or under `with-exception-handler`; `f` must be safe to call from several threads and must not depend on call order |
+| `(map/par f lst1 lst2 ...)` | Multi-list form: always sequential |
 | `(reduce f identity lst)` | Parallel reduce when list is long enough |
 | `(reduce/seq f identity lst)` | Always sequential |
 | `(for-each f lst ...)` | Always sequential; R7RS `for-each` |

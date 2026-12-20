@@ -128,6 +128,8 @@ set(CORE_SOURCES
   src/lang_registry.c
   src/builtins.c
   src/builtins_curry.c
+  src/core_library.c
+  ${CMAKE_CURRENT_BINARY_DIR}/core_scm.c
   src/workpool.c
   src/set.c
   src/actors.c
@@ -307,6 +309,18 @@ add_custom_target(curry_build_info
   BYPRODUCTS ${CURRY_GENERATED_DIR}/build_dynamic.h
   COMMENT "Recording build date and git state"
   VERBATIM)
+
+# src/core.scm is embedded in the binary as a C string (core_library.c loads it
+# at start-up). Done at configure time; editing the file reconfigures.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core.scm)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/core.scm" _core_scm)
+string(REPLACE "\\" "\\\\" _core_scm "${_core_scm}")
+string(REPLACE "\"" "\\\"" _core_scm "${_core_scm}")
+string(REPLACE "\n" "\\n\"\n\"" _core_scm "${_core_scm}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/core_scm.c.tmp"
+     "/* generated from src/core.scm by CMakeLists.txt */\n#include \"core_library.h\"\nconst char core_library_source[] =\n\"${_core_scm}\";\n")
+execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_BINARY_DIR}/core_scm.c.tmp" "${CMAKE_CURRENT_BINARY_DIR}/core_scm.c")
 
 add_library(curry_core STATIC ${CORE_SOURCES})
 set_target_properties(curry_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

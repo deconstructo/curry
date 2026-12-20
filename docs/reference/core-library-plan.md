@@ -158,7 +158,9 @@ Each step is its own pull request; VM and compiler changes go through review.
 | 2 | `CallFrame` mark for frames made from C, and `chunk_pending_call`, with a Debug check | Done (#819) |
 | 3 | The continuation object; capture and re-entry for VM frames; barriers for everything else; `call/cc-full` as a separate name | Prototype passes 11 checks (re-entry, generator, `amb`, refusals); the PR is next |
 | 4 | Native frames under a capture (the transparent-frame rule above) | Done in the step 4 PR |
-| 5 | The core Scheme library: `dynamic-wind` and wind re-entry, `with-mutex`, `map`, `for-each`, `vector-map`; `apply` and `call-with-values` opcodes | Not started |
+| 5a | The core library (`src/core.scm`, loaded at start-up): `map`, `for-each`, `vector-map` in Scheme, and `map/par` | Done in the 5a PR |
+| 5b | `apply`, `call-with-values` and `values` as VM opcodes (then `map` over four or more lists and `vector-map` over three or more vectors move to Scheme) | Not started |
+| 5c | `dynamic-wind`, `with-mutex`, and wind-list re-entry | Not started |
 | 6 | Make plain `call/cc` the full one (with the fallback decision below); documentation: `language.md`, `vm.md`, `CHANGELOG.md` | Not started |
 
 Decisions for step 5 (2026-12-20): the core library is loaded from source at
@@ -230,6 +232,35 @@ Constraints that shape it:
   `procedure?`, `disassemble`, `jit-compiled?` and the debugger must keep
   working on it.
 - It must load fast. Every script pays for it.
+
+### What 5a measured (2026-12-20)
+
+`src/core.scm` is embedded in the binary (CMake turns it into a C string) and
+read and compiled form by form at start-up, before `modules_seal_core()`, so
+libraries see it as they see any builtin and a user's `(define (map ...))`
+does not reach them. Loading eleven definitions takes **0.7 ms** (start-up
+22.6 ms before, 22.8 ms after), far under the 5-15 ms estimated below, so
+precompiling (options A and B) is not needed at this size. It is worth doing
+again when the library grows (`dynamic-wind`, `with-mutex`).
+
+What it costs at run time, Release, steady state, a procedure of one addition
+(so the call overhead shows; a real function body shrinks the difference):
+
+| | interpreter | with the JIT |
+|---|---|---|
+| `map`, 3 elements | +64% | +29% |
+| `map`, 7 elements | +46% | +9% |
+| `map`, two lists of 7 | +143% | +46% |
+| `for-each`, 7 elements | +44% | +13% |
+| `vector-map`, 3 elements | +156% | +114% |
+
+This is more than the 17-25% measured before 5a (`bench_map_in_scheme.scm`,
+a recursive `map` without the checks). The extra is the `%map-pool` call that
+keeps the thread-pool path and the error messages, the `reverse` that keeps a
+re-entered `map` from changing its earlier result, and the rest-argument
+dispatch. Tried and not faster: recursion with a depth limit, filling a vector
+in place and copying it. One thing that did matter: a `TAIL_APPLY` in a
+function stops the JIT from compiling it, so the C fallbacks are in helpers.
 
 ### What loading costs today
 

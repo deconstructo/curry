@@ -1,0 +1,119 @@
+;;; core.scm -- procedures that take a procedure, written in Scheme.
+;;;
+;;; Loaded at start-up, before the core environment is sealed (see
+;;; core_library.c), so a library sees these as it sees any builtin.
+;;;
+;;; Why they are Scheme: a procedure that calls back into Scheme from C leaves a
+;;; C frame on the stack, and a continuation captured inside it cannot be
+;;; re-entered. Written here, `map` and `for-each` are ordinary VM frames
+;;; (docs/reference/core-library-plan.md).
+;;;
+;;; Rules for this file:
+;;;  - A name that is not R7RS or curry API starts with %.
+;;;  - The result of `map` is built with a fresh cons per element and a
+;;;    NON-destructive reverse: a continuation captured inside f may return
+;;;    again, and R7RS says the earlier results must not change.
+;;;  - Errors (not a list, not a proper list) come from the C helpers, so the
+;;;    messages are the ones the C versions gave.
+;;;  - Shapes that are not written in Scheme yet (map over four or more lists,
+;;;    vector-map over three or more vectors) call the C version, which stays a
+;;;    barrier for continuations until `apply` is in the VM.
+
+;; ---- the shapes that are still C ----
+;; In helpers, not inline: the JIT does not translate TAIL_APPLY, and a function
+;; with one is not compiled. (`apply` moves into the VM in step 5b.)
+
+(define (%map-many f l rest) (apply %map-c f l rest))
+(define (%for-each-many f l rest) (apply %for-each-c f l rest))
+(define (%vector-map-many f v rest) (apply %vector-map-c f v rest))
+
+;; ---- map ----
+
+(define (%map2 f a b)
+  (%check-lists 0 a b)
+  (let loop ((a a) (b b) (acc '()))
+    (if (and (pair? a) (pair? b))
+        (let ((v (f (car a) (car b)))) (loop (cdr a) (cdr b) (cons v acc)))
+        (begin (%list-end 0 a) (%list-end 0 b) (reverse acc)))))
+
+(define (%map3 f a b c)
+  (%check-lists 0 a b c)
+  (let loop ((a a) (b b) (c c) (acc '()))
+    (if (and (pair? a) (pair? b) (pair? c))
+        (let ((v (f (car a) (car b) (car c)))) (loop (cdr a) (cdr b) (cdr c) (cons v acc)))
+        (begin (%list-end 0 a) (%list-end 0 b) (%list-end 0 c) (reverse acc)))))
+
+;; One list of 8 elements or more is mapped on the thread pool (%map-pool) unless
+;; this is a worker thread or a with-exception-handler is active.
+;; The one-list loop is written out here, not in a helper: a call costs more than
+;; it saves (measured, docs/reference/core-library-plan.md). It reads the cdr
+;; after the call to f, as the C version did.
+(define (map f l . rest)
+  (if (null? rest)
+      (let ((r (%map-pool f l)))
+        (if r
+            r
+            (let loop ((l l) (acc '()))
+              (if (pair? l)
+                  (let ((v (f (car l)))) (loop (cdr l) (cons v acc)))
+                  (begin (%list-end 0 l) (reverse acc))))))
+      (if (null? (cdr rest))
+          (%map2 f l (car rest))
+          (if (null? (cddr rest))
+              (%map3 f l (car rest) (cadr rest))
+              (%map-many f l rest)))))
+
+;; ---- for-each ----
+
+(define (%for-each2 f a b)
+  (%check-lists 1 a b)
+  (let loop ((a a) (b b))
+    (if (and (pair? a) (pair? b))
+        (begin (f (car a) (car b)) (loop (cdr a) (cdr b)))
+        (begin (%list-end 1 a) (%list-end 1 b)))))
+
+(define (%for-each3 f a b c)
+  (%check-lists 1 a b c)
+  (let loop ((a a) (b b) (c c))
+    (if (and (pair? a) (pair? b) (pair? c))
+        (begin (f (car a) (car b) (car c)) (loop (cdr a) (cdr b) (cdr c)))
+        (begin (%list-end 1 a) (%list-end 1 b) (%list-end 1 c)))))
+
+(define (for-each f l . rest)
+  (if (null? rest)
+      (begin
+        (%check-lists 1 l)
+        (let loop ((l l))
+          (if (pair? l)
+              (begin (f (car l)) (loop (cdr l)))
+              (%list-end 1 l))))
+      (if (null? (cdr rest))
+          (%for-each2 f l (car rest))
+          (if (null? (cddr rest))
+              (%for-each3 f l (car rest) (cadr rest))
+              (%for-each-many f l rest)))))
+
+;; ---- vector-map ----
+;; R7RS: if f returns more than once, the earlier results are not changed, so
+;; the result vector is made from a list at the end, not filled in place.
+
+(define (%vector-map1 f v)
+  (let ((n (vector-length v)))
+    (let loop ((i 0) (acc '()))
+      (if (< i n)
+          (let ((x (f (vector-ref v i)))) (loop (+ i 1) (cons x acc)))
+          (list->vector (reverse acc))))))
+
+(define (%vector-map2 f v w)
+  (let ((n (min (vector-length v) (vector-length w))))
+    (let loop ((i 0) (acc '()))
+      (if (< i n)
+          (let ((x (f (vector-ref v i) (vector-ref w i)))) (loop (+ i 1) (cons x acc)))
+          (list->vector (reverse acc))))))
+
+(define (vector-map f v . rest)
+  (if (null? rest)
+      (if (vector? v) (%vector-map1 f v) (%vector-map-c f v))
+      (if (and (null? (cdr rest)) (vector? v) (vector? (car rest)))
+          (%vector-map2 f v (car rest))
+          (%vector-map-many f v rest))))

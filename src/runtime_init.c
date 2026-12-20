@@ -21,6 +21,7 @@
 #include "profiling.h"
 #include "vm.h"
 #include "debug.h"
+#include "core_library.h"
 
 /* Every embedder of the curry runtime (the `curry` CLI binary, the
  * Jupyter kernel) must call this exact sequence -- pulled out of main.c
@@ -49,6 +50,7 @@ void curry_runtime_init(void) {
 #ifdef BUILD_LLVM
     curry_llvm_init();
 #endif
+    core_library_load();   /* Scheme definitions that replace C builtins (src/core.scm) */
     modules_seal_core();   /* last: everything above is core (#533) */
 }
 

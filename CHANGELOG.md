@@ -2,6 +2,12 @@
 
 ### Unreleased
 
+**Changed: `map`, `for-each` and `vector-map` are Scheme procedures (step 5a of full continuations).** They are defined in `src/core.scm`, which is embedded in the binary and loaded at start-up before the core environment is sealed, so a continuation captured with `call/cc-full` inside them can be re-entered, and a generator can yield from inside a `map`. `map` still runs one list of 8 or more elements on the thread pool, as before. Differences a user can see: `(display map)` prints `#<procedure map>` where it printed `#<primitive map>`; short lists are slower (a `map` of three elements costs about 30% more with the JIT and 65% more in the interpreter, `vector-map` about twice); `map` over four or more lists and `vector-map` over three or more vectors still call the C version, which continuations cannot pass through until `apply` is in the VM. A library sees the core `map`, not one a script defines. Error messages are unchanged.
+
+**New: `map/par`.** `(map/par f lst)` maps on the thread pool whenever it can be used (2 elements or more, whatever `map-parallel-threshold` is); on a worker thread, under `with-exception-handler`, or with several lists it is `map/seq`.
+
+**Fixed: a procedure written in Scheme printed as `#<object 41>`.** `display` and `write` now print `#<procedure name>` (or `#<procedure>`).
+
 **Removed: the source JIT backend.** The JIT compiled hot closures from their saved source form with `src/llvm/codegen.cpp` until the bytecode translator became the default; the automatic path and `CURRY_JIT_BACKEND=source` went first, and the code generator now goes with them (about 2,200 lines). `curry-jit-eval` now compiles its form to bytecode and runs it, as `eval` does; `curry-jit-call` compiles a bytecode closure and calls it, and just calls any other procedure; `curry-llvm-dump-last` prints the last module the bytecode translator compiled (it printed only source-path modules before, so nothing in a default run). The ahead-of-time `.ll` / `.bc` writer `curry_emit_llvm` had no caller and is removed. Differences a user can see: the 23 `jit_src_force_*` test suites are gone (the same suites run as `jit_force_*`), and a form given to `curry-jit-eval` is no longer compiled to machine code as a whole expression. This is the first step of the full-continuations work: with one native backend, a continuation has no frames without a `CallFrame` to copy.
 
 ### 1.41.0 - 2026-12-19

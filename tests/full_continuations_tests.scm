@@ -87,8 +87,10 @@
 (grab)
 (check "apply of a full continuation names the C frame"
        (mentions? (message-of (lambda () (apply saved-k '(1)))) "C frame") #t)
-(check "map of a full continuation names the C frame"
-       (mentions? (message-of (lambda () (map saved-k '(1)))) "C frame") #t)
+;; map over one to three lists is Scheme now (tests/core_library_tests.scm); four or
+;; more lists still go through the C version.
+(check "map of a full continuation, four lists, names the C frame"
+       (mentions? (message-of (lambda () (map saved-k '(1) '(2) '(3) '(4)))) "C frame") #t)
 
 ;; another thread has its own VM: entering this copy there must be refused
 (define (t-thread)

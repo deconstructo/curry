@@ -771,6 +771,12 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         port_write_char(port, ')'); return;
     }
     if (vis_prim(v))   { int n=snprintf(buf,sizeof(buf),"#<primitive %s>",as_prim(v)->name); port_write_string(port,buf,(uint32_t)n); return; }
+    if (vis_type(v, T_BCCLOSURE)) {
+        const char *nm = as_bcclosure(v)->chunk->name;
+        int n = nm && *nm ? snprintf(buf, sizeof(buf), "#<procedure %s>", nm) : snprintf(buf, sizeof(buf), "#<procedure>");
+        if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
+        port_write_string(port, buf, (uint32_t)n); return;
+    }
     if (vis_actor(v))  { int n=snprintf(buf,sizeof(buf),"#<actor %"PRIu64">",as_actor(v)->id); port_write_string(port,buf,(uint32_t)n); return; }
     if (vis_port(v))   { port_write_string(port, "#<port>", 7); return; }
     if (vis_error(v))  { port_write_string(port, "#<error>", 8); return; }
