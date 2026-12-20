@@ -2167,7 +2167,8 @@ retry_tail:
                 /* Tiered JIT: hot-swap to native code once compiled. */
                 vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
-                    && curry_profiling_level == 0 && !vm_debug_active) {
+                    && curry_profiling_level == 0 && !vm_debug_active
+                    && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
                     val_t result = jit_invoke(cl, (int)argc2, call_args);
@@ -2222,7 +2223,8 @@ retry_tail:
              * iteration. */
             vm_adopt_jit(cl);
             if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
-                && curry_profiling_level == 0 && !vm_debug_active) {
+                && curry_profiling_level == 0 && !vm_debug_active
+                    && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                 vm_check_arity(cl, argc2);
                 val_t *call_args = vm->sp - argc2;
                 val_t result = jit_invoke(cl, (int)argc2, call_args);
@@ -2334,7 +2336,8 @@ retry_tailg:
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
                 if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
-                    && curry_profiling_level == 0 && !vm_debug_active) {
+                    && curry_profiling_level == 0 && !vm_debug_active
+                    && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
                     val_t result = jit_invoke(cl, (int)argc2, call_args);

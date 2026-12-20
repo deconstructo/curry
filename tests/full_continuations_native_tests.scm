@@ -155,5 +155,29 @@
     (list a b)))
 (check "amb over 900 pairs finds sum 47 and product 546" (t-amb) '(21 26))
 
+;; #831: a loop that leaves through call/cc-full on every pass must not grow
+;; the frame stack. Once the loop is native, a tail call from a frame resumed
+;; out of a copy used to keep that frame while the native call ran, so each
+;; escape added a frame, each capture copied a longer stack, and the loop was
+;; quadratic (200000 passes took six minutes). It finishes in well under a
+;; second now; the pass count is high enough that growth runs out of frames
+;; or of patience.
+(define (loop-escape-full) (call/cc-full (lambda (k) (+ 1 (k 5)))))
+(define (escape-loop n)
+  (let loop ((i 0) (sum 0))
+    (if (< i n) (loop (+ i 1) (+ sum (loop-escape-full))) sum)))
+(check "escape loop, warm-up" (escape-loop 100) 500)
+(check "escape loop, 100000 passes" (escape-loop 100000) 500000)
+(define (escape-loop-unit n)       ; the same, with a thunk call per pass
+  (let loop ((i 0)) (if (< i n) (begin (loop-escape-full) (loop (+ i 1))) i)))
+(check "escape loop with a body, 100000 passes" (escape-loop-unit 100000) 100000)
+
+;; the same through two global functions that tail-call each other
+;; (OP_TAIL_CALL_GLOBAL, not the named-let self call above)
+(define (ping i n) (if (< i n) (begin (loop-escape-full) (pong (+ i 1) n)) i))
+(define (pong i n) (if (< i n) (begin (loop-escape-full) (ping (+ i 1) n)) i))
+(check "ping-pong warm-up" (ping 0 100) 100)
+(check "ping-pong escape loop, 100000 passes" (ping 0 100000) 100000)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
