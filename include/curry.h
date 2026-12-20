@@ -158,6 +158,41 @@ void       curry_bytevector_set(curry_val v, uint32_t i, uint8_t b);
  * barriers (if any are ever added) aren't bypassed. */
 const uint8_t *curry_bytevector_data(curry_val v);
 
+/* ---- Handles to C objects ----
+ *
+ * A module that hands a C object (a connection, a statement, an open
+ * directory, a file descriptor) to Scheme builds a handle with
+ * curry_handle_make and gets it back with curry_handle_get. A handle is the
+ * pair (tag . 8 bytes holding the pointer), which Scheme code can build too,
+ * so the bytes cannot be trusted: the core keeps a table of every pointer made
+ * into a handle, with its tag, and curry_handle_get accepts only a pointer in
+ * it under the tag the handle names. A forged handle, one of another kind, and
+ * one whose object was released all raise.
+ *
+ *   make:    curry_handle_make("redis-conn", conn)
+ *   use:     RedisConn *c = curry_handle_get(v, "redis-conn", "redis-get")
+ *   close:   RedisConn *c = curry_handle_release(v, "redis-conn", "redis-close!");
+ *            ... free it. A second close, or a use after it, raises.
+ *            If the close cannot go on (the object is busy) call
+ *            curry_handle_restore(c, "redis-conn") before raising.
+ *
+ * A small integer such as a file descriptor is stored as the pointer
+ * (void *)(intptr_t)fd; it is only ever compared, never dereferenced.
+ * The pointers are the module's own (malloc, a C library): the table does not
+ * keep anything alive. Using an object on one thread while another releases it
+ * is still a race, as with the C library itself. */
+curry_val curry_handle_make(const char *tag, void *p);
+void     *curry_handle_get(curry_val v, const char *tag, const char *ctx);
+bool      curry_handle_is(curry_val v, const char *tag);       /* a live handle of this tag */
+void     *curry_handle_release(curry_val v, const char *tag, const char *ctx);
+void      curry_handle_restore(void *p, const char *tag);
+void      curry_handle_forget(void *p, const char *tag);   /* the object is gone and no handle of it is held */
+/* A second kind of handle for an object that has a live handle of another tag (a
+ * transaction on a connection): the pair is made without recording it, and
+ * curry_handle_get_via accepts it only while the pointer is live under live_tag. */
+curry_val curry_handle_alias(const char *alias_tag, void *p);
+void     *curry_handle_get_via(curry_val v, const char *alias_tag, const char *live_tag, const char *ctx);
+
 /* ---- Numeric tower ---- */
 curry_val  curry_make_complex(curry_val real, curry_val imag);
 curry_val  curry_make_quaternion(double a, double b, double c, double d);

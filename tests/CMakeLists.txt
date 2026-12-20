@@ -747,3 +747,17 @@ add_test(NAME continuation_after_thunk_overflow
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/continuation_after_thunk_overflow_test.sh $<TARGET_FILE:curry>)
 add_test(NAME actor_death_message
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/actor_death_message_test.sh $<TARGET_FILE:curry>)
+
+# Handles of the C modules (#165, #828): forged and closed handles are refused.
+set(HANDLE_MODS "")
+foreach(m regex redis git sqlite graphql mqtt neo4j storage posix)
+    string(TOUPPER ${m} M)
+    if(BUILD_MODULE_${M} AND TARGET curry_${m})
+        list(APPEND HANDLE_MODS ${m})
+    endif()
+endforeach()
+if(HANDLE_MODS)
+    add_test(NAME module_handles
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/module_handles_test.sh $<TARGET_FILE:curry> ${HANDLE_MODS})
+    set_tests_properties(module_handles PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+endif()

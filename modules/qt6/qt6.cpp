@@ -207,33 +207,12 @@ void ensure_app() {
  * where the bytevector stores the raw pointer bytes.
  * ========================================================================= */
 
-curry_val ptr_to_val(const char *tag, void *ptr) {
-    curry_val bv = curry_make_bytevector((uint32_t)sizeof(void *), 0);
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&ptr)[i]);
-    return curry_make_pair(curry_make_symbol(tag), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if this module made a handle of this tag for it, and not after a paint callback has
+ * ended for a painter or a release for a resource (#165, #828). */
+curry_val ptr_to_val(const char *tag, void *ptr) { return curry_handle_make(tag, ptr); }
 
-void *val_to_ptr(const char *tag, curry_val v) {
-    if (!curry_is_pair(v) || !curry_is_symbol(curry_car(v)))
-        curry_error("qt6: not a handle (expected %s)", tag);
-    const char *got = curry_symbol(curry_car(v));
-    if (strcmp(got, tag) != 0)
-        curry_error("qt6: wrong handle type — expected %s, got %s", tag, got);
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: the tag was checked (both symbol-ness and exact match),
-     * but the cdr -- assumed to be a pointer-holding bytevector -- was
-     * read straight via curry_bytevector_ref with no
-     * curry_is_bytevector/length check first. A forged handle like
-     * (cons (string->symbol tag) 42) has the right tag but a
-     * non-bytevector cdr. */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
-        curry_error("qt6: malformed handle (expected %s)", tag);
-    void *ptr = nullptr;
-    for (size_t i = 0; i < sizeof(void *); i++)
-        ((uint8_t *)&ptr)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return ptr;
-}
+void *val_to_ptr(const char *tag, curry_val v) { return curry_handle_get(v, tag, "qt6"); }
 
 /* Issue #187: curry_define_fn (src/api.c) only declares a handler's
  * min/max ARITY -- there is no argument type signature, and nothing
@@ -572,6 +551,7 @@ void CurryCanvas::paintEvent(QPaintEvent *) {
     SCM_PROTECT(h,
         curry_apply(ws->draw_proc, 3, argv),
         (qt6_print_exn("[qt6] paint", h.exn), curry_vm_state_restore(&vm_state)));
+    curry_handle_forget(&painter, "qt6-painter");   /* the painter is on this stack frame */
     ws->live_painter = nullptr;
 }
 
@@ -811,6 +791,7 @@ static curry_val fn_canvas_save_png(int ac, curry_val *av, void *ud) {
         curry_apply(ws->draw_proc, 3, argv),
         (qt6_print_exn("[canvas-save-png]", h.exn),
          curry_vm_state_restore(&vm_state)));
+    curry_handle_forget(&painter, "qt6-painter");   /* the painter is on this stack frame */
     painter.end();
 
     QImage img = fbo.toImage();
@@ -2492,6 +2473,7 @@ static curry_val fn_call_with_painter(int ac, curry_val *av, void *ud) {
         result = curry_apply(proc, 1, argv),
         (qt6_print_exn("[call-with-painter]", exn.exn),
          curry_vm_state_restore(&vm)));
+    curry_handle_forget(&painter, "qt6-painter");   /* the painter is on this stack frame */
     painter.end();
     return result;
 }

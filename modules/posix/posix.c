@@ -64,48 +64,13 @@
 #endif
 #endif
 
-/* ---- pointer packing for opaque handles (DIR*), same idiom as rpi.c/sync.c --- */
-
-static curry_val pack_ptr(void *ptr) {
-    curry_val bv = curry_make_bytevector(sizeof(void *), 0);
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&ptr)[i]);
-    return bv;
-}
-static void *unpack_ptr(curry_val bv) {
-    void *ptr = NULL;
-    for (size_t i = 0; i < sizeof(void *); i++)
-        ((uint8_t *)&ptr)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return ptr;
-}
-
-/* Overwrite a packed-pointer bytevector with all-zero bytes, marking the
- * handle closed — unpack_ptr on it thereafter yields NULL rather than the
- * stale pointer, so a second close/read after close raises a clean Scheme
- * error instead of handing a freed DIR* back to libc (double-close/UAF). */
-static void clear_ptr(curry_val bv) {
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, 0);
-}
+/* A directory stream is a handle the core makes and checks (curry_handle_*): the DIR *
+ * is accepted only if open-directory made it and close-directory has not released it
+ * (#165, #828). */
 
 static int has_tag(curry_val v, const char *tag) {
     return curry_is_pair(v) && curry_is_symbol(curry_car(v)) &&
            strcmp(curry_symbol(curry_car(v)), tag) == 0;
-}
-
-/* Issue #165: has_tag checked the car, but fn_read_directory/
- * fn_close_directory passed curry_cdr(av[0]) straight to unpack_ptr()
- * with no curry_is_bytevector/length check -- a forged handle like
- * (cons 'directory-stream 42) has the right tag but a non-bytevector
- * cdr, and curry_bytevector_ref's own unchecked as_bytes() cast then
- * dereferences the fixnum's raw bit pattern as a pointer. Confirmed
- * reproducible SIGSEGV via
- * (read-directory (cons 'directory-stream 42)). */
-static curry_val checked_ptr_cdr(curry_val v, const char *tag, const char *fn) {
-    curry_val bv = curry_cdr(v);
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
-        curry_error("posix: %s: not a %s", fn, tag);
-    return bv;
 }
 
 static void posix_error(const char *fn) {
@@ -255,15 +220,12 @@ static curry_val fn_open_directory(int ac, curry_val *av, void *ud) {
     const char *path = req_string(av[0], "open-directory");
     DIR *d = opendir(path);
     if (!d) posix_error("open-directory");
-    return curry_make_pair(curry_make_symbol("directory-stream"), pack_ptr(d));
+    return curry_handle_make("directory-stream", d);
 }
 
 static curry_val fn_read_directory(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    if (!has_tag(av[0], "directory-stream"))
-        curry_error("posix: read-directory: not a directory stream");
-    DIR *d = (DIR *)unpack_ptr(checked_ptr_cdr(av[0], "directory stream", "read-directory"));
-    if (!d) curry_error("posix: read-directory: directory stream already closed");
+    DIR *d = (DIR *)curry_handle_get(av[0], "directory-stream", "posix: read-directory");
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
@@ -274,12 +236,7 @@ static curry_val fn_read_directory(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_close_directory(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    if (!has_tag(av[0], "directory-stream"))
-        curry_error("posix: close-directory: not a directory stream");
-    curry_val bv = checked_ptr_cdr(av[0], "directory stream", "close-directory");
-    DIR *d = (DIR *)unpack_ptr(bv);
-    if (!d) curry_error("posix: close-directory: directory stream already closed");
-    clear_ptr(bv);
+    DIR *d = (DIR *)curry_handle_release(av[0], "directory-stream", "posix: close-directory");
     closedir(d);
     return curry_void();
 }

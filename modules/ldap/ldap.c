@@ -29,29 +29,11 @@
 
 /* ---- Handle packing ---- */
 
-static curry_val ldap_to_val(LDAP *ld) {
-    curry_val bv = curry_make_bytevector(sizeof(LDAP *), 0);
-    for (size_t i = 0; i < sizeof(LDAP *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&ld)[i]);
-    return curry_make_pair(curry_make_symbol("ldap-conn"), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if ldap-connect made it and ldap-close has not released it (#165, #828). */
+static curry_val ldap_to_val(LDAP *ld) { return curry_handle_make("ldap-conn", ld); }
 
-static LDAP *val_to_ldap(curry_val v) {
-    /* Issue #165: this checked that the car was *some* symbol, not which
-     * one, and never checked the cdr was actually a pointer-holding
-     * bytevector at all before curry_bytevector_ref's own unchecked
-     * as_bytes() cast dereferenced whatever was there as a pointer. */
-    if (!curry_is_pair(v) || !curry_is_symbol(curry_car(v)) ||
-        strcmp(curry_symbol(curry_car(v)), "ldap-conn") != 0)
-        curry_error("ldap: not a connection handle");
-    curry_val bv = curry_cdr(v);
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(LDAP *))
-        curry_error("ldap: not a connection handle");
-    LDAP *ld;
-    for (size_t i = 0; i < sizeof(LDAP *); i++)
-        ((uint8_t *)&ld)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return ld;
-}
+static LDAP *val_to_ldap(curry_val v) { return (LDAP *)curry_handle_get(v, "ldap-conn", "ldap"); }
 
 /* ---- connect ---- */
 
@@ -231,12 +213,8 @@ static curry_val fn_ldap_search(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_ldap_close(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    LDAP *ld = val_to_ldap(av[0]);
+    LDAP *ld = (LDAP *)curry_handle_release(av[0], "ldap-conn", "ldap-close");
     ldap_unbind_ext_s(ld, NULL, NULL);
-    /* Zero the handle so accidental reuse fails fast */
-    curry_val bv = curry_cdr(av[0]);
-    for (uint32_t i = 0; i < (uint32_t)sizeof(LDAP *); i++)
-        curry_bytevector_set(bv, i, 0);
     return curry_void();
 }
 

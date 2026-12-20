@@ -123,31 +123,13 @@ typedef struct {
     char    line[RBUF_SIZE]; /* per-connection line buffer for rbuf_readline */
 } RedisConn;
 
-static curry_val conn_tag(void) { return curry_make_symbol("redis-conn"); }
-
-static curry_val conn_to_val(RedisConn *c) {
-    curry_val bv = curry_make_bytevector(sizeof(RedisConn *), 0);
-    for (size_t i = 0; i < sizeof(RedisConn *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&c)[i]);
-    return curry_make_pair(conn_tag(), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): Scheme code can build a pair
+ * that looks like one, so the pointer is accepted only if redis-connect made it and
+ * redis-close! has not released it (#165, #828). */
+static curry_val conn_to_val(RedisConn *c) { return curry_handle_make("redis-conn", c); }
 
 static RedisConn *val_to_conn(curry_val v) {
-    if (!curry_is_pair(v) || curry_car(v) != conn_tag())
-        curry_error("redis: not a redis client handle");
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: the tag was checked, but the cdr -- assumed to be a
-     * pointer-holding bytevector -- was read straight via
-     * curry_bytevector_ref with no curry_is_bytevector/length check first,
-     * the same unchecked-cast hazard #158 closed for network socket
-     * handles. Confirmed reproducible SIGSEGV via
-     * (redis-close! (cons 'redis-conn 42)). */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(RedisConn *))
-        curry_error("redis: not a redis client handle");
-    RedisConn *c;
-    for (size_t i = 0; i < sizeof(RedisConn *); i++)
-        ((uint8_t *)&c)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return c;
+    return (RedisConn *)curry_handle_get(v, "redis-conn", "redis");
 }
 
 /* ---- RESP writer ---- */
@@ -360,7 +342,7 @@ static curry_val fn_connect(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_close(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    RedisConn *c = val_to_conn(av[0]);
+    RedisConn *c = (RedisConn *)curry_handle_release(av[0], "redis-conn", "redis-close!");
     /* Best-effort QUIT, via raw send()/SSL_write() rather than
      * resp_start/resp_arg_cstr/resp_read (write_all() calls curry_error —
      * a longjmp — on any write/read failure). If the connection is

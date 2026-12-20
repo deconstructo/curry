@@ -89,32 +89,17 @@ typedef struct {
     int     bolt_major, bolt_minor;
 } NeoConn;
 
-static curry_val conn_tag(void) { return curry_make_symbol("neo4j-conn"); }
-static curry_val tx_tag(void)   { return curry_make_symbol("neo4j-tx");   }
-
-static curry_val conn_box(NeoConn *c, curry_val tag) {
-    curry_val bv = curry_make_bytevector(sizeof(NeoConn *), 0);
-    for (size_t i = 0; i < sizeof(NeoConn *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&c)[i]);
-    return curry_make_pair(tag, bv);
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if neo4j-connect made it and neo4j-disconnect has not released it (#165, #828). A
+ * transaction handle is an alias of its connection's: it is good while the
+ * connection is. */
+static curry_val conn_box(NeoConn *c, int is_tx) {
+    return is_tx ? curry_handle_alias("neo4j-tx", c) : curry_handle_make("neo4j-conn", c);
 }
 
 static NeoConn *conn_unbox(curry_val v, const char *ctx) {
-    if (!curry_is_pair(v) ||
-        (curry_car(v) != conn_tag() && curry_car(v) != tx_tag()))
-        curry_error("%s: not a neo4j connection or transaction", ctx);
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: the tag was checked, but the cdr -- assumed to be a
-     * pointer-holding bytevector -- was read straight via
-     * curry_bytevector_ref with no curry_is_bytevector/length check first.
-     * Confirmed reproducible SIGSEGV via
-     * (neo4j-disconnect (cons 'neo4j-conn 42)). */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(NeoConn *))
-        curry_error("%s: not a neo4j connection or transaction", ctx);
-    NeoConn *c;
-    for (size_t i = 0; i < sizeof(NeoConn *); i++)
-        ((uint8_t *)&c)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return c;
+    if (curry_handle_is(v, "neo4j-conn")) return (NeoConn *)curry_handle_get(v, "neo4j-conn", ctx);
+    return (NeoConn *)curry_handle_get_via(v, "neo4j-tx", "neo4j-conn", ctx);
 }
 
 /* ---- Network I/O --------------------------------------------------------*/
@@ -838,7 +823,7 @@ static curry_val fn_connect(int ac, curry_val *av, void *ud) {
     const char *user     = (ac >= 4 && curry_is_string(av[2])) ? checked_string(av[2], 3, "neo4j-connect") : "neo4j";
     const char *password = (ac >= 4 && curry_is_string(av[3])) ? checked_string(av[3], 4, "neo4j-connect") : "";
     NeoConn *c = bolt_connect(host, port, user, password, false, NULL);
-    return conn_box(c, conn_tag());
+    return conn_box(c, 0);
 }
 
 #ifdef HAVE_NEO4J_TLS
@@ -850,13 +835,13 @@ static curry_val fn_connect_tls(int ac, curry_val *av, void *ud) {
     const char *password = (ac >= 4 && curry_is_string(av[3])) ? checked_string(av[3], 4, "neo4j-connect-tls") : "";
     const char *ca_cert  = (ac >= 5 && curry_is_string(av[4])) ? checked_string(av[4], 5, "neo4j-connect-tls") : NULL;
     NeoConn *c = bolt_connect(host, port, user, password, true, ca_cert);
-    return conn_box(c, conn_tag());
+    return conn_box(c, 0);
 }
 #endif
 
 static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    NeoConn *c = conn_unbox(av[0], "neo4j-disconnect");
+    NeoConn *c = (NeoConn *)curry_handle_release(av[0], "neo4j-conn", "neo4j-disconnect");   /* a transaction handle no longer ends the connection */
     PSBuf bye = {0}; ps_struct_hdr(&bye, 0x02, 0);
     bolt_send(c, &bye); free(bye.data);
     /* Read (but ignore) the GOODBYE response if any */
@@ -888,7 +873,7 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     ps_map_hdr(&begin, 0);  /* empty metadata */
     bolt_send(c, &begin); free(begin.data);
     bolt_expect_success(c);
-    return conn_box(c, tx_tag());
+    return conn_box(c, 1);
 }
 
 static curry_val fn_commit(int ac, curry_val *av, void *ud) {

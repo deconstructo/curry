@@ -17,40 +17,12 @@ typedef struct {
     int     compiled;
 } RegexData;
 
-/* ---- pointer packing into bytevector ---- */
-static curry_val pack_ptr(void *ptr) {
-    curry_val bv = curry_make_bytevector(sizeof(void *), 0);
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&ptr)[i]);
-    return bv;
-}
-static void *unpack_ptr(curry_val bv) {
-    void *ptr = NULL;
-    for (size_t i = 0; i < sizeof(void *); i++)
-        ((uint8_t *)&ptr)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return ptr;
-}
-
-static curry_val wrap_regex(RegexData *rx) {
-    return curry_make_pair(curry_make_symbol("regex"), pack_ptr(rx));
-}
+/* A regex handle is made and checked by the core (curry_handle_*): Scheme code can
+ * build a pair that looks like one, so the pointer in it is accepted only if
+ * regex-compile made it and regex-free has not released it (#165, #828). */
+static curry_val wrap_regex(RegexData *rx) { return curry_handle_make("regex", rx); }
 static RegexData *get_regex(curry_val v, const char *ctx) {
-    if (!curry_is_pair(v) ||
-        !curry_is_symbol(curry_car(v)) ||
-        strcmp(curry_symbol(curry_car(v)), "regex") != 0)
-        curry_error("%s: expected regex handle", ctx);
-    /* Issue #165: the tag (car) was checked, but the cdr -- assumed to be
-     * a pointer-holding bytevector -- was passed straight to unpack_ptr()
-     * with no curry_is_bytevector/length check, the same unchecked-cast
-     * hazard #158 closed for network socket handles. A forged handle like
-     * (cons 'regex 42) has the right tag but a non-bytevector cdr;
-     * curry_bytevector_ref's own unchecked as_bytes() cast then
-     * dereferences the fixnum's raw bit pattern as a pointer. Confirmed
-     * reproducible SIGSEGV via (regex-free (cons 'regex 42)). */
-    curry_val bv = curry_cdr(v);
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
-        curry_error("%s: expected regex handle", ctx);
-    return (RegexData *)unpack_ptr(bv);
+    return (RegexData *)curry_handle_get(v, "regex", ctx);
 }
 
 /* ---- (regex-compile pattern [flags]) → regex ---- */
@@ -80,7 +52,7 @@ static curry_val fn_regex_compile(int ac, curry_val *av, void *ud) {
 /* (regex-free rx) — release the compiled pattern */
 static curry_val fn_regex_free(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    RegexData *rx = get_regex(av[0], "regex-free");
+    RegexData *rx = (RegexData *)curry_handle_release(av[0], "regex", "regex-free");
     if (rx->compiled) { regfree(&rx->re); rx->compiled = 0; }
     free(rx);
     return curry_void();
@@ -263,10 +235,7 @@ static curry_val fn_regex_split(int ac, curry_val *av, void *ud) {
 /* ---- (regex? x) ---- */
 static curry_val fn_regex_p(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    return curry_make_bool(
-        curry_is_pair(av[0]) &&
-        curry_is_symbol(curry_car(av[0])) &&
-        strcmp(curry_symbol(curry_car(av[0])), "regex") == 0);
+    return curry_make_bool(curry_handle_is(av[0], "regex"));
 }
 
 /* ---- Module init ---- */

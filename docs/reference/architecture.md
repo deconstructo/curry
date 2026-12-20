@@ -151,6 +151,8 @@ In `src/builtins.c`, write `val_t fn(int argc, val_t *argv, void *ud)` and regis
 3. Add `curry_c_module(<name>)` in `CMakeLists.txt` under the appropriate `option` guard.
 4. Load with `(import (curry <name>))`.
 
+**Handles to C objects.** A module that hands a connection, a statement, a directory stream or a file descriptor to Scheme makes the handle with `curry_handle_make(tag, ptr)`, gets the pointer back with `curry_handle_get(v, tag, ctx)`, and gives it up in its close procedure with `curry_handle_release(v, tag, ctx)` (call `curry_handle_restore(ptr, tag)` before raising if the close cannot go on). Do not pack a pointer into a bytevector by hand: a handle is an ordinary pair, so Scheme code can build one with any bytes in it, and a pointer is trusted only if the core's table says a module made a handle of it (see `include/curry.h`; #165, #828). `curry_handle_is` is the predicate, `curry_handle_alias` and `curry_handle_get_via` are for a second tag on the same object (a transaction on a connection), and `curry_handle_forget` is for an object that goes away without a close.
+
 ## MCP server module (`modules/mcp/mcp.c`)
 
 Curry scripts serve as [Model Context Protocol](https://modelcontextprotocol.io/) servers. Two transports: **stdio** (one client, JSON-RPC over stdin/stdout) and **SSE** (HTTP + Server-Sent Events, up to 32 concurrent clients). Auth modes: `none`, `self-contained`, `introspect` (RFC 7662), `jwt` (RFC 7519). Entry points: `mcp-tool`, `mcp-resource`, `mcp-serve`, `mcp-serve-sse`. Examples in `examples/mcp_*.scm`. See `docs/reference/module-mcp.md`.
@@ -166,7 +168,7 @@ Supported: `library` form, `(rnrs)` sub-library aliases, R6RS `define-record-typ
 ## R7RS compliance gaps
 
 Not yet implemented:
-- Full first-class continuations — requires CPS or copying evaluator; current `setjmp`/`longjmp` supports upward-only escape
+- Delimited continuations (`shift`/`reset`). `call/cc` itself is a full continuation since step 6 of the plan in [`core-library-plan.md`](core-library-plan.md); see `language.md` for what it cannot do.
 
 ## Akkadian error messages
 
