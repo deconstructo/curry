@@ -300,12 +300,45 @@ void cc_push(Continuation *cont) { ctl_push(CTL_ESCAPE, cont); }
 
 void cc_pop(Continuation *cont) { ctl_remove(cont); }
 
+bool cc_is_live(Continuation *cont) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--)
+        if (ctl_stack.recs[i].kind == CTL_ESCAPE && ctl_stack.recs[i].p == cont) return true;
+    return false;
+}
+
+int ctl_depth_noescape(void) {
+    int n = 0;
+    for (int i = 0; i < ctl_stack.n; i++) if (ctl_stack.recs[i].kind != CTL_ESCAPE) n++;
+    return n;
+}
+
+bool ctl_only_winds_and_escapes_above(void *p) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--) {
+        if (ctl_stack.recs[i].p == p) return true;
+        CtlKind k = ctl_stack.recs[i].kind;
+        if (k == CTL_ESCAPE) continue;
+        if (k != CTL_WIND || ((WindFrame *)ctl_stack.recs[i].p)->c_after) return false;
+    }
+    return false;
+}
+
+void ctl_drop_escapes_above(void *p) {
+    int base = -1;
+    for (int i = ctl_stack.n - 1; i >= 0; i--) if (ctl_stack.recs[i].p == p) { base = i; break; }
+    if (base < 0) return;
+    int w = base + 1;
+    for (int i = base + 1; i < ctl_stack.n; i++)
+        if (ctl_stack.recs[i].kind != CTL_ESCAPE) ctl_stack.recs[w++] = ctl_stack.recs[i];
+    ctl_stack.n = w;
+}
+
 void cc_check_live(Continuation *cont) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_ESCAPE && ctl_stack.recs[i].p == cont) return;
     scm_raise_code(EC_CONTINUATION_EXPIRED,
-                   "continuation invoked after its call/cc returned "
-                   "(curry continuations are escape-only)");
+                   "continuation invoked after its call/cc returned, and it cannot be entered "
+                   "again: it was captured inside a C primitive that calls back (filter, "
+                   "fold-left, ...), so it can only leave");
 }
 
 WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {
@@ -364,17 +397,19 @@ const char *wind_rewind_check(WindFrame *target, int nt, int target_ctl) {
     int lc;
     WindFrame *common = wind_common(current_wind, target, nt, &lc);
     int k = 0;
+    int i = ctl_stack.n - 1;     /* call/cc escape records between the winds are not counted: they are dropped on entry */
     for (WindFrame *f = current_wind; f != common; f = f->prev, k++) {
         if (f->c_after)
             return "leaving a C primitive's cleanup (with-output-to-file, with-mutex, ...)";
-        int i = ctl_stack.n - 1 - k;
+        while (i >= 0 && ctl_stack.recs[i].kind == CTL_ESCAPE) i--;
         if (i < 0 || ctl_stack.recs[i].kind != CTL_WIND || ctl_stack.recs[i].p != f)
             return "entered under a different control record than it was captured under";
+        i--;
     }
     for (WindFrame *f = target; f != common; f = f->prev)
         if (f->c_after)
             return "re-entering a C primitive's cleanup (with-output-to-file, with-mutex, ...)";
-    if (ctl_stack.n - k + (nt - lc) != target_ctl)
+    if (ctl_depth_noescape() - k + (nt - lc) != target_ctl)
         return "entered under a different exception handler or control record than it was captured under";
     return NULL;
 }
@@ -813,7 +848,7 @@ val_t apply(val_t proc, val_t args) {
         /* A full continuation is entered only by the interpreter's own call
          * opcodes (vm_special_call in vm.c). Here a C primitive (apply, map,
          * call-with-values, ...) or native code is calling it, and neither can be left. */
-        if (cont->full)
+        if (cont->full && !(cont->jmpbuf && cc_is_live(cont)))
             scm_raise_code(EC_CONTINUATION_EXPIRED,
                            "full continuation: called through a C frame (vector-for-each, string-for-each, sort, ...) (prototype limit)");
         cc_check_live(cont);

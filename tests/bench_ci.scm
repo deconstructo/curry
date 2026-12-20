@@ -79,7 +79,7 @@
     (if (= i n) acc
         (lp (+ i 1) (+ acc (* 1.0000001 (+ 0.5 (* 0.25 acc))))))))
 
-;; cont-capture: escape-only call/cc in a tight loop; baseline for the
+;; cont-capture: call/cc leaving by escape in a tight loop (it copies the VM since step 6); baseline for the
 ;; continuation work in performance doc §4.4 / Tier 4
 (define (cont-capture n)
   (let lp ((i 0) (acc 0))

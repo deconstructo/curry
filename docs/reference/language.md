@@ -104,20 +104,29 @@ Trying to import a module that was not built raises an error. The Homebrew formu
 
 Curry aims for R7RS compatibility. The following deviations are confirmed and not planned for resolution soon. Programs that rely on these R7RS guarantees need workarounds.
 
-### 1. `call/cc` — escape continuations only
+### 1. `call/cc` — full continuations, with limits
 
-`call-with-current-continuation` captures and invokes escape continuations (jumping outward through live stack frames) correctly, including correct interaction with `dynamic-wind`. **Upward continuations** — capturing a continuation and invoking it after the original call has returned — are not supported. Invoking one raises an error with the code `continuation-expired`, which `guard` can catch; so does invoking a continuation from an actor. From a worker of a parallel `map` the error reaches the caller wrapped as "map: error in parallel worker" (#443).
+`call/cc` captures a continuation that can be entered again after the call has returned, any number of times: generators, coroutines and backtracking (`amb`) work, and `dynamic-wind` runs its `before` and `after` thunks on every entry and exit, as R7RS says. It is also still the early exit it always was, and everything that worked as an escape works unchanged: out of an exception handler, a `guard`, `with-output-to-string`, `with-mutex`, a `with-*-file` form, a C callback.
 
 ```scheme
-; Works: escape
-(call/cc (lambda (k) (k 42) (error "never")))  ; => 42
-
-; Does NOT work: upward continuation
 (define k #f)
-(+ 1 (call/cc (lambda (c) (set! k c) 0)))      ; => 1
-(k 5)                                          ; raises continuation-expired
-(guard (e ((error-object? e) (error-object-code e))) (k 5))  ; => continuation-expired
+(define (f) (list (call/cc (lambda (c) (set! k c) 1))))
+(define n 0)
+(define (run) (let ((r (f))) (set! n (+ n 1)) (if (< n 3) (k n)) r))
+(run)                                      ; => (2)  (the continuation was entered twice)
 ```
+
+How it works, and where it stops:
+
+- A continuation covers the rest of its own top-level form. Calling it from a later form re-runs the rest of the form that captured it and returns from the form that called it (the REPL does the same).
+- A `call/cc` that has not returned is an **escape** and works from anywhere, as before. Once it has returned, entering the continuation **re-enters** the copy of the frames it took at the capture, and that has more conditions:
+  - It must be entered on the thread that captured it, under the same exception handlers it was captured under (inside the same `guard` or `with-exception-handler` body, not from another form's handler), and without leaving or entering a C cleanup (`with-output-to-file`, `call-with-port`, `atomically`, `with-read-lock`, ...). Otherwise it raises `continuation-expired` and says which condition failed. `dynamic-wind` and `with-mutex` are not such cleanups: their thunks run.
+  - A `call/cc` made *inside* a C primitive that calls back into Scheme (`filter`, `fold-left`, `call-with-port`, ...; `sort` from `(srfi 95)` is Scheme and is not one of them), or called as a value from C (`call/cc` handed to a C primitive that calls it), has no copy. It is an escape only: calling it after its `call/cc` has returned raises `continuation-expired`. `map`, `for-each`, `vector-map`, `apply`, `call-with-values`, `dynamic-wind` and `with-mutex` are not in that list.
+  - A continuation captured on a `map/par` worker or a pool thread cannot be entered from another thread.
+- State outside the VM is not restored: the current output port, the MPFR precision and other thread-local runtime state are what they are at the time of the call.
+- A capture copies the frames and the value stack, so its cost grows with the depth of the call (Release build, one `call/cc` per call: 1.1 µs at depth 0, 8 µs at depth 100, 27 µs at depth 1000, 88 µs at depth 10000; plain escape-only `call/cc` was 0.8 µs at any depth).
+- Every copy stays alive while its continuation does, so a recursion that calls `call/cc` at every level of depth n holds O(n²) memory.
+- `call/cc-full` is the same capture without the escape record, kept for the tests. Use `call/cc`.
 
 Delimited continuations (`shift`/`reset`) are on the roadmap but not yet implemented.
 

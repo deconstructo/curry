@@ -164,6 +164,7 @@ struct Continuation;
 void cc_push(struct Continuation *cont);
 void cc_pop(struct Continuation *cont);
 void cc_check_live(struct Continuation *cont);
+bool cc_is_live(struct Continuation *cont);   /* its call/cc has not returned */
 
 /* Shared C-stack-depth guard (runtime.c) -- raises EC_STACK_OVERFLOW,
  * naming `context` in the message, once this thread's real C stack
@@ -263,6 +264,13 @@ void       wind_rewind(WindFrame *target, int nt);
 /* True when every control record above p's is a Scheme wind frame (one that
  * belongs to no C frame, so it outlives a longjmp past the C stack). */
 bool       ctl_only_scheme_winds_above(void *p);
+/* Entering a full continuation from deeper in the C stack abandons the C frames above
+ * the outermost vm_run. What they left on the control stack must be Scheme wind
+ * records, which stay, and call/cc escape records, which go (the call/cc has not
+ * returned, but never will): the check, then the drop. */
+bool       ctl_only_winds_and_escapes_above(void *p);
+void       ctl_drop_escapes_above(void *p);
+int        ctl_depth_noescape(void);   /* ctl_depth() without the call/cc escape records */
 
 /* Like scm_raise, but stamps a stable machine-legible symbol code (e.g.
  * 'wrong-type-argument) on the error object; see docs/reference/error-codes.md. */
