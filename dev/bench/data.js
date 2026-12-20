@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797737962966,
+  "lastUpdate": 1797739582570,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -34956,6 +34956,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 57.661,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "37557e15d41d1a2f317a455894594cbe34828d8b",
+          "message": "Merge pull request #826 from deconstructo/feat/apply-opcodes\n\nFull continuations step 5b: apply and call-with-values run their function as a VM frame",
+          "timestamp": "2026-12-20T15:05:42+11:00",
+          "tree_id": "c78a2f6eaf0f3e9a06447e3ef956143e2a51c1e2",
+          "url": "https://github.com/deconstructo/curry/commit/37557e15d41d1a2f317a455894594cbe34828d8b"
+        },
+        "date": 1797739580886,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.018,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.153,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 128.42,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 131.429,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.326,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 68.772,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 57.869,
             "unit": "ms"
           }
         ]
