@@ -146,30 +146,12 @@ static void conn_lost(void *ctx, char *cause) {
 
 /* ---- Connection handle encoding ---- */
 
-static curry_val conn_tag(void) { return curry_make_symbol("mqtt-conn"); }
-
-static curry_val conn_to_val(MQTTConn *c) {
-    curry_val bv = curry_make_bytevector(sizeof(MQTTConn *), 0);
-    for (size_t i = 0; i < sizeof(MQTTConn *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&c)[i]);
-    return curry_make_pair(conn_tag(), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if an mqtt-connect made it and mqtt-disconnect has not released it (#165, #828). */
+static curry_val conn_to_val(MQTTConn *c) { return curry_handle_make("mqtt-conn", c); }
 
 static MQTTConn *val_to_conn(curry_val v) {
-    if (!curry_is_pair(v) || curry_car(v) != conn_tag())
-        curry_error("mqtt: not an mqtt client handle");
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: the tag was checked, but the cdr -- assumed to be a
-     * pointer-holding bytevector -- was read straight via
-     * curry_bytevector_ref with no curry_is_bytevector/length check first.
-     * Confirmed reproducible SIGSEGV via
-     * (mqtt-publish (cons 'mqtt-conn 42) "t" "p"). */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(MQTTConn *))
-        curry_error("mqtt: not an mqtt client handle");
-    MQTTConn *c;
-    for (size_t i = 0; i < sizeof(MQTTConn *); i++)
-        ((uint8_t *)&c)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return c;
+    return (MQTTConn *)curry_handle_get(v, "mqtt-conn", "mqtt");
 }
 
 /* ---- Rich connect options ---- */
@@ -352,7 +334,7 @@ static curry_val fn_connect_opts(int ac, curry_val *av, void *ud) {
 /* (mqtt-disconnect client) */
 static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    MQTTConn *c = val_to_conn(av[0]);
+    MQTTConn *c = (MQTTConn *)curry_handle_release(av[0], "mqtt-conn", "mqtt-disconnect");
     MQTTClient_disconnect(c->client, 1000);
     MQTTClient_destroy(&c->client);
 

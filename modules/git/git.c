@@ -68,30 +68,12 @@
 
 /* ---- Repo handle ---- */
 
-static curry_val repo_tag(void) { return curry_make_symbol("git-repo"); }
-
-static curry_val repo_to_val(git_repository *r) {
-    curry_val bv = curry_make_bytevector(sizeof(git_repository *), 0);
-    for (size_t i = 0; i < sizeof(git_repository *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&r)[i]);
-    return curry_make_pair(repo_tag(), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if a git-open/init/clone made it and git-close! has not released it (#165, #828). */
+static curry_val repo_to_val(git_repository *r) { return curry_handle_make("git-repo", r); }
 
 static git_repository *val_to_repo(curry_val v) {
-    if (!curry_is_pair(v) || curry_car(v) != repo_tag())
-        curry_error("git: not a repository handle");
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: the tag was checked, but the cdr -- assumed to be a
-     * pointer-holding bytevector -- was read straight via
-     * curry_bytevector_ref with no curry_is_bytevector/length check first.
-     * Confirmed reproducible SIGSEGV via
-     * (git-close! (cons 'git-repo 42)). */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(git_repository *))
-        curry_error("git: not a repository handle");
-    git_repository *r;
-    for (size_t i = 0; i < sizeof(git_repository *); i++)
-        ((uint8_t *)&r)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return r;
+    return (git_repository *)curry_handle_get(v, "git-repo", "git");
 }
 
 static void git_check(int rc, const char *ctx) {
@@ -126,7 +108,7 @@ static curry_val fn_clone(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_close(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    git_repository_free(val_to_repo(av[0]));
+    git_repository_free((git_repository *)curry_handle_release(av[0], "git-repo", "git-close!"));
     return curry_void();
 }
 

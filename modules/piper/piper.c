@@ -76,31 +76,17 @@
  * allocated C memory), explicit free required.
  */
 
-static curry_val ptr_to_val(const char *tag, void *p) {
-    curry_val bv = curry_make_bytevector(sizeof(void *), 0);
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&p)[i]);
-    return curry_make_pair(curry_make_symbol(tag), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): val_is_tagged is true only
+ * for a pointer that piper-create or piper-speak-async made under this tag and that
+ * has not been released, so val_to_ptr, which every call site reaches after it, only
+ * ever reads a live pointer (#165, #828). */
+static curry_val ptr_to_val(const char *tag, void *p) { return curry_handle_make(tag, p); }
 
-static bool val_is_tagged(curry_val v, const char *tag) {
-    return curry_is_pair(v) && curry_is_symbol(curry_car(v)) &&
-           strcmp(curry_symbol(curry_car(v)), tag) == 0;
-}
+static bool val_is_tagged(curry_val v, const char *tag) { return curry_handle_is(v, tag); }
 
 static void *val_to_ptr(curry_val v) {
-    curry_val bv = curry_cdr(v);
-    /* Issue #165: every call site checks val_is_tagged(av[0], tag) first,
-     * but that only verifies the CAR -- the cdr, assumed to be a
-     * pointer-holding bytevector, was read straight via
-     * curry_bytevector_ref with no curry_is_bytevector/length check. A
-     * forged handle like (cons 'piper-synth 42) has the right tag but a
-     * non-bytevector cdr. */
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
-        curry_error("piper: malformed handle");
     void *p;
-    for (size_t i = 0; i < sizeof(void *); i++)
-        ((uint8_t *)&p)[i] = curry_bytevector_ref(bv, (uint32_t)i);
+    memcpy(&p, curry_bytevector_data(curry_cdr(v)), sizeof p);   /* val_is_tagged made sure it is a handle */
     return p;
 }
 
@@ -233,9 +219,7 @@ static curry_val fn_piper_synth_p(int ac, curry_val *av, void *ud) {
 
 static curry_val fn_piper_free(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
-    if (!val_is_tagged(av[0], "piper-synth"))
-        curry_error("piper-free!: not a piper synth handle");
-    piper_synthesizer *synth = (piper_synthesizer *)val_to_ptr(av[0]);
+    piper_synthesizer *synth = (piper_synthesizer *)curry_handle_release(av[0], "piper-synth", "piper-free!");
     untrack_synth(synth);
     piper_free(synth);
     return curry_void();

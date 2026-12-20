@@ -40,27 +40,11 @@ struct VecDB {
     std::map<long, std::vector<float>> entries;
 };
 
-static curry_val db_to_val(VecDB *db) {
-    curry_val bv = curry_make_bytevector(sizeof(VecDB *), 0);
-    for (size_t i = 0; i < sizeof(VecDB *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&db)[i]);
-    return curry_make_pair(curry_make_symbol("vecdb"), bv);
-}
+/* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
+ * if vecdb-make made it (#165, #828). There is no close. */
+static curry_val db_to_val(VecDB *db) { return curry_handle_make("vecdb", db); }
 
-static VecDB *val_to_db(curry_val v) {
-    /* Issue #165: this checked NOTHING at all -- not even a tag, let
-     * alone that the cdr was really a pointer-holding bytevector. */
-    if (!curry_is_pair(v) || !curry_is_symbol(curry_car(v)) ||
-        strcmp(curry_symbol(curry_car(v)), "vecdb") != 0)
-        curry_error("vecdb: not a vector db handle");
-    curry_val bv = curry_cdr(v);
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(VecDB *))
-        curry_error("vecdb: not a vector db handle");
-    VecDB *db;
-    for (size_t i = 0; i < sizeof(VecDB *); i++)
-        ((uint8_t *)&db)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return db;
-}
+static VecDB *val_to_db(curry_val v) { return static_cast<VecDB *>(curry_handle_get(v, "vecdb", "vecdb")); }
 
 static float cosine_dist(const float *a, const float *b, int n) {
     float dot = 0, na = 0, nb = 0;

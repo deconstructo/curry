@@ -51,58 +51,24 @@
 #define GC_THREADS
 #include <gc/gc.h>
 
-/* ---- pointer packing (same idiom as sync module) ---- */
-
-static curry_val pack_ptr(void *ptr) {
-    curry_val bv = curry_make_bytevector(sizeof(void *), 0);
-    for (size_t i = 0; i < sizeof(void *); i++)
-        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&ptr)[i]);
-    return bv;
-}
-static void *unpack_ptr(curry_val bv) {
-    void *ptr = NULL;
-    for (size_t i = 0; i < sizeof(void *); i++)
-        ((uint8_t *)&ptr)[i] = curry_bytevector_ref(bv, (uint32_t)i);
-    return ptr;
-}
-
-static curry_val pack_fd(int fd) {
-    /* pack a plain int as a pointer-sized value */
-    intptr_t v = fd;
-    return pack_ptr((void *)v);
-}
-static int unpack_fd(curry_val bv) {
-    return (int)(intptr_t)unpack_ptr(bv);
-}
-
-static int has_tag(curry_val v, const char *tag) {
-    return curry_is_pair(v) &&
-           curry_is_symbol(curry_car(v)) &&
-           strcmp(curry_symbol(curry_car(v)), tag) == 0;
-}
-
-/* Issue #165: has_tag checked the car, but every get_gpio/get_watcher/
- * i2c/spi/pwm/camera/uart/watchdog unwrap below passed curry_cdr(v)
- * straight to unpack_ptr()/unpack_fd() with no curry_is_bytevector/length
- * check -- a forged handle like (cons 'gpio 42) has the right tag but a
- * non-bytevector cdr, and curry_bytevector_ref's own unchecked
- * as_bytes() cast then dereferences the fixnum's raw bit pattern as a
- * pointer. Same hazard as (cons 'redis-conn 42) in the redis module. */
-static curry_val checked_ptr_cdr(curry_val v, const char *tag, const char *ctx) {
-    curry_val bv = curry_cdr(v);
-    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *))
-        curry_error("%s: expected %s handle", ctx, tag);
-    return bv;
-}
+/* ---- handles ----
+ * The core makes and checks them (curry_handle_*): a pointer or a file descriptor is
+ * accepted only if this module made a handle of this tag for it and the matching
+ * close has not released it (#165, #828). A file descriptor is stored as the pointer
+ * (void *)(intptr_t)fd and only ever compared. The predicates are true only for such
+ * a live handle. */
+static curry_val wrap_fd(const char *tag, int fd) { return curry_handle_make(tag, (void *)(intptr_t)fd); }
+static int get_fd(curry_val v, const char *tag, const char *ctx) { return (int)(intptr_t)curry_handle_get(v, tag, ctx); }
+static int release_fd(curry_val v, const char *tag, const char *ctx) { return (int)(intptr_t)curry_handle_release(v, tag, ctx); }
+static int has_tag(curry_val v, const char *tag) { return curry_handle_is(v, tag); }
 
 /* ---- GPIO (libgpiod) ---- */
 
 static curry_val wrap_gpio(struct gpiod_line *line) {
-    return curry_make_pair(curry_make_symbol("gpio"), pack_ptr(line));
+    return curry_handle_make("gpio", line);
 }
 static struct gpiod_line *get_gpio(curry_val v, const char *ctx) {
-    if (!has_tag(v, "gpio")) curry_error("%s: expected gpio handle", ctx);
-    return (struct gpiod_line *)unpack_ptr(checked_ptr_cdr(v, "gpio", ctx));
+    return (struct gpiod_line *)curry_handle_get(v, "gpio", ctx);
 }
 
 /* (gpio-open chip-num line-num direction) → gpio-handle
@@ -178,7 +144,7 @@ static curry_val fn_gpio_write(int ac, curry_val *av, void *ud) {
 /* (gpio-close handle) → void */
 static curry_val fn_gpio_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    struct gpiod_line *line = get_gpio(av[0], "gpio-close");
+    struct gpiod_line *line = (struct gpiod_line *)curry_handle_release(av[0], "gpio", "gpio-close");
     struct gpiod_chip *chip = gpiod_line_get_chip(line);
     gpiod_line_release(line);
     gpiod_chip_close(chip);
@@ -228,11 +194,10 @@ typedef struct {
 } GpioWatcher;
 
 static curry_val wrap_watcher(GpioWatcher *w) {
-    return curry_make_pair(curry_make_symbol("watcher"), pack_ptr(w));
+    return curry_handle_make("watcher", w);
 }
 static GpioWatcher *get_watcher(curry_val v, const char *ctx) {
-    if (!has_tag(v, "watcher")) curry_error("%s: expected watcher handle", ctx);
-    return (GpioWatcher *)unpack_ptr(checked_ptr_cdr(v, "watcher", ctx));
+    return (GpioWatcher *)curry_handle_get(v, "watcher", ctx);
 }
 
 static void *watcher_thread_fn(void *arg) {
@@ -311,7 +276,7 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
  * Do not call from within the watcher callback — it will deadlock. */
 static curry_val fn_gpio_unwatch(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    GpioWatcher *w = get_watcher(av[0], "gpio-unwatch");
+    GpioWatcher *w = (GpioWatcher *)curry_handle_release(av[0], "watcher", "gpio-unwatch");
     w->active = 0;
     (void)write(w->pipe_wr, "x", 1);   /* wake the poll */
     pthread_join(w->thread, NULL);
@@ -331,11 +296,10 @@ static curry_val fn_watcher_p(int ac, curry_val *av, void *ud) {
 /* ---- I2C ---- */
 
 static curry_val wrap_i2c(int fd) {
-    return curry_make_pair(curry_make_symbol("i2c"), pack_fd(fd));
+    return wrap_fd("i2c", fd);
 }
 static int get_i2c(curry_val v, const char *ctx) {
-    if (!has_tag(v, "i2c")) curry_error("%s: expected i2c handle", ctx);
-    return unpack_fd(checked_ptr_cdr(v, "i2c", ctx));
+    return get_fd(v, "i2c", ctx);
 }
 
 /* (i2c-open bus-num) → i2c-handle  — opens /dev/i2c-N */
@@ -402,7 +366,7 @@ static curry_val fn_i2c_write(int ac, curry_val *av, void *ud) {
 /* (i2c-close handle) → void */
 static curry_val fn_i2c_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    close(get_i2c(av[0], "i2c-close"));
+    close(release_fd(av[0], "i2c", "i2c-close"));
     return curry_void();
 }
 
@@ -415,11 +379,10 @@ static curry_val fn_i2c_p(int ac, curry_val *av, void *ud) {
 /* ---- SPI ---- */
 
 static curry_val wrap_spi(int fd) {
-    return curry_make_pair(curry_make_symbol("spi"), pack_fd(fd));
+    return wrap_fd("spi", fd);
 }
 static int get_spi(curry_val v, const char *ctx) {
-    if (!has_tag(v, "spi")) curry_error("%s: expected spi handle", ctx);
-    return unpack_fd(checked_ptr_cdr(v, "spi", ctx));
+    return get_fd(v, "spi", ctx);
 }
 
 /* (spi-open bus device speed-hz mode) → spi-handle
@@ -491,7 +454,7 @@ static curry_val fn_spi_transfer(int ac, curry_val *av, void *ud) {
 /* (spi-close handle) → void */
 static curry_val fn_spi_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    close(get_spi(av[0], "spi-close"));
+    close(release_fd(av[0], "spi", "spi-close"));
     return curry_void();
 }
 
@@ -506,11 +469,10 @@ static curry_val fn_spi_p(int ac, curry_val *av, void *ud) {
 typedef struct { int chip; int channel; char base[64]; } PwmHandle;
 
 static curry_val wrap_pwm(PwmHandle *h) {
-    return curry_make_pair(curry_make_symbol("pwm"), pack_ptr(h));
+    return curry_handle_make("pwm", h);
 }
 static PwmHandle *get_pwm(curry_val v, const char *ctx) {
-    if (!has_tag(v, "pwm")) curry_error("%s: expected pwm handle", ctx);
-    return (PwmHandle *)unpack_ptr(checked_ptr_cdr(v, "pwm", ctx));
+    return (PwmHandle *)curry_handle_get(v, "pwm", ctx);
 }
 
 static int pwm_write(const char *path, const char *val) {
@@ -608,7 +570,7 @@ static curry_val fn_pwm_disable(int ac, curry_val *av, void *ud) {
 /* (pwm-close handle) → void — disables and unexports the channel */
 static curry_val fn_pwm_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    PwmHandle *h = get_pwm(av[0], "pwm-close");
+    PwmHandle *h = (PwmHandle *)curry_handle_release(av[0], "pwm", "pwm-close");
 
     char path[128];
     snprintf(path, sizeof(path), "%s/enable", h->base);
@@ -649,11 +611,10 @@ typedef struct {
 } Camera;
 
 static curry_val wrap_camera(Camera *c) {
-    return curry_make_pair(curry_make_symbol("camera"), pack_ptr(c));
+    return curry_handle_make("camera", c);
 }
 static Camera *get_camera(curry_val v, const char *ctx) {
-    if (!has_tag(v, "camera")) curry_error("%s: not a camera handle", ctx);
-    return (Camera *)unpack_ptr(checked_ptr_cdr(v, "camera", ctx));
+    return (Camera *)curry_handle_get(v, "camera", ctx);
 }
 
 /* Map symbolic format name to V4L2 fourcc. */
@@ -854,11 +815,10 @@ static curry_val fn_camera_format(int ac, curry_val *av, void *ud) {
  * ============================================================ */
 
 static curry_val wrap_uart(int fd) {
-    return curry_make_pair(curry_make_symbol("uart"), pack_fd(fd));
+    return wrap_fd("uart", fd);
 }
 static int get_uart(curry_val v, const char *ctx) {
-    if (!has_tag(v, "uart")) curry_error("%s: not a uart handle", ctx);
-    return unpack_fd(checked_ptr_cdr(v, "uart", ctx));
+    return get_fd(v, "uart", ctx);
 }
 
 static speed_t baud_to_speed(int baud) {
@@ -999,7 +959,7 @@ static curry_val fn_uart_available(int ac, curry_val *av, void *ud) {
 /* (uart-close handle) → void */
 static curry_val fn_uart_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    close(get_uart(av[0], "uart-close"));
+    close(release_fd(av[0], "uart", "uart-close"));
     return curry_void();
 }
 
@@ -1087,11 +1047,10 @@ static curry_val fn_w1_raw(int ac, curry_val *av, void *ud) {
  * ============================================================ */
 
 static curry_val wrap_watchdog(int fd) {
-    return curry_make_pair(curry_make_symbol("watchdog"), pack_fd(fd));
+    return wrap_fd("watchdog", fd);
 }
 static int get_watchdog(curry_val v, const char *ctx) {
-    if (!has_tag(v, "watchdog")) curry_error("%s: not a watchdog handle", ctx);
-    return unpack_fd(checked_ptr_cdr(v, "watchdog", ctx));
+    return get_fd(v, "watchdog", ctx);
 }
 
 /* (watchdog-open [timeout-secs]) → watchdog-handle
@@ -1135,7 +1094,7 @@ static curry_val fn_watchdog_timeout(int ac, curry_val *av, void *ud) {
  *   process exit without calling this. */
 static curry_val fn_watchdog_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    int fd = get_watchdog(av[0], "watchdog-close");
+    int fd = release_fd(av[0], "watchdog", "watchdog-close");
     write(fd, "V", 1);   /* magic disarm */
     close(fd);
     return curry_void();

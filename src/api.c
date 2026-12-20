@@ -17,6 +17,9 @@
 #include "gc.h"
 #include "port.h"
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <alloca.h>
@@ -193,6 +196,117 @@ void     curry_bytevector_set(curry_val v, uint32_t i, uint8_t b) {
     as_bytes(v)->data[i] = b;
 }
 const uint8_t *curry_bytevector_data(curry_val v)              { return as_bytes(v)->data; }
+
+/* ---- Handles to C objects (see curry.h) ---- */
+
+#define HANDLE_BUCKETS 1024
+typedef struct HandleEntry { void *p; char tag[40]; struct HandleEntry *next; } HandleEntry;
+static HandleEntry    *handle_tab[HANDLE_BUCKETS];
+static pthread_mutex_t handle_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static unsigned handle_hash(const void *p) {
+    uint64_t x = (uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull;   /* mixes the high bits down: aligned pointers spread */
+    return (unsigned)(x >> 40) % HANDLE_BUCKETS;
+}
+
+/* Recording a pointer that is already recorded under the tag does nothing (a
+ * module may make a handle for the same object more than once). */
+void curry_handle_restore(void *p, const char *tag) {
+    if (strlen(tag) >= sizeof((HandleEntry *)0)->tag) curry_error("handle tag too long: %s", tag);
+    HandleEntry *e = malloc(sizeof *e);
+    if (!e) curry_error("out of memory recording a handle");
+    e->p = p;
+    snprintf(e->tag, sizeof e->tag, "%s", tag);
+    pthread_mutex_lock(&handle_lock);
+    unsigned h = handle_hash(p);
+    for (HandleEntry *o = handle_tab[h]; o; o = o->next)
+        if (o->p == p && strcmp(o->tag, e->tag) == 0) { pthread_mutex_unlock(&handle_lock); free(e); return; }
+    e->next = handle_tab[h]; handle_tab[h] = e;
+    pthread_mutex_unlock(&handle_lock);
+}
+
+static bool handle_find(const void *p, const char *tag) {
+    pthread_mutex_lock(&handle_lock);
+    bool found = false;
+    for (HandleEntry *e = handle_tab[handle_hash(p)]; e; e = e->next)
+        if (e->p == p && strcmp(e->tag, tag) == 0) { found = true; break; }
+    pthread_mutex_unlock(&handle_lock);
+    return found;
+}
+
+/* Removes the entry; true when this call removed it (of two threads closing one
+ * object, only one gets true). */
+static bool handle_take(const void *p, const char *tag) {
+    bool taken = false;
+    pthread_mutex_lock(&handle_lock);
+    for (HandleEntry **pp = &handle_tab[handle_hash(p)]; *pp; pp = &(*pp)->next)
+        if ((*pp)->p == p && strcmp((*pp)->tag, tag) == 0) {
+            HandleEntry *e = *pp; *pp = e->next; free(e); taken = true; break;
+        }
+    pthread_mutex_unlock(&handle_lock);
+    return taken;
+}
+
+void curry_handle_forget(void *p, const char *tag) { (void)handle_take(p, tag); }
+
+curry_val curry_handle_make(const char *tag, void *p) {
+    curry_val bv = curry_make_bytevector((uint32_t)sizeof(void *), 0);
+    for (size_t i = 0; i < sizeof(void *); i++)
+        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&p)[i]);
+    curry_val h = curry_make_pair(curry_make_symbol(tag), bv);
+    curry_handle_restore(p, tag);
+    return h;
+}
+
+/* True, and the pointer in *out, when v is a handle with this tag whose pointer is
+ * in the table. (A pointer may be NULL: a file descriptor 0 is stored as one.) */
+static bool handle_peek(curry_val v, const char *tag, void **out) {
+    if (!curry_is_pair(v) || !curry_is_symbol(curry_car(v)) || strcmp(curry_symbol(curry_car(v)), tag) != 0)
+        return false;
+    curry_val bv = curry_cdr(v);
+    if (!curry_is_bytevector(bv) || curry_bytevector_length(bv) != sizeof(void *)) return false;
+    void *p;
+    memcpy(&p, curry_bytevector_data(bv), sizeof p);
+    if (!handle_find(p, tag)) return false;
+    *out = p;
+    return true;
+}
+
+void *curry_handle_get(curry_val v, const char *tag, const char *ctx) {
+    void *p = NULL;
+    if (!handle_peek(v, tag, &p)) curry_error("%s: not a live %s handle (closed, or not made by this module)", ctx, tag);
+    return p;
+}
+
+bool curry_handle_is(curry_val v, const char *tag) { void *p; return handle_peek(v, tag, &p); }
+
+curry_val curry_handle_alias(const char *alias_tag, void *p) {
+    curry_val bv = curry_make_bytevector((uint32_t)sizeof(void *), 0);
+    for (size_t i = 0; i < sizeof(void *); i++)
+        curry_bytevector_set(bv, (uint32_t)i, ((uint8_t *)&p)[i]);
+    return curry_make_pair(curry_make_symbol(alias_tag), bv);
+}
+
+void *curry_handle_get_via(curry_val v, const char *alias_tag, const char *live_tag, const char *ctx) {
+    if (curry_is_pair(v) && curry_is_symbol(curry_car(v)) && strcmp(curry_symbol(curry_car(v)), alias_tag) == 0 &&
+        curry_is_bytevector(curry_cdr(v)) && curry_bytevector_length(curry_cdr(v)) == sizeof(void *)) {
+        void *p;
+        memcpy(&p, curry_bytevector_data(curry_cdr(v)), sizeof p);
+        if (handle_find(p, live_tag)) return p;
+    }
+    curry_error("%s: not a live %s handle (closed, or not made by this module)", ctx, alias_tag);
+}
+
+void *curry_handle_release(curry_val v, const char *tag, const char *ctx) {
+    if (!curry_is_pair(v) || !curry_is_symbol(curry_car(v)) || strcmp(curry_symbol(curry_car(v)), tag) != 0 ||
+        !curry_is_bytevector(curry_cdr(v)) || curry_bytevector_length(curry_cdr(v)) != sizeof(void *))
+        curry_error("%s: not a live %s handle (closed, or not made by this module)", ctx, tag);
+    void *p;
+    memcpy(&p, curry_bytevector_data(curry_cdr(v)), sizeof p);
+    if (!handle_take(p, tag))
+        curry_error("%s: not a live %s handle (closed, or not made by this module)", ctx, tag);
+    return p;
+}
 
 /* ---- Numeric tower ---- */
 
