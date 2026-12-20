@@ -851,7 +851,9 @@ static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_pt
  * Other prototype limits: the same exception handlers and control-record
  * depth at the call as at the capture, and no exception handler installed
  * when entering from deeper in the C stack (the handlers' jmp_bufs are in the
- * frames that are abandoned). Wind lists are not copied yet. */
+ * frames that are abandoned). The wind chain is recorded and rewound on entry
+ * (wind_rewind in runtime.c); a C primitive's cleanup frame on either side is
+ * refused. */
 typedef struct FullCont {
     VM       *owner;       /* the VM (thread) it was captured on             */
     int       nframes;     /* frames copied                                  */
@@ -859,6 +861,9 @@ typedef struct FullCont {
     int       handlers;    /* vm->handler_count at capture                   */
     VmHandlerInfo *hsnap;  /* copy of vm->handler_stack[0 .. handlers)       */
     int       ctl;         /* ctl_depth() at capture                         */
+    WindFrame *wind;       /* current_wind at capture, and its length: the
+                              frames are immutable and chained by `prev`      */
+    int       nwind;
     bool      ret;         /* the continuation is the return of the top frame (a tail call made
                               from a frame that has a C caller): deliver the value, then return */
     CallFrame *frames;     /* copy; slots holds an offset from vm->stack     */
@@ -916,6 +921,8 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
     memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
     fc->ctl      = ctl_depth();
+    fc->wind     = current_wind;
+    fc->nwind    = wind_length(current_wind);
     fc->ret      = ret;
     fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes ? nframes : 1) * sizeof(CallFrame));
     fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots ? fc->nslots : 1) * sizeof(val_t));
@@ -975,8 +982,15 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
      * its own stack and its own control records, and copying these in would
      * run this thread on frames of a different one. */
     if (fc->owner != vm) full_cont_refuse("called on a different thread than it was captured on");
-    if (vm->handler_count != fc->handlers || ctl_depth() != fc->ctl)
+    if (vm->handler_count != fc->handlers)
         full_cont_refuse("entered under a different exception handler or control record than it was captured under");
+    /* The wind chain may differ: the frames being left run their `after`
+     * thunks and the ones being entered their `before` thunks (R7RS). Check
+     * first that it can be done, since the thunks have effects. */
+    {
+        const char *wwhy = wind_rewind_check(fc->wind, fc->nwind, fc->ctl);
+        if (wwhy) full_cont_refuse(wwhy);
+    }
     /* The same number of handlers is not the same handlers. A handler's catch
      * code and its jmp_buf belong to one vm_run activation, and its record
      * names a frame and an offset; once the frames are replaced, a raise would
@@ -990,6 +1004,7 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
             full_cont_refuse("entered under a different exception handler than it was captured under "
                              "(for example, from another top-level form)");
     }
+    ReentryRec *rr = NULL;
     if (deep) {
         const char *why = vm_frames_barrier();
         if (why) full_cont_refuse(why);
@@ -998,16 +1013,22 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
         if (vm->handler_count != 0)
             full_cont_refuse("entered from deeper in the C stack (a nested vm_run or native code) "
                              "while an exception handler is installed");
-        ReentryRec *rr = (ReentryRec *)ctl_find_reentry();
+        rr = (ReentryRec *)ctl_find_reentry();
         if (!rr) full_cont_refuse("there is no outermost vm_run to return to");
         /* Plumbing pushes no control records, so any record above the
          * outermost vm_run's belongs to a C frame that is about to be
-         * abandoned (an escape continuation's jmp_buf, a wind action): a
+         * abandoned (an escape continuation's jmp_buf, a C cleanup): a
          * frame the classification above took for plumbing when it was not
-         * (see vm_frames_barrier). Its record would outlive its frame. */
-        if (!ctl_is_top(rr))
+         * (see vm_frames_barrier). Its record would outlive its frame. A
+         * Scheme dynamic-wind frame belongs to no C frame and may stay. */
+        if (!ctl_only_scheme_winds_above(rr))
             full_cont_refuse("entered from deeper in the C stack while a C primitive has control records "
-                             "installed (call/cc, dynamic-wind, with-mutex, ...)");
+                             "installed (call/cc, with-mutex, ...)");
+    }
+    /* Every refusal is above: the thunks have effects. They run here, on the
+     * stack of the call that entered, before the copy replaces it. */
+    wind_rewind(fc->wind, fc->nwind);
+    if (deep) {
         vm->pend_k = vptr(k);
         vm->pend_val = result;
         _longjmp(rr->jb, 1);

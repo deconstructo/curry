@@ -325,6 +325,86 @@ void wind_drop(WindFrame *wf) {
     }
 }
 
+/* ---- Wind frames of the Scheme dynamic-wind, and re-entry (step 5c) ---- */
+
+WindFrame *wind_scheme_push(val_t before, val_t after) {
+    WindFrame *wf = gc_alloc_raw_pinned(sizeof(WindFrame));
+    wf->before  = before;
+    wf->after   = after;
+    wf->prev    = current_wind;
+    wf->c_after = NULL;
+    wf->c_arg   = NULL;
+    CTL_LINK_WIND(wf);
+    return wf;
+}
+
+void wind_scheme_pop(WindFrame *wf) {
+    if (current_wind != wf || wf->c_after)
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "dynamic-wind: the wind list is out of step");
+    CTL_UNLINK_WIND(wf);
+}
+
+int wind_length(WindFrame *w) {
+    int n = 0;
+    for (; w; w = w->prev) n++;
+    return n;
+}
+
+/* The newest frame the chain of `a` and the chain of `b` (length nb) share. */
+static WindFrame *wind_common(WindFrame *a, WindFrame *b, int nb, int *len_out) {
+    int na = wind_length(a);
+    while (na > nb) { a = a->prev; na--; }
+    while (nb > na) { b = b->prev; nb--; }
+    while (a != b)  { a = a->prev; b = b->prev; na--; }
+    *len_out = na;
+    return a;
+}
+
+const char *wind_rewind_check(WindFrame *target, int nt, int target_ctl) {
+    int lc;
+    WindFrame *common = wind_common(current_wind, target, nt, &lc);
+    int k = 0;
+    for (WindFrame *f = current_wind; f != common; f = f->prev, k++) {
+        if (f->c_after)
+            return "leaving a C primitive's cleanup (with-output-to-file, with-mutex, ...)";
+        int i = ctl_stack.n - 1 - k;
+        if (i < 0 || ctl_stack.recs[i].kind != CTL_WIND || ctl_stack.recs[i].p != f)
+            return "entered under a different control record than it was captured under";
+    }
+    for (WindFrame *f = target; f != common; f = f->prev)
+        if (f->c_after)
+            return "re-entering a C primitive's cleanup (with-output-to-file, with-mutex, ...)";
+    if (ctl_stack.n - k + (nt - lc) != target_ctl)
+        return "entered under a different exception handler or control record than it was captured under";
+    return NULL;
+}
+
+void wind_rewind(WindFrame *target, int nt) {
+    int lc;
+    WindFrame *common = wind_common(current_wind, target, nt, &lc);
+    if (current_wind != common && wind_unwind_to(common))
+        scm_raise_code(EC_STACK_OVERFLOW, "full continuation: an after thunk was skipped for lack of C stack");
+    int n = nt - lc;
+    if (n == 0) return;
+    WindFrame **path = (WindFrame **)gc_alloc((size_t)n * sizeof(WindFrame *));
+    WindFrame *f = target;
+    for (int i = n - 1; i >= 0; i--, f = f->prev) path[i] = f;
+    /* oldest first; each before thunk runs with the frames outside it linked */
+    for (int i = 0; i < n; i++) {
+        apply(path[i]->before, V_NIL);
+        ctl_push(CTL_WIND, path[i]);
+        current_wind = path[i];
+    }
+}
+
+bool ctl_only_scheme_winds_above(void *p) {
+    for (int i = ctl_stack.n - 1; i >= 0; i--) {
+        if (ctl_stack.recs[i].p == p) return true;
+        if (ctl_stack.recs[i].kind != CTL_WIND || ((WindFrame *)ctl_stack.recs[i].p)->c_after) return false;
+    }
+    return false;
+}
+
 /* Run the cleanup unless a continuation escape already did: wind_unwind_to
  * pops a frame before it runs it, so a frame no longer on the list has been
  * cleaned up.  Frames above wf that were left on the list are dropped too. */

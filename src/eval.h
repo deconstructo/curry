@@ -241,6 +241,29 @@ void       wind_pop_cleanup(WindFrame *wf);
  * only re-raises and has nothing of its own to undo. */
 void       wind_drop(WindFrame *wf);
 
+/* Wind frames made by the Scheme dynamic-wind (src/core.scm), which has no C
+ * frame to own them: wind_scheme_push links a frame whose `before` has just
+ * run, wind_scheme_pop unlinks the newest one (and checks it is wf). The frame
+ * is returned to Scheme as a token that the dynamic-wind closure keeps in a
+ * stack slot: that, and a full continuation's copy of the stack, keep it alive
+ * (current_wind and the control records are thread-local and not scanned).
+ *
+ * A full continuation records the wind chain it was captured under. Entering
+ * it from another chain runs the `after` thunks of the frames being left
+ * (newest first) and the `before` thunks of the frames being entered (oldest
+ * first), as R7RS says; wind_rewind_check says why that cannot be done (a C
+ * cleanup frame is on either side, or other control records are in the way)
+ * and wind_rewind does it. `nt` is the target chain's length, `target_ctl` the
+ * control-record depth at capture. */
+WindFrame *wind_scheme_push(val_t before, val_t after);
+void       wind_scheme_pop(WindFrame *wf);
+int        wind_length(WindFrame *w);
+const char *wind_rewind_check(WindFrame *target, int nt, int target_ctl);
+void       wind_rewind(WindFrame *target, int nt);
+/* True when every control record above p's is a Scheme wind frame (one that
+ * belongs to no C frame, so it outlives a longjmp past the C stack). */
+bool       ctl_only_scheme_winds_above(void *p);
+
 /* Like scm_raise, but stamps a stable machine-legible symbol code (e.g.
  * 'wrong-type-argument) on the error object; see docs/reference/error-codes.md. */
 void scm_raise_code(val_t code, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
