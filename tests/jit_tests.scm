@@ -146,7 +146,7 @@
 (check "#289: JIT lambda via vector-map" (vector-map jit-289-g (vector 1 2)) #(11 12))
 (define jit-289-big (let r ((i 99) (a '())) (if (< i 0) a (r (- i 1) (cons i a)))))
 (check "#289: JIT lambda via parallel map (work pool)"
-       (let lp ((l (map jit-289-g jit-289-big)) (s 0)) (if (null? l) s (lp (cdr l) (+ s (car l)))))
+       (let lp ((l (map/par jit-289-g jit-289-big)) (s 0)) (if (null? l) s (lp (cdr l) (+ s (car l)))))
        5950)
 (check "#289: JIT rest lambda via apply" (apply jit-289-gr '(1 2 3)) '(1 (2 3) 1))
 (check "#289: JIT lambda, too few args via apply raises"

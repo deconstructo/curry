@@ -85,11 +85,11 @@
 
 ;; parallel map: a worker runs under the bindings of the thread that called map.
 (check "parallel map sees the caller's binding"
-       (parameterize ((p 8)) (map (lambda (x) (+ x (p))) (iota 40)))
+       (parameterize ((p 8)) (map/par (lambda (x) (+ x (p))) (iota 40)))
        (map (lambda (x) (+ x 8)) (iota 40)))
 (check "a worker's own bindings are clean afterwards"
-       (begin (parameterize ((p 8)) (map (lambda (x) (p)) (iota 40)))
-              (map (lambda (x) (p)) (iota 40)))
+       (begin (parameterize ((p 8)) (map/par (lambda (x) (p)) (iota 40)))
+              (map/par (lambda (x) (p)) (iota 40)))
        (map (lambda (x) 1) (iota 40)))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

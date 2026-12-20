@@ -1198,13 +1198,13 @@ Continuations interact correctly with `dynamic-wind`: invoking an escape continu
 
 ## Parallel map, reduce, and for-each
 
-`map` and `reduce` automatically parallelise over multiple CPU cores when the list is long enough; `map/par` does it whatever the length. `map`, `map/seq`, `for-each` and `vector-map` are written in Scheme (`src/core.scm`), so a continuation captured by `call/cc-full` inside them can be re-entered. **A limit:** `map` over one list of 8 or more elements runs `f` on pool threads, and a continuation captured there cannot be re-entered from the calling thread; use `map/seq` for such a list. `for-each/par` is an explicit opt-in parallel variant of `for-each` for independent side effects. The multi-list form of `map` and `for-each/par` always runs sequentially; parallelism applies to the single-list form only.
+`reduce` automatically parallelises over multiple CPU cores when the list is long enough. `map` does not, unless the program asks for it with `set-map-parallel-threshold!` (it did until 1.42); `map/par` is the explicit parallel `map`, whatever the length. `map`, `map/seq`, `for-each` and `vector-map` are written in Scheme (`src/core.scm`), so a continuation captured by `call/cc-full` inside them can be re-entered. A continuation captured on a pool thread (`map/par`, or `map` after `set-map-parallel-threshold!`) cannot be re-entered from the calling thread. `for-each/par` is an explicit opt-in parallel variant of `for-each` for independent side effects. The multi-list form of `map` and `for-each/par` always runs sequentially; parallelism applies to the single-list form only.
 
 | Procedure | Description |
 |-----------|-------------|
-| `(map f lst)` | Parallel map when `(length lst) ≥ threshold`; sequential otherwise |
+| `(map f lst)` | Sequential, unless `(set-map-parallel-threshold! n)` was called: then parallel when `(length lst) ≥ n` |
 | `(map f lst1 lst2 ...)` | Always sequential (multi-list form) |
-| `(map/seq f lst ...)` | Always sequential; same contract as R7RS `map`. Written in Scheme like `map`, so a continuation captured in `f` can be re-entered even for a long list |
+| `(map/seq f lst ...)` | Always sequential; same contract as R7RS `map`; the same procedure as `map` without the pool switch |
 | `(map/par f lst)` | Parallel whenever the pool can be used (2 elements or more, whatever the threshold), unless on a worker thread or under `with-exception-handler`; `f` must be safe to call from several threads and must not depend on call order |
 | `(map/par f lst1 lst2 ...)` | Multi-list form: always sequential |
 | `(reduce f identity lst)` | Parallel reduce when list is long enough |
@@ -1212,8 +1212,9 @@ Continuations interact correctly with `dynamic-wind`: invoking an escape continu
 | `(for-each f lst ...)` | Always sequential; R7RS `for-each` |
 | `(for-each/par f lst)` | Parallel — elements processed concurrently, order unspecified |
 | `(for-each/par f lst1 lst2 ...)` | Multi-list form: always sequential |
-| `(map-parallel-threshold)` | Return the current threshold (default: 8) |
-| `(set-map-parallel-threshold! n)` | Set threshold to positive integer `n` |
+| `(map-parallel-threshold)` | Return the current threshold, used by `reduce`, `for-each/par` and `map` once turned on (default: 8) |
+| `(set-map-parallel-threshold! n)` | Set the threshold to positive integer `n` and turn the automatic parallel `map` on at `n` elements |
+| `(set-map-parallel-threshold! #f)` | Turn the automatic parallel `map` off again (the default); the threshold for `reduce` and `for-each/par` is kept |
 | `(hardware-concurrency)` | Number of logical CPUs (= pool thread count) |
 
 ```scheme

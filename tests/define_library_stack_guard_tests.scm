@@ -82,15 +82,14 @@
 ;; guard now queries each thread's REAL stack size instead of assuming
 ;; one, and workpool.c now explicitly requests an 8MB stack (matching
 ;; actors.c's existing convention) so worker threads get the same
-;; headroom as every other thread in the process. map auto-parallelizes
-;; above map_par_threshold (default 8 elements, src/builtins_curry.c),
-;; so a 12-element list here genuinely exercises worker threads, not
-;; just the calling thread.
+;; headroom as every other thread in the process. map/par uses the pool
+;; for 2 elements or more, so a 12-element list here genuinely exercises
+;; worker threads, not just the calling thread.
 (check "non-tail recursion inside a define-library body, run on parallel map worker threads, doesn't crash"
-       (map (lambda (x) (go-catch 3000000)) '(1 2 3 4 5 6 7 8 9 10 11 12))
+       (map/par (lambda (x) (go-catch 3000000)) '(1 2 3 4 5 6 7 8 9 10 11 12))
        '(caught caught caught caught caught caught caught caught caught caught caught caught))
 (check "moderate non-tail recursion depth on parallel map worker threads still completes normally"
-       (map (lambda (x) (deep-sum 100)) '(1 2 3 4 5 6 7 8 9 10 11 12))
+       (map/par (lambda (x) (deep-sum 100)) '(1 2 3 4 5 6 7 8 9 10 11 12))
        '(100 100 100 100 100 100 100 100 100 100 100 100))
 
 (display (string-append (number->string pass) " passed, " (number->string fail) " failed")) (newline)
