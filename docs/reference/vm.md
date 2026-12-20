@@ -567,8 +567,8 @@ continuation:
   the outermost `vm_run`; the `call/cc` records they leave are dropped
   (`ctl_drop_escapes_above`), because those frames will never run again.
 
-A `call/cc` with no copy (under a barrier such as `filter`, through `apply`,
-from `OP_CALL_CC` for `guard`) is escape-only, as before. A capture costs
+A `call/cc` with no copy (under a barrier such as `filter`, called by a C
+primitive, or from `OP_CALL_CC` for `guard`) is escape-only, as before. A capture costs
 O(depth); a segmented stack that shares frames between captures is the known
 way to make it cheaper. `call/cc-full` is the same capture without the escape
 record (`prim_call_cc_full`), kept for the tests. See
@@ -601,7 +601,7 @@ record (`prim_call_cc_full`), kept for the tests. See
 ## Known limitations
 
 - **`call/cc`**: full re-entrant continuations, except one captured under a
-  C primitive that calls back into Scheme or through `apply`, which is an
+  C primitive that calls back into Scheme, which is an
   escape only (see "Continuations today" above and `language.md`).
 - **Jump range**: jump targets are 16-bit absolute offsets, limiting chunk
   size to 65535 bytes.  Extremely large generated functions may hit this

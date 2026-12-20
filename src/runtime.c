@@ -338,7 +338,7 @@ void cc_check_live(Continuation *cont) {
     scm_raise_code(EC_CONTINUATION_EXPIRED,
                    "continuation invoked after its call/cc returned, and it cannot be entered "
                    "again: it was captured inside a C primitive that calls back (filter, "
-                   "fold-left, ...) or through apply, so it can only leave");
+                   "fold-left, ...), so it can only leave");
 }
 
 WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {

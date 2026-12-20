@@ -1341,10 +1341,11 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
  * a program that redefines a global during the call can make a barrier look
  * like plumbing. A callee that was pushed is read from the stack and is exact.
  * The cost of the mistake is bounded where it would matter: entering from
- * deeper refuses unless the outermost vm_run's record is the newest control
- * record, which a primitive that installed one (call/cc, dynamic-wind, a
- * handler) would not leave true; one that only holds a lock or a pinned
- * buffer is abandoned and leaks it.)
+ * deeper refuses unless only Scheme wind records and call/cc escape records
+ * lie above the outermost vm_run's record (the escape records are dropped:
+ * their C frames are abandoned); a handler or a C cleanup record refuses it. A
+ * misclassified frame that only holds a lock or a pinned buffer is abandoned
+ * and leaks it.)
  *
  * `(call/cc-full f)` with a global call/cc-full is plumbing too: the frame of
  * f hangs off the capture, and call/cc-full itself has no C frame. */

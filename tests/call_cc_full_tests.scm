@@ -5,7 +5,6 @@
 ;; a with-output-to-string, a sort comparator, a with-mutex. The VM is also copied at
 ;; the call, so once the call/cc has returned the continuation can be entered
 ;; again (generators, amb, coroutines). A call/cc made under a C frame that cannot be
-;; re-entered (filter, fold-left and the other C primitives that call back, or a call through apply) has no copy and is
 ;; escape-only, as before; calling it after its call/cc returned is an error.
 ;;
 ;; This file must pass the same with CURRY_JIT=off, the default and CURRY_JIT=force.
@@ -106,10 +105,39 @@
        (call/cc (lambda (a) (call/cc (lambda (b) (a 'outer)) ) 'inner))
        'outer)
 (check "call/cc through apply" (apply call/cc (list (lambda (k) (k 5)))) 5)
+(define ka #f)
+(define (t-apply)
+  (let ((n 0))
+    (let ((v (apply call/cc (list (lambda (c) (set! ka c) 1)))))
+      (set! n (+ n 1))
+      (if (< n 3) (ka (+ v 10)))
+      (list v n))))
+(check "re-entry of a call/cc made through apply" (t-apply) '(21 3))
+(define kt #f)
+(define (tail-cc) (call/cc (lambda (c) (set! kt c) 1)))     ; the call/cc is a tail call
+(define (t-tail)
+  (let ((n 0))
+    (let ((v (tail-cc)))
+      (set! n (+ n 1))
+      (if (< n 3) (kt (* 10 n)))
+      (list v n))))
+(check "re-entry of a call/cc in tail position" (t-tail) '(20 3))
 (check "call/cc as a value" (map (lambda (f) (f (lambda (k) (k 7)))) (list call/cc)) '(7))
 (check "values through a continuation"
        (call-with-values (lambda () (call/cc (lambda (k) (k 1 2)))) list)
        '(1 2))
+
+;; dynamic-wind, entered from inside a call/cc that has not returned
+(define (t-wind-deep)
+  (let ((k #f) (n 0) (log '()))
+    (dynamic-wind
+      (lambda () (set! log (cons 'in log)))
+      (lambda () (call/cc (lambda (c) (set! k c))) (set! log (cons 'body log)))
+      (lambda () (set! log (cons 'out log))))
+    (set! n (+ n 1))
+    (if (< n 2) (call/cc (lambda (esc) (k #f))))
+    (reverse log)))
+(check "dynamic-wind, entered from inside a live call/cc" (t-wind-deep) '(in body out in body out))
 
 ;; ---- under a C frame: escape-only, with an error after the call/cc has returned
 (define saved-under-filter #f)
