@@ -128,6 +128,9 @@ set(CORE_SOURCES
   src/lang_registry.c
   src/builtins.c
   src/builtins_curry.c
+  src/builtins_r6rs.c
+  src/builtins_r7rs.c
+  src/builtins_srfi.c
   src/core_library.c
   ${CMAKE_CURRENT_BINARY_DIR}/core_scm.c
   src/workpool.c

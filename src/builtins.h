@@ -2,11 +2,19 @@
 #define CURRY_BUILTINS_H
 
 /*
- * R7RS built-in procedures for Curry Scheme.
+ * Built-in procedures for Curry Scheme, registered into an environment by
+ * builtins_register().
  *
- * All procedures are registered into an environment by builtins_register().
- * Internal primitives for record types, actors, sets, etc. are also
- * registered here under their % names.
+ * The C builtins are in five files, by the standard they come from:
+ *   builtins.c        R7RS-small, including (scheme r5rs)
+ *   builtins_r7rs.c   R7RS-large (the SRFIs its editions adopted), not in R7RS-small
+ *   builtins_r6rs.c   R6RS, not in R7RS
+ *   builtins_srfi.c   SRFIs that R7RS-large has not adopted
+ *   builtins_curry.c  curry's own, including procedures that have a
+ *                     standard's name but curry's own behaviour (each says
+ *                     which standard it differs from)
+ * A % helper stays with the code that uses it. builtins_internal.h holds
+ * what the five files share.
  */
 
 #include "value.h"
@@ -15,7 +23,7 @@
 /* Register all built-in procedures into env */
 void builtins_register(val_t env);
 
-/* defprim: register a primitive function (used by builtins_curry.c) */
+/* defprim: register a primitive function */
 void defprim(val_t env, const char *name, PrimFn fn, int min, int max);
 
 /* Exposed (not static) so the compiler's open-coding (Tier 2.5,
@@ -58,8 +66,11 @@ val_t prim_num_le(int argc, val_t *argv, void *ud);
 val_t prim_num_gt(int argc, val_t *argv, void *ud);
 val_t prim_num_ge(int argc, val_t *argv, void *ud);
 
-/* Register Curry-specific (CAS, quantum, surreal) procedures into env */
+/* Called by builtins_register(); see the list of files above. */
 void builtins_curry_register(val_t env);
+void builtins_r7rs_register(val_t env);
+void builtins_r6rs_register(val_t env);
+void builtins_srfi_register(val_t env);
 
 /* Helpers for list operations (used across the codebase) */
 val_t scm_cons(val_t car, val_t cdr);

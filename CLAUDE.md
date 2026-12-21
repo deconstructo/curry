@@ -43,4 +43,4 @@ ctest --test-dir build
 | Writing a Scheme module | `docs/reference/writing-a-module.md` |
 | Per-feature references (CAS, debugger, GC, modules) | `docs/reference/` |
 
-Adding a builtin: write the function in `src/builtins.c` and register it with `DEF` in `builtins_register()`. Adding a C module: see "Adding a new C module" in the architecture doc.
+Adding a builtin: put it in the file for the standard it comes from (R7RS-small, R7RS-large, R6RS, other SRFI, or curry's own; the list is at the top of `src/builtins.h`) and register it with `DEF` in that file's register function. A builtin with a standard's name but curry's behaviour goes in `builtins_curry.c`, with a comment naming the standard. Adding a C module: see "Adding a new C module" in the architecture doc.
