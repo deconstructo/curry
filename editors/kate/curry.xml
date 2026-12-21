@@ -41,6 +41,7 @@
       <item>immutable</item>
       <item>import</item>
       <item>include</item>
+      <item>include-ci</item>
       <item>lambda</item>
       <item>let</item>
       <item>let*</item>
@@ -66,6 +67,8 @@
       <item>set!</item>
       <item>symbolic</item>
       <item>syntax</item>
+      <item>syntax-case</item>
+      <item>syntax-error</item>
       <item>syntax-rules</item>
       <item>unless</item>
       <item>unquote</item>
@@ -74,6 +77,8 @@
       <item>unsyntax-splicing</item>
       <item>when</item>
       <item>with-assumptions</item>
+      <item>with-precision</item>
+      <item>with-syntax</item>
       <item>→</item>
     </list>
     <list name="akkforms">
@@ -153,48 +158,6 @@
       <item>𒌝𒌋</item>
     </list>
     <list name="builtins">
-      <item>%assumption-flags</item>
-      <item>%assumption-restore!</item>
-      <item>%assumption-set!</item>
-      <item>%channel-blocked?</item>
-      <item>%channel-try-recv</item>
-      <item>%channel-try-send</item>
-      <item>%condition-type-register!</item>
-      <item>%control-depth</item>
-      <item>%define-algebra!</item>
-      <item>%define-global!</item>
-      <item>%define-rule!</item>
-      <item>%define-syntax!</item>
-      <item>%define-syntax-in!</item>
-      <item>%delay-force-promise</item>
-      <item>%delay-promise</item>
-      <item>%find-restart</item>
-      <item>%flonum-raw-bits</item>
-      <item>%handler-bind-1</item>
-      <item>%indexed-pairs</item>
-      <item>%invoke-restart</item>
-      <item>%make-condition</item>
-      <item>%make-record-type</item>
-      <item>%make-restart</item>
-      <item>%object-id</item>
-      <item>%object-size</item>
-      <item>%or-else</item>
-      <item>%parameterize</item>
-      <item>%raise-deferred-error</item>
-      <item>%raw-bits-&gt;flonum</item>
-      <item>%record-ctor</item>
-      <item>%record-ctor-apply</item>
-      <item>%record-pred?</item>
-      <item>%record-ref</item>
-      <item>%record-set!</item>
-      <item>%rtd-set-accessor!</item>
-      <item>%rtd-set-constructor!</item>
-      <item>%rtd-set-mutator!</item>
-      <item>%rtd-set-predicate!</item>
-      <item>%signal</item>
-      <item>%sym-expr-list</item>
-      <item>%with-assumptions</item>
-      <item>%with-restarts</item>
       <item>*</item>
       <item>+</item>
       <item>-</item>
@@ -257,11 +220,13 @@
       <item>bitwise-ior</item>
       <item>bitwise-length</item>
       <item>bitwise-not</item>
+      <item>bitwise-or</item>
       <item>bitwise-reverse-bit-field</item>
       <item>bitwise-rotate-bit-field</item>
       <item>bitwise-xor</item>
       <item>boolean=?</item>
       <item>boolean?</item>
+      <item>bound-identifier=?</item>
       <item>breakpoint</item>
       <item>bytevector</item>
       <item>bytevector-append</item>
@@ -271,6 +236,7 @@
       <item>bytevector-u8-ref</item>
       <item>bytevector-u8-set!</item>
       <item>bytevector?</item>
+      <item>c-ptr?</item>
       <item>caaaar</item>
       <item>caaadr</item>
       <item>caaar</item>
@@ -292,6 +258,7 @@
       <item>call-with-precision</item>
       <item>call-with-values</item>
       <item>call/cc</item>
+      <item>call/cc-full</item>
       <item>can-assume?</item>
       <item>car</item>
       <item>carmichael</item>
@@ -379,6 +346,7 @@
       <item>curry-llvm-dump-last</item>
       <item>curry-version</item>
       <item>curry-version-alist</item>
+      <item>datum-&gt;syntax</item>
       <item>deficient?</item>
       <item>degree</item>
       <item>delete-file</item>
@@ -437,6 +405,7 @@
       <item>extended-gcd</item>
       <item>factor</item>
       <item>features</item>
+      <item>ffi-struct-type?</item>
       <item>fibonacci</item>
       <item>file-error?</item>
       <item>file-exists?</item>
@@ -453,9 +422,14 @@
       <item>for-each</item>
       <item>for-each/par</item>
       <item>force</item>
+      <item>foreign-callback?</item>
+      <item>foreign-fn?</item>
+      <item>foreign-lib-path</item>
+      <item>foreign-lib?</item>
       <item>fourier</item>
       <item>frac-diff</item>
       <item>frac-int</item>
+      <item>free-identifier=?</item>
       <item>gamma</item>
       <item>gc</item>
       <item>gc-collect!</item>
@@ -470,6 +444,7 @@
       <item>gc-stats-reset!</item>
       <item>gc-total-bytes</item>
       <item>gcd</item>
+      <item>generate-temporaries</item>
       <item>gensym</item>
       <item>get-environment-variable</item>
       <item>get-environment-variables</item>
@@ -490,6 +465,7 @@
       <item>hash-table?</item>
       <item>hermite</item>
       <item>hermite-prob</item>
+      <item>identifier?</item>
       <item>ifourier</item>
       <item>ilaplace</item>
       <item>imag-part</item>
@@ -560,6 +536,8 @@
       <item>make-hash-table</item>
       <item>make-interval</item>
       <item>make-list</item>
+      <item>make-matrix</item>
+      <item>make-mv</item>
       <item>make-octonion</item>
       <item>make-parameter</item>
       <item>make-polar</item>
@@ -568,13 +546,37 @@
       <item>make-random-source</item>
       <item>make-rectangular</item>
       <item>make-set</item>
+      <item>make-spinor</item>
       <item>make-string</item>
       <item>make-surreal</item>
+      <item>make-tensor</item>
       <item>make-tvar</item>
       <item>make-vector</item>
       <item>map</item>
       <item>map-parallel-threshold</item>
+      <item>map/par</item>
       <item>map/seq</item>
+      <item>mat*</item>
+      <item>mat+</item>
+      <item>mat-</item>
+      <item>mat-&gt;list</item>
+      <item>mat-col</item>
+      <item>mat-fold</item>
+      <item>mat-frobenius</item>
+      <item>mat-map</item>
+      <item>mat-row</item>
+      <item>mat-scale</item>
+      <item>mat-trace</item>
+      <item>mat-transpose</item>
+      <item>matrix</item>
+      <item>matrix-&gt;tensor</item>
+      <item>matrix-cols</item>
+      <item>matrix-copy</item>
+      <item>matrix-identity</item>
+      <item>matrix-ref</item>
+      <item>matrix-rows</item>
+      <item>matrix-set!</item>
+      <item>matrix?</item>
       <item>max</item>
       <item>member</item>
       <item>memq</item>
@@ -612,6 +614,28 @@
       <item>mpfr?</item>
       <item>multinomial</item>
       <item>multivector?</item>
+      <item>mv*</item>
+      <item>mv+</item>
+      <item>mv-</item>
+      <item>mv-&gt;quaternion</item>
+      <item>mv-conjugate</item>
+      <item>mv-dual</item>
+      <item>mv-e</item>
+      <item>mv-from-list</item>
+      <item>mv-grade</item>
+      <item>mv-involute</item>
+      <item>mv-lcontract</item>
+      <item>mv-norm</item>
+      <item>mv-norm2</item>
+      <item>mv-normalize</item>
+      <item>mv-ref</item>
+      <item>mv-reverse</item>
+      <item>mv-scalar</item>
+      <item>mv-scale</item>
+      <item>mv-set!</item>
+      <item>mv-signature</item>
+      <item>mv-wedge</item>
+      <item>mv?</item>
       <item>nan?</item>
       <item>negative?</item>
       <item>newline</item>
@@ -678,6 +702,7 @@
       <item>quantum?</item>
       <item>quaternion*</item>
       <item>quaternion+</item>
+      <item>quaternion-&gt;mv</item>
       <item>quaternion-conjugate</item>
       <item>quaternion-inverse</item>
       <item>quaternion-norm</item>
@@ -776,6 +801,19 @@
       <item>solve-system</item>
       <item>spawn</item>
       <item>spherical-harmonic</item>
+      <item>spinor+</item>
+      <item>spinor-</item>
+      <item>spinor-&gt;list</item>
+      <item>spinor-adjoint</item>
+      <item>spinor-conjugate</item>
+      <item>spinor-inner</item>
+      <item>spinor-kind</item>
+      <item>spinor-ncomp</item>
+      <item>spinor-ref</item>
+      <item>spinor-scale</item>
+      <item>spinor-set!</item>
+      <item>spinor-transform</item>
+      <item>spinor?</item>
       <item>sqrt</item>
       <item>square</item>
       <item>squarefree?</item>
@@ -851,9 +889,29 @@
       <item>symbol=?</item>
       <item>symbol?</item>
       <item>symbolic?</item>
+      <item>syntax-&gt;datum</item>
+      <item>syntax-violation</item>
       <item>system</item>
       <item>tan</item>
       <item>tanh</item>
+      <item>tensor+</item>
+      <item>tensor-</item>
+      <item>tensor-&gt;list</item>
+      <item>tensor-&gt;matrix</item>
+      <item>tensor-contract</item>
+      <item>tensor-copy</item>
+      <item>tensor-einsum</item>
+      <item>tensor-map</item>
+      <item>tensor-ndim</item>
+      <item>tensor-outer</item>
+      <item>tensor-ref</item>
+      <item>tensor-reshape</item>
+      <item>tensor-scale</item>
+      <item>tensor-set!</item>
+      <item>tensor-shape</item>
+      <item>tensor-size</item>
+      <item>tensor-transpose</item>
+      <item>tensor?</item>
       <item>textual-port?</item>
       <item>totient</item>
       <item>trace</item>

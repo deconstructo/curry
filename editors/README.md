@@ -9,13 +9,13 @@ Neugebauer sexagesimal literals (`#s1;30`), and cuneiform numerals
 (`𒌋𒁹`) — with the reader's own priority rule that a cuneiform synonym
 beats a numeral reading (`𒁹` is `define`, not `1`).
 
-The grammar files are **generated** from the C sources by
-`tools/gen-editor-syntax.py`, which parses `src/symbol_list.h`,
-`src/akkadian_names.h`, and every `DEF(...)`/`cond_def(...)` registration
-in `src/*.c`. After adding a builtin or synonym, regenerate:
+The grammar files are **generated** by `tools/gen-editor-syntax.py`, which
+reads `src/symbol_list.h` and `src/akkadian_names.h` and asks a built curry
+for its global names (`curry --list-globals`). After adding a builtin or
+synonym, regenerate with a curry built with `-DBUILD_LLVM=ON -DBUILD_FFI=ON`:
 
 ```bash
-python3 tools/gen-editor-syntax.py
+python3 tools/gen-editor-syntax.py --curry build/curry
 ```
 
 Open `editors/sample.scm` in the editor to check the result.

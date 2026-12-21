@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Generate editor syntax-highlighting grammars for Curry Scheme.
 
-Parses the authoritative name tables in the C sources:
+Reads the name tables in the C sources and asks a built curry for the rest:
 
   src/symbol_list.h      — pre-interned special-form symbols
   src/akkadian_names.h   — AKK_SF/AKK_PR three-language synonym table
-  src/*.c                — DEF("name", ...) and cond_def(env, "name", ...)
-                           builtin registrations
+  curry --list-globals   — every global the runtime has after start-up: C
+                           builtins however they are registered, src/core.scm
+                           definitions, aliases, global macros (#850)
 
 and emits four artifacts that stay in sync with the runtime:
 
@@ -21,7 +22,13 @@ and emits four artifacts that stay in sync with the runtime:
 
 Re-run after adding builtins or Akkadian synonyms:
 
-  python3 tools/gen-editor-syntax.py
+  python3 tools/gen-editor-syntax.py [--curry PATH]
+
+PATH defaults to build/curry. It must be built with -DBUILD_LLVM=ON and
+-DBUILD_FFI=ON: the JIT procedures (jit-compile!, ...) and the FFI procedures
+(foreign-lib?, ...) exist only in such a build, and the files list them for
+every build. The editor_syntax_current test (tests/CMakeLists.txt, in such a
+build) fails when the checked-in files differ from what this would write.
 
 Highlighting rules mirror the reader's own priorities: Akkadian cuneiform
 synonyms win over sexagesimal-numeral interpretation (𒁹 is `define`, not 1;
@@ -29,8 +36,10 @@ synonyms win over sexagesimal-numeral interpretation (𒁹 is `define`, not 1;
 number rule in every grammar.
 """
 
+import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
@@ -110,22 +119,42 @@ def parse_akkadian():
     return sf, pr
 
 
-def parse_builtins() -> set:
-    """Every DEF("name",...) / cond_def(env,"name",...) across src/*.c."""
-    names = set()
-    pat = re.compile(r'\b(?:DEF|cond_def)\s*\(\s*(?:env\s*,\s*)?"([^"]+)"')
-    for c in sorted(SRC.glob("*.c")):
-        for name in pat.findall(c.read_text(encoding="utf-8")):
-            names.add(name)
+def runtime_globals(curry: Path) -> dict:
+    """name -> kind (procedure, syntax, value) from `curry --list-globals`."""
+    try:
+        out = subprocess.run([str(curry), "--list-globals"], check=True,
+                             capture_output=True, text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        sys.exit(f"error: cannot run {curry} --list-globals: {e}")
+    names = {}
+    for line in out.splitlines():
+        name, _, kind = line.partition("\t")
+        names[name] = kind
+    for probe, option in (("jit-compile!", "BUILD_LLVM"), ("foreign-lib?", "BUILD_FFI")):
+        if probe not in names:
+            sys.exit(f"error: {curry} was built without -D{option}=ON, so it "
+                     f"lacks {probe} and the procedures that come with it")
     return names
+
+
+def runtime_names(globals_: dict, kind: str, akkadian: set) -> set:
+    """Names of one kind, without the hidden %-helpers, the **profiler**
+    globals and the Akkadian synonyms (which have their own pools)."""
+    return {n for n, k in globals_.items()
+            if k == kind and not n.startswith("%") and not n.startswith("**")
+            and n not in akkadian}
 
 
 # ------------------------------------------------------------- name pools
 
-def build_pools():
+def build_pools(curry: Path):
     forms = parse_symbol_list()
     akk_sf, akk_pr = parse_akkadian()
-    builtins = parse_builtins()
+    akkadian = ({t for _, t, _ in akk_sf + akk_pr} |
+                {c for _, _, c in akk_sf + akk_pr})
+    globals_ = runtime_globals(curry)
+    builtins = runtime_names(globals_, "procedure", akkadian)
+    forms |= runtime_names(globals_, "syntax", akkadian)
 
     # A name registered as a procedure is a procedure, even if pre-interned
     # (apply, map, error, values, ...).
@@ -520,7 +549,16 @@ def emit_lsp_header(pools) -> str:
 # ------------------------------------------------------------------ main
 
 def main():
-    pools = build_pools()
+    ap = argparse.ArgumentParser(
+        description="Generate the editor grammars and the LSP symbol table.")
+    ap.add_argument("--curry", type=Path, default=ROOT / "build" / "curry",
+                    help="a curry built with -DBUILD_LLVM=ON -DBUILD_FFI=ON "
+                         "(default: build/curry)")
+    ap.add_argument("--check", action="store_true",
+                    help="write nothing; exit 1 if a file differs from what "
+                         "would be written (the editor_syntax_current test)")
+    args = ap.parse_args()
+    pools = build_pools(args.curry)
 
     outputs = {
         EDITORS / "vim" / "syntax" / "curry.vim": emit_vim(pools),
@@ -529,6 +567,17 @@ def main():
             emit_tm(pools),
         ROOT / "src" / "editor_symbols_gen.h": emit_lsp_header(pools),
     }
+    if args.check:
+        stale = [p for p, text in outputs.items()
+                 if not p.exists() or p.read_text(encoding="utf-8") != text]
+        for p in stale:
+            print(f"out of date: {p.relative_to(ROOT)}")
+        if stale:
+            print("run: python3 tools/gen-editor-syntax.py --curry <build>/curry "
+                  "(a build with -DBUILD_LLVM=ON -DBUILD_FFI=ON)")
+            return 1
+        print("editor files are up to date")
+        return 0
     for path, text in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
