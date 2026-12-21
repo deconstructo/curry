@@ -480,7 +480,7 @@ AKK_PR("sym->string",     "ṭuppi-la-idûm",       "𒉡𒅆𒌝")  /* NU.IGI.U
 AKK_PR("sym->infix",      "ṭuppi-la-idûm-išārum","𒉡𒅆𒌝𒌋") /* NU.IGI.UM.U = infix tablet */
 AKK_PR("sym->latex",      "ṭuppi-ṣīrum-la-idûm", "𒉡𒅆𒌝𒁹") /* NU.IGI.UM.DIŠ = formal tablet */
 
-/* ---- Remaining core builtins (src/builtins.c) ---- */
+/* ---- Remaining core builtins (src/builtins*.c) ---- */
 
 /* Trig: inverse forms via turrum (turn-back, reused); hyperbolic forms
  * via nabalkutu (to cross over, reused from image-flip); reciprocal
@@ -863,7 +863,7 @@ AKK_PR("set-map-parallel-threshold!","šakān-puluggi-šutakūlim", "𒁹𒇲�
 AKK_PR("for-each/par",  "ana-kālāma-gabbiš", "𒀀𒌋𒉡𒃲")
 AKK_PR("hardware-concurrency", "mīnu-gabbêm", "𒈠𒉡𒃲")
 
-/* ---- Random sources (src/builtins_curry.c) ---- */
+/* ---- Random sources (src/builtins_srfi.c) ---- */
 /* pūrum: "lot" (as in casting lots) — genuine and apt: this is literally
  * how the Babylonians generated a random outcome. */
 AKK_PR("random-real",     "pūrum",           "𒁀𒌋𒌝")

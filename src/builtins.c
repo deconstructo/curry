@@ -1,4 +1,4 @@
-#include "builtins.h"
+#include "builtins_internal.h"
 #include "runtime_init.h"
 #include "object.h"
 #include "eval.h"
@@ -48,7 +48,6 @@ void defprim(val_t env, const char *name, PrimFn fn, int min, int max) {
     p->fn        = fn;  p->ud = NULL;
     env_define(env, sym_intern_cstr(name), vptr(p));
 }
-#define DEF(name, fn, min, max) defprim(env, name, fn, min, max)
 
 /* ---- List helpers ---- */
 
@@ -234,7 +233,6 @@ val_t scm_symbol_to_string(val_t sym) {
 }
 
 /* ---- Type predicates ---- */
-#define PRED1(name, test) static val_t prim_##name(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(test(av[0])); }
 
 /* Not static (unlike every other PRED1 use) -- see builtins.h's own
  * comment on why the compiler/VM need this exact function pointer for
@@ -292,167 +290,11 @@ static val_t prim_procedure_p(int ac, val_t *av, void *ud) {
     (void)ud; (void)ac;
     return vbool(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0]));   /* R7RS 6.13: a parameter object is a procedure */
 }
-PRED1(traced_p,   vis_traced)
 PRED1(port_p,     vis_port)
 PRED1(eof_object_p,vis_eof)
 PRED1(bytevector_p,vis_bytes)
-PRED1(set_p,      vis_set)
-PRED1(hash_table_p,vis_hash)
-PRED1(actor_p,    vis_actor)
 PRED1(promise_p,  vis_promise)
 
-static val_t prim_trace(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_symbol(av[0])) scm_raise(V_FALSE, "trace: expected symbol");
-    val_t sym  = av[0];
-    val_t proc = env_lookup(GLOBAL_ENV, sym);
-    if (vis_traced(proc)) return sym;
-    Traced *t  = CURRY_NEW(Traced);
-    t->hdr.type = T_TRACED; t->hdr.flags = 0;
-    t->proc = proc; t->name = sym;
-    env_set(GLOBAL_ENV, sym, vptr(t));
-    return sym;
-}
-
-static val_t prim_untrace(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_symbol(av[0])) scm_raise(V_FALSE, "untrace: expected symbol");
-    val_t sym  = av[0];
-    val_t proc = env_lookup(GLOBAL_ENV, sym);
-    if (!vis_traced(proc)) return sym;
-    env_set(GLOBAL_ENV, sym, as_traced(proc)->proc);
-    return sym;
-}
-
-/* Macro introspection -- (macroexpand-1 '(some-macro-call ...)), (macroexpand ...),
- * (macro? 'name). Only sees GLOBAL_ENV, the same environment every (curry X)
- * library's exported macros and every top-level define-syntax land in --
- * a builtin has no access to a caller's local lexical environment (DEF
- * functions take (argc, argv, ud), no env parameter), so a let-syntax/
- * letrec-syntax-local macro is invisible here. Documented limitation, not
- * a bug: the motivating use case (debugging why an exported library macro
- * expands to something that references an unexported helper -- a recurring
- * bug class in this codebase's own SRFI shims) is always a global macro. */
-static bool lookup_global_syntax(val_t sym, val_t *out_transformer) {
-    val_t *slot = env_lookup_slot(GLOBAL_ENV, sym);
-    if (!slot) return false;
-    val_t v = env_slot_load(slot); /* issue #153: GLOBAL_ENV slot, concurrently writable */
-    if (!vis_syntax(v)) return false;
-    *out_transformer = as_syntax(v)->transformer;
-    return true;
-}
-static val_t prim_macro_p(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_symbol(av[0])) return V_FALSE;
-    val_t xfm;
-    return vbool(lookup_global_syntax(av[0], &xfm));
-}
-/* One expansion step: if expr is (name . args) and name is bound to a
- * global macro transformer, apply the transformer once and return the
- * result unchanged (do NOT recurse) -- matches macroexpand-1 in every
- * other Scheme/Lisp that has one. Anything else (not a pair, head isn't a
- * symbol, symbol isn't a macro) is returned as-is. Non-static: also called
- * directly by main.c's `,expand` REPL command. */
-val_t macroexpand_1(val_t expr) {
-    if (!vis_pair(expr) || !vis_symbol(vcar(expr))) return expr;
-    val_t xfm;
-    if (!lookup_global_syntax(vcar(expr), &xfm)) return expr;
-    return sc_apply_transformer(xfm, expr);
-}
-static val_t prim_macroexpand_1(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    return macroexpand_1(av[0]);
-}
-/* Fully expand only the outermost form: repeat macroexpand-1 while it's
- * still making progress (the (possibly new) head symbol still names a
- * global macro). Does not descend into subexpressions, same convention as
- * Common Lisp's MACROEXPAND. macroexpand_1 returns its input unchanged
- * (same val_t, whether a heap pointer or an immediate) exactly when no
- * expansion happened, so an `==` check against the previous result
- * correctly detects "genuinely reached a fixpoint" -- no need to
- * duplicate macroexpand_1's own pair/symbol/macro-lookup logic here.
- *
- * That check does NOT detect a self-referential macro, though (a macro
- * whose expansion is another use of itself, e.g.
- * (define-syntax loopy (syntax-rules () ((_ x) (loopy x))))) -- each
- * expansion step conses a genuinely fresh list, so `next == expr` is
- * never true even though the process is going nowhere. Confirmed hanging
- * (unrecoverable, allocating the whole time) by independent review before
- * this cap existed. A hard step cap, raising a catchable error past it,
- * is the same defense Chez/Racket use for exactly this case. */
-#define MACROEXPAND_MAX_STEPS 1000
-static val_t prim_macroexpand(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t expr = av[0];
-    for (int steps = 0; steps < MACROEXPAND_MAX_STEPS; steps++) {
-        val_t next = macroexpand_1(expr);
-        if (next == expr) return expr;
-        expr = next;
-    }
-    scm_raise(V_FALSE, "macroexpand: exceeded %d expansion steps -- "
-              "likely a self-referential macro", MACROEXPAND_MAX_STEPS);
-}
-/* (type-of x) -> symbol naming x's runtime type. Immediates first (they
- * carry no Hdr to switch on); heap objects via a table indexed by ObjType,
- * matching Cill's `(type-of x)` (introspection uplift work). Runtime-type
- * introspection only -- curry has no static type inference to report
- * instead (no HIR/MIR type-annotation pass exists), so unlike Cill's
- * spec this can only ever describe an already-evaluated value, not infer
- * an expression's type ahead of evaluating it. */
-val_t type_of_val(val_t v) {
-    if (vis_fixnum(v))  return sym_intern_cstr("fixnum");
-    if (vis_char(v))    return sym_intern_cstr("char");
-    if (v == V_TRUE || v == V_FALSE) return sym_intern_cstr("boolean");
-    if (vis_nil(v))     return sym_intern_cstr("null");
-    if (vis_void(v))    return sym_intern_cstr("void");
-    if (vis_eof(v))     return sym_intern_cstr("eof");
-    if (!vis_ptr(v))    return sym_intern_cstr("unknown");
-    static const char *names[] = {
-        [T_PAIR] = "pair", [T_VECTOR] = "vector", [T_STRING] = "string",
-        [T_SYMBOL] = "symbol", [T_FLONUM] = "flonum", [T_BIGNUM] = "bignum",
-        [T_RATIONAL] = "rational", [T_COMPLEX] = "complex",
-        [T_QUATERNION] = "quaternion", [T_OCTONION] = "octonion",
-        [T_BYTEVECTOR] = "bytevector", [T_PORT] = "port",
-        [T_CLOSURE] = "closure", [T_PRIMITIVE] = "primitive",
-        [T_CONTINUATION] = "continuation", [T_ACTOR] = "actor",
-        [T_MAILBOX] = "mailbox", [T_SET] = "set", [T_HASHTABLE] = "hash-table",
-        [T_RECORD_TYPE] = "record-type", [T_RECORD] = "record",
-        [T_MODULE] = "module", [T_ENV] = "environment", [T_VALUES] = "values",
-        [T_SYNTAX] = "syntax", [T_ERROR] = "error", [T_PROMISE] = "promise",
-        [T_PARAMETER] = "parameter", [T_SYMVAR] = "symbolic-variable",
-        [T_SYMEXPR] = "symbolic-expression", [T_QUANTUM] = "quantum",
-        [T_SURREAL] = "surreal", [T_MULTIVECTOR] = "multivector",
-        [T_TRACED] = "traced-procedure", [T_MATRIX] = "matrix",
-        [T_TENSOR] = "tensor", [T_F64VEC] = "f64vector",
-        [T_SYMFN] = "symbolic-function", [T_UP] = "up-tuple",
-        [T_DOWN] = "down-tuple", [T_BCCLOSURE] = "closure",
-        [T_TVAR] = "tvar", [T_CHANNEL] = "channel",
-        [T_JITCLOSURE] = "jit-closure", [T_SPINOR] = "spinor",
-        [T_CONDITION] = "condition", [T_RESTART] = "restart",
-        [T_CPTR] = "c-pointer", [T_FOREIGN_LIB] = "foreign-library",
-        [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
-        [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
-        [T_UPVALUE] = "upvalue", [T_TYPEDVEC] = "typed-vector",
-        [T_SYNTAX_OBJ] = "syntax-object",
-    };
-    uint32_t t = vunptr(Hdr, v)->type;
-    const char *nm = (t < sizeof(names)/sizeof(names[0]) && names[t]) ? names[t] : "unknown";
-    return sym_intern_cstr(nm);
-}
-static val_t prim_type_of(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    return type_of_val(av[0]);
-}
-/* (lang-translate x): the canonical English symbol for an Akkadian /
- * cuneiform special-form synonym (e.g. 𒁹 or šakānum -> define); any
- * other value, including an already-English symbol, comes back unchanged.
- * Exposes lang_translate() to Scheme so libraries that key on a form's
- * head symbol (SRFI-272's style table) can treat synonyms as the form
- * they name. */
-static val_t prim_lang_translate(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    return vis_symbol(av[0]) ? lang_translate(av[0]) : av[0];
-}
 static val_t prim_zero_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(num_is_zero(av[0])); }
 /* positive? / negative? of a symbolic value ask about its assumption: #t when the
  * variable is declared so, #f otherwise (rewrite-rule guards such as
@@ -555,17 +397,17 @@ static val_t prim_even_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud;
     scm_raise(V_FALSE, "even?: not an integer"); }
 
 /* ---- Equivalence ---- */
-static val_t prim_eq(int ac, val_t *av, void *ud) {
+val_t prim_eq(int ac, val_t *av, void *ud) {
     (void)ud;
     for (int i = 1; i < ac; i++) if (!scm_eq(av[0], av[i])) return V_FALSE;
     return V_TRUE;
 }
-static val_t prim_eqv(int ac, val_t *av, void *ud) {
+val_t prim_eqv(int ac, val_t *av, void *ud) {
     (void)ud;
     for (int i = 1; i < ac; i++) if (!scm_eqv(av[0], av[i])) return V_FALSE;
     return V_TRUE;
 }
-static val_t prim_equal(int ac, val_t *av, void *ud) {
+val_t prim_equal(int ac, val_t *av, void *ud) {
     (void)ud;
     for (int i = 1; i < ac; i++) if (!scm_equal(av[0], av[i])) return V_FALSE;
     return V_TRUE;
@@ -641,12 +483,6 @@ CXR4(ddda, ccdr_chk, ccdr_chk, ccdr_chk, ccar_chk) CXR4(dddd, ccdr_chk, ccdr_chk
 static val_t prim_list(int ac, val_t *av, void *ud) {
     (void)ud; val_t r = V_NIL;
     for (int i = ac-1; i >= 0; i--) r = scm_cons(av[i], r);
-    return r;
-}
-static val_t prim_list_star(int ac, val_t *av, void *ud) {
-    (void)ud; if (ac == 0) return V_NIL;
-    val_t r = av[ac-1];
-    for (int i = ac-2; i >= 0; i--) r = scm_cons(av[i], r);
     return r;
 }
 static val_t prim_length(int ac, val_t *av, void *ud) {
@@ -873,12 +709,6 @@ val_t prim_num_##fn(int ac, val_t *av, void *ud) { \
     return V_TRUE; }
 NUM_CMP_ORD(lt,lt,"<") NUM_CMP_ORD(le,le,"<=") NUM_CMP_ORD(gt,gt,">") NUM_CMP_ORD(ge,ge,">=")
 
-/* The relation itself, for whoever wants the expression and not a decision. */
-static val_t prim_sym_lt(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return sx_lt(av[0], av[1]); }
-static val_t prim_sym_le(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return sx_le(av[0], av[1]); }
-static val_t prim_sym_gt(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return sx_gt(av[0], av[1]); }
-static val_t prim_sym_ge(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return sx_ge(av[0], av[1]); }
-
 static val_t prim_max(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_max(r,av[i]); return r;}
 static val_t prim_min(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_min(r,av[i]); return r;}
 static val_t prim_abs(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_abs(av[0]);}
@@ -947,15 +777,6 @@ static val_t prim_tan(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return nu
 static val_t prim_asin(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_asin(av[0]);}
 static val_t prim_acos(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_acos(av[0]);}
 static val_t prim_atan(int ac, val_t *av, void *ud) {(void)ac;(void)ud; if(ac==2) return num_atan2(av[0],av[1]); return num_atan(av[0]);}
-static val_t prim_sinh(int ac, val_t *av, void *ud)  {(void)ac;(void)ud; return num_sinh(av[0]);}
-static val_t prim_cosh(int ac, val_t *av, void *ud)  {(void)ac;(void)ud; return num_cosh(av[0]);}
-static val_t prim_tanh(int ac, val_t *av, void *ud)  {(void)ac;(void)ud; return num_tanh(av[0]);}
-static val_t prim_asinh(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_asinh(av[0]);}
-static val_t prim_acosh(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_acosh(av[0]);}
-static val_t prim_atanh(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_atanh(av[0]);}
-static val_t prim_cot(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_cot(av[0]);}
-static val_t prim_sec(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_sec(av[0]);}
-static val_t prim_csc(int ac, val_t *av, void *ud)   {(void)ac;(void)ud; return num_csc(av[0]);}
 /* floor-quotient, floor-remainder and floor/ take exact integers and integer
  * flonums (R7RS 6.2.6, #680); numeric.c checks the operands and does the
  * division, so a rational, a non-integer flonum or a non-number raises there
@@ -1073,112 +894,6 @@ static val_t prim_imag_part(int ac, val_t *av, void *ud) {(void)ac;(void)ud; ret
 static val_t prim_magnitude(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_magnitude(av[0]);}
 static val_t prim_angle(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_angle(av[0]);}
 
-/* Quaternion */
-static val_t prim_make_quat(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
-    double a=num_to_double(av[0]),b=num_to_double(av[1]),c=num_to_double(av[2]),d=num_to_double(av[3]);
-    return num_make_quat(a,b,c,d);
-}
-static val_t prim_quat_p(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(vis_quat(av[0]));}
-static val_t prim_bignum_p(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(vis_bignum(av[0]));}
-static val_t prim_mv_p(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(vis_mv(av[0]));}
-
-/* Quaternion accessors and operations */
-static val_t prim_quat_w(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-w: not a quaternion");
-    return num_quat_a(av[0]);
-}
-static val_t prim_quat_x(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-x: not a quaternion");
-    return num_quat_b(av[0]);
-}
-static val_t prim_quat_y(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-y: not a quaternion");
-    return num_quat_c(av[0]);
-}
-static val_t prim_quat_z(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-z: not a quaternion");
-    return num_quat_d(av[0]);
-}
-static val_t prim_quat_norm(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-norm: not a quaternion");
-    return num_quat_norm(av[0]);
-}
-static val_t prim_quat_normalize(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-normalize: not a quaternion");
-    return num_quat_normalize(av[0]);
-}
-static val_t prim_quat_conjugate(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-conjugate: not a quaternion");
-    return num_quat_conjugate(av[0]);
-}
-static val_t prim_quat_inverse(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-inverse: not a quaternion");
-    return num_quat_inverse(av[0]);
-}
-static val_t prim_quat_add(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t acc = vfix(0);
-    for (int i = 0; i < ac; i++) acc = num_add(acc, av[i]);
-    return acc;
-}
-static val_t prim_quat_mul(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t acc = vfix(1);
-    for (int i = 0; i < ac; i++) acc = num_mul(acc, av[i]);
-    return acc;
-}
-static val_t prim_quat_rotate(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_quat(av[0])) scm_raise(V_FALSE, "quaternion-rotate-vector: not a quaternion");
-    if (!vis_quat(av[1])) scm_raise(V_FALSE, "quaternion-rotate-vector: vector must be a quaternion");
-    return num_quat_rotate(av[0], av[1]);
-}
-
-/* Octonion */
-static val_t prim_make_oct(int ac, val_t *av, void *ud) {
-    (void)ud; double e[8]={0};
-    for(int i=0;i<ac&&i<8;i++) e[i]=num_to_double(av[i]);
-    return num_make_oct(e);
-}
-static val_t prim_oct_p(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(vis_oct(av[0]));}
-static val_t prim_oct_ref(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_oct(av[0])) scm_raise(V_FALSE, "octonion-ref: not an octonion");
-    if (!vis_fixnum(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "octonion-ref: index must be exact integer");
-    intptr_t i = vunfix(av[1]);
-    if (i < 0 || i >= 8) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "octonion-ref: index out of range (0..7)");
-    return num_oct_ref(av[0], (int)i);
-}
-
-/* Bitwise */
-static val_t prim_bitand(int ac, val_t *av, void *ud) {(void)ud; val_t r=ac?av[0]:vfix(-1); for(int i=1;i<ac;i++) r=num_bitand(r,av[i]); return r;}
-static val_t prim_bitor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitor(r,av[i]); return r;}
-static val_t prim_bitxor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitxor(r,av[i]); return r;}
-static val_t prim_bitnot(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_bitnot(av[0]);}
-/* A count that does not fit an int is not passed on truncated (#744). Shifting right that far
- * leaves only the sign; shifting a nonzero value left that far cannot be represented. */
-static val_t prim_shl(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t n = av[1];
-    if (!vis_fixnum(n) && !vis_bignum(n))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: count must be an exact integer");
-    if (vis_fixnum(n) && vunfix(n) >= -INT_MAX && vunfix(n) <= INT_MAX)
-        return num_shl(av[0], (int)vunfix(n));
-    if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: not an exact integer");
-    if (num_is_negative(n)) return vfix(num_is_negative(av[0]) ? -1 : 0);
-    if (num_is_zero(av[0])) return vfix(0);
-    scm_raise_code(EC_INDEX_OUT_OF_RANGE, "arithmetic-shift: result too large");
-}
-
 /* number<->string */
 /* The radix argument of number->string and string->number: an exact integer
  * from 2 to 36. It went to GMP and strtol unchecked: (number->string 10 100)
@@ -1225,16 +940,6 @@ static val_t prim_str_num(int ac, val_t *av, void *ud) {
     int radix = ac > 1 ? checked_radix(av[1], "string->number") : 10;
     return parse_number_prefixed(s, radix);
 }
-/* (current-number-notation) → current notation symbol
- * (current-number-notation 'neugebauer) → set notation */
-static val_t prim_current_number_notation(int ac, val_t *av, void *ud) {
-    (void)ud;
-    if (ac == 0) return g_number_notation == 0 ? V_FALSE : g_number_notation;
-    if (!vis_symbol(av[0]) && !vis_false(av[0]))
-        scm_raise(V_FALSE, "current-number-notation: expected symbol or #f");
-    g_number_notation = vis_false(av[0]) ? 0 : av[0];
-    return V_VOID;
-}
 
 /* ---- Characters ---- */
 /* A character argument, checked: vunchr on anything else reads the bits of
@@ -1276,32 +981,6 @@ static val_t prim_char_foldcase(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
 #define CHAR_PRED(nm,test,who) static val_t prim_char_##nm(int ac, val_t *av, void *ud){(void)ac;(void)ud; return vbool(test(char_arg(av[0], who)));}
 CHAR_PRED(alpha_p, unicode_is_alphabetic, "char-alphabetic?") CHAR_PRED(numeric_p, unicode_is_numeric, "char-numeric?") CHAR_PRED(whitespace_p, unicode_is_whitespace, "char-whitespace?")
 CHAR_PRED(upper_p, unicode_is_upper, "char-upper-case?") CHAR_PRED(lower_p, unicode_is_lower, "char-lower-case?")
-/* Exposes the generated cp>=128 classification range tables (see
- * unicode.c/unicode_tables.h) as a Scheme list of (lo . hi) fixnum
- * pairs -- for (curry unicode-ranges), the data source behind
- * (srfi 14)'s full-Unicode predefined char-sets (char-set:letter,
- * char-set:upper-case, etc). Building those sets by scanning all
- * ~1.1M codepoints at the Scheme level through char-alphabetic? and
- * friends would be both slow and redundant: the C tables already ARE
- * the merged range form for cp>=128, so this hands them over directly
- * instead. The ASCII (cp<128) portion is cheap enough to scan at the
- * Scheme level via the ordinary char predicates and isn't covered here. */
-static val_t prim_unicode_property_ranges(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_string(av[0])) scm_raise(V_FALSE, "unicode-property-ranges: not a string");
-    const char *name = str_data(as_str(av[0]));
-    const uint32_t (*ranges)[2]; size_t count;
-    if      (strcmp(name, "alphabetic") == 0) { ranges = unicode_alpha_ranges; count = unicode_alpha_ranges_count; }
-    else if (strcmp(name, "numeric")    == 0) { ranges = unicode_numeric_ranges; count = unicode_numeric_ranges_count; }
-    else if (strcmp(name, "whitespace") == 0) { ranges = unicode_space_ranges; count = unicode_space_ranges_count; }
-    else if (strcmp(name, "uppercase")  == 0) { ranges = unicode_upper_ranges; count = unicode_upper_ranges_count; }
-    else if (strcmp(name, "lowercase")  == 0) { ranges = unicode_lower_ranges; count = unicode_lower_ranges_count; }
-    else { scm_raise(V_FALSE, "unicode-property-ranges: unknown property"); return V_VOID; }
-    val_t result = V_NIL;
-    for (size_t i = count; i-- > 0; )
-        result = scm_cons(scm_cons(vfix((intptr_t)ranges[i][0]), vfix((intptr_t)ranges[i][1])), result);
-    return result;
-}
 static val_t prim_char_eq(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char=?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])!=vunchr(av[i])) return V_FALSE; return V_TRUE;}
 static val_t prim_char_lt(int ac, val_t *av, void *ud) {(void)ud; chars_check(ac, av, "char<?"); for(int i=1;i<ac;i++) if(vunchr(av[i-1])>=vunchr(av[i])) return V_FALSE; return V_TRUE;}
 
@@ -1808,7 +1487,7 @@ static void check_all_strings(int ac, val_t *av, const char *who) {
     for (int i = 0; i < ac; i++)
         if (!vis_string(av[i])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a string", who);
 }
-static val_t prim_string_eq(int ac, val_t *av, void *ud) {
+val_t prim_string_eq(int ac, val_t *av, void *ud) {
     (void)ud; check_all_strings(ac, av, "string=?");
     for(int i=1;i<ac;i++) { String *a=as_str(av[i-1]),*b=as_str(av[i]); if(!str_equal(a,b)) return V_FALSE; } return V_TRUE;
 }
@@ -1829,14 +1508,6 @@ static val_t prim_substring(int ac, val_t *av, void *ud) {
     r->hdr.type=T_STRING; r->hdr.flags=0; r->ilen=len; r->hash=0; r->orig_cap=len; r->ext=NULL;
     memcpy(r->data, sd + sb, len); r->data[len] = '\0';
     return vptr(r);
-}
-static val_t prim_string_contains(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_string(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-contains: not a string");
-    if (!vis_string(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-contains: not a string");
-    const char *haystack=str_data(as_str(av[0])), *needle=str_data(as_str(av[1]));
-    const char *p = strstr(haystack, needle);
-    return p ? vfix((intptr_t)(p - haystack)) : V_FALSE;
 }
 static val_t prim_write_string(int ac, val_t *av, void *ud) {
     (void)ud;
@@ -2119,101 +1790,6 @@ static val_t prim_vector_for_each(int ac, val_t *av, void *ud) {
         apply(proc, args);
     }
     return V_VOID;
-}
-
-/* ---- Batch 3-D projection ----
- *
- * (vec3-project-batch lx ly lz R cx cy scale dist)
- *
- * Project a cloud of N 3-D points through an arbitrary 3×3 rotation matrix
- * and a perspective divide, returning #(sx sy) — two float vectors of N
- * screen coordinates.  The entire loop runs in C with no Scheme overhead.
- *
- *   lx, ly, lz  — float vectors of length N
- *   R           — float vector, 9 elements, row-major 3×3 rotation matrix
- *   cx, cy      — screen centre (flonum, pixels)
- *   scale       — pixels per unit at eye distance (flonum)
- *   dist        — perspective eye distance (flonum)
- *
- *   sx[i] = cx + scale * (R·p)[0] / (dist + (R·p)[2])
- *   sy[i] = cy - scale * (R·p)[1] / (dist + (R·p)[2])
- *
- * The Y axis is negated so that +Y points up on screen.
- *
- * Euler (azimuth around Y, elevation around X) rotation matrix:
- *   (define (mat3-euler az el)
- *     (let ((ca (cos az)) (sa (sin az)) (ce (cos el)) (se (sin el)))
- *       (vector ca 0.0 sa  (* sa se) ce (- (* ca se))  (- (* sa ce)) se (* ca ce))))
- */
-/* num_to_double drops an imaginary part, so refuse one here. */
-static double vec3_real(val_t v) {
-    if (vis_complex(v)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "vec3-project-batch: not a real number");
-    return num_to_double(v);
-}
-
-static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    bool use_f64 = vis_f64vec(av[0]);
-    if (use_f64) {
-        if (!vis_f64vec(av[1]) || !vis_f64vec(av[2]))
-            scm_raise(V_FALSE, "vec3-project-batch: lx/ly/lz must all be the same type");
-    } else if (!vis_vector(av[0]) || !vis_vector(av[1]) || !vis_vector(av[2])) {
-        scm_raise(V_FALSE, "vec3-project-batch: lx/ly/lz must be vectors or f64vectors");
-    }
-    if (!vis_vector(av[3]))
-        scm_raise(V_FALSE, "vec3-project-batch: R must be a 9-element vector");
-    uint32_t N  = use_f64 ? as_f64v(av[0])->len : as_vec(av[0])->len;
-    uint32_t Ny = use_f64 ? as_f64v(av[1])->len : as_vec(av[1])->len;
-    uint32_t Nz = use_f64 ? as_f64v(av[2])->len : as_vec(av[2])->len;
-    if (Ny != N || Nz != N)
-        scm_raise(V_FALSE, "vec3-project-batch: lx/ly/lz must have equal length");
-    Vector *Rm = as_vec(av[3]);
-    if (Rm->len != 9)
-        scm_raise(V_FALSE, "vec3-project-batch: R must have exactly 9 elements");
-    /* any real number, and an error for anything else (#745) */
-    double cx   = vec3_real(av[4]);
-    double cy   = vec3_real(av[5]);
-    double sc   = vec3_real(av[6]);
-    double dist = vec3_real(av[7]);
-    double r00 = vec3_real(Rm->data[0]), r01 = vec3_real(Rm->data[1]), r02 = vec3_real(Rm->data[2]);
-    double r10 = vec3_real(Rm->data[3]), r11 = vec3_real(Rm->data[4]), r12 = vec3_real(Rm->data[5]);
-    double r20 = vec3_real(Rm->data[6]), r21 = vec3_real(Rm->data[7]), r22 = vec3_real(Rm->data[8]);
-    Vector *sx = CURRY_NEW_FLEX(Vector, N);
-    sx->hdr.type = T_VECTOR; sx->hdr.flags = 0; sx->len = N;
-    Vector *sy = CURRY_NEW_FLEX(Vector, N);
-    sy->hdr.type = T_VECTOR; sy->hdr.flags = 0; sy->len = N;
-    if (use_f64) {
-        double *dxp = as_f64v(av[0])->data;
-        double *dyp = as_f64v(av[1])->data;
-        double *dzp = as_f64v(av[2])->data;
-        for (uint32_t i = 0; i < N; i++) {
-            double x = dxp[i], y = dyp[i], z = dzp[i];
-            double fx = r00*x + r01*y + r02*z;
-            double fy = r10*x + r11*y + r12*z;
-            double fz = r20*x + r21*y + r22*z;
-            double w  = dist / (dist + fz);
-            sx->data[i] = num_make_float(cx + sc * fx * w);
-            sy->data[i] = num_make_float(cy - sc * fy * w);
-        }
-    } else {
-        Vector *lx = as_vec(av[0]), *ly = as_vec(av[1]), *lz = as_vec(av[2]);
-        for (uint32_t i = 0; i < N; i++) {
-            double x = vec3_real(lx->data[i]);
-            double y = vec3_real(ly->data[i]);
-            double z = vec3_real(lz->data[i]);
-            double fx = r00*x + r01*y + r02*z;
-            double fy = r10*x + r11*y + r12*z;
-            double fz = r20*x + r21*y + r22*z;
-            double w  = dist / (dist + fz);
-            sx->data[i] = num_make_float(cx + sc * fx * w);
-            sy->data[i] = num_make_float(cy - sc * fy * w);
-        }
-    }
-    Vector *result = CURRY_NEW_FLEX(Vector, 2);
-    result->hdr.type = T_VECTOR; result->hdr.flags = 0; result->len = 2;
-    result->data[0] = vptr(sx);
-    result->data[1] = vptr(sy);
-    return vptr(result);
 }
 
 /* ---- Bytevectors ---- */
@@ -2802,13 +2378,12 @@ static val_t prim_call_with_output_file(int ac, val_t *av, void *ud) {
  * binding list back as it was, whether the form returns, raises or a
  * continuation escapes through it (#428). Before, they assigned the PORT_STD*
  * global, which every thread saw. */
-typedef struct { val_t bindings; val_t port; bool close; } PortBinding;
 static void restore_port_binding(void *a) {
     PortBinding *r = a;
     if (vm) vm->param_bindings = r->bindings;
     if (r->close) port_close(r->port);
 }
-static WindFrame *bind_port(PortBinding *r, val_t param, val_t port, bool close) {
+WindFrame *bind_port(PortBinding *r, val_t param, val_t port, bool close) {
     r->bindings = vm ? vm->param_bindings : V_NIL;
     r->port = port; r->close = close;
     WindFrame *wf = wind_push_cleanup(restore_port_binding, r);
@@ -2918,70 +2493,6 @@ static val_t prim_binary_port_p(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud; return vbool(vis_port(av[0]) && port_is_binary(av[0]));
 }
 
-/* port-line: 1-based line of the next unread character -- already
- * tracked internally (port_line, src/port.c) for the reader's own
- * backtraces, just never exposed to Scheme before. Meaningful mainly
- * for input ports; reported for any port rather than gated, since it's
- * an honest "whatever the port's own counter currently says" rather
- * than a guess. */
-static val_t prim_port_line(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_port(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "port-line: not a port");
-    return vfix(port_line(av[0]));
-}
-
-/* port-position: exact byte offset into the port's own backing store.
- * String/bytevector ports (PORT_STRING) track this via TWO different
- * fields depending on direction, not one shared "position" -- u.str.pos
- * is exclusively the input read cursor (port_read_char/-byte advance
- * it; never touched by a write); an output port instead grows
- * u.str.len as content is appended and leaves pos permanently at 0
- * (confirmed by reading port_write_char/port_write_string directly,
- * not assumed -- an earlier version of this function used pos
- * unconditionally and silently reported 0 for every output-port
- * write). File-backed ports use ftell(3) -- #f (not -1, an ordinary
- * Scheme integer that could be silently mistaken for a real position)
- * on any stream ftell can't answer for (pipes, ttys, sockets), rather
- * than raising -- "position isn't meaningful for this port" is a
- * legitimate, expected answer here, not an error.
- *
- * A closed FILE*-backed port must be checked before touching u.fp at
- * all: port_close (src/port.c) fclose()s the stream and sets u.fp to
- * NULL for any non-std-stream port, but leaves PORT_STRING-flagged
- * ports' union member untouched and never changes the object's own
- * type tag -- port? still says true, so nothing upstream filters a
- * closed port out before it reaches here. Calling ftell/fileno on a
- * NULL FILE* segfaults (found by independent code review, confirmed
- * live: closing a file port then calling port-position on it crashed
- * the process -- directly reachable through ordinary
- * (srfi 279) inspect-properties, no unsafe/FFI needed). #f for a
- * closed port is the same "not meaningful here" answer already used
- * for the ftell-fails and no-fd-at-all cases, not a new convention. */
-static val_t prim_port_position(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_port(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "port-position: not a port");
-    Port *p = as_port(av[0]);
-    if (p->flags & PORT_STRING)
-        return vfix((intptr_t)(p->flags & PORT_OUTPUT ? p->u.str.len : p->u.str.pos));
-    if ((p->flags & PORT_CLOSED) || !p->u.fp) return V_FALSE;
-    long pos = ftell(p->u.fp);
-    return pos >= 0 ? vfix((intptr_t)pos) : V_FALSE;
-}
-
-/* port-file-descriptor: the underlying OS fd for a FILE*-backed port
- * (fileno(3)); #f for string/bytevector ports, which have no fd at
- * all -- not an error, there's genuinely nothing to report. Same
- * closed-port hazard as port-position above -- guarded the same way,
- * before fileno() ever sees a NULL/dangling u.fp. */
-static val_t prim_port_file_descriptor(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_port(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "port-file-descriptor: not a port");
-    Port *p = as_port(av[0]);
-    if (p->flags & PORT_STRING) return V_FALSE;
-    if ((p->flags & PORT_CLOSED) || !p->u.fp) return V_FALSE;
-    int fd = fileno(p->u.fp);
-    return fd >= 0 ? vfix(fd) : V_FALSE;
-}
 /* The three standard-port parameters (#797): parameter objects, so parameterize
  * can rebind them. Their converters refuse a value of the wrong kind, as R7RS
  * asks of a port parameter. */
@@ -3003,29 +2514,6 @@ static val_t make_port_parameter(val_t env, const char *name, uint32_t kind, val
     p->init = initial; p->converter = converter;
     env_define(env, sym_intern_cstr(name), vptr(p));
     return vptr(p);
-}
-static val_t prim_with_output_to_string(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t port = port_open_output_string();
-    PortBinding r;
-    WindFrame *wf = bind_port(&r, PORT_PARAM_OUT, port, false);
-    apply(av[0], V_NIL);
-    wind_pop_cleanup(wf);
-    return port_get_output_string(port);
-}
-
-static val_t prim_system(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
-    if (!vis_string(av[0])) scm_raise(V_FALSE, "system: not a string");
-    int status = system(str_data(as_str(av[0])));
-    if (status == -1)
-        scm_raise(V_FALSE, "system: failed to run shell");
-    /* system(3) returns a wait-status, not a plain exit code — decode it
-     * rather than handing the raw packed value back. Negative return means
-     * the command was killed by signal N (mirrors Python's subprocess
-     * convention), so callers only need to learn one rule. */
-    if (WIFEXITED(status))   return vfix(WEXITSTATUS(status));
-    if (WIFSIGNALED(status)) return vfix(-WTERMSIG(status));
-    return vfix(status);
 }
 
 /* ---- Control ---- */
@@ -3054,43 +2542,6 @@ static val_t prim_make_list(int ac, val_t *av, void *ud) {
     val_t r = V_NIL;
     while (k-- > 0) r = scm_cons(fill, r);
     return r;
-}
-static val_t prim_list_head(int ac, val_t *av, void *ud) {
-    (void)ud;(void)ac;
-    val_t lst=av[0]; val_t r=V_NIL;
-    if (!vis_fixnum(av[1]) || vunfix(av[1]) < 0)
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list-head: the count must be a non-negative exact integer");
-    intptr_t n=vunfix(av[1]);
-    while(n-->0){
-        /* (list-head '(1 2) 5) was (1 2); R7RS-style list-head is an error
-         * when the list has fewer than n elements (#389). */
-        if (!vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-head: the list is shorter than the count");
-        r=scm_cons(vcar(lst),r); lst=vcdr(lst);
-    }
-    return scm_reverse(r);
-}
-static val_t prim_filter(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud; val_t pred=av[0], lst=av[1], r=V_NIL;
-    scm_check_list_arg("filter", lst);
-    while(vis_pair(lst)) { if(vis_true(apply(pred,scm_cons(vcar(lst),V_NIL)))) r=scm_cons(vcar(lst),r); lst=vcdr(lst); }
-    return scm_reverse(r);
-}
-static val_t prim_fold(int ac, val_t *av, void *ud) {
-    /* fold-left: (proc acc element) — R6RS / standard left-fold convention */
-    (void)ac;(void)ud; val_t proc=av[0], init=av[1], lst=av[2];
-    scm_check_list_arg("fold-left", lst);
-    while(vis_pair(lst)) { init=apply(proc,scm_cons(init,scm_cons(vcar(lst),V_NIL))); lst=vcdr(lst); }
-    return init;
-}
-static val_t prim_fold_right(int ac, val_t *av, void *ud) {
-    /* fold-right: (proc element acc), last element first. Walks a reversed
-     * copy of the list in a loop: one C call per element, with no stack
-     * check, was a segmentation fault on a long list (#418). */
-    (void)ac;(void)ud; val_t proc=av[0], acc=av[1];
-    scm_check_list_arg("fold-right", av[2]);
-    for (val_t r = scm_reverse(av[2]); vis_pair(r); r = vcdr(r))
-        acc = apply(proc, scm_cons(vcar(r), scm_cons(acc, V_NIL)));
-    return acc;
 }
 static val_t prim_not(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(vis_false(av[0]));}
 /* Iterative (not recursive) delay-force trampoline -- R7RS 4.2.5 requires
@@ -3297,18 +2748,8 @@ static val_t prim_error_irritants(int ac, val_t *av, void *ud) {
     if (!vis_error(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "error-object-irritants: not an error object");
     return as_err(av[0])->irritants;
 }
-static val_t prim_error_code(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_error(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "error-object-code: not an error object");
-    return as_err(av[0])->code;
-}
 static val_t prim_raise(int ac, val_t *av, void *ud) {(void)ac;(void)ud; scm_raise_val(av[0]);}
 static val_t prim_raise_continuable(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return scm_raise_continuable(av[0]);}
-static val_t prim_error_to_string(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if(vis_error(av[0])) return as_err(av[0])->message;
-    val_t p=port_open_output_string(); scm_write_shared(av[0],p); return port_get_output_string(p);
-}
 /* noinline: the setjmp jmp_buf must stay on this function's stack frame.
  * Avoid a volatile-ret pattern: clang (ARM64 -O2) replaces `ret = cont->result`
  * with V_VOID after longjmp even with volatile, because cont->result was
@@ -3432,261 +2873,6 @@ static val_t prim_call_with_port(int ac, val_t *av, void *ud) {
     return result;
 }
 
-/* ---- Sets ---- */
-static val_t prim_make_set(int ac, val_t *av, void *ud) {(void)ud; int cmp=ac>0?(int)vunfix(av[0]):SET_CMP_EQUAL; return set_make(cmp);}
-static val_t prim_set_add(int ac, val_t *av, void *ud) {(void)ac;(void)ud; set_add_mut(av[0],av[1]); return V_VOID;}
-static val_t prim_set_del(int ac, val_t *av, void *ud) {(void)ac;(void)ud; set_delete_mut(av[0],av[1]); return V_VOID;}
-static val_t prim_set_member(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(set_member(av[0],av[1]));}
-static val_t prim_set_to_list(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return set_to_list(av[0]);}
-static val_t prim_list_to_set(int ac, val_t *av, void *ud) {(void)ud; int cmp=ac>1?(int)vunfix(av[1]):SET_CMP_EQUAL; return list_to_set(av[0],cmp);}
-static val_t prim_set_union(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return set_union(av[0],av[1]);}
-static val_t prim_set_inter(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return set_intersection(av[0],av[1]);}
-static val_t prim_set_diff(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return set_difference(av[0],av[1]);}
-static val_t prim_set_subset(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(set_subset(av[0],av[1]));}
-static val_t prim_set_size(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vfix(set_size(av[0]));}
-static val_t prim_set_equal(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(set_equal(av[0],av[1]));}
-static val_t prim_set_empty(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(set_size(av[0])==0);}
-static val_t prim_set_copy(int ac, val_t *av, void *ud)  {(void)ac;(void)ud; return set_copy(av[0]);}
-static val_t prim_set_sym_diff(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return set_sym_diff(av[0],av[1]);}
-
-static val_t prim_set_adjoin(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t r = set_copy(av[0]);
-    for (int i = 1; i < ac; i++) set_add_mut(r, av[i]);
-    return r;
-}
-static val_t prim_set_adjoin_mut(int ac, val_t *av, void *ud) {
-    (void)ud;
-    for (int i = 1; i < ac; i++) set_add_mut(av[0], av[i]);
-    return V_VOID;
-}
-static val_t prim_set_delete_one(int ac, val_t *av, void *ud) {
-    /* Non-destructive single-element delete */
-    (void)ac;(void)ud;
-    val_t r = set_copy(av[0]);
-    set_delete_mut(r, av[1]);
-    return r;
-}
-static val_t prim_set_for_each(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t proc = av[0], lst = set_to_list(av[1]);
-    while (vis_pair(lst)) { apply(proc, scm_cons(vcar(lst), V_NIL)); lst = vcdr(lst); }
-    return V_VOID;
-}
-static val_t prim_set_map(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t proc = av[0], sv = av[1];
-    if (!vis_set(sv)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "set-map: not a set");
-    val_t r = set_make(as_set(sv)->cmp);
-    val_t lst = set_to_list(sv);
-    while (vis_pair(lst)) {
-        set_add_mut(r, apply(proc, scm_cons(vcar(lst), V_NIL)));
-        lst = vcdr(lst);
-    }
-    return r;
-}
-static val_t prim_set_filter(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t pred = av[0], sv = av[1];
-    if (!vis_set(sv)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "set-filter: not a set");
-    val_t r = set_make(as_set(sv)->cmp);
-    val_t lst = set_to_list(sv);
-    while (vis_pair(lst)) {
-        val_t e = vcar(lst);
-        if (vis_true(apply(pred, scm_cons(e, V_NIL)))) set_add_mut(r, e);
-        lst = vcdr(lst);
-    }
-    return r;
-}
-static val_t prim_set_filter_mut(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t pred = av[0], sv = av[1];
-    val_t lst = set_to_list(sv);  /* snapshot before mutating */
-    while (vis_pair(lst)) {
-        val_t e = vcar(lst);
-        if (!vis_true(apply(pred, scm_cons(e, V_NIL)))) set_delete_mut(sv, e);
-        lst = vcdr(lst);
-    }
-    return V_VOID;
-}
-static val_t prim_set_fold(int ac, val_t *av, void *ud) {
-    /* (set-fold proc init set) — (proc acc elem) */
-    (void)ac;(void)ud;
-    val_t proc = av[0], acc = av[1], lst = set_to_list(av[2]);
-    while (vis_pair(lst)) {
-        acc = apply(proc, scm_cons(acc, scm_cons(vcar(lst), V_NIL)));
-        lst = vcdr(lst);
-    }
-    return acc;
-}
-static val_t prim_set_any(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t pred = av[0], lst = set_to_list(av[1]);
-    while (vis_pair(lst)) {
-        if (vis_true(apply(pred, scm_cons(vcar(lst), V_NIL)))) return V_TRUE;
-        lst = vcdr(lst);
-    }
-    return V_FALSE;
-}
-static val_t prim_set_every(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t pred = av[0], lst = set_to_list(av[1]);
-    while (vis_pair(lst)) {
-        if (!vis_true(apply(pred, scm_cons(vcar(lst), V_NIL)))) return V_FALSE;
-        lst = vcdr(lst);
-    }
-    return V_TRUE;
-}
-static val_t prim_set_count(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t pred = av[0], lst = set_to_list(av[1]);
-    intptr_t n = 0;
-    while (vis_pair(lst)) {
-        if (vis_true(apply(pred, scm_cons(vcar(lst), V_NIL)))) n++;
-        lst = vcdr(lst);
-    }
-    return vfix(n);
-}
-static val_t prim_set_find(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t pred = av[0], lst = set_to_list(av[1]);
-    val_t def  = ac > 2 ? av[2] : V_FALSE;
-    while (vis_pair(lst)) {
-        val_t e = vcar(lst);
-        if (vis_true(apply(pred, scm_cons(e, V_NIL)))) return e;
-        lst = vcdr(lst);
-    }
-    return def;
-}
-
-/* ---- Hash tables ---- */
-/* (make-hash-table [equivalence [hash]]) (#530). The equivalence is a
- * procedure, as SRFI 69/125 and most code pass it: eq?, eqv?, equal?, or
- * string=? (equal? mode compares strings by content). The integer modes
- * 0/1/2 (SET_CMP_EQ/EQV/EQUAL) are still taken, and an SRFI 128
- * comparator (see below). A hash function, and SRFI 69's further
- * arguments, are ignored: the table hashes to match its mode. It used to vunfix whatever came, so
- * (make-hash-table equal?) made a table with an arbitrary mode. */
-static val_t prim_string_eq(int ac, val_t *av, void *ud);
-static val_t prim_make_hash(int ac, val_t *av, void *ud) {
-    (void)ud;
-    int cmp = SET_CMP_EQUAL;
-    if (ac > 0) {
-        val_t e = av[0];
-        if (vis_fixnum(e) && vunfix(e) >= SET_CMP_EQ && vunfix(e) <= SET_CMP_EQUAL)
-            cmp = (int)vunfix(e);
-        else if (vis_prim(e) && as_prim(e)->fn == prim_eq)        cmp = SET_CMP_EQ;
-        else if (vis_prim(e) && as_prim(e)->fn == prim_eqv)       cmp = SET_CMP_EQV;
-        else if (vis_prim(e) && (as_prim(e)->fn == prim_equal ||
-                                 as_prim(e)->fn == prim_string_eq)) cmp = SET_CMP_EQUAL;
-        /* An SRFI 128 comparator that reaches the builtin (the (srfi 69)/
-         * (srfi 125) shims can lose their own make-hash-table to this one,
-         * #533): its equality field picks the mode, eq?/eqv? as such and
-         * anything else equal?, as (srfi 125) maps comparators. */
-        else if (vis_record(e) && as_rec(e)->rtd &&
-                 vis_symbol(as_rec(e)->rtd->name) &&
-                 strcmp(sym_cstr(as_rec(e)->rtd->name), "<comparator>") == 0 &&
-                 as_rec(e)->rtd->nfields >= 2) {
-            val_t eqp = as_rec(e)->fields[1];
-            if      (vis_prim(eqp) && as_prim(eqp)->fn == prim_eq)  cmp = SET_CMP_EQ;
-            else if (vis_prim(eqp) && as_prim(eqp)->fn == prim_eqv) cmp = SET_CMP_EQV;
-            else                                                    cmp = SET_CMP_EQUAL;
-        }
-        else
-            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
-                           "make-hash-table: the equivalence must be eq?, eqv?, equal?, string=? or a comparator");
-    }
-    if (ac > 1 && !(vis_proc(av[1]) || vis_bcclosure(av[1])))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-hash-table: the hash function is not a procedure");
-    return hash_make(cmp);
-}
-static val_t prim_hash_set(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-set!: not a hash table");
-    hash_set(av[0],av[1],av[2]); return V_VOID;
-}
-static val_t prim_hash_ref(int ac, val_t *av, void *ud) {
-    (void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-ref: not a hash table");
-    val_t def=ac>2?av[2]:V_FALSE; return hash_ref(av[0],av[1],def);
-}
-static val_t prim_hash_del(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-delete!: not a hash table");
-    hash_delete(av[0],av[1]); return V_VOID;
-}
-static val_t prim_hash_has(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-exists?: not a hash table");
-    return vbool(hash_has(av[0],av[1]));
-}
-static val_t prim_hash_keys(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-keys: not a hash table");
-    return hash_keys(av[0]);
-}
-static val_t prim_hash_vals(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-values: not a hash table");
-    return hash_values(av[0]);
-}
-static val_t prim_hash_to_alist(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table->alist: not a hash table");
-    return hash_to_alist(av[0]);
-}
-static val_t prim_hash_size(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_hash(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "hash-table-size: not a hash table");
-    return vfix(hash_size(av[0]));
-}
-
-/* ---- Actors ---- */
-static val_t prim_spawn(int ac, val_t *av, void *ud) {
-    (void)ud;
-    val_t closure = av[0];
-    val_t args = V_NIL;
-    for(int i=ac-1;i>=1;i--) args=scm_cons(av[i],args);
-    return actor_spawn(closure, args);
-}
-/* #552: the main thread is not an actor. A send! to #f (what (self) returns
- * there) used to vanish and receive used to return #f at once; both now
- * raise, so an actor replying to (self) from top-level code fails loudly. */
-static val_t prim_send(int ac, val_t *av, void *ud) {(void)ac;(void)ud;
-    if (!vis_actor(av[0]))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "send!: not an actor");
-    actor_send(av[0],av[1]); return V_VOID;}
-static val_t prim_receive(int ac, val_t *av, void *ud) {(void)ud;
-    if (vis_false(actor_self()))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
-                       "receive: not running in an actor or the main thread");
-    long timeout = ac>0 ? (long)vunfix(av[0]) : -1;
-    return actor_receive(actor_self(), timeout);
-}
-static val_t prim_self(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return actor_self();}
-static val_t prim_actor_alive(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return vbool(actor_alive(av[0]));}
-
-static val_t prim_actor_stats(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    return actor_stats(av[0]);
-}
-
-static val_t prim_actor_set_name(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_actor(av[0])) return V_VOID;
-    as_actor(av[0])->name = av[1];
-    return V_VOID;
-}
-
-static val_t prim_actor_id(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    return vfix((intptr_t)actor_id(av[0]));
-}
-static val_t prim_list_actors(int ac, val_t *av, void *ud) {
-    (void)ac;(void)av;(void)ud;
-    return actors_list();
-}
-
 /* ---- Dynamic parameters ---- */
 static val_t prim_make_parameter(int ac, val_t *av, void *ud) {
     (void)ud;
@@ -3792,81 +2978,6 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
     r->fields[i] = av[2];
     return V_VOID;
-}
-
-/* ---- Generic record introspection ((rnrs records inspection) naming) ----
- * define-record-type only ever hands out a type-specific predicate/
- * accessor set (e.g. %record-pred? closed over one particular RTD); there
- * was previously no way for Scheme code to ask "is this any record at
- * all" or "what type/fields does this record have" without already
- * knowing the RTD ahead of time. These four are read-only, type-checked
- * the same way %record-ref/%record-set! are above, and back SRFI-279's
- * record-properties/rtd-* inspection. */
-static val_t prim_record_p(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    return vbool(vis_record(av[0]));
-}
-static val_t prim_record_type_p(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    return vbool(vis_rtd(av[0]));
-}
-static val_t prim_record_rtd(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_record(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-rtd: not a record");
-    return vptr(as_rec(av[0])->rtd);
-}
-static val_t prim_record_type_name(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-name: not a record type");
-    return vunptr(RecordType, av[0])->name;
-}
-static val_t prim_record_type_field_names(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-field-names: not a record type");
-    RecordType *rtd = vunptr(RecordType, av[0]);
-    val_t list = V_NIL;
-    for (uint32_t i = rtd->nfields; i > 0; i--)
-        list = scm_cons(rtd->field_names[i - 1], list);
-    return list;
-}
-
-/* record-type-constructor/-predicate/-accessors/-mutators: the four
- * "record-related procedures" SRFI-279's rtd-properties wants (see its
- * own header comment in lib/curry/modules/srfi/s279/inspect.scm).
- * constructor/predicate return the closure or #f if never populated
- * (only possible for an RTD built by hand via %make-record-type with
- * no define-record-type binding ever pointed back at it -- doesn't
- * happen through normal Scheme code, but these stay defensive rather
- * than assuming). accessors is always a full list of real procedures
- * (every field has one, by both R6RS and R7RS's own grammar); mutators
- * has a #f entry for each field declared immutable. */
-static val_t prim_record_type_constructor(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-constructor: not a record type");
-    return vunptr(RecordType, av[0])->constructor;
-}
-static val_t prim_record_type_predicate(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-predicate: not a record type");
-    return vunptr(RecordType, av[0])->predicate;
-}
-static val_t prim_record_type_accessors(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-accessors: not a record type");
-    RecordType *rtd = vunptr(RecordType, av[0]);
-    val_t list = V_NIL;
-    for (uint32_t i = rtd->nfields; i > 0; i--)
-        list = scm_cons(rtd->accessors ? rtd->accessors[i - 1] : V_FALSE, list);
-    return list;
-}
-static val_t prim_record_type_mutators(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-mutators: not a record type");
-    RecordType *rtd = vunptr(RecordType, av[0]);
-    val_t list = V_NIL;
-    for (uint32_t i = rtd->nfields; i > 0; i--)
-        list = scm_cons(rtd->mutators ? rtd->mutators[i - 1] : V_FALSE, list);
-    return list;
 }
 
 /* %rtd-set-constructor!/-predicate!/-accessor!/-mutator!: intended for
@@ -4025,140 +3136,6 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     return vptr(rtd);
 }
 
-/* ---- Procedure introspection ----
- *
- * Curry previously exposed no way for Scheme code to ask a procedure
- * its own name, arity, or source form -- a real, previously-documented
- * gap (see (srfi s279 inspect)'s own header comment, "curry exposes no
- * procedure-name/arity/arglist introspection to Scheme at all yet").
- * Three procedure representations exist and each carries different
- * metadata:
- *   - T_BCCLOSURE (bytecode VM): wraps a Chunk, which already carries
- *     name/arity/source_name/lines/src_lambda for the debugger's sake
- *     -- this path has the richest metadata.
- *   - T_PRIMITIVE (built-in C procedure): name/min_args/max_args only;
- *     no source form, no named parameters, no captured closure to
- *     report -- those properties are correctly absent, not defaulted.
- * Continuations and JIT-compiled closures report nothing (V_FALSE)
- * rather than raising, matching the SRFI's own "omit unknown
- * properties" rule one layer up in the inspect module. */
-
-static val_t bi_cstr_to_string(const char *s) {
-    if (!s) return V_FALSE;
-    uint32_t len = (uint32_t)strlen(s);
-    String *str = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
-    str->hdr.type = T_STRING; str->hdr.flags = 0;
-    str->ilen = len; str->hash = 0; str->orig_cap = len; str->ext = NULL;
-    memcpy(str->data, s, len + 1);
-    return vptr(str);
-}
-
-static val_t prim_procedure_name(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-name: not a procedure");
-    if (vis_bcclosure(p)) { const char *n = as_bcclosure(p)->chunk->name; return n ? sym_intern_cstr(n) : V_FALSE; }
-    if (vis_prim(p)) return sym_intern_cstr(as_prim(p)->name);
-    return V_FALSE;
-}
-
-
-static val_t prim_procedure_arity(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-arity: not a procedure");
-    if (vis_bcclosure(p)) {
-        int arity = as_bcclosure(p)->chunk->arity;
-        if (arity >= 0) return scm_cons(vfix(arity), vfix(arity));
-        int min = -arity - 1;
-        return scm_cons(vfix(min), V_FALSE);
-    }
-    if (vis_prim(p)) {
-        Primitive *pr = as_prim(p);
-        return scm_cons(vfix(pr->min_args), pr->max_args < 0 ? V_FALSE : vfix(pr->max_args));
-    }
-    return V_FALSE;
-}
-
-static val_t prim_procedure_arglist(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-arglist: not a procedure");
-    if (vis_bcclosure(p)) {
-        val_t lam = as_bcclosure(p)->chunk->src_lambda;
-        return vis_pair(lam) && vis_pair(vcdr(lam)) ? vcar(vcdr(lam)) : V_FALSE;
-    }
-    return V_FALSE; /* primitives have no named formals to report */
-}
-
-static val_t prim_procedure_file(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-file: not a procedure");
-    if (vis_bcclosure(p)) {
-        const char *sn = as_bcclosure(p)->chunk->source_name;
-        return sn ? bi_cstr_to_string(sn) : V_FALSE;
-    }
-    return V_FALSE;
-}
-
-static val_t prim_procedure_line(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-line: not a procedure");
-    if (vis_bcclosure(p)) {
-        Chunk *ch = as_bcclosure(p)->chunk;
-        if (ch->lines && ch->code_len > 0) return vfix(ch->lines[0]);
-    }
-    return V_FALSE;
-}
-
-static val_t prim_procedure_lambda(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-lambda: not a procedure");
-    if (vis_bcclosure(p)) {
-        val_t lam = as_bcclosure(p)->chunk->src_lambda;
-        return vis_pair(lam) ? lam : V_FALSE;
-    }
-    return V_FALSE;
-}
-
-/* Captured free variables as a ((name . value) ...) alist -- best
- * effort, not exhaustive: a top-level closure's "env" is a ROOT frame
- * (no parent) -- either GLOBAL_ENV itself, or (just as importantly,
- * and originally missed here -- found by independent security review)
- * any (curry X)/SRFI module's own env_new_root() frame, which holds
- * every binding the module imported plus every private top-level
- * define in that module, not a meaningful per-lambda "capture" either.
- * A pointer-identity check against GLOBAL_ENV specifically let any
- * exported procedure from ANY module leak its entire module scope
- * (imports, siblings, even command-line-args) through this primitive
- * and, transitively, through (srfi 279)'s inspect-properties/-describe,
- * which calls this unconditionally. Guarding on env->parent == NULL
- * (any root frame, not just the specific GLOBAL_ENV one) catches both.
- * Tree-walker closures report their immediate defining frame only (not
- * the full enclosing chain); BcClosures report their actual captured
- * upvalues by name where the compiler recorded one. */
-static val_t prim_procedure_closure(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    val_t p = av[0];
-    if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-closure: not a procedure");
-    if (vis_bcclosure(p)) {
-        BcClosure *bc = as_bcclosure(p);
-        val_t *names = bc->chunk->upval_names;
-        if (!names) return V_NIL;
-        val_t out = V_NIL;
-        for (int i = bc->upval_count; i > 0; i--) {
-            val_t name = names[i-1];
-            if (vis_false(name)) continue; /* unrecorded upvalue name */
-            out = scm_cons(scm_cons(name, *bc->upvals[i-1]->location), out);
-        }
-        return out;
-    }
-    return V_NIL;
-}
-
 /* ---- Universal object introspection ----
  * Backs (srfi 279) inspect-properties' 'id and 'size universal
  * properties (see lib/curry/modules/srfi/s279/inspect.scm's
@@ -4228,14 +3205,6 @@ static val_t prim_object_size(int ac, val_t *av, void *ud) {
     return V_FALSE;
 }
 
-/* ---- Misc ---- */
-static val_t prim_gensym(int ac, val_t *av, void *ud) {
-    (void)ud; static int counter = 0;
-    char buf[32];
-    const char *pfx = (ac>0 && vis_string(av[0])) ? str_data(as_str(av[0])) : "g";
-    snprintf(buf, sizeof(buf), "%s%d", pfx, counter++);
-    return sym_intern_cstr(buf);
-}
 static val_t prim_values(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==1) return av[0];
     Values *mv=(Values *)gc_alloc_obj(sizeof(Values)+(size_t)ac*sizeof(val_t));
@@ -4252,7 +3221,6 @@ static val_t prim_call_with_values(int ac, val_t *av, void *ud) {
     }
     return apply_arr(av[1], 1, &produced);
 }
-static val_t prim_void(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_VOID;}
 static val_t prim_eof_object(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_EOF;}
 static val_t prim_symbol_eq(int ac, val_t *av, void *ud) {
     (void)ud;
@@ -4279,13 +3247,6 @@ static val_t prim_exit(int ac, val_t *av, void *ud) {
     exit(status);
 }
 
-/* (breakpoint) — drop into the interactive debugger at the next VM
- * instruction after this call returns. */
-static val_t prim_breakpoint(int ac, val_t *av, void *ud) {
-    (void)ac; (void)av; (void)ud;
-    vm_debug_request_step();
-    return V_VOID;
-}
 /* (features) — R7RS 6.13.3: list of feature identifiers this build
  * supports, the same list cond-expand (features.c) tests requirements
  * against. */
@@ -4293,112 +3254,7 @@ static val_t prim_features(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;
     return features_list();
 }
-static val_t prim_gc(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; gc_collect(); return V_VOID;}
-static val_t prim_gc_mode(int ac, val_t *av, void *ud) {
-    (void)ac;(void)av;(void)ud;
-    return sym_intern_cstr("boehm");   /* the only collector */
-}
-static val_t prim_gc_heap_size(int ac, val_t *av, void *ud)  {(void)ac;(void)av;(void)ud; return vfix((intptr_t)gc_heap_size());}
-static val_t prim_gc_free_bytes(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return vfix((intptr_t)gc_free_bytes());}
-static val_t prim_gc_total_bytes(int ac, val_t *av, void *ud){(void)ac;(void)av;(void)ud; return vfix((intptr_t)gc_total_bytes());}
-static val_t prim_gc_enable_incremental(int ac, val_t *av, void *ud) {
-    (void)ac;(void)av;(void)ud; gc_enable_incremental(); return V_VOID;
-}
-static val_t prim_gc_set_fsd(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_fixnum(av[0]) || vunfix(av[0]) < 1)
-        scm_raise(V_FALSE, "gc-set-free-space-divisor!: expected positive integer");
-    gc_set_free_space_divisor((int)vunfix(av[0]));
-    return V_VOID;
-}
-/* (disassemble proc) -> string listing of proc's bytecode, via chunk_disasm
- * captured through open_memstream instead of chunk_disasm's normal stderr
- * target. Only meaningful for a compiled closure (T_BCCLOSURE) -- a
- * primitive has no chunk, and a tree-walked closure (never went through
- * the bytecode compiler) has none either. */
-static val_t prim_disassemble(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    val_t proc = av[0];
-    if (!vis_bcclosure(proc)) {
-        if (vis_prim(proc))
-            scm_raise(V_FALSE, "disassemble: %s is a primitive procedure, no bytecode",
-                      as_prim(proc)->name ? as_prim(proc)->name : "?");
-        scm_raise(V_FALSE, "disassemble: not a procedure");
-    }
-    Chunk *chunk = as_bcclosure(proc)->chunk;
 
-    char *buf = NULL;
-    size_t buf_len = 0;
-    FILE *mem = open_memstream(&buf, &buf_len);
-    if (!mem) scm_raise(V_FALSE, "disassemble: open_memstream failed");
-    chunk_disasm(chunk, chunk->name, mem);
-    fclose(mem);
-
-    /* Same allocation api.c's curry_make_string_n does (flags=0/orig_cap/
-     * ext=NULL), but built in-file rather than calling across to api.c:
-     * that function lives in the `curry` executable's own sources, not
-     * in libcurry_core.a, so curry_test (which links the core library
-     * without api.c) fails to link against it -- confirmed by actually
-     * trying that reuse and rebuilding. scm_make_string just above this
-     * function already establishes the in-file-construction convention
-     * for exactly this reason. */
-    String *s = (String *)gc_alloc_atomic(sizeof(String) + buf_len + 1);
-    s->hdr.type = T_STRING; s->hdr.flags = 0;
-    s->ilen = (uint32_t)buf_len; s->hash = 0; s->orig_cap = (uint32_t)buf_len; s->ext = NULL;
-    memcpy(s->data, buf, buf_len);
-    s->data[buf_len] = '\0';
-    free(buf);
-    return vptr(s);
-}
-static val_t prim_gc_set_max_heap(int ac, val_t *av, void *ud) {
-    (void)ac;(void)ud;
-    if (!vis_fixnum(av[0]) || vunfix(av[0]) < 0)
-        scm_raise(V_FALSE, "gc-set-max-heap!: expected non-negative integer (bytes); 0 = unlimited");
-    gc_set_max_heap((size_t)vunfix(av[0]));
-    return V_VOID;
-}
-/* (gc-stats) → alist of Boehm GC counters. Times are in nanoseconds;
- * stw-ring-ns holds the most recent stop-the-world pauses, oldest first. */
-static val_t prim_gc_stats(int ac, val_t *av, void *ud) {
-    (void)ac;(void)av;(void)ud;
-
-    uint64_t stw_buf[GC_STW_RING_N];
-    size_t   stw_n = gc_get_stw_ring(stw_buf);
-    Vector  *sv = CURRY_NEW_FLEX(Vector, (uint32_t)stw_n);
-    sv->hdr.type = T_VECTOR; sv->hdr.flags = 0; sv->len = (uint32_t)stw_n;
-    for (size_t i = 0; i < stw_n; i++)
-        sv->data[i] = vfix((intptr_t)stw_buf[i]);
-    val_t stw_val = vptr(sv);
-
-    /* Each APAIR conses onto the front, so the last key added is first. */
-#define APAIR(k, v) result = scm_cons(scm_cons(sym_intern_cstr(k), (v)), result)
-#define ALOAD(x) vfix((intptr_t)atomic_load_explicit(&(x), memory_order_relaxed))
-    val_t result = V_NIL;
-    APAIR("stw-ring-ns",      stw_val);
-    APAIR("stw-max-ns",       ALOAD(gc_stat_stw_max_ns));
-    APAIR("stw-total-ns",     ALOAD(gc_stat_stw_total_ns));
-    APAIR("stw-count",        ALOAD(gc_stat_stw_count));
-    APAIR("major-max-ns",     ALOAD(gc_stat_major_max_ns));
-    APAIR("major-total-ns",   ALOAD(gc_stat_major_total_ns));
-    APAIR("major-count",      ALOAD(gc_stat_major_count));
-    APAIR("incremental",      GC_is_incremental_mode() ? V_TRUE : V_FALSE);
-    APAIR("parallel-markers", vfix((intptr_t)GC_get_parallel() + 1));
-    APAIR("free-bytes",       vfix((intptr_t)gc_free_bytes()));
-    APAIR("heap-size",        vfix((intptr_t)gc_heap_size()));
-#undef ALOAD
-#undef APAIR
-    return result;
-}
-
-static val_t prim_gc_stats_reset(int ac, val_t *av, void *ud) {
-    (void)ac;(void)av;(void)ud;
-    atomic_store_explicit(&gc_stat_major_count, 0, memory_order_relaxed);
-    gc_reset_boehm_stats();
-    return V_VOID;
-}
-
-static val_t prim_profiling_report(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return profiling_report();}
-static val_t prim_profiling_reset(int ac, val_t *av, void *ud)  {(void)ac;(void)av;(void)ud; profiling_reset(); return V_VOID;}
 static val_t prim_floor_div(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t q=num_floor_quotient(av[0],av[1]), r2=num_floor_remainder(av[0],av[1]);
@@ -4407,186 +3263,7 @@ static val_t prim_floor_div(int ac, val_t *av, void *ud) {
     return vptr(mv);
 }
 
-/* ============================================================ */
-/* MPFR primitives                                              */
-/* ============================================================ */
-
-static mpfr_prec_t opt_prec_arg(int ac, val_t *av, int idx) {
-    if (ac > idx) {
-        if (!vis_fixnum(av[idx])) scm_raise(V_FALSE, "precision must be a fixnum");
-        long p = (long)vunfix(av[idx]);
-        if (p < MPFR_PREC_MIN || p > MPFR_PREC_MAX)
-            scm_raise(V_FALSE, "precision out of range");
-        return (mpfr_prec_t)p;
-    }
-    return 0;
-}
-
-static val_t prim_mpfr(int ac, val_t *av, void *ud) {
-    (void)ud;
-    mpfr_prec_t p = opt_prec_arg(ac, av, 1);
-    return mpfr_coerce(av[0], p);
-}
-
-static val_t prim_mpfr_p(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return vbool(vis_mpfr(av[0]));
-}
-
-static val_t prim_mpfr_prec(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_mpfr(av[0])) scm_raise(V_FALSE, "mpfr-precision: not an mpfr");
-    return num_make_bignum_i((long)mpfr_precision(av[0]));
-}
-
-static val_t prim_mpfr_set_prec(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "mpfr-set-precision: precision must be a fixnum");
-    return mpfr_set_precision(av[0], (mpfr_prec_t)vunfix(av[1]));
-}
-
-/* Constants — variadic optional-precision form */
-#define MPFR_CONST_PRIM(NAME, FN)                                              \
-static val_t NAME(int ac, val_t *av, void *ud) {                               \
-    (void)ud;                                                                  \
-    return FN(opt_prec_arg(ac, av, 0));                                        \
-}
-MPFR_CONST_PRIM(prim_mpfr_pi,      mpfr_c_pi)
-MPFR_CONST_PRIM(prim_mpfr_e,       mpfr_c_e)
-MPFR_CONST_PRIM(prim_mpfr_phi,     mpfr_c_phi)
-MPFR_CONST_PRIM(prim_mpfr_log2c,   mpfr_c_log2)
-MPFR_CONST_PRIM(prim_mpfr_euler,   mpfr_c_euler)
-MPFR_CONST_PRIM(prim_mpfr_catalan, mpfr_c_catalan)
-MPFR_CONST_PRIM(prim_mpfr_apery,   mpfr_c_apery)
-
-/* Dynamic precision via call-with-precision. */
-static void restore_mpfr_prec(void *a) { tl_mpfr_prec = *(mpfr_prec_t *)a; }
-
-static val_t prim_call_with_precision(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_fixnum(av[0])) scm_raise(V_FALSE, "call-with-precision: precision must be a fixnum");
-    long p = (long)vunfix(av[0]);
-    if (p < MPFR_PREC_MIN || (double)p > NUM_MAX_BITS)
-        scm_raise(V_FALSE, "call-with-precision: precision out of range");
-    mpfr_prec_t saved = tl_mpfr_prec;
-    tl_mpfr_prec = (mpfr_prec_t)p;
-    val_t result = V_VOID;
-    /* Reset the precision on every exit: normal, an exception, or a
-     * continuation escape (#428). */
-    WindFrame *wf = wind_push_cleanup(restore_mpfr_prec, &saved);
-    result = apply_arr(av[1], 0, NULL);
-    wind_pop_cleanup(wf);
-    return result;
-}
-
-static val_t prim_current_precision(int ac, val_t *av, void *ud) {
-    (void)ac; (void)av; (void)ud;
-    return num_make_bignum_i((long)mpfr_ctx_prec());
-}
-
-static val_t prim_mpfr_rnd_mode(int ac, val_t *av, void *ud) {
-    (void)ud;
-    if (ac == 0) {
-        const char *s;
-        switch (tl_mpfr_rnd) {
-            case MPFR_RNDN: s = "rndn"; break;
-            case MPFR_RNDZ: s = "rndz"; break;
-            case MPFR_RNDU: s = "rndu"; break;
-            case MPFR_RNDD: s = "rndd"; break;
-            case MPFR_RNDA: s = "rnda"; break;
-            default: s = "rndn"; break;
-        }
-        return sym_intern_cstr(s);
-    }
-    if (!vis_symbol(av[0])) scm_raise(V_FALSE, "mpfr-rounding-mode: expected symbol");
-    const char *n = as_sym(av[0])->data;
-    if      (strcmp(n, "rndn") == 0) tl_mpfr_rnd = MPFR_RNDN;
-    else if (strcmp(n, "rndz") == 0) tl_mpfr_rnd = MPFR_RNDZ;
-    else if (strcmp(n, "rndu") == 0) tl_mpfr_rnd = MPFR_RNDU;
-    else if (strcmp(n, "rndd") == 0) tl_mpfr_rnd = MPFR_RNDD;
-    else if (strcmp(n, "rnda") == 0) tl_mpfr_rnd = MPFR_RNDA;
-    else scm_raise(V_FALSE, "mpfr-rounding-mode: unknown mode");
-    return V_VOID;
-}
-
-/* MPFR-specific transcendentals */
-#define MPFR_UNARY_PRIM(NAME, FN)                                              \
-static val_t NAME(int ac, val_t *av, void *ud) {                               \
-    (void)ac; (void)ud; return FN(av[0]);                                      \
-}
-MPFR_UNARY_PRIM(prim_mpfr_gamma,  mpfr_num_gamma)
-MPFR_UNARY_PRIM(prim_mpfr_lgamma, mpfr_num_lgamma)
-MPFR_UNARY_PRIM(prim_mpfr_zeta,   mpfr_num_zeta)
-MPFR_UNARY_PRIM(prim_mpfr_erf,    mpfr_num_erf)
-MPFR_UNARY_PRIM(prim_mpfr_erfc,   mpfr_num_erfc)
-MPFR_UNARY_PRIM(prim_mpfr_j0,     mpfr_num_j0)
-MPFR_UNARY_PRIM(prim_mpfr_j1,     mpfr_num_j1)
-MPFR_UNARY_PRIM(prim_mpfr_log2,   mpfr_num_log2)
-MPFR_UNARY_PRIM(prim_mpfr_log10,  mpfr_num_log10)
-MPFR_UNARY_PRIM(prim_mpfr_sqrt,   mpfr_num_sqrt)
-MPFR_UNARY_PRIM(prim_mpfr_exp,    mpfr_num_exp)
-MPFR_UNARY_PRIM(prim_mpfr_log,    mpfr_num_log)
-
-static val_t prim_mpfr_hypot(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return mpfr_num_hypot(av[0], av[1]);
-}
-static val_t prim_mpfr_fma(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return mpfr_num_fma(av[0], av[1], av[2]);
-}
-
-/* Interval arithmetic */
-static val_t prim_make_interval(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return interval_make(av[0], av[1]);
-}
-static val_t prim_interval_point(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return interval_from_number(av[0]);
-}
-static val_t prim_interval_p(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud; return vbool(vis_ival(av[0]));
-}
-static val_t prim_interval_lo(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_ival(av[0])) scm_raise(V_FALSE, "interval-lo: not an interval");
-    return as_ival(av[0])->lo;
-}
-static val_t prim_interval_hi(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_ival(av[0])) scm_raise(V_FALSE, "interval-hi: not an interval");
-    return as_ival(av[0])->hi;
-}
-static val_t prim_interval_mid(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_ival(av[0])) scm_raise(V_FALSE, "interval-midpoint: not an interval");
-    Interval *iv = as_ival(av[0]);
-    return num_div(num_add(iv->lo, iv->hi), vfix(2));
-}
-static val_t prim_interval_width(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_ival(av[0])) scm_raise(V_FALSE, "interval-width: not an interval");
-    Interval *iv = as_ival(av[0]);
-    return num_sub(iv->hi, iv->lo);
-}
-static val_t prim_interval_contains(int ac, val_t *av, void *ud) {
-    (void)ac; (void)ud;
-    if (!vis_ival(av[0])) scm_raise(V_FALSE, "interval-contains?: not an interval");
-    Interval *iv = as_ival(av[0]);
-    return vbool(num_le(iv->lo, av[1]) && num_le(av[1], iv->hi));
-}
-
 /* ---- Registration ---- */
-
-/* Build exact rational: decimal_digits / 10^(strlen(decimal_digits) - 1).
- * E.g. "314159" -> 314159/100000 = 3.14159 as an exact mpq. */
-static val_t make_decimal_rat(const char *digits) {
-    int n = (int)strlen(digits);
-    char *den = malloc((size_t)(n + 1));
-    den[0] = '1';
-    memset(den + 1, '0', (size_t)(n - 1));
-    den[n] = '\0';
-    val_t result = num_make_rational(num_make_bignum_str(digits, 10),
-                                     num_make_bignum_str(den, 10));
-    free(den);
-    return result;
-}
 
 void builtins_register(val_t env) {
     /* Type predicates */
@@ -4598,25 +3275,14 @@ void builtins_register(val_t env) {
     DEF("real?",        prim_real_p,      1,1); DEF("complex?",    prim_complex_p,   1,1);
     DEF("exact?",       prim_exact_p,     1,1); DEF("inexact?",    prim_inexact_p,   1,1);
     DEF("procedure?",   prim_procedure_p, 1,1); DEF("port?",       prim_port_p,      1,1);
-    DEF("traced?",      prim_traced_p,    1,1);
-    DEF("trace",        prim_trace,       1,1);
-    DEF("macro?",         prim_macro_p,         1,1);
-    DEF("macroexpand-1",  prim_macroexpand_1,   1,1);
-    DEF("macroexpand",    prim_macroexpand,     1,1);
-    DEF("type-of",        prim_type_of,         1,1);
-    DEF("lang-translate", prim_lang_translate,  1,1);
-    DEF("untrace",      prim_untrace,     1,1);
     DEF("eof-object?",  prim_eof_object_p,1,1); DEF("bytevector?", prim_bytevector_p,1,1);
-    DEF("set?",         prim_set_p,       1,1); DEF("hash-table?", prim_hash_table_p,1,1);
-    DEF("actor?",       prim_actor_p,     1,1); DEF("promise?",    prim_promise_p,   1,1);
+    DEF("promise?",    prim_promise_p,   1,1);
     DEF("zero?",        prim_zero_p,      1,1); DEF("positive?",   prim_positive_p,  1,1);
     DEF("negative?",    prim_negative_p,  1,1); DEF("nan?",        prim_nan_p,       1,1);
     DEF("infinite?",    prim_infinite_p,  1,1); DEF("finite?",     prim_finite_p,    1,1);
     DEF("%flonum-raw-bits", prim_flonum_raw_bits, 1,1);
     DEF("%raw-bits->flonum", prim_raw_bits_flonum, 1,1);
     DEF("odd?",         prim_odd_p,       1,1); DEF("even?",       prim_even_p,      1,1);
-    DEF("quaternion?",  prim_quat_p,      1,1); DEF("octonion?",   prim_oct_p,       1,1);
-    DEF("bignum?",      prim_bignum_p,    1,1); DEF("multivector?", prim_mv_p,       1,1);
 
     /* Equivalence */
     DEF("eq?",    prim_eq,    2,-1); DEF("eqv?",   prim_eqv,   2,-1); DEF("equal?", prim_equal, 2,-1);
@@ -4632,10 +3298,10 @@ void builtins_register(val_t env) {
     DEF("cdaaar",prim_cdaaar,1,1); DEF("cdaadr",prim_cdaadr,1,1); DEF("cdadar",prim_cdadar,1,1); DEF("cdaddr",prim_cdaddr,1,1);
     DEF("cddaar",prim_cddaar,1,1); DEF("cddadr",prim_cddadr,1,1); DEF("cdddar",prim_cdddar,1,1); DEF("cddddr",prim_cddddr,1,1);
     DEF("set-cdr!",   prim_set_cdr,   2,2); DEF("list",       prim_list,      0,-1);
-    DEF("list*",      prim_list_star, 1,-1); DEF("length",    prim_length,    1,1);
+    DEF("length",    prim_length,    1,1);
     DEF("append",     prim_append,    0,-1); DEF("reverse",   prim_reverse,   1,1);
     DEF("make-list",  prim_make_list, 1,2);
-    DEF("list-tail",  prim_list_tail, 2,2); DEF("list-head",  prim_list_head, 2,2); DEF("list-ref",   prim_list_ref,  2,2);
+    DEF("list-tail",  prim_list_tail, 2,2); DEF("list-ref",   prim_list_ref,  2,2);
     DEF("list-copy",  prim_list_copy, 1,1); DEF("list-set!",  prim_list_set,  3,3);
     DEF("member",  prim_member,  2,3); DEF("memq",   prim_memq,   2,2); DEF("memv", prim_memv, 2,2);
     DEF("assoc",   prim_assoc,   2,3); DEF("assq",   prim_assq,   2,2); DEF("assv", prim_assv, 2,2);
@@ -4643,8 +3309,6 @@ void builtins_register(val_t env) {
     /* Arithmetic */
     DEF("+",  prim_add, 0,-1); DEF("-",  prim_sub, 1,-1);
     DEF("*",  prim_mul, 0,-1); DEF("/",  prim_div, 1,-1);
-    DEF("sym<", prim_sym_lt, 2,2); DEF("sym<=", prim_sym_le, 2,2);
-    DEF("sym>", prim_sym_gt, 2,2); DEF("sym>=", prim_sym_ge, 2,2);
     DEF("=",  prim_num_eq,  2,-1); DEF("<",  prim_num_lt,  2,-1);
     DEF("<=", prim_num_le,  2,-1); DEF(">",  prim_num_gt,  2,-1);
     DEF(">=", prim_num_ge,  2,-1);
@@ -4665,9 +3329,6 @@ void builtins_register(val_t env) {
     DEF("exp",prim_exp,1,1); DEF("log",prim_log,1,2);
     DEF("sin",prim_sin,1,1); DEF("cos",prim_cos,1,1); DEF("tan",prim_tan,1,1);
     DEF("asin",prim_asin,1,1); DEF("acos",prim_acos,1,1); DEF("atan",prim_atan,1,2);
-    DEF("sinh",prim_sinh,1,1); DEF("cosh",prim_cosh,1,1); DEF("tanh",prim_tanh,1,1);
-    DEF("asinh",prim_asinh,1,1); DEF("acosh",prim_acosh,1,1); DEF("atanh",prim_atanh,1,1);
-    DEF("cot",prim_cot,1,1); DEF("sec",prim_sec,1,1); DEF("csc",prim_csc,1,1);
     DEF("floor-quotient",prim_floor_quotient,2,2);
     DEF("floor-remainder",prim_floor_remainder,2,2);
     DEF("floor/",prim_floor_div,2,2);
@@ -4677,25 +3338,6 @@ void builtins_register(val_t env) {
     DEF("real-part",prim_real_part,1,1); DEF("imag-part",prim_imag_part,1,1);
     DEF("magnitude",prim_magnitude,1,1); DEF("angle",prim_angle,1,1);
     DEF("number->string",prim_num_str,1,4); DEF("string->number",prim_str_num,1,2);
-    DEF("current-number-notation",prim_current_number_notation,0,1);
-    /* Bitwise (SRFI-151 / R7RS-large) */
-    DEF("bitwise-and",prim_bitand,0,-1); DEF("bitwise-or",prim_bitor,0,-1);
-    DEF("bitwise-xor",prim_bitxor,0,-1); DEF("bitwise-not",prim_bitnot,1,1);
-    DEF("arithmetic-shift",prim_shl,2,2);
-    /* Quaternion */
-    DEF("make-quaternion",    prim_make_quat,       4,4);
-    DEF("quaternion-w",       prim_quat_w,          1,1);
-    DEF("quaternion-x",       prim_quat_x,          1,1);
-    DEF("quaternion-y",       prim_quat_y,          1,1);
-    DEF("quaternion-z",       prim_quat_z,          1,1);
-    DEF("quaternion-norm",    prim_quat_norm,       1,1);
-    DEF("quaternion-normalize",prim_quat_normalize, 1,1);
-    DEF("quaternion-conjugate",prim_quat_conjugate, 1,1);
-    DEF("quaternion-inverse",  prim_quat_inverse,   1,1);
-    DEF("quaternion+",         prim_quat_add,       0,-1);
-    DEF("quaternion*",         prim_quat_mul,       0,-1);
-    DEF("quaternion-rotate-vector",prim_quat_rotate,2,2);
-    DEF("make-octonion",prim_make_oct,8,8); DEF("octonion-ref",prim_oct_ref,2,2);
 
     /* Characters */
     DEF("%unassigned-variable",prim_unassigned_variable,1,1);
@@ -4710,7 +3352,6 @@ void builtins_register(val_t env) {
     DEF("char-ci=?",prim_char_ci_eq,2,-1); DEF("char-ci<?",prim_char_ci_lt,2,-1);
     DEF("char-ci<=?",prim_char_ci_le,2,-1); DEF("char-ci>?",prim_char_ci_gt,2,-1); DEF("char-ci>=?",prim_char_ci_ge,2,-1);
     DEF("digit-value",prim_digit_value,1,1);
-    DEF("unicode-property-ranges",prim_unicode_property_ranges,1,1);
 
     /* Strings */
     DEF("make-string",prim_make_string,1,2); DEF("string",prim_string,0,-1);
@@ -4725,7 +3366,7 @@ void builtins_register(val_t env) {
     DEF("string-ci<=?",prim_string_ci_le,2,-1); DEF("string-ci>?",prim_string_ci_gt,2,-1); DEF("string-ci>=?",prim_string_ci_ge,2,-1);
     DEF("string-upcase",prim_string_upcase,1,1); DEF("string-downcase",prim_string_downcase,1,1);
     DEF("string-set!",prim_string_set_bang,3,3); DEF("string-copy!",prim_string_copy_bang,3,5);
-    DEF("substring",prim_substring,2,3); DEF("string-contains",prim_string_contains,2,2);
+    DEF("substring",prim_substring,2,3);
     DEF("string-for-each",prim_string_for_each,2,-1);
     DEF("string-map",prim_string_map,2,-1);
     DEF("string-fill!",prim_string_fill_bang,2,4);
@@ -4744,7 +3385,6 @@ void builtins_register(val_t env) {
     DEF("vector-copy!",prim_vector_copy_bang,3,5);
     DEF("%vector-map-c",prim_vector_map,2,-1);   /* vector-map is Scheme (src/core.scm) */
     DEF("vector-for-each",prim_vector_for_each,2,-1);
-    DEF("vec3-project-batch",prim_vec3_project_batch,8,8);
 
     /* Bytevectors */
     DEF("make-bytevector",prim_make_bytes,1,2); DEF("bytevector-length",prim_bytes_length,1,1);
@@ -4787,8 +3427,6 @@ void builtins_register(val_t env) {
     DEF("input-port?",prim_input_port_p,1,1); DEF("output-port?",prim_output_port_p,1,1);
     DEF("input-port-open?",prim_input_port_open_p,1,1); DEF("output-port-open?",prim_output_port_open_p,1,1);
     DEF("textual-port?",prim_textual_port_p,1,1); DEF("binary-port?",prim_binary_port_p,1,1);
-    DEF("port-line",prim_port_line,1,1); DEF("port-position",prim_port_position,1,1);
-    DEF("port-file-descriptor",prim_port_file_descriptor,1,1);
     DEF("%check-input-port",prim_check_input_port,1,1);
     DEF("%check-output-port",prim_check_output_port,1,1);
     {
@@ -4798,7 +3436,6 @@ void builtins_register(val_t env) {
         PORT_PARAM_OUT = make_port_parameter(env, "current-output-port", PARAM_PORT_OUT, PORT_STDOUT, out_check);
         PORT_PARAM_ERR = make_port_parameter(env, "current-error-port",  PARAM_PORT_ERR, PORT_STDERR, out_check);
     }
-    DEF("with-output-to-string",prim_with_output_to_string,1,1);
 
     /* Control */
     DEF("%control-depth", prim_control_depth, 0, 0);
@@ -4808,19 +3445,16 @@ void builtins_register(val_t env) {
     DEF("scheme-report-environment",prim_report_environment,1,1);
     DEF("apply",prim_apply,2,-1);
     /* for-each, map and vector-map are Scheme (src/core.scm) */
-    DEF("filter",prim_filter,2,2); DEF("fold-left",prim_fold,3,3); DEF("fold-right",prim_fold_right,3,3);
     DEF("not",prim_not,1,1);
     DEF("force",prim_force,1,1); DEF("make-promise",prim_make_promise,1,1);
     DEF("%delay-promise",prim_delay_promise,1,1); DEF("%delay-force-promise",prim_delay_force_promise,1,1);
     DEF("error",prim_error,1,-1); DEF("raise",prim_raise,1,1); DEF("%raise-deferred-error",prim_raise_deferred_error,1,1);
     DEF("raise-continuable",prim_raise_continuable,1,1);
-    DEF("error-message",prim_error_message,1,1);
+    DEF("error-message",prim_error_message,1,1);   /* curry's older name */
     DEF("error-object-message",prim_error_message,1,1);
     DEF("error-object?",prim_error_object_p,1,1);
     DEF("error-object-irritants",prim_error_irritants,1,1);
-    DEF("error-object-code",prim_error_code,1,1);
     DEF("read-error?",prim_read_error_p,1,1); DEF("file-error?",prim_file_error_p,1,1);
-    DEF("error-object->string",prim_error_to_string,1,1);
     DEF("with-exception-handler",prim_with_exception_handler,2,2);
     DEF("%wind-push",             prim_wind_push,              2,2);
     DEF("%wind-pop",              prim_wind_pop,               1,1);
@@ -4830,44 +3464,7 @@ void builtins_register(val_t env) {
     DEF("call-with-values",prim_call_with_values,2,2);
     DEF("call-with-current-continuation",prim_call_cc,1,1);
     DEF("call/cc",prim_call_cc,1,1);
-    DEF("call/cc-full",prim_call_cc_full,1,1);
     DEF("boolean=?",prim_boolean_eq,2,-1); DEF("symbol=?",prim_symbol_eq,2,-1);
-
-    /* Sets — core */
-    DEF("make-set",        prim_make_set,    0,1); DEF("set-add!",     prim_set_add,     2,2);
-    DEF("set-delete!",     prim_set_del,     2,2); DEF("set-member?",  prim_set_member,  2,2);
-    DEF("set->list",       prim_set_to_list, 1,1); DEF("list->set",    prim_list_to_set, 1,2);
-    DEF("set-union",       prim_set_union,   2,2); DEF("set-intersection",prim_set_inter,2,2);
-    DEF("set-difference",  prim_set_diff,    2,2); DEF("set-subset?",  prim_set_subset,  2,2);
-    DEF("set-size",        prim_set_size,    1,1);
-    /* Sets — structural */
-    DEF("set=?",           prim_set_equal,   2,2); DEF("set-empty?",   prim_set_empty,   1,1);
-    DEF("set-copy",        prim_set_copy,    1,1);
-    DEF("set-adjoin",      prim_set_adjoin,  1,-1); DEF("set-adjoin!", prim_set_adjoin_mut, 1,-1);
-    DEF("set-delete",      prim_set_delete_one, 2,2);
-    DEF("set-symmetric-difference", prim_set_sym_diff, 2,2);
-    /* Sets — higher-order */
-    DEF("set-for-each",    prim_set_for_each,2,2); DEF("set-map",      prim_set_map,     2,2);
-    DEF("set-filter",      prim_set_filter,  2,2); DEF("set-filter!",  prim_set_filter_mut,2,2);
-    DEF("set-fold",        prim_set_fold,    3,3);
-    DEF("set-any?",        prim_set_any,     2,2); DEF("set-every?",   prim_set_every,   2,2);
-    DEF("set-count",       prim_set_count,   2,2); DEF("set-find",     prim_set_find,    2,3);
-
-    /* Hash tables */
-    DEF("make-hash-table", prim_make_hash,   0,-1); DEF("hash-table-set!", prim_hash_set, 3,3);
-    DEF("hash-table-ref",  prim_hash_ref,    2,3); DEF("hash-table-delete!", prim_hash_del, 2,2);
-    DEF("hash-table-exists?", prim_hash_has, 2,2);
-    DEF("hash-table-keys", prim_hash_keys,   1,1); DEF("hash-table-values", prim_hash_vals, 1,1);
-    DEF("hash-table->alist",prim_hash_to_alist,1,1); DEF("hash-table-size", prim_hash_size, 1,1);
-
-    /* Actors */
-    DEF("spawn",      prim_spawn,       1,-1); DEF("send!",      prim_send,        2,2);
-    DEF("receive",    prim_receive,     0,1);  DEF("self",       prim_self,        0,0);
-    DEF("actor-alive?",   prim_actor_alive,   1,1);
-    DEF("actor-stats",    prim_actor_stats,   1,1);
-    DEF("actor-set-name!",prim_actor_set_name,2,2);
-    DEF("actor-id",       prim_actor_id,      1,1);
-    DEF("list-actors",    prim_list_actors,   0,0);
 
     /* Parameters */
     DEF("make-parameter", prim_make_parameter, 1,2);
@@ -4879,62 +3476,27 @@ void builtins_register(val_t env) {
     DEF("%record-ref",    prim_record_ref,  2,3);
     DEF("%record-set!",   prim_record_set,  3,4);
     DEF("%make-record-type", prim_make_record_type, 2,3);
-    DEF("record?",              prim_record_p,               1,1);
-    DEF("record-type?",         prim_record_type_p,          1,1);
-    DEF("record-rtd",           prim_record_rtd,             1,1);
-    DEF("record-type-name",     prim_record_type_name,       1,1);
-    DEF("record-type-field-names", prim_record_type_field_names, 1,1);
-    DEF("record-type-constructor", prim_record_type_constructor, 1,1);
-    DEF("record-type-predicate",   prim_record_type_predicate,   1,1);
-    DEF("record-type-accessors",   prim_record_type_accessors,   1,1);
-    DEF("record-type-mutators",    prim_record_type_mutators,    1,1);
     DEF("%rtd-set-constructor!",   prim_rtd_set_constructor,     2,2);
     DEF("%rtd-set-predicate!",     prim_rtd_set_predicate,       2,2);
     DEF("%rtd-set-accessor!",      prim_rtd_set_accessor,        3,3);
     DEF("%rtd-set-mutator!",       prim_rtd_set_mutator,         3,3);
     DEF("%indexed-pairs",          prim_indexed_pairs,           1,1);
 
-    /* Procedure introspection */
-    DEF("procedure-name",     prim_procedure_name,     1,1);
-    DEF("procedure-arity",    prim_procedure_arity,    1,1);
-    DEF("procedure-arglist",  prim_procedure_arglist,  1,1);
-    DEF("procedure-file",     prim_procedure_file,     1,1);
-    DEF("procedure-line",     prim_procedure_line,     1,1);
-    DEF("procedure-lambda",   prim_procedure_lambda,   1,1);
-    DEF("procedure-closure",  prim_procedure_closure,  1,1);
-
     /* Universal object introspection (backs (srfi 279)) */
     DEF("%object-id",         prim_object_id,          1,1);
     DEF("%object-size",       prim_object_size,        1,1);
 
     /* Misc */
-    DEF("gensym",     prim_gensym,  0,1);
-    DEF("void",       prim_void,    0,0);
     DEF("load",       prim_load,    1,1);
     DEF("exit",       prim_exit,    0,1);
-    DEF("quit",       prim_exit,    0,1);
-    DEF("breakpoint", prim_breakpoint, 0,0);
+    DEF("quit",       prim_exit,    0,1);   /* curry's name */
     DEF("emergency-exit",prim_emergency_exit,0,1);
-    DEF("system",     prim_system,  1,1);
     DEF("get-environment-variable", prim_get_env_var,  1,1);
     DEF("get-environment-variables",prim_get_env_vars, 0,0);
     DEF("current-second",      prim_current_second,      0,0);
     DEF("current-jiffy",       prim_current_jiffy,       0,0);
     DEF("jiffies-per-second",  prim_jiffies_per_second,  0,0);
     DEF("features",                    prim_features,               0,0);
-    DEF("gc",                          prim_gc,                    0,0);
-    DEF("gc-mode",                     prim_gc_mode,               0,0);
-    DEF("gc-heap-size",                prim_gc_heap_size,          0,0);
-    DEF("gc-free-bytes",               prim_gc_free_bytes,         0,0);
-    DEF("gc-total-bytes",              prim_gc_total_bytes,        0,0);
-    DEF("gc-enable-incremental!",      prim_gc_enable_incremental, 0,0);
-    DEF("gc-set-free-space-divisor!",  prim_gc_set_fsd,            1,1);
-    DEF("disassemble",                 prim_disassemble,           1,1);
-    DEF("gc-stats",                    prim_gc_stats,              0,0);
-    DEF("gc-stats-reset!",             prim_gc_stats_reset,        0,0);
-    DEF("gc-set-max-heap!",            prim_gc_set_max_heap,       1,1);
-    DEF("profiling-report",  prim_profiling_report, 0,0);
-    DEF("profiling-reset",   prim_profiling_reset,  0,0);
     DEF("eof-object", prim_eof_object, 0,0);
 
     /* Constants */
@@ -4942,45 +3504,9 @@ void builtins_register(val_t env) {
     env_define(env, sym_intern_cstr("#f"),    V_FALSE);
     env_define(env, sym_intern_cstr("else"),  V_TRUE);   /* for cond/case */
 
-    /* Inexact transcendental constants (standard R7RS — (exact? pi) => #f) */
-    {
-        val_t fpi = num_make_float(M_PI);
-        val_t fe  = num_make_float(M_E);
-        env_define(env, sym_intern_cstr("pi"), fpi);
-        env_define(env, sym_intern_cstr("π"),  fpi);   /* U+03C0 alias */
-        env_define(env, sym_intern_cstr("e"),  fe);
-    }
-
-    /* Exact rational approximations — 100 significant decimal digits.
-     * The numerator is a ~330-bit GMP bignum; denominator is 10^99.
-     * (exact pi) gives only the IEEE 754 double as a small rational;
-     * exact-pi/exact-e carry far more precision. */
-    {
-        val_t ep = make_decimal_rat(
-            "3141592653589793238462643383279502884197"
-            "169399375105820974944592307816406286208998628034825342117067");
-        val_t ee = make_decimal_rat(
-            "2718281828459045235360287471352662497757"
-            "247093699959574966967627724076630353547594571382178525166427");
-        env_define(env, sym_intern_cstr("exact-pi"), ep);
-        env_define(env, sym_intern_cstr("exact-π"),  ep);  /* U+03C0 alias */
-        env_define(env, sym_intern_cstr("exact-e"),  ee);
-    }
-
     env_define(env, sym_intern_cstr("+inf.0"),num_make_float(1.0/0.0));
     env_define(env, sym_intern_cstr("-inf.0"),num_make_float(-1.0/0.0));
     env_define(env, sym_intern_cstr("+nan.0"),num_make_float(0.0/0.0));
-    env_define(env, sym_intern_cstr("SET-EQ"),    vfix(SET_CMP_EQ));
-    env_define(env, sym_intern_cstr("SET-EQV"),   vfix(SET_CMP_EQV));
-    env_define(env, sym_intern_cstr("SET-EQUAL"), vfix(SET_CMP_EQUAL));
-
-    /* Cuneiform/Akkadian constants */
-    env_define(env, sym_intern_cstr("𒌋𒉡"),  V_TRUE);   /* U.NU = "and-not" = #t (truth) */
-    env_define(env, sym_intern_cstr("𒉡"),    V_FALSE);  /* NU = "not" = #f */
-    env_define(env, sym_intern_cstr("𒊭"),    V_NIL);    /* ŠA3 = inside/empty = '() */
-    env_define(env, sym_intern_cstr("ṣifrum"),vfix(0));  /* zero */
-    env_define(env, sym_intern_cstr("𒄿𒀭"),  num_make_float(3.14159265358979323846)); /* π */
-
 
     /* Multivectors — Clifford algebra Cl(p,q,r) */
     extern void mv_register_builtins(val_t env);
@@ -5007,68 +3533,12 @@ void builtins_register(val_t env) {
     syntax_case_register(env);
 
     builtins_curry_register(env);
+    builtins_r7rs_register(env);
+    builtins_r6rs_register(env);
+    builtins_srfi_register(env);
 
     /* Number theory (GMP-only; always built) */
     builtins_numtheory_register(env);
-
-    /* MPFR constructors / predicates */
-    DEF("mpfr",                 prim_mpfr,             1, 2);
-    DEF("mpfr?",                prim_mpfr_p,           1, 1);
-    DEF("mpfr-precision",       prim_mpfr_prec,        1, 1);
-    DEF("mpfr-set-precision",   prim_mpfr_set_prec,    2, 2);
-    /* Constants */
-    DEF("mpfr-pi",              prim_mpfr_pi,          0, 1);
-    DEF("mpfr-e",               prim_mpfr_e,           0, 1);
-    DEF("mpfr-phi",             prim_mpfr_phi,         0, 1);
-    DEF("mpfr-log2",            prim_mpfr_log2c,       0, 1);
-    DEF("mpfr-euler",           prim_mpfr_euler,       0, 1);
-    DEF("mpfr-catalan",         prim_mpfr_catalan,     0, 1);
-    DEF("mpfr-apery",           prim_mpfr_apery,       0, 1);
-    /* Dynamic precision */
-    DEF("call-with-precision",  prim_call_with_precision, 2, 2);
-    DEF("current-precision",    prim_current_precision,   0, 0);
-    DEF("mpfr-rounding-mode",   prim_mpfr_rnd_mode,       0, 1);
-    /* MPFR-specific math */
-    DEF("mpfr-sqrt",            prim_mpfr_sqrt,        1, 1);
-    DEF("mpfr-exp",             prim_mpfr_exp,         1, 1);
-    DEF("mpfr-log",             prim_mpfr_log,         1, 1);
-    DEF("mpfr-gamma",           prim_mpfr_gamma,       1, 1);
-    DEF("mpfr-lgamma",          prim_mpfr_lgamma,      1, 1);
-    DEF("mpfr-zeta",            prim_mpfr_zeta,        1, 1);
-    DEF("mpfr-erf",             prim_mpfr_erf,         1, 1);
-    DEF("mpfr-erfc",            prim_mpfr_erfc,        1, 1);
-    DEF("mpfr-j0",              prim_mpfr_j0,          1, 1);
-    DEF("mpfr-j1",              prim_mpfr_j1,          1, 1);
-    DEF("mpfr-log2-of",         prim_mpfr_log2,        1, 1);
-    DEF("mpfr-log10",           prim_mpfr_log10,       1, 1);
-    DEF("mpfr-hypot",           prim_mpfr_hypot,       2, 2);
-    DEF("mpfr-fma",             prim_mpfr_fma,         3, 3);
-    /* Interval arithmetic */
-    DEF("make-interval",        prim_make_interval,    2, 2);
-    DEF("interval",             prim_interval_point,   1, 1);
-    DEF("interval?",            prim_interval_p,       1, 1);
-    DEF("interval-lo",          prim_interval_lo,      1, 1);
-    DEF("interval-hi",          prim_interval_hi,      1, 1);
-    DEF("interval-midpoint",    prim_interval_mid,     1, 1);
-    DEF("interval-width",       prim_interval_width,   1, 1);
-    DEF("interval-contains?",   prim_interval_contains, 2, 2);
-
-    /* Install `(with-precision N body ...)` as syntax-rules sugar. The
-     * transformer is built straight from the rules (a fixed literal), without
-     * evaluating anything: the VM does not exist yet while builtins are
-     * registered. */
-    {
-        val_t rules = scm_read_cstr(
-            /* each rule is (pattern . template) */
-            "(((_ bits body ...)"
-            "  call-with-precision bits (lambda () body ...)))");
-        if (!vis_eof(rules)) {
-            Syntax *syn = CURRY_NEW(Syntax);
-            syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-            syn->transformer = sr_rebuild_syntax_env(V_NIL, rules, sr_default_ellipsis(), V_VOID);
-            env_define(env, sym_intern_cstr("with-precision"), vptr(syn));
-        }
-    }
 
     mpfr_num_init();
 

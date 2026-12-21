@@ -142,7 +142,17 @@ macOS: modules build as `.so` bundles with `-undefined dynamic_lookup`; main bin
 
 ## Adding a new built-in procedure
 
-In `src/builtins.c`, write `val_t fn(int argc, val_t *argv, void *ud)` and register with `DEF("name", fn, min_args, max_args)` inside `builtins_register()`.
+Write `val_t fn(int argc, val_t *argv, void *ud)` and register it with `DEF("name", fn, min_args, max_args)` in the register function of the file for the standard it comes from:
+
+| File | Holds | Register function |
+|---|---|---|
+| `src/builtins.c` | R7RS-small, including `(scheme r5rs)` | `builtins_register()` |
+| `src/builtins_r7rs.c` | R7RS-large (the SRFIs its editions adopted), not in R7RS-small | `builtins_r7rs_register()` |
+| `src/builtins_r6rs.c` | R6RS, not in R7RS | `builtins_r6rs_register()` |
+| `src/builtins_srfi.c` | SRFIs that R7RS-large has not adopted | `builtins_srfi_register()` |
+| `src/builtins_curry.c` | curry's own | `builtins_curry_register()` |
+
+A name in both R6RS and R7RS-large counts as R7RS. A builtin that has a standard's name but curry's own behaviour (the global `reduce`, `hash-table-ref`, the set procedures) goes in `builtins_curry.c`, with a comment naming the standard it differs from. A `%` helper stays with the code that uses it. What the files share (`DEF`, `PRED1`, a few helpers) is in `src/builtins_internal.h`. The Akkadian aliases are in `src/akkadian_names.h` whichever file the name is in.
 
 ## Adding a new C module
 
