@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797822992397,
+  "lastUpdate": 1797829663389,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35957,6 +35957,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 101.826,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb68ffb47e4eadb0175d8efac243bc3ab0252ed1",
+          "message": "Merge pull request #851 from deconstructo/feat/bitwise-ior\n\nAdd bitwise-ior; keep bitwise-or as a deprecated alias for one release",
+          "timestamp": "2026-12-21T16:06:10+11:00",
+          "tree_id": "b7190e695d53209d67d5e43643018fc6b41511f1",
+          "url": "https://github.com/deconstructo/curry/commit/fb68ffb47e4eadb0175d8efac243bc3ab0252ed1"
+        },
+        "date": 1797829661653,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 13.056,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.751,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 108.498,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 114.626,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.34,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 58.665,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 51.373,
             "unit": "ms"
           }
         ]
