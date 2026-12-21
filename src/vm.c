@@ -900,9 +900,31 @@ typedef struct ReentryRec {
 } ReentryRec;
 
 static const char *vm_frames_barrier(void);
+static const char *vm_frames_barrier_prim(const char **prim);
+
+/* A plain call/cc about to be called with the stack as it is: copy the VM for
+ * it, or, where the stack cannot be copied, record why, so that the
+ * escape-only continuation's error can say so (#843). prim_call_cc takes
+ * either if the stack is still as it was. */
+static val_t full_cont_capture(int argc, bool has_callee_slot, bool tail);
+static void vm_pend_call_cc(int argc, bool has_callee_slot, bool tail) {
+    const char *prim = NULL;
+    const char *why = vm_frames_barrier_prim(&prim);
+    if (why) {
+        vm->pend_cc          = V_FALSE;
+        vm->pend_cc_why      = prim ? prim : why;
+        vm->pend_cc_why_prim = prim != NULL;
+    } else {
+        vm->pend_cc          = full_cont_capture(argc, has_callee_slot, tail);
+        vm->pend_cc_why      = NULL;
+        vm->pend_cc_why_prim = false;
+    }
+    vm->pend_cc_sp     = vm->sp;
+    vm->pend_cc_frames = vm->frame_count;
+}
 
 static void full_cont_refuse(const char *why) {
-    scm_raise_code(EC_CONTINUATION_EXPIRED, "full continuation: %s (prototype limit)", why);
+    scm_raise_code(EC_CONTINUATION_EXPIRED, "full continuation: %s", why);
 }
 
 /* The continuation of the call at the top frame: `argc` operands (and the
@@ -1098,7 +1120,7 @@ static bool __attribute__((noinline)) full_cont_enter(Continuation *k, val_t res
 val_t prim_call_cc_full(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;
     scm_raise_code(EC_CONTINUATION_EXPIRED,
-                   "call/cc-full: not called directly from the interpreter or native code (prototype limit)");
+                   "call/cc-full: not called directly from the interpreter or native code");
 }
 
 /* What the call opcodes do with a callee that is not a bytecode closure and
@@ -1128,11 +1150,7 @@ static int __attribute__((noinline)) vm_special_call(val_t callee, int argc, boo
          * entered again after the call/cc has returned; prim_call_cc takes the
          * copy and adds the escape record that today's behaviour needs. Under a
          * C frame that cannot be re-entered there is no copy: escape-only. */
-        if (!vm_frames_barrier() && vis_proc(vm->sp[-1])) {
-            vm->pend_cc        = full_cont_capture(argc, has_callee_slot, tail);
-            vm->pend_cc_sp     = vm->sp;
-            vm->pend_cc_frames = vm->frame_count;
-        }
+        if (vis_proc(vm->sp[-1])) vm_pend_call_cc(argc, has_callee_slot, tail);
         return 0;
     }
     if (vis_cont(callee) && as_cont(callee)->full && !(as_cont(callee)->jmpbuf && cc_is_live(as_cont(callee)))) {
@@ -1407,7 +1425,11 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
  *
  * `(call/cc-full f)` with a global call/cc-full is plumbing too: the frame of
  * f hangs off the capture, and call/cc-full itself has no C frame. */
-static const char *vm_frames_barrier(void) {
+static const char *vm_frames_barrier(void) { return vm_frames_barrier_prim(NULL); }
+
+/* As vm_frames_barrier; when the frame in the way belongs to a C primitive
+ * that calls back into Scheme, and prim is not NULL, *prim is its name. */
+static const char *vm_frames_barrier_prim(const char **prim) {
     /* The debugger's hook runs Scheme (vm_eval) between two instructions, where
      * the saved ip is not after a call, so a frame it starts cannot be
      * classified from its caller's code. */
@@ -1425,7 +1447,11 @@ static const char *vm_frames_barrier(void) {
         const CallFrame *caller = &vm->frames[i - 1];
         int argc = 0, gci = -1; bool cslot = false;
         int kind = chunk_pending_call(caller->closure->chunk, caller->ip, &argc, &cslot, &gci);
-        if (kind < 1) return "used through a C frame that is not a call";
+        if (kind < 1)
+            /* guard runs its body under OP_CALL_CC, which calls call/cc from C */
+            return chunk_op_ending_at(caller->closure->chunk, caller->ip) == OP_CALL_CC
+                 ? "used inside a guard body"
+                 : "used through a C frame that is not a call";
         if (!cslot && gci == CHUNK_CALLEE_SELF) continue;   /* the running closure called itself */
         val_t callee;
         if (cslot) {
@@ -1442,8 +1468,10 @@ static const char *vm_frames_barrier(void) {
             callee = gslot_load(slot);
         }
         if (vis_prim(callee) && (as_prim(callee)->fn == prim_call_cc_full || as_prim(callee)->fn == prim_call_cc)) continue;
-        if (!vis_bcclosure(callee))
+        if (!vis_bcclosure(callee)) {
+            if (prim && vis_prim(callee) && as_prim(callee)->name) *prim = as_prim(callee)->name;
             return "used through a C frame (a primitive such as map, apply or for-each)";
+        }
     }
     return NULL;
 }
@@ -3178,11 +3206,8 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
         const CallFrame *top = &vm->frames[vm->frame_count - 1];
         int pargc = 0; bool pslot = false;
         int kind = chunk_pending_call(top->closure->chunk, top->ip, &pargc, &pslot, NULL);
-        if (kind >= 1 && pargc == 1 && args + 1 == vm->sp && vis_proc(args[0]) && !vm_frames_barrier()) {
-            vm->pend_cc        = full_cont_capture(1, pslot, kind == 2);
-            vm->pend_cc_sp     = vm->sp;
-            vm->pend_cc_frames = vm->frame_count;
-        }
+        if (kind >= 1 && pargc == 1 && args + 1 == vm->sp && vis_proc(args[0]))
+            vm_pend_call_cc(1, pslot, kind == 2);
     }
     if (vis_cont(callee) && as_cont(callee)->full && !(as_cont(callee)->jmpbuf && cc_is_live(as_cont(callee)))) {
         val_t result;

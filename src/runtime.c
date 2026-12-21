@@ -335,10 +335,18 @@ void ctl_drop_escapes_above(void *p) {
 void cc_check_live(Continuation *cont) {
     for (int i = ctl_stack.n - 1; i >= 0; i--)
         if (ctl_stack.recs[i].kind == CTL_ESCAPE && ctl_stack.recs[i].p == cont) return;
+    /* An escape-only continuation: say why no copy was made at the capture
+     * (#843). Without a recorded reason, call/cc was called from C itself. */
+    const char *why = cont->nocopy_why;
+    if (why && (cont->hdr.flags & CONT_NOCOPY_PRIM))
+        scm_raise_code(EC_CONTINUATION_EXPIRED,
+                       "continuation invoked after its call/cc returned, and it cannot be entered "
+                       "again: it was captured inside %s, a C primitive that calls back into Scheme, "
+                       "so it can only leave", why);
     scm_raise_code(EC_CONTINUATION_EXPIRED,
                    "continuation invoked after its call/cc returned, and it cannot be entered "
-                   "again: it was captured inside a C primitive that calls back (filter, "
-                   "fold-left, ...), so it can only leave");
+                   "again: it was captured where its frames cannot be copied (%s), so it can only leave",
+                   why ? why : "call/cc was not called by the interpreter or native code: through apply, or handed to a C primitive as a value");
 }
 
 WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {
@@ -850,7 +858,7 @@ val_t apply(val_t proc, val_t args) {
          * call-with-values, ...) or native code is calling it, and neither can be left. */
         if (cont->full && !(cont->jmpbuf && cc_is_live(cont)))
             scm_raise_code(EC_CONTINUATION_EXPIRED,
-                           "full continuation: called through a C frame (vector-for-each, string-for-each, sort, ...) (prototype limit)");
+                           "full continuation: called through a C frame (vector-for-each, string-for-each, sort, ...)");
         cc_check_live(cont);
         /* Matches prim_values' own convention exactly: exactly one
          * value stays unboxed, 0 or 2+ values become a T_VALUES object

@@ -3323,18 +3323,23 @@ val_t prim_call_cc(int ac, val_t *av, void *ud) {
     val_t proc = av[0];
     Continuation *cont = NULL;
     /* The interpreter or native code may have copied the VM for this very call
-     * (vm_special_call, bcjit_call). Take the copy only if the stack is still
-     * as it was then; anything else that got here (an error before the call, a
-     * call through apply) must not pick up a stale one. */
+     * (vm_special_call, bcjit_call), or found that it could not and said why.
+     * Take either only if the stack is still as it was then; anything else that
+     * got here (an error before the call, a call through apply) must not pick
+     * up a stale one. */
+    const char *why = NULL; bool why_prim = false;
     if (vm->pend_cc_sp) {
-        if (vm->pend_cc_sp == vm->sp && vm->pend_cc_frames == vm->frame_count && vis_cont(vm->pend_cc))
-            cont = as_cont(vm->pend_cc);
-        vm->pend_cc_sp = NULL; vm->pend_cc = V_FALSE;
+        if (vm->pend_cc_sp == vm->sp && vm->pend_cc_frames == vm->frame_count) {
+            if (vis_cont(vm->pend_cc)) cont = as_cont(vm->pend_cc);
+            else { why = vm->pend_cc_why; why_prim = vm->pend_cc_why_prim; }
+        }
+        vm->pend_cc_sp = NULL; vm->pend_cc = V_FALSE; vm->pend_cc_why = NULL;
     }
     if (!cont) {
         cont = CURRY_NEW_PINNED(Continuation);
-        cont->hdr.type = T_CONTINUATION; cont->hdr.flags = 0;
+        cont->hdr.type = T_CONTINUATION; cont->hdr.flags = why_prim ? CONT_NOCOPY_PRIM : 0;
         cont->result   = V_VOID;
+        cont->nocopy_why = why;
     }
     cont->jmpbuf   = gc_alloc_raw_pinned(sizeof(jmp_buf));
     int saved_fc   = vm->frame_count;

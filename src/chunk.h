@@ -218,6 +218,8 @@ bool chunk_has_call(Chunk *c);
  * slot). The operand sizes are those of verify_chunk in scc.c. */
 #define CHUNK_CALLEE_SELF (-2)
 int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci);
+/* The (narrow) opcode of the instruction that ends exactly at ip, or -1. */
+int chunk_op_ending_at(const Chunk *c, const uint8_t *ip);
 
 /* Emit one byte; returns byte offset of the emitted byte */
 int chunk_emit(Chunk *c, uint8_t byte, int line);

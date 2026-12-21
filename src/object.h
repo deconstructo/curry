@@ -478,7 +478,11 @@ typedef struct Continuation {
     void *full;      /* FullCont (vm.c): a copy of the VM frames and stack, which
                         can be entered more than once; NULL for an escape-only
                         continuation. See docs/archive/full-continuations-design-2026-12-19.md */
+    const char *nocopy_why; /* escape-only: why the stack could not be copied at the
+                               capture (a static string, or with CONT_NOCOPY_PRIM the
+                               name of the C primitive in the way); NULL if unknown (#843) */
 } Continuation;
+#define CONT_NOCOPY_PRIM 1u   /* Hdr.flags: nocopy_why is a primitive's name */
 
 /* Message queue (ring buffer, grown as needed) */
 typedef struct {
