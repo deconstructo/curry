@@ -196,14 +196,14 @@ opcodes with a 2-byte index (#747), at most 65,536 distinct constants per
 chunk.
 
 `scc.c` serialises a chunk tree to a `.scc` file (magic `CURRYBC`, a format
-version byte, the curry version string, a hash of the source, the chunks, a
-sentinel). The constant pool is a closed set of types (numbers, strings,
+version byte, the curry version string, the build ID, the opcode count, a
+hash of the source, the chunks, a sentinel). The constant pool is a closed set of types (numbers, strings,
 symbols, quoted pairs and vectors, bytevectors, record types, chunks); any
 other heap object in a constant pool is a compiler bug and is refused.
 
 | Where | What |
 |-------|------|
-| `curry script.scm` | Writes and reuses `~/.cache/curry/<absolute path>.scc`, keyed on a content hash of the source, the curry version and the format version |
+| `curry script.scm` | Writes and reuses `~/.cache/curry/<absolute path>.scc`, keyed on a content hash of the source, the curry version, the format version, the build ID and the opcode count |
 | `curry -c file.scm [-o out]` | Writes the `.scc` where you say; `-x` makes it executable |
 | `curry file.scc` | Runs the bytecode with no source |
 | `--clear-cache`, `--timings` | Drop the cache for the run; print `cache HIT`/`MISS` and the read/expand/compile/execute split |
@@ -217,11 +217,18 @@ Rules the cache keeps:
 - Loading checks every count against the file size and runs each chunk
   through `verify_chunk`, which walks the bytecode and checks operand sizes,
   jump targets and stack heights.
-- The cache is **keyed on the source and the version string, not on the
-  compiler's behaviour**. A change to code generation that does not change
-  the version string leaves stale caches that give false passes. Bump
-  `SCC_FMT_VER` in `scc.c` for a new opcode or a change in what the compiler
-  emits, and run `rm -rf ~/.cache/curry` before testing compiler changes.
+- **A binary built from other sources does not load the file.** The build
+  ID (`CURRY_SCC_BUILD_ID`) is a hash of every source file under `src/` and
+  every `.scm` and `.sld` file under `lib/`, taken at each build by
+  `cmake/SccBuildId.cmake`; the opcode count is `OP_COUNT`. A change to the
+  compiler or VM therefore makes old caches miss after the rebuild, with no
+  number to raise by hand. Two builds of the same sources get the same ID,
+  whatever their build type, options or platform, so a `.scc` from `-c` runs
+  on any build of the same release.
+- Raise `SCC_FMT_VER` only for a change to the file layout.
+- What the cache still does not notice: a change to a library the script
+  imports, other than one under `lib/` followed by a rebuild (#859), and a
+  change under `lib/` before the rebuild. Use `--clear-cache` for those.
 - Only the top-level script is cached automatically. **A library file
   (`.sld`, `.scm` loaded by `import`) is not**: it is read, expanded and
   compiled again on every run. [`core-library-plan.md`](core-library-plan.md)

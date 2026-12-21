@@ -7,7 +7,9 @@
  * A .scc file stores one Chunk per top-level expression, preserving the
  * one-at-a-time compilation semantics of the original interpreter loop.
  * The cache is valid when a hash of the source file's contents matches the one
- * recorded at write time, and the Curry version string is the same.
+ * recorded at write time, and the Curry version string, the format version,
+ * the build ID (a hash of the compiler's sources) and the opcode count are
+ * the same as this binary's.
  *
  * Cache location: ~/.cache/curry/<abs-path-mirrored>.scc, and nowhere else.
  * A .scc beside a source file is never picked up automatically (#518); it
@@ -15,9 +17,11 @@
  * one owned by another user or writable by others is not loaded.
  *
  * File layout:
- *   8 bytes    magic + format version  ("CURRYBC\x01")
+ *   8 bytes    magic + format version  ("CURRYBC" + SCC_FMT_VER in scc.c)
  *   1 byte     CURRY_VERSION string length
  *   N bytes    CURRY_VERSION string (no NUL)
+ *   8 bytes    build ID, CURRY_SCC_BUILD_ID (uint64_t, little-endian; v17+)
+ *   4 bytes    opcode count, OP_COUNT (uint32_t; v17+)
  *   8 bytes    FNV-1a 64 hash of the source (uint64_t, little-endian)
  *   4 bytes    number of chunks (uint32_t)
  *   ...        repeated Chunk records
