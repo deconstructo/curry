@@ -242,9 +242,23 @@
       <item>bignum?</item>
       <item>binary-port?</item>
       <item>binomial</item>
+      <item>bit-count</item>
       <item>bitwise-and</item>
+      <item>bitwise-arithmetic-shift</item>
+      <item>bitwise-arithmetic-shift-left</item>
+      <item>bitwise-arithmetic-shift-right</item>
+      <item>bitwise-bit-count</item>
+      <item>bitwise-bit-field</item>
+      <item>bitwise-bit-set?</item>
+      <item>bitwise-copy-bit</item>
+      <item>bitwise-copy-bit-field</item>
+      <item>bitwise-first-bit-set</item>
+      <item>bitwise-if</item>
       <item>bitwise-ior</item>
+      <item>bitwise-length</item>
       <item>bitwise-not</item>
+      <item>bitwise-reverse-bit-field</item>
+      <item>bitwise-rotate-bit-field</item>
       <item>bitwise-xor</item>
       <item>boolean=?</item>
       <item>boolean?</item>
@@ -486,6 +500,7 @@
       <item>input-port-open?</item>
       <item>input-port?</item>
       <item>integer-&gt;char</item>
+      <item>integer-length</item>
       <item>integer?</item>
       <item>integrate</item>
       <item>interaction-environment</item>
@@ -908,6 +923,7 @@
       <item>amār-bābim</item>
       <item>amār-egertim</item>
       <item>amār-šiṭir-egertim</item>
+      <item>amār-ṣibtim-šanûm?</item>
       <item>amārum</item>
       <item>amēl-epšētim</item>
       <item>amēl-kimti-epšētim</item>
@@ -1042,6 +1058,7 @@
       <item>epēšum-ṭuppam</item>
       <item>epēšum-ṭuppi-ṣibtātim</item>
       <item>epšet-kanīki</item>
+      <item>eqel-ṣibtim</item>
       <item>eqlu-kalāma</item>
       <item>eqlu-nikkassim</item>
       <item>eqlu-ḫepî-nikkassim</item>
@@ -1223,6 +1240,7 @@
       <item>mašālu-ṭuppim</item>
       <item>mašālum</item>
       <item>mašālum?</item>
+      <item>maḫrīt-ṣibtim</item>
       <item>maḫār-atapp-šipri</item>
       <item>maḫār-bābi-lā-kīnim</item>
       <item>maḫār-malîm</item>
@@ -1255,6 +1273,8 @@
       <item>minâtum-ana-ṣindim</item>
       <item>minâtum?</item>
       <item>minût-leqê-manāḫtim</item>
+      <item>minût-ṣibtim</item>
+      <item>minût-ṣibtim-šanûm</item>
       <item>minûtu-maḫrītum</item>
       <item>minûtu-šanītum</item>
       <item>mithāriš-mitḫārum-ṣibtim?</item>
@@ -1553,6 +1573,7 @@
       <item>sakār-ṭuppi-ḫamṭi</item>
       <item>sakārum</item>
       <item>samānûm?</item>
+      <item>saḫār-eqlim-šanûm</item>
       <item>saḫār-rebîm</item>
       <item>saḫārum</item>
       <item>simtu-ḫiṭītim</item>
@@ -1569,6 +1590,7 @@
       <item>turru-riksī</item>
       <item>turru-ṭēm-ebēbim</item>
       <item>turrum</item>
+      <item>turrum-eqlim</item>
       <item>turrum-kibrātim</item>
       <item>têrtu-gamartum</item>
       <item>têrtu-maḫrītum</item>
@@ -1650,6 +1672,7 @@
       <item>šakān-bābim</item>
       <item>šakān-bēl-ṭuppim</item>
       <item>šakān-bīti-inanna</item>
+      <item>šakān-eqlim-šanûm</item>
       <item>šakān-gatti-ṭuppim</item>
       <item>šakān-kanāki</item>
       <item>šakān-libbi</item>
@@ -1680,6 +1703,7 @@
       <item>šakān-šumi-wālidim</item>
       <item>šakān-ṣalmim</item>
       <item>šakān-ṣibti-ṣalmim</item>
+      <item>šakān-ṣibtim-šanûm</item>
       <item>šakān-ṭuppi-ḫamṭi</item>
       <item>šakān-ṭēm-puḫrim</item>
       <item>šakānum-kibrātim</item>
@@ -1745,6 +1769,7 @@
       <item>šeʾû-napḫarim</item>
       <item>šeʾû-puḫrim</item>
       <item>šeʾû-šipri</item>
+      <item>šidd-ṣibtim</item>
       <item>šinûm?</item>
       <item>šinīpat-kibrātim</item>
       <item>šinīpat-manāḫtim</item>
@@ -1763,6 +1788,7 @@
       <item>šuklulum</item>
       <item>šum-epēšim</item>
       <item>šum-la-idûm</item>
+      <item>šumma-ṣibtim</item>
       <item>šumu-lē'im</item>
       <item>šumu-pārisim</item>
       <item>šumu-pārisim?</item>
@@ -1786,6 +1812,8 @@
       <item>šurrû-uṣurti-kibrātim</item>
       <item>šurrû-uṣurtim</item>
       <item>šutabalkut-ṣibtim</item>
+      <item>šutabalkut-ṣibtim-imittam</item>
+      <item>šutabalkut-ṣibtim-šumēlam</item>
       <item>šutakūl-gimri-minâtim</item>
       <item>šutakūl-matāḫ-minâtim</item>
       <item>šutakūl-minâti-kilallān</item>
@@ -2025,6 +2053,7 @@
       <item>𒀸𒉡𒅆</item>
       <item>𒀸𒉡𒉡?</item>
       <item>𒀸𒊕</item>
+      <item>𒀸𒊕𒁹𒁹</item>
       <item>𒀸𒊻</item>
       <item>𒀸𒋻</item>
       <item>𒀸𒋻𒁹</item>
@@ -2298,6 +2327,7 @@
       <item>𒄀𒅆𒉡𒉡</item>
       <item>𒄀𒅆𒍪</item>
       <item>𒄀𒆜</item>
+      <item>𒄀𒆠𒁹𒁹𒈫</item>
       <item>𒄀𒇲𒁹</item>
       <item>𒄀𒈠𒉡</item>
       <item>𒄀𒈠𒉡𒉡</item>
@@ -2396,6 +2426,7 @@
       <item>𒅆𒁀𒉌</item>
       <item>𒅆𒁹</item>
       <item>𒅆𒁹?</item>
+      <item>𒅆𒁹𒁹𒈫?</item>
       <item>𒅆𒁹𒂗𒁹</item>
       <item>𒅆𒁹𒃲𒉡𒌝</item>
       <item>𒅆𒁹𒈠𒉡</item>
@@ -2408,6 +2439,7 @@
       <item>𒅆𒅁𒈷𒈷</item>
       <item>𒅆𒅁𒉌𒌋</item>
       <item>𒅆𒅁𒌋</item>
+      <item>𒅆𒆠𒁹𒁹</item>
       <item>𒅆𒇲𒉌</item>
       <item>𒅆𒈠𒉡</item>
       <item>𒅆𒈠𒉡𒃲</item>
@@ -2513,6 +2545,8 @@
       <item>𒇲𒂍𒉡𒆠</item>
       <item>𒇲𒂗𒃲</item>
       <item>𒇲𒄭𒊕</item>
+      <item>𒇲𒄿𒈷𒁹𒁹</item>
+      <item>𒇲𒄿𒈷𒁹𒁹𒈫</item>
       <item>𒇲𒅁𒌋𒌝</item>
       <item>𒇲𒅆𒉌</item>
       <item>𒇲𒆠</item>
@@ -2616,6 +2650,7 @@
       <item>𒈠𒈷𒈷𒁀</item>
       <item>𒈠𒈾</item>
       <item>𒈠𒈾𒁹</item>
+      <item>𒈠𒈾𒁹𒁹</item>
       <item>𒈠𒈾𒅁𒈠𒉡</item>
       <item>𒈠𒈾𒌋</item>
       <item>𒈠𒉌</item>
@@ -2731,6 +2766,8 @@
       <item>𒉡𒁀𒀭𒆠𒁀𒄀</item>
       <item>𒉡𒁀𒀭𒆠𒄀</item>
       <item>𒉡𒁀𒁹𒁹</item>
+      <item>𒉡𒁀𒁹𒁹𒆜</item>
+      <item>𒉡𒁀𒁹𒁹𒊕</item>
       <item>𒉡𒁀𒃲</item>
       <item>𒉡𒁀𒉌</item>
       <item>𒉡𒁀𒉌?</item>
@@ -2832,13 +2869,16 @@
       <item>𒊻𒀸</item>
       <item>𒊻𒀸𒄿</item>
       <item>𒊻𒊕</item>
+      <item>𒋗𒈠𒁹𒁹</item>
       <item>𒋻</item>
       <item>𒋻𒀀</item>
+      <item>𒋻𒀀𒆠𒁹𒁹</item>
       <item>𒋻𒀀𒈠𒉡</item>
       <item>𒋻𒀸𒍪</item>
       <item>𒋻𒀸𒍪𒉡</item>
       <item>𒋻𒁹</item>
       <item>𒋻𒁹𒀸</item>
+      <item>𒋻𒁹𒁹𒈫</item>
       <item>𒋻𒁹𒈠𒉡</item>
       <item>𒋻𒁹𒈠𒉡𒌋</item>
       <item>𒋻𒁹𒉡</item>
@@ -2850,6 +2890,7 @@
       <item>𒋻𒄷𒀸</item>
       <item>𒋻𒅁𒈠𒉡</item>
       <item>𒋻𒅁𒌋𒌝</item>
+      <item>𒋻𒆠𒁹𒁹𒈫</item>
       <item>𒋻𒇲</item>
       <item>𒋻𒇲𒁹</item>
       <item>𒋻𒈠𒉡</item>

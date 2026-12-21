@@ -31,4 +31,9 @@ val_t prim_string_eq(int ac, val_t *av, void *ud);
 typedef struct { val_t bindings; val_t port; bool close; } PortBinding;
 WindFrame *bind_port(PortBinding *r, val_t param, val_t port, bool close);
 
+/* Raise wrong-type-argument naming who unless v is an exact integer (builtins_r7rs.c). */
+void bits_need_int(val_t v, const char *who);
+/* arithmetic-shift: x shifted left by n, right if n < 0 (builtins_r7rs.c). */
+val_t bits_arith_shift(val_t x, val_t n, const char *who);
+
 #endif

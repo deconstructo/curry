@@ -2483,15 +2483,158 @@ val_t num_shr(val_t a, int n) {
     mpz_t z; mpz_init(z); to_mpz(z,a); mpz_fdiv_q_2exp(z,z,(mp_bitcnt_t)n);
     val_t r=make_big_from_mpz(z); mpz_clear(z); return r;
 }
-val_t num_bitlen(val_t a) {
+/* ---- Bits and bit fields: R6RS (rnrs arithmetic bitwise), SRFI 151 ----
+ * An exact integer is read as an infinite two's-complement bit string: a
+ * negative number has infinitely many 1 bits above its highest 0 bit. GMP's
+ * mpz_tstbit, mpz_setbit, mpz_clrbit, mpz_scan1, mpz_fdiv_q_2exp and
+ * mpz_fdiv_r_2exp all read a negative mpz that way. Bit 0 is the least
+ * significant. The callers (builtins_r6rs.c, builtins_r7rs.c) have checked
+ * that each integer argument is an exact integer and that start <= end.
+ *
+ * A field [start, end) of a negative number has end - start 1 bits above the
+ * number's own length, so its size is checked against NUM_MAX_BITS before GMP
+ * is asked to build it. GMP's memory is malloc'd and a raise does not return,
+ * so a check made after an mpz_init clears the temporaries first. */
+
+static void bits_check_clear(double bits, const char *who, mpz_ptr a, mpz_ptr b, mpz_ptr c) {
+    if (bits <= NUM_MAX_BITS) return;
+    if (a) mpz_clear(a);
+    if (b) mpz_clear(b);
+    if (c) mpz_clear(c);
+    num_check_bits(bits, who);
+}
+
+static val_t bits_result(mpz_t z) { val_t r = make_big_from_mpz(z); mpz_clear(z); return r; }
+
+/* SRFI 151 bit-count: the 1 bits of a >= 0, the 0 bits of a < 0. */
+val_t num_bit_count(val_t a) {
     if (vis_fixnum(a)) {
-        intptr_t n = vunfix(a); if (n < 0) n = ~n;
-        int bits = 0; while (n) { bits++; n >>= 1; }
-        return vfix(bits);
+        intptr_t n = vunfix(a);
+        return vfix(__builtin_popcountll((uint64_t)(n < 0 ? ~n : n)));
     }
-    mpz_t z; mpz_init(z); to_mpz(z,a);
-    size_t len = mpz_sizeinbase(z, 2);
-    mpz_clear(z); return vfix((intptr_t)len);
+    mpz_t z; mpz_init(z); to_mpz(z, a);
+    if (mpz_sgn(z) < 0) mpz_com(z, z);
+    mp_bitcnt_t c = mpz_popcount(z);
+    mpz_clear(z);
+    return vfix((intptr_t)c);
+}
+
+/* integer-length / bitwise-length: bits needed for a >= 0, or for ~a when a < 0. */
+val_t num_integer_length(val_t a) {
+    if (vis_fixnum(a)) {
+        intptr_t n = vunfix(a);
+        uint64_t u = (uint64_t)(n < 0 ? ~n : n);
+        return vfix(u ? 64 - __builtin_clzll(u) : 0);
+    }
+    mpz_t z; mpz_init(z); to_mpz(z, a);
+    if (mpz_sgn(z) < 0) mpz_com(z, z);
+    size_t len = mpz_sgn(z) ? mpz_sizeinbase(z, 2) : 0;
+    mpz_clear(z);
+    return vfix((intptr_t)len);
+}
+
+/* Index of the lowest 1 bit; -1 for 0. */
+val_t num_first_bit_set(val_t a) {
+    if (vis_fixnum(a)) {
+        intptr_t n = vunfix(a);
+        return vfix(n ? __builtin_ctzll((uint64_t)n) : -1);
+    }
+    return vfix((intptr_t)mpz_scan1(as_big(a)->z, 0));   /* a bignum is never 0 */
+}
+
+bool num_bit_set_p(val_t a, mp_bitcnt_t i) {
+    if (vis_fixnum(a)) {
+        intptr_t n = vunfix(a);
+        return i >= 63 ? n < 0 : ((n >> i) & 1) != 0;
+    }
+    return mpz_tstbit(as_big(a)->z, i) != 0;
+}
+
+/* a with bit i set to bit. */
+val_t num_copy_bit(val_t a, mp_bitcnt_t i, bool bit, const char *who) {
+    if (num_bit_set_p(a, i) == bit) return a;
+    num_check_bits((double)i + 2, who);
+    mpz_t z; mpz_init(z); to_mpz(z, a);
+    if (bit) mpz_setbit(z, i); else mpz_clrbit(z, i);
+    return bits_result(z);
+}
+
+/* out = bits [s, e) of a, shifted down to bit 0. out must be initialised. */
+static void bits_field(mpz_t out, val_t a, mp_bitcnt_t s, mp_bitcnt_t e) {
+    to_mpz(out, a);
+    mpz_fdiv_q_2exp(out, out, s);
+    mpz_fdiv_r_2exp(out, out, e - s);
+}
+
+val_t num_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, const char *who) {
+    mp_bitcnt_t w = e - s;
+    if (vis_fixnum(a) && w < 62) {
+        intptr_t n = vunfix(a) >> (s > 63 ? 63 : s);
+        return vfix((intptr_t)((uint64_t)n & (((uint64_t)1 << w) - 1)));
+    }
+    if (num_is_negative(a)) num_check_bits((double)w, who);
+    mpz_t z; mpz_init(z);
+    bits_field(z, a, s, e);
+    return bits_result(z);
+}
+
+/* a with its field at s replaced: oldf is the field as it is, newf as it is to
+ * be (both already reduced to the field's width). Clears oldf and newf. */
+static val_t bits_replace(val_t a, mpz_t oldf, mpz_t newf, mp_bitcnt_t s, const char *who) {
+    mpz_xor(oldf, oldf, newf);                /* the bits that change */
+    mpz_clear(newf);
+    if (mpz_sgn(oldf) == 0) { mpz_clear(oldf); return a; }
+    bits_check_clear((double)s + (double)mpz_sizeinbase(oldf, 2) + 1, who, oldf, NULL, NULL);
+    mpz_mul_2exp(oldf, oldf, s);
+    mpz_t z; mpz_init(z); to_mpz(z, a);
+    mpz_xor(z, z, oldf);
+    mpz_clear(oldf);
+    return bits_result(z);
+}
+
+/* R6RS bitwise-copy-bit-field: to with [s, e) replaced by the low e - s bits of from. */
+val_t num_copy_bit_field(val_t to, mp_bitcnt_t s, mp_bitcnt_t e, val_t from, const char *who) {
+    mp_bitcnt_t w = e - s;
+    if (num_is_negative(to) || num_is_negative(from)) num_check_bits((double)e + 1, who);
+    mpz_t oldf, newf; mpz_init(oldf); mpz_init(newf);
+    bits_field(oldf, to, s, e);
+    to_mpz(newf, from);
+    mpz_fdiv_r_2exp(newf, newf, w);
+    return bits_replace(to, oldf, newf, s, who);
+}
+
+/* R6RS bitwise-rotate-bit-field: the field [s, e) of a rotated count bits
+ * towards the high end. count is a non-negative exact integer. */
+val_t num_rotate_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, val_t count, const char *who) {
+    mp_bitcnt_t w = e - s;
+    if (w == 0) return a;
+    mp_bitcnt_t c;
+    if (vis_fixnum(count)) c = (mp_bitcnt_t)vunfix(count) % w;
+    else c = mpz_fdiv_ui(as_big(count)->z, w);
+    if (c == 0) return a;
+    if (num_is_negative(a)) num_check_bits((double)e + 1, who);
+    mpz_t oldf, newf, lo; mpz_init(oldf); mpz_init(newf); mpz_init(lo);
+    bits_field(oldf, a, s, e);
+    bits_check_clear((double)mpz_sizeinbase(oldf, 2) + (double)c, who, oldf, newf, lo);
+    mpz_mul_2exp(newf, oldf, c);              /* the low w - c bits move up */
+    mpz_fdiv_q_2exp(lo, oldf, w - c);         /* the high c bits wrap round */
+    mpz_ior(newf, newf, lo);
+    mpz_fdiv_r_2exp(newf, newf, w);
+    mpz_clear(lo);
+    return bits_replace(a, oldf, newf, s, who);
+}
+
+/* R6RS bitwise-reverse-bit-field: the bits of [s, e) of a in reverse order. */
+val_t num_reverse_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, const char *who) {
+    mp_bitcnt_t w = e - s;
+    if (w < 2) return a;
+    if (num_is_negative(a)) num_check_bits((double)e + 1, who);
+    mpz_t oldf, newf; mpz_init(oldf); mpz_init(newf);
+    bits_field(oldf, a, s, e);
+    if (mpz_sgn(oldf) != 0) bits_check_clear((double)w, who, oldf, newf, NULL);
+    for (mp_bitcnt_t i = mpz_scan1(oldf, 0); i < w; i = mpz_scan1(oldf, i + 1))
+        mpz_setbit(newf, w - 1 - i);          /* scan1 past the last 1 bit gives ~0 */
+    return bits_replace(a, oldf, newf, s, who);
 }
 
 /* ---- Complex ---- */
