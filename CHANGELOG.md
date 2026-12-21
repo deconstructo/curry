@@ -1,6 +1,8 @@
 # Changelog
 
-### Unreleased
+### 1.42.0 - 2026-12-21
+
+**Documentation: a continuation cannot be re-entered while `guard` or `with-exception-handler` is active.** `docs/reference/language.md` said re-entry worked inside the same `guard` body. It does not, in either direction: a `call/cc` made inside such a body is an escape only, and entering a continuation from inside one raises `continuation-expired`. The error message for the first case names the wrong cause (#843).
 
 **Fixed: a program run from the `.scc` cache was 14-27% slower than the same program compiled fresh (#838).** A chunk read from the cache had no global cache and no module-form cache, so every global load, global call and open-coded primitive in it did a full lookup by name, every time. The loader now gives it both, as the compiler does. Measured on a Release build with LLVM, cached run before and after: `fib` 83 to 66 ms, `nbody` 2880 to 2263 ms, `mandelbrot` 4672 to 4017 ms. A cached run is now as fast as a fresh compile.
 

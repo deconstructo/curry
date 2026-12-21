@@ -5,10 +5,10 @@ class Curry < Formula
 
   # Update url + sha256 after tagging a release:
   #   git tag v1.39.0 && git push origin v1.39.0
-  #   curl -L https://github.com/deconstructo/curry/archive/refs/tags/v1.41.0.tar.gz | shasum -a 256
-  url "https://github.com/deconstructo/curry/archive/refs/tags/v1.41.0.tar.gz"
+  #   curl -L https://github.com/deconstructo/curry/archive/refs/tags/v1.42.0.tar.gz | shasum -a 256
+  url "https://github.com/deconstructo/curry/archive/refs/tags/v1.42.0.tar.gz"
   sha256 "18141e38ff6fe4843b62398fd5566219a785a417b197a1c940bf423d6676b7bd"
-  version "1.41.0"
+  version "1.42.0"
 
   head "https://github.com/deconstructo/curry.git", branch: "main"
 
