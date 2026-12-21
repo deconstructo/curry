@@ -8,11 +8,10 @@ Error messages are rendered in Standard Babylonian Akkadian with cuneiform scrip
 
 Built around pluggable logics, an open-ended numeric tower, and no single "correct" answer treated as bedrock.
 
-## News and what I am working on
-- Fixing a lot of bugs - I've looked at the numeric tower recently
-- Improving the JIT compiler, and removing the source JIT compiler, LLVM is now on by default
-- Support for full continuations, and moving what is sensible out from C primitives to a core curry library.
-- SLIB support
+## News and what I am working on at the moment
+- More work on full continuations
+- PERFORMANCE - Curry is still way slower than I'd like.
+- Enhancing R7RS compliance - there are gaps
 - Oh, and for some fun, I'm trying to port Curry to Haiku! Yeap, I need to out-niche myself :-) I have made it run on AOK-Workstation for the iPad!
 
 ### Package Management!!
