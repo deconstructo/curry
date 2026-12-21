@@ -60,6 +60,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 
+#include "port.h"
 #include "compiler.h"
 #include "compiler_internal.h"
 #include "chunk.h"
@@ -1650,8 +1651,13 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
  * is compiled twice: the first pass records, per boxable local (numbered in
  * the order they are bound), whether it was captured and whether it was
  * assigned; if any is both, the second pass compiles the same form with
- * those locals boxed. A compile whose second pass binds a different number
- * of locals than the first keeps the first result (unboxed, as before). */
+ * those locals boxed. The two passes must bind the same boxable locals in
+ * the same order, since the plan is indexed by that order. A second pass
+ * that binds a different number of them is a compiler bug and an error that
+ * names the form (gap G1 in docs/thoughts/flat-closures-2026-12-21.md); it
+ * used to keep the first, unboxed result, which gives a captured, assigned
+ * variable the semantics from before #448, and flat closures would make
+ * that wrong. */
 enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 
 /* The results of the compile-time evaluations (macro transformers) a
@@ -1778,9 +1784,33 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
     return result;
 }
 
+/* The two passes bound different numbers of boxable locals (see above).
+ * `form` is what was compiled: one form, or a script's list of forms. The
+ * message shows the start of it as written. */
+static void box_pass_mismatch(val_t form, int ids1, int ids2) __attribute__((noreturn));
+static void box_pass_mismatch(val_t form, int ids1, int ids2) {
+    enum { SHOWN = 160 };
+    char shown[SHOWN + 4] = "";
+    val_t port = port_open_output_string();
+    scm_write(form, port);
+    String *str = as_str(port_get_output_string(port));
+    uint32_t n;
+    const char *bytes = str_view(str, &n);
+    uint32_t keep = n <= SHOWN ? n : SHOWN;
+    while (keep < n && keep > 0 && ((unsigned char)bytes[keep] & 0xC0) == 0x80)
+        keep--;                                   /* do not cut a UTF-8 character */
+    memcpy(shown, bytes, keep);
+    if (keep < n) memcpy(shown + keep, "...", 4); else shown[keep] = '\0';
+    scm_raise(V_FALSE,
+              "compile: internal error: the second pass (with boxes) bound %d "
+              "boxable locals where the first bound %d, so the code for this "
+              "form cannot be trusted; please report it: %s",
+              ids2, ids1, shown);
+}
+
 /* Compile with boxes: pass 1, and a pass 2 when a captured, assigned local
- * was found. */
-static val_t compile_boxed(CompilePass body, void *arg) {
+ * was found. `form` is only for the error message. */
+static val_t compile_boxed(CompilePass body, void *arg, val_t form) {
     uint8_t *plan; int ids1;
     CteLog log = { NULL, 0, 0 };
     val_t r1 = compile_pass(body, arg, NULL, 0, &log, &plan, &ids1);
@@ -1793,14 +1823,16 @@ static val_t compile_boxed(CompilePass body, void *arg) {
                    { raised = true; });
     if (raised) {   /* a raise can leave the self-tail state armed for a Compiler that never ran */
         g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
+        scm_raise_val(h.exn);   /* pass 2's own error, whatever it is */
     }
-    if (raised || ids2 != ids1) {
 #ifndef NDEBUG
-        fprintf(stderr, "[compile] box pass %s (ids %d -> %d); keeping the unboxed code\n",
-                raised ? "raised" : "bound a different number of locals", ids1, ids2);
+    /* Test hook (tests/test_box_pass_mismatch.sh): pretend pass 2 bound one
+     * more boxable local, to reach the error below. Debug builds only. */
+    static int force = -1;
+    if (force < 0) force = getenv("CURRY_DEBUG_BOX_MISMATCH") != NULL;
+    if (force) ids2++;
 #endif
-        return r1;
-    }
+    if (ids2 != ids1) box_pass_mismatch(form, ids1, ids2);
     return r2;
 }
 
@@ -1988,7 +2020,7 @@ val_t compiler_compile(val_t expr) {
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
     CompileOne a = { expr };
-    return compile_boxed(compile_one_pass, &a);
+    return compile_boxed(compile_one_pass, &a, expr);
 }
 
 typedef struct { val_t list; } CompileScript;
@@ -2024,5 +2056,5 @@ static val_t compile_script_pass(void *arg) {
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
     CompileScript a = { expr_list };
-    return compile_boxed(compile_script_pass, &a);
+    return compile_boxed(compile_script_pass, &a, expr_list);
 }
