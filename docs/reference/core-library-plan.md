@@ -396,9 +396,9 @@ need the VM for refused opcodes. A later project, to be considered after B or C.
 4. D, E and F are listed so the reasons they are not first are on record.
 
 Whatever is chosen has to keep these properties, which the cache already
-has: it is keyed on the version string and the format version, so a curry
-that compiles differently must bump `SCC_FMT_VER` (see
-[`compiler-ir.md`](compiler-ir.md)); a stale `.scc` must fall back to source
+has: it is keyed on the version string, the format version and the build
+ID (a hash of the compiler's sources), so a curry that compiles differently
+does not load it (see [`compiler-ir.md`](compiler-ir.md)); a stale `.scc` must fall back to source
 and never run; and a `.scc` that came with a source file must not run unless
 it was named.
 

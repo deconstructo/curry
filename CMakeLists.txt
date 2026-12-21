@@ -313,6 +313,19 @@ add_custom_target(curry_build_info
   COMMENT "Recording build date and git state"
   VERBATIM)
 
+# scc_build_id.h: a hash of the compiler's sources, written into every .scc
+# cache file so that a binary built from other sources refuses it (src/scc.c,
+# SCC_FMT_VER v17). Run at every build; the file is replaced only when the
+# hash changes.
+add_custom_target(curry_scc_build_id
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DOUT=${CURRY_GENERATED_DIR}/scc_build_id.h
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/SccBuildId.cmake
+  BYPRODUCTS ${CURRY_GENERATED_DIR}/scc_build_id.h
+  COMMENT "Hashing the compiler's sources for the .scc cache"
+  VERBATIM)
+
 # src/core.scm is embedded in the binary as a C string (core_library.c loads it
 # at start-up). Done at configure time; editing the file reconfigures.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core.scm)
@@ -327,7 +340,7 @@ execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different
 
 add_library(curry_core STATIC ${CORE_SOURCES})
 set_target_properties(curry_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-add_dependencies(curry_core curry_build_info)
+add_dependencies(curry_core curry_build_info curry_scc_build_id)
 target_include_directories(curry_core PRIVATE ${CURRY_GENERATED_DIR})
 target_include_directories(curry_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -74,6 +74,7 @@ data = open(d + "/a.scc", "rb").read()
 def code_start(buf):
     p = 8
     p += 1 + buf[p]
+    p += 8 + 4                         # build ID, opcode count (format v17)
     p += 8 + 4
     p += 12
     nlen = struct.unpack_from("<I", buf, p)[0]
@@ -95,6 +96,7 @@ open(d + "/vec.scc", "wb").write(data[:i + 1] + struct.pack("<I", 0xFFFFFFFF) + 
 # 3. the first instruction, OP_CONST, gets an index past the constants
 p = 8                                  # magic and format version
 p += 1 + data[p]                       # version string
+p += 8 + 4                             # build ID, opcode count (format v17)
 p += 8 + 4                             # source hash, chunk count
 p += 12                                # arity, local_count, upval_count
 nlen = struct.unpack_from("<I", data, p)[0]
@@ -161,7 +163,7 @@ import sys
 d = sys.argv[1]
 good = open(d + "/p.scc", "rb").read()
 evil = open(d + "/q.scc", "rb").read()
-h = 9 + good[8]                      # magic, format, version string
+h = 9 + good[8] + 12                 # magic, format, version string, build ID, opcode count
 open(d + "/p.scc", "wb").write(evil[:h] + good[h:h + 8] + evil[h + 8:])
 PY
 # Control: the planted file is a working program when it is named.
@@ -183,6 +185,29 @@ case "$out" in
     *MISS*) ok "a cache that others can write is not loaded" ;;
     *) bad "a cache that others can write is not loaded (got: $out)" ;;
 esac
+# Format v17: a cache written by a binary built from other sources (another
+# build ID) or with another opcode set is not loaded. Change one byte of
+# each field in turn; the run before each change makes the cache good again.
+for field in "build ID:0" "opcode count:8"; do
+    label="${field%%:*}"; skip="${field##*:}"
+    "$CURRY" "$dir/p.scm" >/dev/null 2>&1
+    case "$("$CURRY" --timings "$dir/p.scm" 2>&1)" in   # control: it loads before the change
+        *HIT*) ;;
+        *) bad "the cache loads before its $label is changed"; continue ;;
+    esac
+    python3 -I - "$cache" "$skip" <<'PY'
+import sys
+p, skip = sys.argv[1], int(sys.argv[2])
+b = bytearray(open(p, "rb").read())
+b[9 + b[8] + skip] ^= 1          # after magic, format and version string
+open(p, "wb").write(b)
+PY
+    out="$("$CURRY" --timings "$dir/p.scm" 2>&1)"
+    case "$out" in
+        *MISS*from-source*|*from-source*MISS*) ok "a cache with another $label is not loaded" ;;
+        *) bad "a cache with another $label is not loaded (got: $out)" ;;
+    esac
+done
 "$CURRY" --clear-cache "$dir/p.scm" >/dev/null 2>&1
 [ -f "$dir/p.scc" ] && ok "--clear-cache leaves the .scc beside the source" \
                     || bad "--clear-cache leaves the .scc beside the source"

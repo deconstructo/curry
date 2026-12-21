@@ -28,6 +28,8 @@
 #include "eval.h"
 #include "scc.h"
 #include "version.h"
+#include "opcode.h"
+#include "scc_build_id.h"   /* generated: cmake/SccBuildId.cmake */
 #include "gc.h"
 #include "object.h"
 #include "symbol.h"
@@ -73,8 +75,15 @@
  * (call-with-values p c) compiles to a call, a conversion and an OP_APPLY
  * instead of OP_CALL_WITH_VALUES, and OP_APPLY counts as a call for the
  * boxing rule. Cached code from an older binary would keep the C-frame
- * versions, which a continuation cannot pass through. */
-#define SCC_FMT_VER     '\x10'   /* v8: persist Chunk.uses_local_macro (issue
+ * versions, which a continuation cannot pass through.
+ * v17: two new header fields after the version string: the build ID
+ * (CURRY_SCC_BUILD_ID, a u64 hash of the compiler's sources, written by
+ * cmake/SccBuildId.cmake) and the opcode count (OP_COUNT, a u32). The reader
+ * refuses a file whose ID or count differs from its own, so a binary built
+ * from changed sources never loads code another build compiled, whether or
+ * not this number was raised. The number still has to be raised for a
+ * change to the file layout. */
+#define SCC_FMT_VER     '\x11'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -1297,6 +1306,9 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ok = ok && wb(f, vlen);
     ok = ok && wbytes(f, CURRY_VERSION, vlen);
 
+    ok = ok && wu64(f, (uint64_t)CURRY_SCC_BUILD_ID);
+    ok = ok && wu32(f, (uint32_t)OP_COUNT);
+
     ok = ok && wu64(f, hash);
 
     ok = ok && wu32(f, (uint32_t)n_chunks);
@@ -1347,6 +1359,13 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     if (fread(vbuf, 1, vlen, f) != vlen) goto done;
     vbuf[vlen] = '\0';
     if (strcmp(vbuf, CURRY_VERSION) != 0) goto done;
+
+    /* v17: code compiled by a binary built from other sources, or with a
+     * different opcode set, is not loaded (see SCC_FMT_VER). */
+    uint64_t build_id;
+    if (!ru64(f, &build_id) || build_id != (uint64_t)CURRY_SCC_BUILD_ID) goto done;
+    uint32_t op_count;
+    if (!ru32(f, &op_count) || op_count != (uint32_t)OP_COUNT) goto done;
 
     if (src_path) {
         uint64_t src_h;
