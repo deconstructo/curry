@@ -2491,10 +2491,13 @@ val_t num_shr(val_t a, int n) {
  * significant. The callers (builtins_r6rs.c, builtins_r7rs.c) have checked
  * that each integer argument is an exact integer and that start <= end.
  *
- * A field [start, end) of a negative number has end - start 1 bits above the
- * number's own length, so its size is checked against NUM_MAX_BITS before GMP
- * is asked to build it. GMP's memory is malloc'd and a raise does not return,
- * so a check made after an mpz_init clears the temporaries first. */
+ * A field [start, end) of a negative number has 1 bits up to end, however far
+ * above the number's own length that is. Copying, rotating or reversing a
+ * field commutes with bitwise-not (op(a) = ~op(~a)), so those work on the
+ * non-negative ~a and a result is refused as too large only when it is. A
+ * size is checked against NUM_MAX_BITS before GMP is asked to build it. GMP's
+ * memory is malloc'd and a raise does not return, so a check made after an
+ * mpz_init clears the temporaries first. */
 
 static void bits_check_clear(double bits, const char *who, mpz_ptr a, mpz_ptr b, mpz_ptr c) {
     if (bits <= NUM_MAX_BITS) return;
@@ -2594,8 +2597,14 @@ static val_t bits_replace(val_t a, mpz_t oldf, mpz_t newf, mp_bitcnt_t s, const 
 
 /* R6RS bitwise-copy-bit-field: to with [s, e) replaced by the low e - s bits of from. */
 val_t num_copy_bit_field(val_t to, mp_bitcnt_t s, mp_bitcnt_t e, val_t from, const char *who) {
+    if (num_is_negative(to))
+        return num_bitnot(num_copy_bit_field(num_bitnot(to), s, e, num_bitnot(from), who));
     mp_bitcnt_t w = e - s;
-    if (num_is_negative(to) || num_is_negative(from)) num_check_bits((double)e + 1, who);
+    /* to >= 0 has only 0 bits above its length. The low w bits of a negative
+     * from are 1 above its integer-length, so a field wider than that puts a
+     * 1 at bit e - 1 and the result really has e bits. */
+    if (num_is_negative(from) && w > (mp_bitcnt_t)vunfix(num_integer_length(from)))
+        num_check_bits((double)e + 1, who);
     mpz_t oldf, newf; mpz_init(oldf); mpz_init(newf);
     bits_field(oldf, to, s, e);
     to_mpz(newf, from);
@@ -2612,7 +2621,8 @@ val_t num_rotate_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, val_t count, c
     if (vis_fixnum(count)) c = (mp_bitcnt_t)vunfix(count) % w;
     else c = mpz_fdiv_ui(as_big(count)->z, w);
     if (c == 0) return a;
-    if (num_is_negative(a)) num_check_bits((double)e + 1, who);
+    if (num_is_negative(a))
+        return num_bitnot(num_rotate_bit_field(num_bitnot(a), s, e, count, who));
     mpz_t oldf, newf, lo; mpz_init(oldf); mpz_init(newf); mpz_init(lo);
     bits_field(oldf, a, s, e);
     bits_check_clear((double)mpz_sizeinbase(oldf, 2) + (double)c, who, oldf, newf, lo);
@@ -2628,7 +2638,8 @@ val_t num_rotate_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, val_t count, c
 val_t num_reverse_bit_field(val_t a, mp_bitcnt_t s, mp_bitcnt_t e, const char *who) {
     mp_bitcnt_t w = e - s;
     if (w < 2) return a;
-    if (num_is_negative(a)) num_check_bits((double)e + 1, who);
+    if (num_is_negative(a))
+        return num_bitnot(num_reverse_bit_field(num_bitnot(a), s, e, who));
     mpz_t oldf, newf; mpz_init(oldf); mpz_init(newf);
     bits_field(oldf, a, s, e);
     if (mpz_sgn(oldf) != 0) bits_check_clear((double)w, who, oldf, newf, NULL);

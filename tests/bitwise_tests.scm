@@ -780,6 +780,16 @@
 (check "limit: rotate into a high bit" (error-code (lambda () (bitwise-rotate-bit-field 1 0 huge (- huge 1)))) 'index-out-of-range)
 (check "limit: reverse into a high bit" (error-code (lambda () (bitwise-reverse-bit-field 1 0 huge))) 'index-out-of-range)
 (check "limit: reverse of an empty field" (bitwise-reverse-bit-field 0 0 huge) 0)
+;; a field of a negative number far above its length is all 1s: rotating,
+;; reversing or copying 1s into it changes nothing, so it is not refused
+(check "limit: rotate 1s far up in a negative number" (bitwise-rotate-bit-field -1 huge (+ huge 8) 3) -1)
+(check "limit: reverse moves a 0 bit of a negative number far up" (error-code (lambda () (bitwise-reverse-bit-field -6 0 huge))) 'index-out-of-range)
+(check "limit: reverse all 1s of a negative number" (bitwise-reverse-bit-field -1 0 huge) -1)
+(check "limit: copy 1s far up in a negative number" (bitwise-copy-bit-field -1 huge (+ huge 1) 1) -1)
+(check "limit: copy 1s from a negative number" (bitwise-copy-bit-field -1 0 huge -1) -1)
+(check "limit: copy the low 0 bit of a negative number far up" (bitwise-copy-bit-field 0 huge (+ huge 1) -2) 0)
+(check "limit: clear a bit far up in a negative number" (error-code (lambda () (bitwise-copy-bit-field -1 huge (+ huge 1) 0))) 'index-out-of-range)
+(check "limit: copy 1s far up into a positive number" (error-code (lambda () (bitwise-copy-bit-field 0 0 huge -1))) 'index-out-of-range)
 (check "error: index beyond the fixnums" (error-code (lambda () (bitwise-bit-field 5 0 (expt 2 70)))) 'index-out-of-range)
 (check "error: start > end" (error-code (lambda () (bitwise-bit-field 5 3 2))) 'index-out-of-range)
 (check "error: negative index" (error-code (lambda () (bitwise-bit-field 5 -1 2))) 'wrong-type-argument)
