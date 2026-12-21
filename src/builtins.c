@@ -2858,7 +2858,7 @@ static val_t prim_wind_push(int ac, val_t *av, void *ud) {
 
 static val_t prim_wind_pop(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (!vis_cptr(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%wind-pop: not a wind frame");
+    if (!vis_cptr(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%wind-pop: not a wind frame");
     wind_scheme_pop((WindFrame *)as_cptr(av[0])->ptr);
     return V_VOID;
 }
