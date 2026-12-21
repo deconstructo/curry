@@ -43,12 +43,12 @@
 (check "a-protect"    a-protect    16777216)
 (check "a-italic"     a-italic     2147483648)
 
-;; Distinct, non-overlapping bits — combining any two via bitwise-or (as
+;; Distinct, non-overlapping bits — combining any two via bitwise-ior (as
 ;; with-attributes' docstring recommends) must not collide.
 (check "bold and underline don't share bits"
   (bitwise-and a-bold a-underline) 0)
 (check "bold | underline round-trips through bitwise-and"
-  (bitwise-and (bitwise-or a-bold a-underline) a-bold) a-bold)
+  (bitwise-and (bitwise-ior a-bold a-underline) a-bold) a-bold)
 
 ;;; ncurses-add-string!'s 3-arg form must validate argument types, not just
 ;;; arity — (curry ffi)'s c-string marshaling silently turns a non-string

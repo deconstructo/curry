@@ -16,7 +16,7 @@ POSIX extended regular expressions using the system `<regex.h>` (glibc, musl, Da
 
 Compile a regex pattern string. Returns an opaque regex handle.
 
-`flags` defaults to `REG_EXTENDED`. Pass one of the `REG_*` constants, or combine them with `bitwise-or`.
+`flags` defaults to `REG_EXTENDED`. Pass one of the `REG_*` constants, or combine them with `bitwise-ior`.
 
 ```scheme
 (define rx (regex-compile "[A-Z][a-z]+"))

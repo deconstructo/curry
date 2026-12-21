@@ -75,7 +75,7 @@
        (< -1 iw) (< iw DW)))
 
 (define (open-bit! idx bit)
-  (vector-set! *cells* idx (bitwise-or (vector-ref *cells* idx) bit)))
+  (vector-set! *cells* idx (bitwise-ior (vector-ref *cells* idx) bit)))
 
 (define (passage? ix iz iw bit)
   (and (in-bounds? ix iz iw)

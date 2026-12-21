@@ -56,7 +56,7 @@ syn keyword curryBuiltin %rtd-set-mutator! %rtd-set-predicate! %signal %sym-expr
 syn keyword curryBuiltin = > >= D abs abundant? acos acosh actor-alive? actor-id actor-set-name! actor-stats
 syn keyword curryBuiltin actor? angle append apply arithmetic-shift asin asinh assoc assoc-laguerre assoc-legendre assq assume!
 syn keyword curryBuiltin assv atan atanh atomically auto-diff bell bernoulli bessel-i bessel-j bessel-k bessel-y best-rational-approx
-syn keyword curryBuiltin beta big-omega bignum? binary-port? binomial bitwise-and bitwise-not bitwise-or bitwise-xor boolean=? boolean? breakpoint
+syn keyword curryBuiltin beta big-omega bignum? binary-port? binomial bitwise-and bitwise-ior bitwise-not bitwise-xor boolean=? boolean? breakpoint
 syn keyword curryBuiltin bytevector bytevector-append bytevector-copy bytevector-copy! bytevector-length bytevector-u8-ref bytevector-u8-set! bytevector? caaaar caaadr caaar caadar
 syn keyword curryBuiltin caaddr caadr caar cadaar cadadr cadar caddar cadddr caddr cadr call-with-current-continuation call-with-input-file
 syn keyword curryBuiltin call-with-output-file call-with-port call-with-precision call-with-values call/cc can-assume? car carmichael catalan cdaaar cdaadr cdaar

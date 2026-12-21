@@ -307,14 +307,14 @@ void main() {
                      (mant-i (inexact->exact
                                (floor (* (/ ax (expt 2.0 -126)) (expt 2.0 23)))))
                      (mant-i (arithmetic-shift mant-i (- shift))))
-                (store! (bitwise-or sign (max 0 (min #x7fffff mant-i)))))
+                (store! (bitwise-ior sign (max 0 (min #x7fffff mant-i)))))
               (let* ((mant-i (inexact->exact
                                (round (* (- (/ ax (expt 2.0 e-raw)) 1.0) (expt 2.0 23)))))
                      ;; mant-i = 2^23 at exact powers of 2 — carry into exponent
                      (e-raw  (if (= mant-i (expt 2 23)) (+ e-raw 1) e-raw))
                      (mant-i (if (= mant-i (expt 2 23)) 0 mant-i))
                      (biased (+ e-raw 127)))
-                (store! (bitwise-or sign
+                (store! (bitwise-ior sign
                                     (arithmetic-shift (max 0 (min 255 biased)) 23)
                                     (max 0 (min #x7fffff mant-i))))))))))
 

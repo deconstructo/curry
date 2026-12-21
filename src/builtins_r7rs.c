@@ -10,7 +10,7 @@
 /* Bitwise */
 static val_t prim_bitand(int ac, val_t *av, void *ud) {(void)ud; val_t r=ac?av[0]:vfix(-1); for(int i=1;i<ac;i++) r=num_bitand(r,av[i]); return r;}
 
-static val_t prim_bitor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitor(r,av[i]); return r;}
+static val_t prim_bitior(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitor(r,av[i]); return r;}
 
 static val_t prim_bitxor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0); for(int i=0;i<ac;i++) r=num_bitxor(r,av[i]); return r;}
 
@@ -51,11 +51,15 @@ static val_t prim_fold_right(int ac, val_t *av, void *ud) {
 }
 
 void builtins_r7rs_register(val_t env) {
-    /* SRFI 151, (scheme bitwise), Tangerine edition. SRFI 151 calls
-     * bitwise-or bitwise-ior; bitwise-or is curry's name for it. */
-    DEF("bitwise-and",prim_bitand,0,-1); DEF("bitwise-or",prim_bitor,0,-1);
+    /* SRFI 151, (scheme bitwise), Tangerine edition; bitwise-ior is also
+     * R6RS and SRFI 60. */
+    DEF("bitwise-and",prim_bitand,0,-1); DEF("bitwise-ior",prim_bitior,0,-1);
     DEF("bitwise-xor",prim_bitxor,0,-1); DEF("bitwise-not",prim_bitnot,1,1);
     DEF("arithmetic-shift",prim_shl,2,2);
+    /* bitwise-or: curry's old name for bitwise-ior, which no standard uses.
+     * Deprecated in the release after 1.42.0; removed in the one after that.
+     * Bound to the same procedure, so eq? and procedure-name see one. */
+    env_define(env, sym_intern_cstr("bitwise-or"), env_lookup(env, sym_intern_cstr("bitwise-ior")));
 
     /* SRFI 1, (scheme list), Red edition. fold-right takes one list only;
      * SRFI 1 allows several. */

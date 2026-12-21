@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Added: `bitwise-ior`; `bitwise-or` is deprecated.** `bitwise-ior` is the name SRFI 151 (R7RS-large `(scheme bitwise)`), R6RS and SRFI 60 use for inclusive or; curry called it `bitwise-or`, which no standard defines. `bitwise-or` is now the same procedure under its old name, so existing code keeps working, and it will be removed in the release after next: change `bitwise-or` to `bitwise-ior`. The Akkadian names *ištēn-ṣibtim* and 𒀸𒁹𒁹𒁹 now name `bitwise-ior`. One visible difference: `(procedure-name bitwise-or)` is now `bitwise-ior`. Every use in curry's libraries, tests, examples and documentation is changed. `docs/reference/language.md` no longer lists `bit-and`, `bit-or`, `bit-xor` and `bit-not`, which never existed (#849).
+
 **Fixed: re-entering a continuation captured inside `guard` blamed "a C primitive that calls back (filter, ...)" (#843).** A `call/cc` inside a `guard` body is an escape only (`docs/reference/language.md`). The error for entering it later now says it was captured inside a guard body; one captured under a C primitive that calls back into Scheme names that primitive (`vector-for-each`, `with-read-lock`, ...). The words "(prototype limit)" are gone from the continuation errors.
 
 ### 1.42.0 - 2026-12-21

@@ -321,7 +321,7 @@
 (define (ncurses-attr-off! win attr) (%nc-wattroff (ncurses-window-cptr win) attr))
 (define (ncurses-attr-set! win attr) (%nc-wattrset (ncurses-window-cptr win) attr))
 
-;; (with-attributes win (bitwise-or a-bold a-underline) body ...) — applies
+;; (with-attributes win (bitwise-ior a-bold a-underline) body ...) — applies
 ;; attr for body, then always turns it back off, even if body raises.
 (define-syntax with-attributes
   (syntax-rules ()

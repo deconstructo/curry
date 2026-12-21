@@ -203,7 +203,7 @@
         acc
         (let ((e (assq (car fs) table)))
           (if e
-              (loop (cdr fs) (bitwise-or acc (cdr e)))
+              (loop (cdr fs) (bitwise-ior acc (cdr e)))
               (error (string-append "sdl3: unknown " what " flag:") (car fs)))))))
 
 ;;; (sdl-init! [flags]) — flags: a symbol or list from audio video joystick haptic
@@ -576,7 +576,7 @@
   (let loop ((m mods) (acc 0))
     (if (null? m)
         acc
-        (loop (cdr m) (bitwise-or acc (%number-of (car m) %mod-table "modifier"))))))
+        (loop (cdr m) (bitwise-ior acc (%number-of (car m) %mod-table "modifier"))))))
 
 (define (%button-number b)
   (if (exact-integer? b) b (%number-of b %mouse-buttons "mouse button")))
@@ -602,7 +602,7 @@
                           (if (null? b)
                               acc
                               (loop (cdr b)
-                                    (bitwise-or acc (arithmetic-shift 1 (- (%button-number (car b)) 1))))))))
+                                    (bitwise-ior acc (arithmetic-shift 1 (- (%button-number (car b)) 1))))))))
       ((mouse-button)                          ; (mouse-button down? button x y clicks)
        (%put-u32! ev 0 (if (list-ref e 1) 1025 1026))
        (%put-u8! ev 24 (%button-number (list-ref e 2)))
