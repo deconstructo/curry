@@ -121,7 +121,7 @@ How it works, and where it stops:
 - A continuation covers the rest of its own top-level form. Calling it from a later form re-runs the rest of the form that captured it and returns from the form that called it (the REPL does the same).
 - A `call/cc` that has not returned is an **escape** and works from anywhere, as before. Once it has returned, entering the continuation **re-enters** the copy of the frames it took at the capture, and that has more conditions:
   - It must be entered on the thread that captured it, with no `guard` or `with-exception-handler` active, neither when it was captured nor when it is entered (see `docs/thoughts/handlers-and-continuations-2026-12-20.md`), and without leaving or entering a C cleanup (`with-output-to-file`, `call-with-port`, `atomically`, `with-read-lock`, ...). Otherwise it raises `continuation-expired` and says which condition failed. `dynamic-wind` and `with-mutex` are not such cleanups: their thunks run.
-  - A `call/cc` made *inside* a C primitive that calls back into Scheme (`filter`, `fold-left`, `call-with-port`, ...; `sort` from `(srfi 95)` is Scheme and is not one of them), or called as a value from C (`call/cc` handed to a C primitive that calls it), has no copy. It is an escape only: calling it after its `call/cc` has returned raises `continuation-expired`. `map`, `for-each`, `vector-map`, `apply`, `call-with-values`, `dynamic-wind` and `with-mutex` are not in that list.
+  - A `call/cc` made *inside* a C primitive that calls back into Scheme (`filter`, `call-with-port`, ...; `sort` from `(srfi 95)` is Scheme and is not one of them), or called as a value from C (`call/cc` handed to a C primitive that calls it), has no copy. It is an escape only: calling it after its `call/cc` has returned raises `continuation-expired`. `map`, `for-each`, `vector-map`, `fold-left`, `fold-right`, `apply`, `call-with-values`, `dynamic-wind` and `with-mutex` are not in that list.
   - A continuation captured on a `map/par` worker or a pool thread cannot be entered from another thread.
 - State outside the VM is not restored: the current output port, the MPFR precision and other thread-local runtime state are what they are at the time of the call.
 - A capture copies the frames and the value stack that have run since the previous capture and shares the rest with it, so it costs about 1 µs at any depth (Release build, one `call/cc` per call). Entering a continuation after its `call/cc` returned copies the whole stack back, so that costs O(depth).
@@ -984,6 +984,8 @@ Character comparators now include the full R7RS set:
 (filter odd? '(1 2 3 4 5))
 (fold-left  + 0 '(1 2 3 4 5))
 (fold-right cons '() '(1 2 3))
+(fold-left  + 0 '(1 2) '(3 4))          ; several lists: (f acc x y), 10
+(fold-right list '() '(1 2) '(3 4))     ; (f x y acc): (1 3 (2 4 ()))
 (for-each display '(1 2 3))
 (assoc key alist)
 (assq  key alist)

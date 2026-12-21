@@ -144,6 +144,54 @@
               (%for-each3 f l (car rest) (cadr rest))
               (%for-each-many f l rest)))))
 
+;; ---- fold-left, fold-right ----
+;; R6RS (rnrs lists) and SRFI 1 / (scheme list). With several lists, f gets one
+;; element of each, and the fold stops at the end of the shortest list, as map
+;; does (R6RS asks for lists of one length; SRFI 1 allows the shortest rule).
+;; fold-left calls (f acc x ...), first element first; fold-right calls
+;; (f x ... acc), last element first.
+;; fold-left reads the cdrs after the call to f, as map does.
+
+(define (%fold-left-many f acc lists)
+  (apply %check-lists 3 lists)
+  (let loop ((ls lists) (acc acc))
+    (if (%lists-done? 3 ls)
+        acc
+        (let ((acc (apply f acc (%cars ls)))) (loop (%cdrs ls) acc)))))
+
+(define (fold-left f acc l . rest)
+  (if (null? rest)
+      (begin
+        (%check-lists 3 l)
+        (let loop ((l l) (acc acc))
+          (if (pair? l)
+              (let ((acc (f acc (car l)))) (loop (cdr l) acc))
+              (begin (%list-end 3 l) acc))))
+      (%fold-left-many f acc (cons l rest))))
+
+;; Every list is walked to its end (or the shortest one's) before f is called,
+;; so an improper list is an error before any call. The rows of elements are
+;; kept in reverse, so a long list costs no stack (#418).
+(define (%fold-right-many f acc lists)
+  (apply %check-lists 4 lists)
+  (let collect ((ls lists) (rows '()))
+    (if (%lists-done? 4 ls)
+        (let loop ((rows rows) (acc acc))
+          (if (pair? rows)
+              (loop (cdr rows) (apply f (append (car rows) (list acc))))
+              acc))
+        (collect (%cdrs ls) (cons (%cars ls) rows)))))
+
+(define (fold-right f acc l . rest)
+  (if (null? rest)
+      (begin
+        (%check-lists 4 l)
+        (let loop ((r (reverse l)) (acc acc))
+          (if (pair? r)
+              (loop (cdr r) (f (car r) acc))
+              acc)))
+      (%fold-right-many f acc (cons l rest))))
+
 ;; ---- vector-map ----
 ;; R7RS: if f returns more than once, the earlier results are not changed, so
 ;; the result vector is made from a list at the end, not filled in place.

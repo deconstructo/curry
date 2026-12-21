@@ -43,14 +43,6 @@ static val_t prim_port_position(int ac, val_t *av, void *ud) {
     return pos >= 0 ? vfix((intptr_t)pos) : V_FALSE;
 }
 
-static val_t prim_fold(int ac, val_t *av, void *ud) {
-    /* fold-left: (proc acc element) — R6RS / standard left-fold convention */
-    (void)ac;(void)ud; val_t proc=av[0], init=av[1], lst=av[2];
-    scm_check_list_arg("fold-left", lst);
-    while(vis_pair(lst)) { init=apply(proc,scm_cons(init,scm_cons(vcar(lst),V_NIL))); lst=vcdr(lst); }
-    return init;
-}
-
 /* ---- Generic record introspection ((rnrs records inspection) naming) ----
  * define-record-type only ever hands out a type-specific predicate/
  * accessor set (e.g. %record-pred? closed over one particular RTD); there
@@ -210,8 +202,7 @@ void builtins_r6rs_register(val_t env) {
     /* (rnrs io ports) */
     DEF("port-position",prim_port_position,1,1);
 
-    /* (rnrs lists). One list only; R6RS allows several. */
-    DEF("fold-left",prim_fold,3,3);
+    /* (rnrs lists): fold-left is Scheme (src/core.scm). */
 
     /* (rnrs records inspection). record-type-field-names returns a list;
      * R6RS says a vector (#846). */
