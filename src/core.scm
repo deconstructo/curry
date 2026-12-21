@@ -150,13 +150,14 @@
 ;; does (R6RS asks for lists of one length; SRFI 1 allows the shortest rule).
 ;; fold-left calls (f acc x ...), first element first; fold-right calls
 ;; (f x ... acc), last element first.
+;; fold-left reads the cdrs after the call to f, as map does.
 
 (define (%fold-left-many f acc lists)
   (apply %check-lists 3 lists)
   (let loop ((ls lists) (acc acc))
     (if (%lists-done? 3 ls)
         acc
-        (loop (%cdrs ls) (apply f acc (%cars ls))))))
+        (let ((acc (apply f acc (%cars ls)))) (loop (%cdrs ls) acc)))))
 
 (define (fold-left f acc l . rest)
   (if (null? rest)
@@ -164,7 +165,7 @@
         (%check-lists 3 l)
         (let loop ((l l) (acc acc))
           (if (pair? l)
-              (loop (cdr l) (f acc (car l)))
+              (let ((acc (f acc (car l)))) (loop (cdr l) acc))
               (begin (%list-end 3 l) acc))))
       (%fold-left-many f acc (cons l rest))))
 
