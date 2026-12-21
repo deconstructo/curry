@@ -1563,7 +1563,7 @@ static val_t map_pool(const char *who, val_t proc, val_t lst, int n) {
 }
 
 /* Names for the helpers below, which Scheme (src/core.scm) calls with a code. */
-static const char *const core_who[] = { "map", "for-each", "map/par" };
+static const char *const core_who[] = { "map", "for-each", "map/par", "fold-left", "fold-right" };
 
 static const char *core_who_arg(val_t code) {
     if (!vis_fixnum(code) || vunfix(code) < 0 || vunfix(code) >= (intptr_t)(sizeof core_who / sizeof *core_who))

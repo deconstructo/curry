@@ -137,6 +137,33 @@
 (check "fold-right does not change its argument"
        (let ((l (list 1 2 3))) (fold-right cons '() l) l) '(1 2 3))
 
+;;; ---- fold-left and fold-right over several lists (#852: one list only) ----
+(check "fold-left, two lists" (fold-left + 0 '(1 2) '(3 4)) 10)
+(check "fold-left, argument order" (fold-left list 'z '(1 2) '(3 4)) '((z 1 3) 2 4))
+(check "fold-left, three lists" (fold-left list 'z '(1) '(2) '(3)) '(z 1 2 3))
+(check "fold-left, five lists" (fold-left list 'z '(1 2) '(3 4) '(5 6) '(7 8) '(9 10))
+       '((z 1 3 5 7 9) 2 4 6 8 10))
+(check "fold-left stops at the shortest list" (fold-left + 0 '(1 2 3) '(10 20)) 33)
+(check "fold-left with an empty list" (fold-left + 7 '(1 2) '()) 7)
+(check "fold-left with a circular list next to a finite one" (fold-left + 0 '(1 2 3 4) circ) 17)
+(check "fold-right, two lists" (fold-right list '() '(1 2) '(3 4)) '(1 3 (2 4 ())))
+(check "fold-right, three lists" (fold-right list 'z '(1 2) '(3 4) '(5 6)) '(1 3 5 (2 4 6 z)))
+(check "fold-right, five lists" (fold-right list 'z '(1) '(2) '(3) '(4) '(5)) '(1 2 3 4 5 z))
+(check "fold-right stops at the shortest list" (fold-right list 'z '(1 2 3) '(4 5)) '(1 4 (2 5 z)))
+(check "fold-right with an empty list" (fold-right + 7 '(1 2) '()) 7)
+(check "fold-right with a circular list next to a finite one"
+       (fold-right (lambda (a b acc) (cons (list a b) acc)) '() '(1 2) circ) '((1 1) (2 2)))
+(check "fold-right over two long lists" (fold-right (lambda (a b acc) (+ a b acc)) 0 million million)
+       999999000000)
+(check "fold-left: a number among the lists" (raises? (lambda () (fold-left + 0 '(1) 5))) #t)
+(check "fold-right: a number among the lists" (raises? (lambda () (fold-right + 0 '(1) 5))) #t)
+(check "fold-left: only circular lists" (raises? (lambda () (fold-left + 0 circ circ))) #t)
+(check "fold-right: an improper list among the lists, nothing is called"
+       (let ((n 0)) (guard (e (#t n)) (fold-right (lambda (x y a) (set! n (+ n 1))) 0 '(1 2) '(3 . 4)))) 0)
+(check "fold-left: an improper list among the lists" (raises? (lambda () (fold-left list 0 '(1 2) '(3 . 4)))) #t)
+(check "fold-left: Akkadian name, two lists" (𒇲𒆠 + 0 '(1 2) '(3 4)) 10)
+(check "fold-right: Akkadian name, two lists" (lapātum-imittam list 0 '(1) '(2)) '(1 2 0))
+
 ;;; ---- string-map (#419: it was not defined) ----
 (check "string-map" (string-map char-upcase "abc") "ABC")
 (check "string-map over the empty string" (string-map char-upcase "") "")

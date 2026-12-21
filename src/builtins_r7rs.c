@@ -58,17 +58,6 @@ static val_t prim_filter(int ac, val_t *av, void *ud) {
     return scm_reverse(r);
 }
 
-static val_t prim_fold_right(int ac, val_t *av, void *ud) {
-    /* fold-right: (proc element acc), last element first. Walks a reversed
-     * copy of the list in a loop: one C call per element, with no stack
-     * check, was a segmentation fault on a long list (#418). */
-    (void)ac;(void)ud; val_t proc=av[0], acc=av[1];
-    scm_check_list_arg("fold-right", av[2]);
-    for (val_t r = scm_reverse(av[2]); vis_pair(r); r = vcdr(r))
-        acc = apply(proc, scm_cons(vcar(r), scm_cons(acc, V_NIL)));
-    return acc;
-}
-
 void builtins_r7rs_register(val_t env) {
     /* SRFI 151, (scheme bitwise), Tangerine edition; bitwise-ior is also
      * R6RS and SRFI 60. */
@@ -82,7 +71,6 @@ void builtins_r7rs_register(val_t env) {
      * Bound to the same procedure, so eq? and procedure-name see one. */
     env_define(env, sym_intern_cstr("bitwise-or"), env_lookup(env, sym_intern_cstr("bitwise-ior")));
 
-    /* SRFI 1, (scheme list), Red edition. fold-right takes one list only;
-     * SRFI 1 allows several. */
-    DEF("filter",prim_filter,2,2); DEF("fold-right",prim_fold_right,3,3);
+    /* SRFI 1, (scheme list), Red edition. fold-right is Scheme (src/core.scm). */
+    DEF("filter",prim_filter,2,2);
 }

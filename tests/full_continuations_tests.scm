@@ -66,6 +66,24 @@
       (if (< n 3) (k n) (list v n)))))
 (check "tail position capture" (t5) '(2 3))
 
+;; fold-left and fold-right are Scheme (src/core.scm, #852), so a continuation
+;; captured in f can be re-entered; the C versions refused it. The fold goes on
+;; from the captured element with the accumulator it had there.
+(define (re-enter-fold fold . lists)
+  (let ((k #f) (n 0))
+    (let ((r (apply fold
+                    (lambda (acc x . more)
+                      (+ acc (if (= x 2) (call/cc-full (lambda (c) (set! k c) x)) x)))
+                    0 lists)))
+      (set! n (+ n 1))
+      (if (< n 3) (k 100) (list r n)))))
+(define (right-to-left f) (lambda (g acc . lists)
+                            (apply f (lambda args (apply g (car (reverse args)) (reverse (cdr (reverse args))))) acc lists)))
+(check "re-enter fold-left" (re-enter-fold fold-left '(1 2 3)) '(104 3))
+(check "re-enter fold-left, two lists" (re-enter-fold fold-left '(1 2 3) '(a b c)) '(104 3))
+(check "re-enter fold-right" (re-enter-fold (right-to-left fold-right) '(1 2 3)) '(104 3))
+(check "re-enter fold-right, two lists" (re-enter-fold (right-to-left fold-right) '(1 2 3) '(a b c)) '(104 3))
+
 ;; through a C frame: refused, not a crash
 (define (through-map) (map (lambda (x) (call/cc-full (lambda (c) c))) '(1 2)))
 (check "refused through map"
