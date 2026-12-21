@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797819045279,
+  "lastUpdate": 1797822095935,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -35839,6 +35839,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 54.698,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "007d3a3e793e1a26926039bf1fdd6327803c475a",
+          "message": "Merge pull request #844 from deconstructo/fix/843-callcc-guard-message\n\ncontinuations: say why an escape-only continuation got no copy (#843)",
+          "timestamp": "2026-12-21T13:59:19+11:00",
+          "tree_id": "e3cc63f572b70371b809ee0c67c2353d6d0e2acb",
+          "url": "https://github.com/deconstructo/curry/commit/007d3a3e793e1a26926039bf1fdd6327803c475a"
+        },
+        "date": 1797822094285,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.106,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.029,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 90.689,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 89.85,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 40.711,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 49.493,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 42.214,
             "unit": "ms"
           }
         ]
