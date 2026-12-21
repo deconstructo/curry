@@ -515,6 +515,17 @@ if(TARGET curry_jupyter)
     endif()
 endif()
 
+# The editor grammars and the LSP table list every global of a build with
+# both the JIT and the FFI; only such a build can check them (#850).
+if(BUILD_LLVM AND BUILD_FFI)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor_syntax_current
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen-editor-syntax.py
+                    --check --curry $<TARGET_FILE:curry>)
+    endif()
+endif()
+
 if(BUILD_LLVM)
     add_test(NAME jit COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_tests.scm)
     add_test(NAME jit_keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/jit_keyword_shadowing_tests.scm)

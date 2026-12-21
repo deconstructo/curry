@@ -197,6 +197,20 @@ expected_srfis=$( (ls "$srfi_dir" | sed -En 's/^([0-9]+)\.s(ld|cm)$/\1/p'; echo 
 actual_srfis=$(sed -n 's/^(scheme\.srfi \(.*\))$/\1/p' <<<"$out" | tr ' ' '\n' | sort -n | tr '\n' ' ')
 check "-V scheme.srfi matches lib/curry/modules/srfi" "$actual_srfis" "$expected_srfis"
 
+# ─── --list-globals (read by tools/gen-editor-syntax.py, #850) ────────────────
+
+out=$("$CURRY" --list-globals 2>&1); rc=$?
+check "--list-globals exits 0" "$rc" "0"
+# A C builtin, a core.scm definition, a port parameter, an env_define alias,
+# a global macro and a constant, each with its kind.
+for line in "car	procedure" "map	procedure" "dynamic-wind	procedure" \
+            "current-output-port	procedure" "bitwise-length	procedure" \
+            "syntax-case	syntax" "pi	value"; do
+    check_contains "--list-globals has '$line'" "$out" "$line"
+done
+bad=$(grep -cv '^[^	]*	\(procedure\|syntax\|value\)$' <<<"$out" || true)
+check "--list-globals: every line is name<TAB>kind" "$bad" "0"
+
 # ─── Shebang handling in .scm files ───────────────────────────────────────────
 
 out=$("$CURRY" "$SHEBANG_SCM")

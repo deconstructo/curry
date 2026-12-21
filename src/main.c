@@ -638,8 +638,27 @@ static void usage(const char *argv0) {
         "                    or speedscope (implies --sample-profile)\n"
         "  --clear-cache     Delete any existing .scc cache for the script being\n"
         "                    run (in ~/.cache/curry) before compiling,\n"
-        "                    forcing a fresh compile instead of a stale cache hit\n",
+        "                    forcing a fresh compile instead of a stale cache hit\n"
+        "  --list-globals    Print every name in the global environment at start-up,\n"
+        "                    one \"name<TAB>kind\" line each (kind: procedure,\n"
+        "                    syntax or value), and exit\n",
         argv0);
+}
+
+/* --list-globals: every binding of the global environment as the runtime has
+ * it after start-up (builtins, core.scm, Akkadian aliases), one
+ * "name<TAB>kind" line each, in the frame's order. tools/gen-editor-syntax.py
+ * reads this instead of searching the C sources for registrations (#850). */
+static void list_globals(FILE *out) {
+    val_t *syms, *vals;
+    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
+    for (uint32_t i = 0; i < n; i++) {
+        val_t v = vals[i];
+        const char *kind = vis_syntax(v) ? "syntax"
+                         : (vis_proc(v) || vis_bcclosure(v) || vis_param(v)) ? "procedure"
+                         : "value";
+        fprintf(out, "%s\t%s\n", sym_cstr(syms[i]), kind);
+    }
 }
 
 /* Parse a size string like "256M", "1G", "512K", or a plain integer (bytes). */
@@ -692,6 +711,7 @@ static int curry_main(int argc, char **argv) {
         { "sample-profile",  no_argument,       NULL, 0   },
         { "sample-collapsed", required_argument, NULL, 0  },
         { "clear-cache",     no_argument,       NULL, 0   },
+        { "list-globals",    no_argument,       NULL, 0   },
         { NULL, 0, NULL, 0 }
     };
 
@@ -742,6 +762,10 @@ static int curry_main(int argc, char **argv) {
                 start_sample_profile(optarg);
             else if (!strcmp(long_opts[long_idx].name, "clear-cache"))
                 clear_cache_flag = true;
+            else if (!strcmp(long_opts[long_idx].name, "list-globals")) {
+                list_globals(stdout);
+                return 0;
+            }
             break;   /* --gc / --gc-nursery-size: checked in the first pass */
         case 'v':
             printf("Curry Scheme %s (R7RS)" LLVM_TAG FFI_TAG "\n", CURRY_VERSION);
