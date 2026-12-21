@@ -1,0 +1,67 @@
+diff --git a/src/vm.c b/src/vm.c
+index 8afd286c..d09d843b 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -591,6 +591,25 @@ static inline void vm_maybe_jit(BcClosure *cl) {
+     maybe_jit_bcc(cl);   /* marks closures the JIT refuses V_FALSE (jit_gate) */
+ }
+ 
++/* ── TEMPORARY: closure/upvalue allocation counters (measurement only) ── */
++#include <stdatomic.h>
++static _Atomic uint64_t as_cl_n, as_cl_bytes, as_cl_by_caps[9];
++static _Atomic uint64_t as_up_new, as_up_bytes, as_up_reused, as_up_encl, as_up_snap;
++#define AS_ADD(c, v) atomic_fetch_add_explicit(&(c), (v), memory_order_relaxed)
++__attribute__((destructor)) static void alloc_stats_report(void) {
++    if (!getenv("CURRY_ALLOC_STATS")) return;
++    fprintf(stderr, "ALLOCSTATS total_bytes=%llu cl_n=%llu cl_bytes=%llu "
++            "up_new=%llu up_bytes=%llu up_reused=%llu up_encl=%llu up_snap=%llu caps=",
++            (unsigned long long)GC_get_total_bytes(),
++            (unsigned long long)as_cl_n, (unsigned long long)as_cl_bytes,
++            (unsigned long long)as_up_new, (unsigned long long)as_up_bytes,
++            (unsigned long long)as_up_reused, (unsigned long long)as_up_encl,
++            (unsigned long long)as_up_snap);
++    for (int i = 0; i < 9; i++)
++        fprintf(stderr, "%s%llu", i ? "," : "", (unsigned long long)as_cl_by_caps[i]);
++    fprintf(stderr, "\n");
++}
++
+ /* ── BcClosure allocation ────────────────────────────────────────────── */
+ 
+ BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
+@@ -603,6 +622,8 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
+     cl->upval_count = nupvals;
+     cl->jit_val     = V_VOID;
+     for (int i = 0; i < nupvals; i++) cl->upvals[i] = NULL;
++    AS_ADD(as_cl_n, 1); AS_ADD(as_cl_bytes, GC_size(cl));
++    AS_ADD(as_cl_by_caps[nupvals < 8 ? nupvals : 8], 1);
+     return cl;
+ }
+ 
+@@ -614,9 +635,10 @@ static Upvalue *open_upvalue(val_t *slot) {
+     Upvalue *prev = NULL;
+     Upvalue *up   = vm->open_upvalues;
+     while (up && up->location > slot) { prev = up; up = up->next; }
+-    if (up && up->location == slot) return up;   /* already open */
++    if (up && up->location == slot) { AS_ADD(as_up_reused, 1); return up; }   /* already open */
+ 
+     Upvalue *n  = CURRY_NEW_PINNED(Upvalue);
++    AS_ADD(as_up_new, 1); AS_ADD(as_up_bytes, GC_size(n));
+     n->hdr.type = T_UPVALUE; n->hdr.flags = 0; n->hdr.fwd = 0;
+     n->location = slot;
+     n->closed   = V_VOID;
+@@ -679,6 +701,7 @@ BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc) {
+     for (int i = 0; i < bc->upval_count; i++) {
+         Upvalue *up  = bc->upvals[i];
+         Upvalue *snap = CURRY_NEW_PINNED(Upvalue);
++        AS_ADD(as_up_snap, 1); AS_ADD(as_up_bytes, GC_size(snap));
+         snap->hdr.type = T_UPVALUE; snap->hdr.flags = 0; snap->hdr.fwd = 0;
+         snap->closed = *up->location;
+         snap->location = &snap->closed;
+@@ -1606,6 +1629,7 @@ static inline BcClosure *make_closure_capturing(BcClosure *encl, val_t *slots,
+     for (int i = 0; i < ch->upval_count; i++) {
+         uint8_t is_local = caps[2 * i];
+         uint8_t idx      = caps[2 * i + 1];
++        if (!is_local) AS_ADD(as_up_encl, 1);
+         cl->upvals[i] = is_local ? open_upvalue(&slots[idx]) : encl->upvals[idx];
+     }
+     return cl;
