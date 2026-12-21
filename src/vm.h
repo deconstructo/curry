@@ -161,6 +161,10 @@ typedef struct VM {
     val_t         pend_cc;
     val_t        *pend_cc_sp;                     /* vm->sp at the call; NULL when nothing is pending */
     int           pend_cc_frames;                 /* vm->frame_count at the call */
+    /* When pend_cc is #f: why that call/cc gets no copy (a static string, or a
+     * primitive's name if pend_cc_why_prim), for its continuation's error (#843). */
+    const char   *pend_cc_why;
+    bool          pend_cc_why_prim;
 
     /* Registry of live VMs, read by the GC root callback in vm.c. Only
      * changed while holding Boehm's allocation lock. */

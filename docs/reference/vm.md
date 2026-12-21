@@ -617,9 +617,9 @@ after later captures shared with them. See
 
 ## Known limitations
 
-- **`call/cc`**: full re-entrant continuations, except one captured under a
-  C primitive that calls back into Scheme, which is an
-  escape only (see "Continuations today" above and `language.md`).
+- **`call/cc`**: full re-entrant continuations, except one captured inside a
+  `guard` body or under a C primitive that calls back into Scheme, which is an
+  escape only, and one entered while a handler is active (see "Continuations today" above and `language.md`).
 - **Jump range**: jump targets are 16-bit absolute offsets, limiting chunk
   size to 65535 bytes.  Extremely large generated functions may hit this
   limit.

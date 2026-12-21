@@ -1,5 +1,9 @@
 # Changelog
 
+### Unreleased
+
+**Fixed: re-entering a continuation captured inside `guard` blamed "a C primitive that calls back (filter, ...)" (#843).** A `call/cc` inside a `guard` body is an escape only (`docs/reference/language.md`). The error for entering it later now says it was captured inside a guard body; one captured under a C primitive that calls back into Scheme names that primitive (`vector-for-each`, `with-read-lock`, ...). The words "(prototype limit)" are gone from the continuation errors.
+
 ### 1.42.0 - 2026-12-21
 
 **Documentation: a continuation cannot be re-entered while `guard` or `with-exception-handler` is active.** `docs/reference/language.md` said re-entry worked inside the same `guard` body. It does not, in either direction: a `call/cc` made inside such a body is an escape only, and entering a continuation from inside one raises `continuation-expired`. The error message for the first case names the wrong cause (#843).

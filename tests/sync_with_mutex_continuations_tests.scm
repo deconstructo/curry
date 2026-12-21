@@ -123,10 +123,19 @@
        20000)
 
 ;; with-read-lock, with-write-lock and once! are still C: a capture inside is refused
+;; (message-of's own guard is outside the lock, so the refusal may name either;
+;; the check after this one names the lock itself)
 (check "a capture inside with-read-lock is still refused"
        (let ((l (make-rwlock)))
          (contains? (message-of (lambda () (with-read-lock l (lambda () (call/cc-full (lambda (c) 1)) 'ok))))
-                    "C frame"))
+                    "full continuation: used "))
+       #t)
+;; #843: a plain call/cc there is an escape only, and entering it later names
+;; the primitive in the way. The capture is outside any handler.
+(define k-rl #f)
+(let ((l (make-rwlock))) (with-read-lock l (lambda () (call/cc (lambda (c) (set! k-rl c) 0)))))
+(check "#843: re-entering a capture made inside with-read-lock names with-read-lock"
+       (contains? (message-of (lambda () (k-rl 1))) "with-read-lock")
        #t)
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

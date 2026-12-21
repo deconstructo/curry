@@ -455,7 +455,9 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
     }
 }
 
-int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci) {
+/* The offset of the instruction that ends exactly at ip, found by decoding
+ * from the start of the chunk; -1 if ip is not on an instruction boundary. */
+static int chunk_instr_ending_at(const Chunk *c, const uint8_t *ip) {
     if (!c || !c->code || ip <= c->code || ip > c->code + c->code_len) return -1;
     int target = (int)(ip - c->code), pc = 0, last = -1;
     while (pc < target) {
@@ -464,7 +466,17 @@ int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *calle
         last = pc;
         pc += 1 + n;
     }
-    if (pc != target || last < 0) return -1;
+    return pc == target ? last : -1;
+}
+
+int chunk_op_ending_at(const Chunk *c, const uint8_t *ip) {
+    int last = chunk_instr_ending_at(c, ip);
+    return last < 0 ? -1 : opcode_narrow(c->code[last]);
+}
+
+int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci) {
+    int last = chunk_instr_ending_at(c, ip);
+    if (last < 0) return -1;
     uint8_t op = c->code[last];
     const int opn = opcode_narrow(op), iw = opn != op ? 2 : 1;
     if (global_ci) *global_ci = -1;

@@ -94,6 +94,29 @@
 (check "string-for-each of a full continuation names the C frame"
        (mentions? (message-of (lambda () (string-for-each saved-k "ab"))) "C frame") #t)
 
+;; #843: an escape-only continuation says why it got no copy. A call/cc inside a
+;; guard body is one (the body runs under guard's own call/cc, called from C),
+;; and its message named "a C primitive that calls back (filter, ...)" instead.
+;; The captures are made at top level, outside message-of's own guard; only the
+;; entry, which raises at once, is inside it.
+(define k843 #f)
+(define (cap843) (call/cc (lambda (c) (set! k843 c) 0)))
+(define (enter843) (message-of (lambda () (k843 1))))
+(guard (e (#t #f)) (cap843))
+(define guard-msg (enter843))
+(check "#843: re-entry of a capture in a guard body names the guard body"
+       (mentions? guard-msg "guard body") #t)
+(check "#843: re-entry of a capture in a guard body does not blame filter"
+       (mentions? guard-msg "filter") #f)
+(vector-for-each (lambda (x) (cap843)) (vector 1))
+(define vfe-msg (enter843))
+(check "#843: re-entry of a capture under a C primitive names that primitive"
+       (mentions? vfe-msg "vector-for-each") #t)
+(check "#843: no message says prototype limit"
+       (or (mentions? guard-msg "prototype") (mentions? vfe-msg "prototype")
+           (mentions? (message-of (lambda () (string-for-each saved-k "ab"))) "prototype"))
+       #f)
+
 ;; another thread has its own VM: entering this copy there must be refused
 (define (t-thread)
   (let ((k #f))
