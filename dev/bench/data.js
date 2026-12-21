@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797840935148,
+  "lastUpdate": 1797842279020,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -36134,6 +36134,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 102.839,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "968084de440a24d3ac485fccc94f69a35f7a07ba",
+          "message": "Merge pull request #855 from deconstructo/fix/850-editor-names-from-runtime\n\nEditor grammars and LSP table from the runtime's globals (curry --list-globals)",
+          "timestamp": "2026-12-21T19:37:22+11:00",
+          "tree_id": "af0f37b9b588b814338d8d572998a4e250ef79d2",
+          "url": "https://github.com/deconstructo/curry/commit/968084de440a24d3ac485fccc94f69a35f7a07ba"
+        },
+        "date": 1797842277177,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.193,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.28,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 96.74,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 94.278,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.313,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 52.908,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 47.052,
             "unit": "ms"
           }
         ]
