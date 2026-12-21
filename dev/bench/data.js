@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797833770385,
+  "lastUpdate": 1797840935148,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -36075,6 +36075,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 101.174,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "34da85f2541b51b6db7438099a8b9fea1b38a5f5",
+          "message": "Merge pull request #856 from deconstructo/fix/852-fold-several-lists\n\nfold-left, fold-right: several lists, written in Scheme",
+          "timestamp": "2026-12-21T19:14:42+11:00",
+          "tree_id": "48e2ef7d5c7911093a6f1467e3fe95b7984ab2e2",
+          "url": "https://github.com/deconstructo/curry/commit/34da85f2541b51b6db7438099a8b9fea1b38a5f5"
+        },
+        "date": 1797840932886,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 24.286,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 8.759,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 190.683,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 222.046,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 69.714,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 115.221,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 102.839,
             "unit": "ms"
           }
         ]
