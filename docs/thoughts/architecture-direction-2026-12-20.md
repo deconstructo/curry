@@ -1,6 +1,6 @@
 # Architecture direction (2026-12-20)
 
-Status: proposal, 2026-12-20. **No code has changed and nothing here is decided.** This note:
+Status: proposal, 2026-12-20. **No code has changed.** Two of the questions in section 5 were decided on 2026-12-22 (see there); the order of the steps and the benchmark programs are still open. This note:
 - measures curry against Chez, Gambit, Racket and Chicken;
 - names the weak points of the architecture;
 - proposes an order for fixing them.
@@ -224,6 +224,8 @@ Libraries and top-level programs become compilation units. A binding imported in
 
 A softer version is possible: such a redefinition is allowed, but only takes effect in code compiled after it, as in Chez. Its cost is that the same name can mean two things during one run.
 
+**Decided 2026-12-22 (Scáth): follow Chez.** A redefinition is allowed and takes effect only in code compiled after it.
+
 ### Step 2. Compile procedures from the IR to native code (fixes W2, W3)
 
 Compile from the IR that `ir_lower.c` already builds, not from bytecode:
@@ -255,7 +257,9 @@ This means:
 - allocation per thread with no global lock;
 - then generational or concurrent marking.
 
-This is either an allocator of our own under Boehm or a collector of our own. The decision is open: Boehm is the current choice (`docs/reference/gc.md`).
+This is either an allocator of our own under Boehm or a collector of our own.
+
+**Decided 2026-12-22 (Scáth): start with an allocator of our own under Boehm.** Boehm stays the collector (`docs/reference/gc.md`). A collector of our own is not ruled out for later.
 
 **Breaking-change candidate.** Changing the object layout breaks the binary interface for C modules that read `Hdr` or object fields directly. Every C module would have to be rebuilt, and any that hard-code offsets would have to be fixed. Code that uses the FFI through `curry_ffi.h` should not be affected. I have not checked this yet.
 
@@ -269,8 +273,8 @@ The estimates are my judgement. After each step, this suite is run again to chec
 
 ## 5. Questions for Scáth
 
-1. Step 1: should a redefinition of an imported name be an error, or take effect only for code compiled afterwards (the Chez way)?
-2. Step 4: an allocator of our own under Boehm first, or straight to a collector of our own?
+1. Step 1: should a redefinition of an imported name be an error, or take effect only for code compiled afterwards (the Chez way)? **Decided 2026-12-22: the Chez way.**
+2. Step 4: an allocator of our own under Boehm first, or straight to a collector of our own? **Decided 2026-12-22: an allocator under Boehm first.**
 3. Is the order 1, 2, 3, 4 right, or should step 4 come earlier because simulations on many cores are the goal?
 4. Which programs count as "the simulations"? Two or three real ones would be better benchmarks for the later steps than this suite.
 

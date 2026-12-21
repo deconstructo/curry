@@ -1,6 +1,6 @@
 # Flat closures (2026-12-21)
 
-Status: design note, 2026-12-21. **No code has changed and nothing here is decided.** Facts were checked against `main` at c54b7933.
+Status: design note, 2026-12-21. **No code has changed.** The questions in section 9 were answered on 2026-12-22 (see there). Facts were checked against `main` at c54b7933.
 
 This is a first piece of weak points W4 and W5 in `architecture-direction-2026-12-20.md`: large objects and too much allocation. It can be done before the big steps in that note, and it does not depend on them.
 
@@ -153,7 +153,9 @@ None. Every program must give the same results. The existing suites (`box_conver
 
 ### 6.3 The `.scc` cache
 
-The chunk format does not change, but the code means something different: there is no `OP_CLOSE_UP`, there is `OP_FIX_FREE`, and the box plan is different. The cache is keyed on the source and on `CURRY_VERSION`, so a development build would load stale chunks and give false passes (the trap in `CLAUDE.md`). The change has to add a chunk-format number to the `.scc` header and refuse files with a different number. That is worth doing anyway.
+The chunk format does not change, but the code means something different: there is no `OP_CLOSE_UP`, there is `OP_FIX_FREE`, and the box plan is different. The cache is keyed on the source and on `CURRY_VERSION`, so a development build would load stale chunks and give false passes (the trap in `CLAUDE.md`), unless the format number is raised.
+
+**Correction 2026-12-22.** The `.scc` header already has a format number, `SCC_FMT_VER` in `src/scc.c` (v16 at the time of writing), and the reader already refuses a file with a different number. I missed it when I wrote this note. The change only has to raise that number. What is missing is that the number is raised by hand: a change that forgets it gives stale caches and false passes.
 
 ## 7. Measuring before and after
 
@@ -163,7 +165,7 @@ The chunk format does not change, but the code means something different: there 
 
 ## 8. Order of work (separate PRs, each with the matrix)
 
-1. **The cache format number** (6.3). It is small and useful on its own.
+1. **The cache format number** (6.3). It already exists; this step is only to raise it in the switch PR (step 4), and, if Scáth wants it, to make a forgotten raise impossible.
 2. **Close gaps G1 to G4**, still with `Upvalue`. Tests first. Turn the G1 fallback into an abort in Debug builds and run everything.
 3. **Measure** (section 7).
 4. **The switch:**
@@ -178,5 +180,5 @@ The chunk format does not change, but the code means something different: there 
 
 ## 9. Questions for Scáth
 
-1. In section 5 G1, if the box pass gives up, should that be a compile error that names the form, or should we keep the form uncompiled? An error is simpler and honest. Today the fallback quietly gives the semantics from before #448.
-2. Should step 1 (the cache format number) go ahead now, on its own?
+1. In section 5 G1, if the box pass gives up, should that be a compile error that names the form, or should we keep the form uncompiled? An error is simpler and honest. Today the fallback quietly gives the semantics from before #448. **Decided 2026-12-22 (Scáth): a compile error that names the form.**
+2. Should step 1 (the cache format number) go ahead now, on its own? **Scáth: yes (2026-12-22).** The number turned out to exist already (correction in 6.3).
