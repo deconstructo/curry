@@ -102,4 +102,4 @@
 ;;; ;;   (let* ((v    (min 1.0 (max -1.0 (* tau 0.1))))
 ;;; ;;          (vset (inexact (round (* (abs v) 63)))))
 ;;; ;;     (i2c-write motor #x64 0x00
-;;; ;;       (make-bytevector 2 (if (> v 0) vset (bitwise-or vset #x40))))))
+;;; ;;       (make-bytevector 2 (if (> v 0) vset (bitwise-ior vset #x40))))))

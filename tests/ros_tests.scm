@@ -73,7 +73,7 @@
 
 (define (server-send-text! out str)
   (let* ((payload (string->utf8 str)) (len (bytevector-length payload)))
-    (write-u8 (bitwise-or #x80 #x1) out)
+    (write-u8 (bitwise-ior #x80 #x1) out)
     (cond ((< len 126) (write-u8 len out))
           (else (write-u8 126 out)
                 (write-u8 (bitwise-and (arithmetic-shift len -8) 255) out)

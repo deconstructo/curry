@@ -79,7 +79,7 @@
 ;; Server frames are never masked (only client->server frames are).
 (define (server-write-frame! out opcode fin? payload)
   (let* ((len (bytevector-length payload))
-         (b0 (bitwise-or (if fin? #x80 0) opcode)))
+         (b0 (bitwise-ior (if fin? #x80 0) opcode)))
     (write-u8 b0 out)
     (cond
       ((< len 126) (write-u8 len out))
@@ -245,7 +245,7 @@
              ;; (bogus, but present) mask key -- only a client may ever
              ;; legitimately send a masked frame; a server never should.
              (write-u8 #x81 out)
-             (write-u8 (bitwise-or #x80 5) out)
+             (write-u8 (bitwise-ior #x80 5) out)
              (write-bytevector (bytevector 1 2 3 4) out) ; mask key
              (write-bytevector (string->utf8 "hello") out)
              (flush-output-port out)

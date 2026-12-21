@@ -50,7 +50,7 @@
 
 (define (open-bit! ix iz iw bit)
   (let ((i (cidx ix iz iw)))
-    (vector-set! *cells* i (bitwise-or (vector-ref *cells* i) bit))))
+    (vector-set! *cells* i (bitwise-ior (vector-ref *cells* i) bit))))
 
 (define (open-passage! ax az aw fwd bk bx bz bw)
   (open-bit! ax az aw fwd)

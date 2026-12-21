@@ -119,13 +119,13 @@ Returns a symbol for a recognized special key (`'up 'down 'left 'right 'home 'ba
 Applies `attr` for the duration of `body`, then always turns it back off — even if `body` raises.
 
 ```scheme
-(with-attributes win (bitwise-or a-bold a-underline)
+(with-attributes win (bitwise-ior a-bold a-underline)
   (ncurses-add-string! win 0 0 "bold and underlined"))
 ```
 
 ### Attribute constants
 
-`a-normal` `a-bold` `a-underline` `a-reverse` `a-blink` `a-dim` `a-standout` `a-altcharset` `a-invis` `a-protect` `a-italic` (a ncurses extension, not present in every build). Combine with `bitwise-or`.
+`a-normal` `a-bold` `a-underline` `a-reverse` `a-blink` `a-dim` `a-standout` `a-altcharset` `a-invis` `a-protect` `a-italic` (a ncurses extension, not present in every build). Combine with `bitwise-ior`.
 
 ## Colors
 

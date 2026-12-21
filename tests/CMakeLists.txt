@@ -212,6 +212,7 @@ add_test(NAME transcendental   COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURC
 add_test(NAME pde_symbolic     COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/pde_symbolic_tests.scm)
 add_test(NAME sicm              COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sicm_tests.scm)
 add_test(NAME akkadian      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/akkadian_tests.scm)
+add_test(NAME bitwise       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/bitwise_tests.scm)
 add_test(NAME eval_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_environment_tests.scm)
 add_test(NAME syntax_circular COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_circular_tests.scm)
 add_test(NAME include COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/include_tests.scm)

@@ -879,10 +879,11 @@ The numeric tower supports the full R7RS arithmetic library:
 
 ; Bitwise (integers only)
 (arithmetic-shift n count)
-(bitwise-and a b ...)  (bitwise-or a b ...)  (bitwise-xor a b ...)
+(bitwise-and a b ...)  (bitwise-ior a b ...)  (bitwise-xor a b ...)
 (bitwise-not n)
-(bit-and a b ...)  (bit-or a b ...)  (bit-xor a b ...)  (bit-not n)   ; aliases
 ```
+
+`bitwise-ior` is the name SRFI 151 (R7RS-large `(scheme bitwise)`), R6RS and SRFI 60 use. `bitwise-or`, curry's old name for it, still works but is deprecated and will be removed in the release after next.
 
 ---
 

@@ -503,7 +503,7 @@ AKK_PR("sec",   "igi-ašarēdim",     "𒌋𒃲𒁹𒁹𒀸")
  * reused) stands in for "bit". */
 AKK_PR("arithmetic-shift", "šutabalkut-ṣibtim", "𒉡𒁀𒁹𒁹")
 AKK_PR("bitwise-and",      "kilallān-ṣibtim",   "𒌋𒁹𒁹")
-AKK_PR("bitwise-or",       "ištēn-ṣibtim",      "𒀸𒁹𒁹𒁹")
+AKK_PR("bitwise-ior",      "ištēn-ṣibtim",      "𒀸𒁹𒁹𒁹")
 AKK_PR("bitwise-xor",      "aḫu-ṣibtim",        "𒅁𒁹𒁹")
 AKK_PR("bitwise-not",      "nakār-ṣibtim",      "𒉡𒄿𒁹𒁹")
 

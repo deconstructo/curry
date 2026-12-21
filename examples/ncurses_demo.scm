@@ -18,7 +18,7 @@
       (ncurses-add-string! win 3 0 "Bold text."))
     (with-attributes win a-underline
       (ncurses-add-string! win 4 0 "Underlined text."))
-    (with-attributes win (bitwise-or a-bold a-reverse)
+    (with-attributes win (bitwise-ior a-bold a-reverse)
       (ncurses-add-string! win 5 0 "Bold + reverse."))
     (ncurses-refresh! win)
     (unless (wait-for-key win)

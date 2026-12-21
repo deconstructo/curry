@@ -695,7 +695,7 @@
 (check "PR translit: igi-ašarēdim (sec)" (igi-ašarēdim 0.5) (sec 0.5))
 (check "PR translit: ašarēdu-nabalkutim (cosh)" (ašarēdu-nabalkutim 0.5) (cosh 0.5))
 (check "PR translit: kilallān-ṣibtim (bitwise-and)" (kilallān-ṣibtim 6 3) 2)
-(check "PR translit: ištēn-ṣibtim (bitwise-or)" (ištēn-ṣibtim 6 3) 7)
+(check "PR translit: ištēn-ṣibtim (bitwise-ior)" (ištēn-ṣibtim 6 3) 7)
 (check "PR translit: aḫu-ṣibtim (bitwise-xor)" (aḫu-ṣibtim 6 3) 5)
 (check "PR translit: nakār-ṣibtim (bitwise-not)" (nakār-ṣibtim 6) -7)
 (check "PR translit: šutabalkut-ṣibtim (arithmetic-shift)" (šutabalkut-ṣibtim 1 4) 16)

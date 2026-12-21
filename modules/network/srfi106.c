@@ -290,7 +290,7 @@ static curry_val fn_socket_recv(int ac, curry_val *av, void *ud) {
  * `(message-type peek oob)` already does for genuinely independent MSG_*
  * bits. Translating a clean, always-combinable 2-bit encoding into the
  * real platform constant here (rather than exposing raw SHUT_* values to
- * Scheme and hoping the merge macro's plain bitwise-or never gets used
+ * Scheme and hoping the merge macro's plain bitwise-ior never gets used
  * against them) keeps the combining logic uniform across all of SRFI
  * 106's flag categories instead of carving out a silent special case for
  * this one. */

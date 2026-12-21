@@ -12,7 +12,7 @@
 ;;;
 ;;; shutdown-method gets its own dedicated correctness check (not just a
 ;;; smoke test) because it's the one flag category that is NOT plain
-;;; bitwise-or over raw platform values -- see srfi106.c's own comment
+;;; bitwise-ior over raw platform values -- see srfi106.c's own comment
 ;;; on *shut-rd*/*shut-wr*/*shut-rdwr* for why combining raw POSIX
 ;;; SHUT_RD/SHUT_WR (0/1 on every platform checked, not independent
 ;;; bits) the same way address-info/message-type combine their own
@@ -54,15 +54,15 @@
 (check "address-info single name" (address-info canonname) *ai-canonname*)
 (check "address-info combines independent bits"
   (address-info v4mapped all)
-  (bitwise-or *ai-v4mapped* *ai-all*))
+  (bitwise-ior *ai-v4mapped* *ai-all*))
 
 (check "message-type none is zero" (message-type none) 0)
 (check "message-type combines independent bits"
   (message-type peek oob)
-  (bitwise-or *msg-peek* *msg-oob*))
+  (bitwise-ior *msg-peek* *msg-oob*))
 
 ;;; The correctness-critical case: read+write must equal *shut-rdwr*
-;;; exactly, NOT (bitwise-or *shut-rd* *shut-wr*) computed against raw
+;;; exactly, NOT (bitwise-ior *shut-rd* *shut-wr*) computed against raw
 ;;; platform SHUT_RD/SHUT_WR values, which would silently collide.
 (check "shutdown-method read alone"  (shutdown-method read)  *shut-rd*)
 (check "shutdown-method write alone" (shutdown-method write) *shut-wr*)
@@ -79,7 +79,7 @@
 
 (check "merge-flags ors independent flags"
   (socket-merge-flags *msg-peek* *msg-oob*)
-  (bitwise-or *msg-peek* *msg-oob*))
+  (bitwise-ior *msg-peek* *msg-oob*))
 (check "merge-flags of one flag is itself"
   (socket-merge-flags *msg-peek*)
   *msg-peek*)

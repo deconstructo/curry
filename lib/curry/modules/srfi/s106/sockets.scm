@@ -20,7 +20,7 @@
 ;;; (the underlying platform value is a single selector, never combined);
 ;;; address-info/message-type/shutdown-method take one or more names and
 ;;; combine them -- see shutdown-method's own comment below for why that
-;;; combination is NOT simply bitwise-or for every category.
+;;; combination is NOT simply bitwise-ior for every category.
 
 (define-library (srfi s106 sockets)
   (import (curry network) (scheme base))
@@ -74,7 +74,7 @@
         ((_ udp) *ipproto-udp*)))
 
     ;; address-info names are genuinely independent getaddrinfo(3) AI_*
-    ;; bits on every platform -- safe to combine with plain bitwise-or.
+    ;; bits on every platform -- safe to combine with plain bitwise-ior.
     (define-syntax %address-info-1
       (syntax-rules (canonname numerichost v4mapped all addrconfig)
         ((_ canonname)   *ai-canonname*)
@@ -85,7 +85,7 @@
     (define-syntax address-info
       (syntax-rules ()
         ((_ name)          (%address-info-1 name))
-        ((_ name name* ...) (bitwise-or (%address-info-1 name)
+        ((_ name name* ...) (bitwise-ior (%address-info-1 name)
                                          (address-info name* ...)))))
 
     ;; message-type names are genuinely independent MSG_* bits too.
@@ -100,10 +100,10 @@
     (define-syntax message-type
       (syntax-rules ()
         ((_ name)          (%message-type-1 name))
-        ((_ name name* ...) (bitwise-or (%message-type-1 name)
+        ((_ name name* ...) (bitwise-ior (%message-type-1 name)
                                          (message-type name* ...)))))
 
-    ;; shutdown-method is the one category that is NOT plain bitwise-or
+    ;; shutdown-method is the one category that is NOT plain bitwise-ior
     ;; over real platform values -- see *shut-rd*/*shut-wr*/*shut-rdwr*'s
     ;; own comment in srfi106.c (fn_socket_shutdown) for the full
     ;; reasoning: raw POSIX SHUT_RD/SHUT_WR/SHUT_RDWR (0/1/2 on every
@@ -112,7 +112,7 @@
     ;; wrong value ((shutdown-method read write) via SHUT_RD|SHUT_WR =
     ;; 0|1 = 1, indistinguishable from plain SHUT_WR). *shut-rd*/*shut-
     ;; wr*/*shut-rdwr* are instead a clean 2-bit encoding (1/2/3) that DOES
-    ;; combine correctly with bitwise-or, translated back to the real
+    ;; combine correctly with bitwise-ior, translated back to the real
     ;; platform constant inside socket-shutdown's own C implementation.
     (define-syntax %shutdown-method-1
       (syntax-rules (read write)
@@ -121,11 +121,11 @@
     (define-syntax shutdown-method
       (syntax-rules ()
         ((_ name)          (%shutdown-method-1 name))
-        ((_ name name* ...) (bitwise-or (%shutdown-method-1 name)
+        ((_ name name* ...) (bitwise-ior (%shutdown-method-1 name)
                                          (shutdown-method name* ...)))))
 
     (define (socket-merge-flags . flags)
-      (apply bitwise-or 0 flags))
+      (apply bitwise-ior 0 flags))
 
     (define (socket-purge-flags base-flag . flags)
-      (bitwise-and base-flag (bitwise-not (apply bitwise-or 0 flags))))))
+      (bitwise-and base-flag (bitwise-not (apply bitwise-ior 0 flags))))))

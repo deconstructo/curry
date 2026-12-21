@@ -243,8 +243,8 @@
       <item>binary-port?</item>
       <item>binomial</item>
       <item>bitwise-and</item>
+      <item>bitwise-ior</item>
       <item>bitwise-not</item>
-      <item>bitwise-or</item>
       <item>bitwise-xor</item>
       <item>boolean=?</item>
       <item>boolean?</item>
