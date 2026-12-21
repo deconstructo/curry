@@ -507,6 +507,27 @@ AKK_PR("bitwise-ior",      "ištēn-ṣibtim",      "𒀸𒁹𒁹𒁹")
 AKK_PR("bitwise-xor",      "aḫu-ṣibtim",        "𒅁𒁹𒁹")
 AKK_PR("bitwise-not",      "nakār-ṣibtim",      "𒉡𒄿𒁹𒁹")
 
+/* SRFI 151 / (scheme bitwise) and R6RS (rnrs arithmetic bitwise) names in the
+ * core. eqlum (field) stands for a bit field; šanûm (second, the other) marks
+ * the R6RS procedure where R6RS and SRFI 151 give one operation different
+ * argument orders or results (bitwise-bit-set? and bit-set?). The other SRFI
+ * 151 names are in lib/curry/modules/srfi/s151/bitwise.scm. bitwise-length and
+ * bitwise-arithmetic-shift are the same procedures as integer-length and
+ * arithmetic-shift, so these words name them too. */
+AKK_PR("bitwise-if",                      "šumma-ṣibtim", "𒋗𒈠𒁹𒁹")
+AKK_PR("bit-count",                       "minût-ṣibtim", "𒇲𒄿𒈷𒁹𒁹")
+AKK_PR("bitwise-bit-count",               "minût-ṣibtim-šanûm", "𒇲𒄿𒈷𒁹𒁹𒈫")
+AKK_PR("integer-length",                  "šidd-ṣibtim", "𒈠𒈾𒁹𒁹")
+AKK_PR("bitwise-first-bit-set",           "maḫrīt-ṣibtim", "𒀸𒊕𒁹𒁹")
+AKK_PR("bitwise-bit-set?",                "amār-ṣibtim-šanûm?", "𒅆𒁹𒁹𒈫?")
+AKK_PR("bitwise-copy-bit",                "šakān-ṣibtim-šanûm", "𒋻𒁹𒁹𒈫")
+AKK_PR("bitwise-bit-field",               "eqel-ṣibtim", "𒅆𒆠𒁹𒁹")
+AKK_PR("bitwise-copy-bit-field",          "šakān-eqlim-šanûm", "𒋻𒆠𒁹𒁹𒈫")
+AKK_PR("bitwise-rotate-bit-field",        "saḫār-eqlim-šanûm", "𒄀𒆠𒁹𒁹𒈫")
+AKK_PR("bitwise-reverse-bit-field",       "turrum-eqlim", "𒋻𒀀𒆠𒁹𒁹")
+AKK_PR("bitwise-arithmetic-shift-left",   "šutabalkut-ṣibtim-šumēlam", "𒉡𒁀𒁹𒁹𒊕")
+AKK_PR("bitwise-arithmetic-shift-right",  "šutabalkut-ṣibtim-imittam", "𒉡𒁀𒁹𒁹𒆜")
+
 /* c[ad]+r family: rēšum (head, reused) / zibbatum (tail, reused). */
 AKK_PR("caar",  "rēš-rēšim",           "𒊕𒊕")
 AKK_PR("cadr",  "rēš-zibbatim",        "𒊕𒆜")

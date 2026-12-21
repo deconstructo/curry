@@ -16,20 +16,39 @@ static val_t prim_bitxor(int ac, val_t *av, void *ud) {(void)ud; val_t r=vfix(0)
 
 static val_t prim_bitnot(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_bitnot(av[0]);}
 
+void bits_need_int(val_t v, const char *who) {
+    if (!vis_fixnum(v) && !vis_bignum(v))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not an exact integer", who);
+}
+
 /* A count that does not fit an int is not passed on truncated (#744). Shifting right that far
  * leaves only the sign; shifting a nonzero value left that far cannot be represented. */
+val_t bits_arith_shift(val_t x, val_t n, const char *who) {
+    if (!vis_fixnum(n) && !vis_bignum(n))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: count must be an exact integer", who);
+    if (vis_fixnum(n) && vunfix(n) >= -INT_MAX && vunfix(n) <= INT_MAX)
+        return num_shl(x, (int)vunfix(n));
+    bits_need_int(x, who);
+    if (num_is_negative(n)) return vfix(num_is_negative(x) ? -1 : 0);
+    if (num_is_zero(x)) return vfix(0);
+    scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: result too large", who);
+}
+
 static val_t prim_shl(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
-    val_t n = av[1];
-    if (!vis_fixnum(n) && !vis_bignum(n))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: count must be an exact integer");
-    if (vis_fixnum(n) && vunfix(n) >= -INT_MAX && vunfix(n) <= INT_MAX)
-        return num_shl(av[0], (int)vunfix(n));
-    if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
-        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "arithmetic-shift: not an exact integer");
-    if (num_is_negative(n)) return vfix(num_is_negative(av[0]) ? -1 : 0);
-    if (num_is_zero(av[0])) return vfix(0);
-    scm_raise_code(EC_INDEX_OUT_OF_RANGE, "arithmetic-shift: result too large");
+    return bits_arith_shift(av[0], av[1], "arithmetic-shift");
+}
+
+static val_t prim_bit_count(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    bits_need_int(av[0], "bit-count");
+    return num_bit_count(av[0]);
+}
+
+static val_t prim_integer_length(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    bits_need_int(av[0], "integer-length");
+    return num_integer_length(av[0]);
 }
 
 static val_t prim_filter(int ac, val_t *av, void *ud) {
@@ -56,6 +75,8 @@ void builtins_r7rs_register(val_t env) {
     DEF("bitwise-and",prim_bitand,0,-1); DEF("bitwise-ior",prim_bitior,0,-1);
     DEF("bitwise-xor",prim_bitxor,0,-1); DEF("bitwise-not",prim_bitnot,1,1);
     DEF("arithmetic-shift",prim_shl,2,2);
+    DEF("bit-count",prim_bit_count,1,1); DEF("integer-length",prim_integer_length,1,1);
+    /* The rest of SRFI 151 is a Scheme library: lib/curry/modules/srfi/151.sld. */
     /* bitwise-or: curry's old name for bitwise-ior, which no standard uses.
      * Deprecated in the release after 1.42.0; removed in the one after that.
      * Bound to the same procedure, so eq? and procedure-name see one. */

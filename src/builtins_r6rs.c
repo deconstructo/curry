@@ -86,6 +86,126 @@ static val_t prim_record_type_field_names(int ac, val_t *av, void *ud) {
     return list;
 }
 
+/* ---- (rnrs arithmetic bitwise) ----
+ * The names R7RS-large shares (bitwise-not, -and, -ior, -xor) are in
+ * builtins_r7rs.c; the arithmetic is in numeric.c (num_bit_field, ...).
+ *
+ * An index (a bit number, start, end) is an exact non-negative integer. One
+ * beyond the fixnum range (2^61) is refused as index-out-of-range, except by
+ * bitwise-bit-set?, which answers from the sign: any result such an index
+ * could change would be far over the size limit (NUM_MAX_BITS) anyway. */
+
+static mp_bitcnt_t bit_index(val_t v, const char *who) {
+    if (vis_fixnum(v) && vunfix(v) >= 0) return (mp_bitcnt_t)vunfix(v);
+    if (vis_bignum(v) && !num_is_negative(v))
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: index too large", who);
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: index must be a non-negative exact integer", who);
+}
+
+/* The field [start, end) given by av[1] and av[2]. */
+static void bit_range(val_t *av, mp_bitcnt_t *s, mp_bitcnt_t *e, const char *who) {
+    *s = bit_index(av[1], who);
+    *e = bit_index(av[2], who);
+    if (*s > *e) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%s: start is greater than end", who);
+}
+
+static val_t prim_bitwise_if(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    for (int i = 0; i < 3; i++) bits_need_int(av[i], "bitwise-if");
+    return num_bitor(num_bitand(av[0], av[1]), num_bitand(num_bitnot(av[0]), av[2]));
+}
+
+/* For a < 0, the bitwise-not of the number of 0 bits, so the result is negative. */
+static val_t prim_bitwise_bit_count(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    bits_need_int(av[0], "bitwise-bit-count");
+    val_t c = num_bit_count(av[0]);
+    return num_is_negative(av[0]) ? num_bitnot(c) : c;
+}
+
+static val_t prim_bitwise_first_bit_set(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    bits_need_int(av[0], "bitwise-first-bit-set");
+    return num_first_bit_set(av[0]);
+}
+
+static val_t prim_bitwise_bit_set_p(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-bit-set?";
+    bits_need_int(av[0], who);
+    if (vis_bignum(av[1]) && !num_is_negative(av[1])) return vbool(num_is_negative(av[0]));
+    return vbool(num_bit_set_p(av[0], bit_index(av[1], who)));
+}
+
+/* The third argument is 0 or 1, as the R6RS erratum has it, not a source number. */
+static val_t prim_bitwise_copy_bit(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-copy-bit";
+    bits_need_int(av[0], who);
+    mp_bitcnt_t i = bit_index(av[1], who);
+    if (av[2] != vfix(0) && av[2] != vfix(1))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: bit must be 0 or 1", who);
+    return num_copy_bit(av[0], i, av[2] == vfix(1), who);
+}
+
+static val_t prim_bitwise_bit_field(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-bit-field";
+    mp_bitcnt_t s, e;
+    bits_need_int(av[0], who);
+    bit_range(av, &s, &e, who);
+    return num_bit_field(av[0], s, e, who);
+}
+
+static val_t prim_bitwise_copy_bit_field(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-copy-bit-field";
+    mp_bitcnt_t s, e;
+    bits_need_int(av[0], who);
+    bit_range(av, &s, &e, who);
+    bits_need_int(av[3], who);
+    return num_copy_bit_field(av[0], s, e, av[3], who);
+}
+
+static val_t prim_bitwise_rotate_bit_field(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-rotate-bit-field";
+    mp_bitcnt_t s, e;
+    bits_need_int(av[0], who);
+    bit_range(av, &s, &e, who);
+    bits_need_int(av[3], who);
+    if (num_is_negative(av[3]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: count must be non-negative", who);
+    return num_rotate_bit_field(av[0], s, e, av[3], who);
+}
+
+static val_t prim_bitwise_reverse_bit_field(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-reverse-bit-field";
+    mp_bitcnt_t s, e;
+    bits_need_int(av[0], who);
+    bit_range(av, &s, &e, who);
+    return num_reverse_bit_field(av[0], s, e, who);
+}
+
+static val_t bits_shift_count(val_t n, const char *who) {
+    bits_need_int(n, who);
+    if (num_is_negative(n)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: count must be non-negative", who);
+    return n;
+}
+
+static val_t prim_bitwise_arithmetic_shift_left(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-arithmetic-shift-left";
+    return bits_arith_shift(av[0], bits_shift_count(av[1], who), who);
+}
+
+static val_t prim_bitwise_arithmetic_shift_right(int ac, val_t *av, void *ud) {
+    (void)ac;(void)ud;
+    const char *who = "bitwise-arithmetic-shift-right";
+    return bits_arith_shift(av[0], num_neg(bits_shift_count(av[1], who)), who);
+}
+
 void builtins_r6rs_register(val_t env) {
     /* (rnrs io ports) */
     DEF("port-position",prim_port_position,1,1);
@@ -99,4 +219,23 @@ void builtins_r6rs_register(val_t env) {
     DEF("record-rtd",           prim_record_rtd,             1,1);
     DEF("record-type-name",     prim_record_type_name,       1,1);
     DEF("record-type-field-names", prim_record_type_field_names, 1,1);
+
+    /* (rnrs arithmetic bitwise). bitwise-not, -and, -ior and -xor are R7RS-large
+     * too, so they are in builtins_r7rs.c. */
+    DEF("bitwise-if",                  prim_bitwise_if,                 3,3);
+    DEF("bitwise-bit-count",           prim_bitwise_bit_count,          1,1);
+    DEF("bitwise-first-bit-set",       prim_bitwise_first_bit_set,      1,1);
+    DEF("bitwise-bit-set?",            prim_bitwise_bit_set_p,          2,2);
+    DEF("bitwise-copy-bit",            prim_bitwise_copy_bit,           3,3);
+    DEF("bitwise-bit-field",           prim_bitwise_bit_field,          3,3);
+    DEF("bitwise-copy-bit-field",      prim_bitwise_copy_bit_field,     4,4);
+    DEF("bitwise-rotate-bit-field",    prim_bitwise_rotate_bit_field,   4,4);
+    DEF("bitwise-reverse-bit-field",   prim_bitwise_reverse_bit_field,  3,3);
+    DEF("bitwise-arithmetic-shift-left",  prim_bitwise_arithmetic_shift_left,  2,2);
+    DEF("bitwise-arithmetic-shift-right", prim_bitwise_arithmetic_shift_right, 2,2);
+    /* The same procedures as integer-length and arithmetic-shift (builtins_r7rs.c,
+     * registered first), so eq? and procedure-name see one, and one Akkadian
+     * word names both. */
+    env_define(env, sym_intern_cstr("bitwise-length"), env_lookup(env, sym_intern_cstr("integer-length")));
+    env_define(env, sym_intern_cstr("bitwise-arithmetic-shift"), env_lookup(env, sym_intern_cstr("arithmetic-shift")));
 }

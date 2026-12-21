@@ -877,11 +877,29 @@ The numeric tower supports the full R7RS arithmetic library:
                              ; inexact if x or y is inexact; (rationalize +inf.0 3) → +inf.0,
                              ; (rationalize 3 +inf.0) → 0.0, (rationalize +inf.0 +inf.0) → +nan.0
 
-; Bitwise (integers only)
+; Bitwise (exact integers only, read as infinite two's-complement bit strings; bit 0 is the lowest)
 (arithmetic-shift n count)
 (bitwise-and a b ...)  (bitwise-ior a b ...)  (bitwise-xor a b ...)
 (bitwise-not n)
+(bit-count n)          ; 1 bits of n >= 0, 0 bits of n < 0: (bit-count -13) → 2
+(integer-length n)     ; (integer-length 8) → 4, (integer-length -8) → 3
+
+; R6RS (rnrs arithmetic bitwise), in the core
+(bitwise-if mask a b)                     ; bits of a where mask is 1, of b where it is 0
+(bitwise-bit-count n)                     ; as bit-count, but -1 - count for n < 0: (bitwise-bit-count -13) → -3
+(bitwise-length n)                        ; the same procedure as integer-length
+(bitwise-first-bit-set n)                 ; lowest 1 bit, -1 for 0
+(bitwise-bit-set? n index)
+(bitwise-copy-bit n index bit)            ; bit is 0 or 1
+(bitwise-bit-field n start end)           ; bits [start, end) shifted down
+(bitwise-copy-bit-field to start end from)
+(bitwise-rotate-bit-field n start end count)
+(bitwise-reverse-bit-field n start end)
+(bitwise-arithmetic-shift n count)        ; the same procedure as arithmetic-shift
+(bitwise-arithmetic-shift-left n count)  (bitwise-arithmetic-shift-right n count)
 ```
+
+The rest of SRFI 151 (`bitwise-eqv`, `bit-set?`, `bit-field-rotate`, `bits->list`, `bitwise-fold`, ...) is a library: `(import (scheme bitwise))` or `(import (srfi 151))`; see [SRFI 151](srfi/s151.md). An index, start or end beyond the fixnum range (2^61) raises `index-out-of-range`, except in `bitwise-bit-set?`, and a result over 2^31 bits raises `index-out-of-range` ("result too large") before it is built.
 
 `bitwise-ior` is the name SRFI 151 (R7RS-large `(scheme bitwise)`), R6RS and SRFI 60 use. `bitwise-or`, curry's old name for it, still works but is deprecated and will be removed in the release after next.
 

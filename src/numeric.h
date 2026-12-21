@@ -135,7 +135,18 @@ val_t num_bitxor(val_t a, val_t b);
 val_t num_bitnot(val_t a);
 val_t num_shl(val_t a, int n);
 val_t num_shr(val_t a, int n);
-val_t num_bitlen(val_t a);  /* bit-length (floor(log2(|a|)) + 1) */
+/* Bits and bit fields, reading an exact integer as an infinite two's-complement
+ * bit string; bit 0 is the least significant (numeric.c). The arguments must be
+ * exact integers and start <= end; who names the procedure in an error. */
+val_t num_bit_count(val_t a);            /* SRFI 151: 1 bits if a >= 0, 0 bits if a < 0 */
+val_t num_integer_length(val_t a);
+val_t num_first_bit_set(val_t a);        /* -1 for 0 */
+bool  num_bit_set_p(val_t a, mp_bitcnt_t i);
+val_t num_copy_bit(val_t a, mp_bitcnt_t i, bool bit, const char *who);
+val_t num_bit_field(val_t a, mp_bitcnt_t start, mp_bitcnt_t end, const char *who);
+val_t num_copy_bit_field(val_t to, mp_bitcnt_t start, mp_bitcnt_t end, val_t from, const char *who);
+val_t num_rotate_bit_field(val_t a, mp_bitcnt_t start, mp_bitcnt_t end, val_t count, const char *who);
+val_t num_reverse_bit_field(val_t a, mp_bitcnt_t start, mp_bitcnt_t end, const char *who);
 
 /* ---- Complex accessors ---- */
 val_t num_real_part(val_t v);
