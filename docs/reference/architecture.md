@@ -17,6 +17,9 @@
              to stderr on exit (plus a cache HIT/MISS line for script runs)
   --gc boehm            Accepted for compatibility; Boehm is the only collector
   --gc-max-heap N       Limit GC heap (suffixes K/M/G; 0 = unlimited)
+  --list-globals        Print every global name after start-up as
+                        "name<TAB>kind" (procedure, syntax or value) and exit;
+                        tools/gen-editor-syntax.py reads it
 ```
 
 Passing a `.scc` file as the positional argument runs it directly from bytecode without needing the original `.scm` source.
