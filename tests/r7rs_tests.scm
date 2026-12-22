@@ -1208,6 +1208,18 @@
        (guard (exn (#t 'raised)) (string-for-each display 42)) 'raised)
 (check "string-contains" (string-contains "hello world" "world") 6)
 (check "string-contains miss" (string-contains "hello" "xyz") #f)
+;; #845: a character index, not a byte offset; a string may hold U+0000
+(check "string-contains after non-ASCII" (string-contains "αβγ" "γ") 2)
+(check "string-contains index usable" (let* ((s "naïve café") (i (string-contains s "café"))) (substring s i (+ i 4))) "café")
+(check "string-contains 4-byte chars" (string-contains "𒀭𒀭ab𒀭" "b𒀭") 3)
+(check "string-contains non-ASCII needle" (string-contains "xαβγ" "βγ") 2)
+(check "string-contains empty needle" (string-contains "αβ" "") 0)
+(check "string-contains needle longer" (string-contains "αβ" "αβγ") #f)
+(check "string-contains past U+0000" (string-contains "a\x0;bc" "c") 3)
+(check "string-contains needle with U+0000" (string-contains "ab\x0;c" "\x0;c") 2)
+(check "string-contains U+0000 only in haystack" (string-contains "a\x0;b" "ab") #f)
+(check "string-contains at the end" (string-contains "ééx" "x") 2)
+(check "string-contains repeated prefix" (string-contains "ααβαβγ" "αβγ") 3)
 ;; Issue #172: string-contains had no vis_string() check on either
 ;; argument -- as_str() cast straight to a String*, confirmed reproducible
 ;; SIGSEGV via (string-contains 42 "x") / (string-contains "x" 42) pre-fix.

@@ -934,7 +934,7 @@ See [symbolic.md](symbolic.md) for the full reference: differentiation, integrat
 (number->string 255 16)          ; "ff"
 (string-upcase "hello")          ; "HELLO"
 (string-downcase "HELLO")        ; "hello"
-(string-contains "foobar" "oba") ; 2  (or #f)
+(string-contains "foobar" "oba") ; 2, a character index (or #f)
 (string->list "abc")             ; (#\a #\b #\c)
 (string-copy str)
 (string-copy str start end)      ; substring as fresh string

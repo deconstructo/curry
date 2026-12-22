@@ -2263,9 +2263,26 @@ static val_t prim_string_contains(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_string(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-contains: not a string");
     if (!vis_string(av[1])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "string-contains: not a string");
-    const char *haystack=str_data(as_str(av[0])), *needle=str_data(as_str(av[1]));
-    const char *p = strstr(haystack, needle);
-    return p ? vfix((intptr_t)(p - haystack)) : V_FALSE;
+    /* Search the bytes with their lengths (a string may hold U+0000, where
+     * strstr would stop), then turn the byte offset into a character index
+     * (#845). A match of one valid UTF-8 string in another always starts on
+     * a character boundary, since the needle starts with a lead byte. */
+    uint32_t hn, nn;
+    const char *h = str_view(as_str(av[0]), &hn), *n = str_view(as_str(av[1]), &nn);
+    if (nn > hn) return V_FALSE;
+    for (uint32_t b = 0; b <= hn - nn; b++) {
+        if (nn > 0) {
+            const char *f = memchr(h + b, n[0], hn - nn - b + 1);
+            if (!f) return V_FALSE;
+            b = (uint32_t)(f - h);
+            if (memcmp(f, n, nn) != 0) continue;
+        }
+        intptr_t k = 0;
+        for (uint32_t i = 0; i < b; i++)
+            if (((unsigned char)h[i] & 0xC0) != 0x80) k++;
+        return vfix(k);
+    }
+    return V_FALSE;
 }
 
 /* ---- Batch 3-D projection ----
