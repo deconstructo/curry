@@ -12,7 +12,8 @@
 ;;; lists, maps and lists of lists, and the parameters that must raise before
 ;;; anything is sent: circular, self-containing, dotted and too deeply nested
 ;;; lists (#892). The connection must still work after those errors. Strings
-;;; keep their length when they hold a NUL.
+;;; keep their length when they hold a NUL, both ways. Large list results
+;;; keep every element.
 
 (import (scheme base) (scheme write) (scheme process-context) (curry neo4j))
 
@@ -51,6 +52,25 @@
 (check "dotted value raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" '((l . (1 . 2)))))) #t)
 (define cparams (list (cons 'a 1))) (set-cdr! cparams cparams)
 (check "circular params alist raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" cparams))) #t)
+;; A list result is decoded element by element; the elements decoded so far
+;; were kept where the GC did not see them, and a collection during the rest
+;; of the list reused their memory: wrong strings, no error.
+(define (expected-element i) (string-append "s" (number->string i) "-0123456789abcdefghijklmnopqrstuvwxyz"))
+(define (list-ok? l)
+  (let loop ((l l) (i 0))
+    (cond ((null? l) (= i 1500))
+          ((equal? (car l) (expected-element i)) (loop (cdr l) (+ i 1)))
+          (else #f))))
+(check "300 results of 1500 strings, every element right"
+       (let loop ((k 0))
+         (cond ((= k 300) #t)
+               ((list-ok? (cdr (assq 'l (car (neo4j-run db "RETURN [i IN range(0, 1499) | 's' + toString(i) + '-0123456789abcdefghijklmnopqrstuvwxyz'] AS l")))))
+                (loop (+ k 1)))
+               (else k)))
+       #t)
+(check "a string with a NUL comes back whole"
+       (neo4j-run db "RETURN $s AS s" (list (cons 's (string #\a (integer->char 0) #\b))))
+       (list (list (cons 's (string #\a (integer->char 0) #\b)))))
 (check "connection still usable after errors" (neo4j-run db "RETURN $a AS n" '((a . 42))) '(((n . 42))))
 (neo4j-disconnect db)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

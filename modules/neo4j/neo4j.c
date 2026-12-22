@@ -315,11 +315,12 @@ static void bolt_send(NeoConn *c, PSBuf *msg) {
     net_write(c, end, 2);
 }
 
-/* Read one complete message (all chunks until 0x0000) into a malloc buffer.
-   *out_len is set to the assembled length.  Caller must free(). */
+/* Read one complete message (all chunks until 0x0000) into a GC buffer
+   (atomic: an error while it is read or decoded leaves nothing to free).
+   *out_len is set to the assembled length. */
 static uint8_t *bolt_recv(NeoConn *c, size_t *out_len) {
     size_t cap = 4096, len = 0;
-    uint8_t *buf = malloc(cap);
+    uint8_t *buf = gc_alloc_atomic(cap);
     if (!buf) curry_error("neo4j: out of memory");
     for (;;) {
         uint8_t h0 = net_byte(c), h1 = net_byte(c);
@@ -327,8 +328,10 @@ static uint8_t *bolt_recv(NeoConn *c, size_t *out_len) {
         if (chunk == 0) break;  /* end-of-message */
         if (len + chunk > cap) {
             while (cap < len + chunk) cap *= 2;
-            buf = realloc(buf, cap);
-            if (!buf) curry_error("neo4j: out of memory");
+            uint8_t *nb = gc_alloc_atomic(cap);
+            if (!nb) curry_error("neo4j: out of memory");
+            memcpy(nb, buf, len);
+            buf = nb;
         }
         for (size_t i = 0; i < chunk; i++)
             buf[len++] = net_byte(c);
@@ -352,14 +355,10 @@ static uint64_t cur_u64(PSCur *c) { uint32_t a=cur_u32(c),b=cur_u32(c); return (
 static curry_val ps_decode(PSCur *c);
 
 static curry_val ps_read_string(PSCur *c, size_t n) {
-    if (c->pos + n > c->len) curry_error("neo4j: string overrun in message");
-    char *tmp = malloc(n + 1);
-    if (!tmp) curry_error("neo4j: out of memory");
-    memcpy(tmp, c->data + c->pos, n);
-    tmp[n] = '\0';
+    if (n > c->len - c->pos) curry_error("neo4j: string overrun in message");
+    /* with its length: a NUL in the string no longer ends it */
+    curry_val r = curry_make_string_n((const char *)c->data + c->pos, (uint32_t)n);
     c->pos += n;
-    curry_val r = curry_make_string(tmp);
-    free(tmp);
     return r;
 }
 
@@ -371,12 +370,14 @@ static curry_val ps_read_list(PSCur *c, size_t n) {
      * controlled n (up to ~4 billion for the 4-byte-length list marker)
      * force a huge premature malloc. */
     if (n > c->len - c->pos) curry_error("neo4j: list overrun in message");
-    curry_val *elems = malloc(n * sizeof(curry_val));
-    if (!elems && n > 0) curry_error("neo4j: out of memory");
+    /* GC memory, which Boehm scans: in malloc'd memory the elements decoded
+     * so far were invisible to it, and a collection during the rest of the
+     * list freed them and reused their memory (wrong elements, no error). */
+    curry_val *elems = gc_alloc((n ? n : 1) * sizeof(curry_val));
+    if (!elems) curry_error("neo4j: out of memory");
     for (size_t i = 0; i < n; i++) elems[i] = ps_decode(c);
     curry_val lst = curry_nil();
     for (size_t i = n; i-- > 0;) lst = curry_make_pair(elems[i], lst);
-    free(elems);
     return lst;
 }
 
@@ -590,10 +591,10 @@ static BoltMsg bolt_recv_msg(NeoConn *c) {
     size_t mlen;
     uint8_t *raw = bolt_recv(c, &mlen);
 
-    if (mlen < 2) { free(raw); curry_error("neo4j: empty/truncated Bolt message"); }
+    if (mlen < 2) curry_error("neo4j: empty/truncated Bolt message");
 
     uint8_t first = raw[0];
-    if (first < 0xB0 || first > 0xBF) { free(raw); curry_error("neo4j: unexpected PackStream marker 0x%02X in Bolt message", first); }
+    if (first < 0xB0 || first > 0xBF) { curry_error("neo4j: unexpected PackStream marker 0x%02X in Bolt message", first); }
 
     uint8_t msg_tag = raw[1];
     BoltMsg m;
@@ -606,7 +607,6 @@ static BoltMsg bolt_recv_msg(NeoConn *c) {
     } else {
         m.payload = curry_nil();
     }
-    free(raw);
     return m;
 }
 
