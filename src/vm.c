@@ -26,11 +26,12 @@
  *   new closure's code.  Non-BcClosure callables are dispatched via
  *   apply_arr() and the current frame is immediately returned.
  *
- * UPVALUES (open/closed protocol, same as Lua 5)
- *   While a captured variable is live on the stack, Upvalue.location
- *   points into the stack.  When the enclosing scope exits
- *   (vm_close_upvalues), the value is copied into Upvalue.closed and
- *   location is redirected there so the value lives on the GC heap.
+ * CAPTURED VARIABLES (flat closures, docs/thoughts/flat-closures-2026-12-21.md)
+ *   OP_CLOSURE copies each captured variable's value into the new
+ *   closure's free_vals[]. A variable assigned after it is captured lives
+ *   in a box (#448) and the closure holds the box; one captured before it
+ *   has a value is set by OP_FIX_FREE, or boxed. Nothing points into the
+ *   stack, so nothing has to happen when a frame or scope ends.
  *
  * INTEROPERABILITY
  *   BcClosure   — fully executed by the VM's dispatch loop.
@@ -75,9 +76,10 @@
  *     OP_STORE_GLOBAL A   TARGET_ENV[constants[A]] = pop()   (set! — symbol must exist)
  *     OP_DEF_GLOBAL   A   TARGET_ENV[constants[A]] = pop()   (define — creates binding)
  *
- *   Upvalues (closure's upvals[] array)
- *     OP_LOAD_UP  A   push *upvals[A]->location
- *     OP_STORE_UP A   *upvals[A]->location = pop()
+ *   Captured values (the closure's free_vals[])
+ *     OP_LOAD_UP  A   push free_vals[A]
+ *     OP_FIX_FREE A B C  the closure in slots[A] (or its box) gets
+ *                     free_vals[B] = slots[C]
  *
  *   Stack manipulation
  *     OP_POP  –   discard TOS
@@ -162,9 +164,8 @@
  *     OP_CLOSURE A     push new BcClosure wrapping constants[A] (a Chunk*).
  *                      The next 2*upval_count bytes are capture descriptors:
  *                        [is_local:u8, index:u8]  per upvalue.
- *                      is_local=1 → capture slots[index] of current frame.
- *                      is_local=0 → inherit upvals[index] of current closure.
- *     OP_CLOSE_UP –    close open upvalue at TOS (move to heap) and pop.
+ *                      is_local=1 → copy slots[index] of current frame.
+ *                      is_local=0 → copy free_vals[index] of current closure.
  *
  *   Apply & multiple values
  *     OP_APPLY         A   (apply fn arg1 … rest-list); A = total stack items
@@ -282,8 +283,7 @@ val_t vm_capture_backtrace(void) {
 /*
  * Issue #292: each VM's value stack and call frames live in their own
  * anonymous mmap reservations. Nothing ever moves them (CallFrame.slots,
- * vm->sp, saved handler sp and open Upvalue.location all point into the
- * stack), and pages get real memory only when first touched.
+ * vm->sp and saved handler sp point into the stack), and pages get real memory only when first touched.
  *
  * Boehm does not scan mmap memory, and scanning the whole reservation
  * would be slow anyway, so a push-other-roots callback pushes just the
@@ -407,7 +407,6 @@ void vm_init(void) {
     vm->sp = vm->stack;
     vm->frame_count = 0;
     vm->cap_low = 0; vm->last_cap = NULL;
-    vm->open_upvalues = NULL;
     vm->handler_count = 0;
     vm->sr_local_macros = V_NIL;   /* #600 */
     vm->sr_local_vars   = V_NIL;
@@ -446,15 +445,6 @@ val_t vm_param_snapshot(void) {
  * (ffi.c's thread-exit destructor runs after macOS has torn TLS down). */
 void vm_free_vm(VM *v) {
     if (!v) return;
-    /* A closure that outlives this thread (e.g. sent to another actor before
-     * this one died with an error) must not keep pointing into a stack that
-     * is about to be unmapped. */
-    while (v->open_upvalues) {
-        Upvalue *up = v->open_upvalues;
-        gc_wb_slot(&up->closed, *up->location);
-        up->location = &up->closed;
-        v->open_upvalues = up->next;
-    }
     sampler_unregister_vm(v);   /* before the frames are unmapped */
     GC_call_with_alloc_lock(vm_list_remove, v);
     munmap(v->stack,  vm_stack_bytes(v->stack_soft));
@@ -483,11 +473,10 @@ void vm_free(void) {
 int  vm_handler_count_get(void)  { return vm ? vm->handler_count : 0; }
 void vm_handler_count_set(int n) { if (vm) vm->handler_count = n; }
 
-void vm_exn_state_save(int *frame_count, void **sp, void **open_upvalues) {
-    if (!vm) { *frame_count = 0; *sp = NULL; *open_upvalues = NULL; return; }
+void vm_exn_state_save(int *frame_count, void **sp) {
+    if (!vm) { *frame_count = 0; *sp = NULL; return; }
     *frame_count = vm->frame_count;
     *sp = (void *)vm->sp;
-    *open_upvalues = (void *)vm->open_upvalues;
 }
 
 /* After a stack-overflow error has unwound: replace the pages above the
@@ -547,14 +536,8 @@ void vm_relax_landing(void) {
     if (vm && vm->relaxed && vm->frame_count <= vm->relax_floor) vm_relax_end();
 }
 
-void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues) {
+void vm_exn_state_restore(int frame_count, void *sp) {
     if (!vm) return;
-    /* After closing, the open-upvalue list is exactly the still-live ones.
-     * Do not put back the list saved at save time: an upvalue opened since
-     * then for a slot below sp (a closure made after the save capturing an
-     * older local) would be dropped while still open (#292 review). */
-    (void)open_upvalues;
-    vm_close_upvalues((val_t *)sp);
     vm->frame_count = frame_count;
     vm->cap_low = 0;
     vm->sp = (val_t *)sp;
@@ -563,11 +546,9 @@ void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues) {
 }
 
 void vm_reset(void) {
-    vm_close_upvalues(vm->stack);
     vm->sp = vm->stack;
     vm->frame_count = 0;
     vm->cap_low = 0; vm->last_cap = NULL;
-    vm->open_upvalues = NULL;
     vm->handler_count = 0;
     vm_relax_landing();
     vm_release_overflow_pages();
@@ -595,97 +576,28 @@ static inline void vm_maybe_jit(BcClosure *cl) {
 
 BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
     BcClosure *cl = (BcClosure *)gc_alloc_pinned(
-        sizeof(BcClosure) + (size_t)nupvals * sizeof(Upvalue *));
+        sizeof(BcClosure) + (size_t)nupvals * sizeof(val_t));
     cl->hdr.type    = T_BCCLOSURE;
     cl->hdr.flags   = 0;
     cl->hdr.fwd     = 0;
     cl->chunk       = chunk;
     cl->upval_count = nupvals;
     cl->jit_val     = V_VOID;
-    for (int i = 0; i < nupvals; i++) cl->upvals[i] = NULL;
+    for (int i = 0; i < nupvals; i++) cl->free_vals[i] = V_VOID;
     return cl;
 }
 
-/* ── Upvalue management ──────────────────────────────────────────────── */
-
-/* Find or create an open Upvalue for `slot` in the open-upvalue list.
-   The list is kept in descending stack-address order. */
-static Upvalue *open_upvalue(val_t *slot) {
-    Upvalue *prev = NULL;
-    Upvalue *up   = vm->open_upvalues;
-    while (up && up->location > slot) { prev = up; up = up->next; }
-    if (up && up->location == slot) return up;   /* already open */
-
-    Upvalue *n  = CURRY_NEW_PINNED(Upvalue);
-    n->hdr.type = T_UPVALUE; n->hdr.flags = 0; n->hdr.fwd = 0;
-    n->location = slot;
-    n->closed   = V_VOID;
-    n->next     = up;
-    if (prev) prev->next = n;
-    else      vm->open_upvalues = n;
-    return n;
-}
-
-/* Close all open upvalues at or above `last` on the stack.
-   Called on scope exit (OP_CLOSE_UP) and frame pop (RETURN / TAIL_CALL). */
-/* Close every open upvalue whose slot is at or above `last`: copy the
- * slot's value into the Upvalue and point it there. Must run on EVERY path
- * that lowers vm->sp below live slots -- normal returns, and also each
- * exception/continuation restore (vm_exn_state_restore, vm_reset, the
- * in-VM handler unwind, call/cc, with-restarts, the debugger, the embedding
- * API) and vm_free. Otherwise a closure that escaped the abandoned frames
- * keeps pointing at slots that the GC no longer scans (it scans only up to
- * sp), that later calls overwrite, or that are unmapped (issue #292
- * reviews). */
-void vm_close_upvalues(val_t *last) {
-    while (vm->open_upvalues && vm->open_upvalues->location >= last) {
-        Upvalue *up  = vm->open_upvalues;
-        gc_wb_slot(&up->closed, *up->location);
-        up->location = &up->closed;
-        vm->open_upvalues = up->next;
-    }
-}
-
-/* See vm.h for why this exists (actor_spawn's cross-thread upvalue race).
- *
- * This does NOT close `bc`'s upvalues in place — an earlier version of
- * this fix did, and review caught a real regression: an open Upvalue is
- * shared (by pointer) by every closure that captured the same variable
- * from the same still-live scope, e.g. two sibling closures over one
- * named-let loop variable, or the enclosing frame's own OP_LOAD_LOCAL/
- * OP_STORE_LOCAL access to that exact stack slot. Force-closing the
- * shared object in place freezes the value for ALL of them the instant
- * one of them escapes to spawn — not just the one being spawned — which
- * is observably wrong for anything still running in the spawning thread:
- * confirmed with a repro where a sibling closure sharing the spawned
- * closure's loop variable, mutated and re-read after the spawn call,
- * silently saw the pre-spawn value instead of the mutation. vm_close_upvalues
- * itself never has this problem because it only ever runs at genuine scope
- * exit, when the local slot will provably never be read again by anyone.
- *
- * Instead, this builds an independent COPY of `bc` — same chunk, but with
- * every upvalue slot replaced by a fresh, already-closed snapshot of its
- * current value. The original closure object (and everything else that
- * may still reference its shared, still-open upvalues) is left completely
- * untouched, so same-thread sharers keep observing the live, mutable
- * variable exactly as they always have, right up to its normal scope-exit
- * close. Only the actor's private copy is frozen — snapshotting even an
- * already-closed upvalue too, rather than sharing it, since a "closed"
- * Upvalue can still be mutated later via OP_STORE_UP through any other
- * closure that shares it, which would otherwise still be an unsynchronized
- * cross-thread write/read race on that shared object. */
-BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc) {
-    BcClosure *copy = vm_make_closure(bc->chunk, bc->upval_count);
-    for (int i = 0; i < bc->upval_count; i++) {
-        Upvalue *up  = bc->upvals[i];
-        Upvalue *snap = CURRY_NEW_PINNED(Upvalue);
-        snap->hdr.type = T_UPVALUE; snap->hdr.flags = 0; snap->hdr.fwd = 0;
-        snap->closed = *up->location;
-        snap->location = &snap->closed;
-        snap->next = NULL;
-        copy->upvals[i] = snap;
-    }
-    return copy;
+/* OP_FIX_FREE t i s: the closure in slots[t] (or in the box there) was made
+ * before slots[s] had its value, and captured the placeholder as value i; it
+ * gets the value now (section 4 of docs/thoughts/flat-closures-2026-12-21.md,
+ * FreeFix in compiler.c). The compiler emits it right after slots[s]'s
+ * store, before anything can call the closure. */
+void vm_fix_free(val_t *slots, int t, int i, int s) {
+    val_t v = slots[t];
+    if (vis_pair(v)) v = vcar(v);   /* a boxed local (#448) */
+    if (!vis_bcclosure(v) || i >= as_bcclosure(v)->upval_count)
+        scm_raise(V_FALSE, "internal error: FIX_FREE on something that is not a closure");
+    gc_wb_slot(&as_bcclosure(v)->free_vals[i], slots[s]);
 }
 
 /* ── Foreign call helper ─────────────────────────────────────────────── */
@@ -792,7 +704,6 @@ static bool __attribute__((noinline, cold)) pop_frame_fixup(CallFrame **frame_pt
         if (kind == 1) break;
         /* A tail call: the caller returns too. */
         prof_frame_end(caller);
-        vm_close_upvalues(caller->slots);
         vm->frame_count--;
         if (vm->frame_count < vm->cap_low) vm->cap_low = vm->frame_count;
         if (vm->frame_count == 0) {
@@ -811,7 +722,6 @@ static bool __attribute__((noinline, cold)) pop_frame_fixup(CallFrame **frame_pt
 static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_ptr, val_t result) {
     CallFrame *frame = *frame_ptr;
     prof_frame_end(frame);
-    vm_close_upvalues(frame->slots);
     vm->frame_count--;
     if (__builtin_expect(vm->frame_count < vm->cap_low, 0)) vm->cap_low = vm->frame_count;
     if (vm->frame_count == 0) {
@@ -836,9 +746,8 @@ static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_pt
  * interpreter keeps every frame's resume point in frame->ip (nothing is
  * cached in a C local across a call), and native code (bcjit.cpp) keeps its
  * values in the same stack slots and marks frame->ip before every call, so
- * the copy is a complete snapshot of both. Open upvalues are closed first: a
- * captured-and-assigned variable is boxed by the compiler (#448), so closing
- * copies a value that cannot change.
+ * the copy is a complete snapshot of both. Closures are flat, so no closure
+ * points into the copied stack.
  *
  * C frames. A frame made from C (FRAME_FROM_C: a nested vm_run, or native
  * code) has a C caller that a copy does not contain. Two kinds exist.
@@ -950,7 +859,6 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
             end = top->slots - ((top->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
         }
     }
-    vm_close_upvalues(vm->stack);
     FullCont *fc = (FullCont *)gc_alloc(sizeof *fc);
     fc->owner    = vm;
     fc->nframes  = nframes;
@@ -1012,7 +920,6 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
  * the end of the program or of the form), false if the interpreter continues
  * in the new top frame (*frame_out). */
 static bool __attribute__((noinline)) full_cont_install(FullCont *fc, val_t result, CallFrame **frame_out) {
-    vm_close_upvalues(vm->stack);   /* the frames being left keep their values in the closures */
     if (fc->nslots + 1 > vm->stack_max || fc->nframes > vm->frames_max)
         scm_raise_code(EC_STACK_OVERFLOW, "full continuation: stack too deep");
     /* The pieces, newest first: each holds the indices from its own start up
@@ -1606,7 +1513,7 @@ static inline BcClosure *make_closure_capturing(BcClosure *encl, val_t *slots,
     for (int i = 0; i < ch->upval_count; i++) {
         uint8_t is_local = caps[2 * i];
         uint8_t idx      = caps[2 * i + 1];
-        cl->upvals[i] = is_local ? open_upvalue(&slots[idx]) : encl->upvals[idx];
+        cl->free_vals[i] = is_local ? slots[idx] : encl->free_vals[idx];
     }
     return cl;
 }
@@ -1749,7 +1656,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         [OP_LOAD_LOCAL]  = &&L_OP_LOAD_LOCAL,  [OP_STORE_LOCAL]  = &&L_OP_STORE_LOCAL,
         [OP_LOAD_GLOBAL] = &&L_OP_LOAD_GLOBAL, [OP_STORE_GLOBAL] = &&L_OP_STORE_GLOBAL,
         [OP_DEF_GLOBAL]  = &&L_OP_DEF_GLOBAL, [OP_DEFINED_GLOBAL] = &&L_OP_DEFINED_GLOBAL,
-        [OP_LOAD_UP]     = &&L_OP_LOAD_UP,     [OP_STORE_UP]     = &&L_OP_STORE_UP,
+        [OP_LOAD_UP]     = &&L_OP_LOAD_UP,
         [OP_POP]         = &&L_OP_POP,         [OP_DUP]          = &&L_OP_DUP,
         [OP_SWAP]        = &&L_OP_SWAP,        [OP_SLIDE]        = &&L_OP_SLIDE,
         [OP_ADD]         = &&L_OP_ADD,         [OP_SUB]          = &&L_OP_SUB,
@@ -1781,7 +1688,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         [OP_CALL_GLOBAL]      = &&L_OP_CALL_GLOBAL,
         [OP_TAIL_CALL_GLOBAL] = &&L_OP_TAIL_CALL_GLOBAL,
         [OP_MODULE_FORM] = &&L_OP_MODULE_FORM,
-        [OP_CLOSURE]     = &&L_OP_CLOSURE,     [OP_CLOSE_UP]     = &&L_OP_CLOSE_UP,
+        [OP_CLOSURE]     = &&L_OP_CLOSURE,
         [OP_APPLY]       = &&L_OP_APPLY,       [OP_TAIL_APPLY]   = &&L_OP_TAIL_APPLY,
         [OP_VALUES]       = &&L_OP_VALUES,
         [OP_VALUES_REF]  = &&L_OP_VALUES_REF,
@@ -1796,6 +1703,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         [OP_BOX_LOCAL]   = &&L_OP_BOX_LOCAL,   [OP_UNBOX]        = &&L_OP_UNBOX,
         [OP_BOX_SET]     = &&L_OP_BOX_SET,
         [OP_VALUES_TO_LIST] = &&L_OP_VALUES_TO_LIST,
+        [OP_FIX_FREE]    = &&L_OP_FIX_FREE,
     };
 #   define CASE(op)  L_##op:
 #   define NEXT      goto L_DISPATCH
@@ -1922,13 +1830,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         /* ── Upvalues ───────────────────────────────────────────────── */
         CASE(OP_LOAD_UP) {
             uint8_t i = READ_U8();
-            PUSH(*frame->closure->upvals[i]->location);
-            NEXT;
-        }
-        CASE(OP_STORE_UP) {
-            uint8_t i = READ_U8();
-            val_t v = POP();
-            gc_wb_slot(frame->closure->upvals[i]->location, v);
+            PUSH(frame->closure->free_vals[i]);
             NEXT;
         }
 
@@ -2286,7 +2188,6 @@ retry_tail:
                 }
                 vm_maybe_jit(cl);
                 val_t *new_args = vm->sp - argc2;
-                vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, argc2 * sizeof(val_t));
                 vm->sp            = frame->slots + argc2;
                 frame->closure    = cl;
@@ -2342,7 +2243,6 @@ retry_tail:
             }
             vm_maybe_jit(cl);
             val_t *new_args = vm->sp - argc2;
-            vm_close_upvalues(frame->slots);
             memmove(frame->slots, new_args, argc2 * sizeof(val_t));
             vm->sp            = frame->slots + argc2;
             frame->ip         = cl->chunk->code;
@@ -2455,7 +2355,6 @@ retry_tailg:
                 }
                 vm_maybe_jit(cl);
                 val_t *new_args = vm->sp - argc2;
-                vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, argc2 * sizeof(val_t));
                 vm->sp            = frame->slots + argc2;
                 frame->closure    = cl;
@@ -2493,9 +2392,8 @@ retry_tailg:
              * instruction regardless of the surrounding call's tail
              * position, unlike an ordinary call.
              *
-             * The chunk this cache lives in is shared VERBATIM (not
-             * copied) across actor threads (vm_snapshot_closure_for_escape
-             * only snapshots upvalues), so two actors can race on the same
+             * The chunk this cache lives in is shared across actor
+             * threads, so two actors can race on the same
              * cache slot for the same chunk. A plain load/store of a
              * val_t across threads with no ordering is a data race under
              * the C11 memory model even though every write here happens
@@ -2555,16 +2453,6 @@ retry_tailg:
             BcClosure *cl = make_closure_capturing(frame->closure, frame->slots, ch, frame->ip);
             frame->ip += 2 * ch->upval_count;
             PUSH(vptr(cl));
-            NEXT;
-        }
-
-        CASE(OP_CLOSE_UP) {
-            /* Close the open upvalue for frame->slots[A] (no stack pop).
-               vm_close_upvalues closes all upvalues >= that address; since
-               end_scope processes locals from highest slot down, any higher
-               slots have already been closed before this is reached. */
-            uint8_t slot = READ_U8();
-            vm_close_upvalues(&frame->slots[slot]);
             NEXT;
         }
 
@@ -2665,7 +2553,6 @@ retry_tailg:
                  * inside the stack. vm_bind_args checks the arity: a negative count
                  * cannot get here ((apply f) is refused above). */
                 val_t *new_args = vm->sp - argc2;
-                vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, (size_t)argc2 * sizeof(val_t));
                 vm->sp            = frame->slots + argc2;
                 frame->closure    = cl;
@@ -2689,6 +2576,12 @@ retry_tailg:
         /* [consumer, v] -> [consumer, (v ...)]: v is what a producer returned, a
          * multiple-values object or a single value. (call-with-values p c) is
          * c p SWAP CALL 0 VALUES_TO_LIST APPLY 2. */
+        CASE(OP_FIX_FREE) {
+            uint8_t t = READ_U8(), i = READ_U8(), s = READ_U8();
+            vm_fix_free(frame->slots, t, i, s);
+            NEXT;
+        }
+
         CASE(OP_VALUES_TO_LIST) {
             val_t top = vm->sp[-1];
             val_t lst = V_NIL;
@@ -2793,7 +2686,6 @@ retry_tailg:
                 BcClosure *cl = as_bcclosure(consumer);
                 vm_maybe_jit(cl);
                 val_t *new_args = vm->sp - argc2;
-                vm_close_upvalues(frame->slots);
                 memmove(frame->slots, new_args, (size_t)argc2 * sizeof(val_t));
                 vm->sp            = frame->slots + argc2;
                 frame->closure    = cl;
@@ -2831,7 +2723,6 @@ retry_tailg:
             /* Save VM state so the catch block can restore it. */
             vm->handler_stack[hi].frame_count   = vm->frame_count;
             vm->handler_stack[hi].sp            = vm->sp;
-            vm->handler_stack[hi].open_upvalues = vm->open_upvalues;
             vm->handler_stack[hi].catch_offset  = catch_off;
             vm->handler_stack[hi].frame_idx     = (int)(frame - vm->frames);
             vm->handler_stack[hi].run_id        = my_run;
@@ -2866,7 +2757,6 @@ retry_tailg:
                 val_t caught = vm_exn_handlers[chi].exn;
                 ctl_remove(&vm_exn_handlers[chi]);
                 jit_depth_restore(vm_exn_handlers[chi].saved_jit_depth);
-                vm_close_upvalues(vm->handler_stack[chi].sp);
                 vm->handler_count = chi;
                 vm->frame_count   = vm->handler_stack[chi].frame_count;
                 vm->cap_low       = 0;
@@ -2877,9 +2767,6 @@ retry_tailg:
                  * are live again. Compiled code never does this. */
                 for (val_t *p = vm->sp; p < vm->handler_stack[chi].sp; p++) *p = V_VOID;
                 vm->sp            = vm->handler_stack[chi].sp;
-                /* open_upvalues: not restored from the snapshot -- see
-                 * vm_exn_state_restore. vm_close_upvalues above left the
-                 * list exactly right. */
                 vm_relax_landing();
                 vm_release_overflow_pages();
                 frame = &vm->frames[vm->handler_stack[chi].frame_idx];
@@ -3027,7 +2914,7 @@ val_t vm_eval(val_t expr, val_t env) {
 val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
                    BcJitFrame *out, int32_t max_height) {
     VM *v = vm;
-    /* The translated code indexes self->upvals[i] for i below the chunk's
+    /* The translated code indexes self->free_vals[i] for i below the chunk's
      * upvalue count, which it checked at translation time. Make that
      * invariant local instead of relying on every closure's creator. */
     if (self->upval_count != self->chunk->upval_count)
@@ -3064,7 +2951,7 @@ val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
 }
 
 void bcjit_leave(val_t *slots, val_t *entry_sp) {
-    vm_close_upvalues(slots);
+    (void)slots;   /* flat closures: nothing points into the frame */
     vm->frame_count--;
     if (__builtin_expect(vm->frame_count < vm->cap_low, 0)) vm->cap_low = vm->frame_count;
     vm->sp = entry_sp;
@@ -3080,7 +2967,6 @@ void bcjit_poll(void) {
  * slower (5b: 7.9 against 6.6 ns an iteration, identical instructions). */
 __attribute__((aligned(64)))
 void bcjit_self_tail(BcClosure *self, val_t *slots, int32_t argc, val_t *new_args) {
-    vm_close_upvalues(slots);
     memmove(slots, new_args, (size_t)argc * sizeof(val_t));
     vm->sp = slots + argc;
     vm->frames[vm->frame_count - 1].slot_count = vm_bind_args(self, slots, argc);
@@ -3097,10 +2983,6 @@ void bcjit_store_global(Chunk *ch, int32_t ci, val_t v) {
 
 void bcjit_def_global(Chunk *ch, int32_t ci, val_t v) {
     def_global_cached(ch, ci, v);
-}
-
-void bcjit_store_up(BcClosure *self, int32_t i, val_t v) {
-    gc_wb_slot(self->upvals[i]->location, v);
 }
 
 val_t bcjit_binary(Chunk *ch, int32_t ci, val_t a, val_t b, int32_t op) {
@@ -3235,8 +3117,8 @@ val_t bcjit_closure(BcClosure *self, val_t *slots, int32_t pc) {
     return vptr(make_closure_capturing(self, slots, ch, code + pc + 2 + wide));
 }
 
-void bcjit_close_up(val_t *slot) {
-    vm_close_upvalues(slot);
+void bcjit_fix_free(val_t *slots, int32_t t, int32_t i, int32_t s) {
+    vm_fix_free(slots, t, i, s);
 }
 
 #endif /* BUILD_LLVM */

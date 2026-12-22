@@ -339,7 +339,7 @@ val_t stm_atomically(val_t thunk) {
      * commit is detected — exactly like an uncaught exception unwinding
      * through vm_run(), but it bypasses SCM_PROTECT's own restore entirely
      * since it never touches h.jmp. Without saving/restoring the same
-     * vm->sp/frame_count/open_upvalues (and JIT call depth) around it
+     * vm->sp/frame_count (and JIT call depth) around it
      * ourselves, each retry leaves
      * vm->sp/frame_count wherever the retrying read happened; the next
      * retry's apply_arr call then captures that already-drifted vm->sp as
@@ -359,18 +359,17 @@ val_t stm_atomically(val_t thunk) {
     int     saved_jit_depth;
     int     saved_vm_frame_count;
     void   *saved_vm_sp;
-    void   *saved_vm_open_upvalues;
 
     for (;;) {
         tx_reset(tx);
         ctl_truncate(ctl_mark);
 
         saved_jit_depth = jit_depth_save();
-        vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp, &saved_vm_open_upvalues);
+        vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp);
 
         if (setjmp(retry_jmp) == RETRY_SIG) {
             jit_depth_restore(saved_jit_depth);
-            vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
+            vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp);
             ctl_drop_dead(ctl_mark);
             if (wind_unwind_to(wf)) {  /* the cleanups of the with-... forms the retry left */
                 wind_pop_cleanup(wf);  /* restores current_tx */
@@ -423,10 +422,10 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
      * saved/restored here by hand around each attempt. */
     int   saved_jit_depth;
     int   saved_vm_frame_count;
-    void *saved_vm_sp, *saved_vm_open_upvalues;
+    void *saved_vm_sp;
 
     saved_jit_depth = jit_depth_save();
-    vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp, &saved_vm_open_upvalues);
+    vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp);
 
     if (setjmp(local_jmp) == 0) {
         val_t r1      = apply_arr(thunk1, 0, NULL);
@@ -434,7 +433,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
         return r1;
     }
     jit_depth_restore(saved_jit_depth);
-    vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
+    vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp);
     ctl_drop_dead(ctl_mark);
     if (wind_unwind_to(saved_wind)) {  /* a retry left the cleanups of with-... forms */
         tx->retry_jmp = saved_retry;
@@ -448,7 +447,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
     tx->retry_jmp = &local_jmp;
 
     saved_jit_depth = jit_depth_save();
-    vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp, &saved_vm_open_upvalues);
+    vm_exn_state_save(&saved_vm_frame_count, &saved_vm_sp);
 
     if (setjmp(local_jmp) == 0) {
         val_t r2      = apply_arr(thunk2, 0, NULL);
@@ -456,7 +455,7 @@ val_t stm_or_else(val_t thunk1, val_t thunk2) {
         return r2;
     }
     jit_depth_restore(saved_jit_depth);
-    vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp, saved_vm_open_upvalues);
+    vm_exn_state_restore(saved_vm_frame_count, saved_vm_sp);
     if (wind_unwind_to(saved_wind)) {  /* a retry left the cleanups of with-... forms */
         tx->retry_jmp = saved_retry;
         scm_raise_code(EC_STACK_OVERFLOW, "or-else: call stack overflow, after thunks skipped");

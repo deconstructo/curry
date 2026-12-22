@@ -37,6 +37,9 @@ typedef struct {
     Hdr       hdr;        /* type = T_CHUNK; must be first               */
     uint8_t  *code;       /* bytecode stream                             */
     int       code_len;   /* used bytes                                  */
+    int       max_label;  /* compile time: the largest jump target patched
+                             so far (chunk_patch16), -1 for none; see
+                             emit_init_store in compiler.c              */
     int       code_cap;   /* allocated bytes                             */
 
     val_t    *constants;  /* constant pool (numbers, strings, symbols,
@@ -220,6 +223,8 @@ bool chunk_has_call(Chunk *c);
 int chunk_pending_call(const Chunk *c, const uint8_t *ip, int *argc, bool *callee_slot, int *global_ci);
 /* The (narrow) opcode of the instruction that ends exactly at ip, or -1. */
 int chunk_op_ending_at(const Chunk *c, const uint8_t *ip);
+/* Bytes of operands after the opcode at pc, or -1 for one the compiler never emits. */
+int chunk_operand_len(const Chunk *c, int pc);
 
 /* Emit one byte; returns byte offset of the emitted byte */
 int chunk_emit(Chunk *c, uint8_t byte, int line);

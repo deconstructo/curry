@@ -48,8 +48,8 @@
          (contains? asm "RETURN") #t))
 
 ;; Two adjacent closures, each with their own upvalue table, followed by
-;; more real instructions (TAIL_CALL_GLOBAL to `list`, CLOSE_UP, SLIDE,
-;; RETURN) -- the strongest test that byte-offset tracking stays correct
+;; more real instructions (TAIL_CALL_GLOBAL to `list`, SLIDE, RETURN; n is
+;; boxed, since one closure assigns it) -- the strongest test that byte-offset tracking stays correct
 ;; across multiple variable-length OP_CLOSURE instructions in sequence,
 ;; not just one followed immediately by the chunk's end.
 (define (counter)
@@ -61,7 +61,7 @@
          (contains? asm "upvals: (local 0)") #t)
   (check "counter: mentions TAIL_CALL_GLOBAL to list"
          (contains? asm "list") #t)
-  (check "counter: mentions CLOSE_UP" (contains? asm "CLOSE_UP") #t)
+  (check "counter: n is boxed" (contains? asm "BOX_LOCAL") #t)
   (check "counter: RETURN survives past both closures' upvalue tables"
          (contains? asm "RETURN") #t))
 

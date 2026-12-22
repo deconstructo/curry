@@ -102,8 +102,7 @@ typedef struct ExnHandler {
                                          the frames that catch without it; not by frames that
                                          only clean up and raise again. */
     void           *saved_vm_sp;          /* vm->sp at setjmp time — restored on longjmp */
-    void           *saved_vm_open_upvalues; /* vm->open_upvalues at setjmp time — restored on longjmp;
-                                         together with the two fields above, mirrors what
+                                      /* together with the field above, mirrors what
                                          OP_PUSH_HANDLER already saves/restores for purely
                                          in-VM catches (VmHandlerInfo in vm.h). Without this, a
                                          protected body that calls into VM-compiled bytecode
@@ -288,8 +287,8 @@ void scm_raise_code(val_t code, const char *fmt, ...) __attribute__((noreturn, f
 #ifdef __cplusplus
 extern "C" {
 #endif
-void vm_exn_state_save(int *frame_count, void **sp, void **open_upvalues);
-void vm_exn_state_restore(int frame_count, void *sp, void *open_upvalues);
+void vm_exn_state_save(int *frame_count, void **sp);
+void vm_exn_state_restore(int frame_count, void *sp);
 int  vm_handler_count_get(void);
 void vm_handler_count_set(int n);
 #ifdef __cplusplus
@@ -330,8 +329,7 @@ void ctl_check(const char *where);
     (h).saved_jit_depth = jit_depth_save();             \
     (h).saved_vm_handler_count = vm_handler_count_get(); \
     vm_exn_state_save(&(h).saved_vm_frame_count,        \
-                       &(h).saved_vm_sp,                \
-                       &(h).saved_vm_open_upvalues);    \
+                       &(h).saved_vm_sp);               \
     ctl_push(CTL_HANDLER, &(h));                        \
     if (setjmp((h).jmp) == 0) {                        \
         body;                                           \
@@ -341,8 +339,7 @@ void ctl_check(const char *where);
         jit_depth_restore((h).saved_jit_depth);         \
         vm_handler_count_set((h).saved_vm_handler_count); \
         vm_exn_state_restore((h).saved_vm_frame_count,  \
-                              (h).saved_vm_sp,           \
-                              (h).saved_vm_open_upvalues); \
+                              (h).saved_vm_sp);          \
         on_exn;                                         \
     }                                                   \
 } while (0)

@@ -2798,7 +2798,6 @@ val_t prim_call_cc(int ac, val_t *av, void *ud) {
          * it, because cont->result was V_VOID at setjmp time.  See eval_call_cc
          * comment for the full explanation. */
         jit_depth_restore(saved_jit_depth);
-        vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
         vm_frames_set_note(saved_fc);
         vm->frame_count   = saved_fc;
         vm->sp            = saved_sp;
@@ -2832,7 +2831,6 @@ static val_t prim_with_exception_handler(int ac, val_t *av, void *ud) {
         CTL_UNLINK_HANDLER(h);
         jit_depth_restore(h.saved_jit_depth);
         vm_handler_count_set(h.saved_vm_handler_count);
-        vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
         vm->frame_count   = saved_frame_count;
         vm->cap_low       = 0;
         vm->sp            = saved_sp;

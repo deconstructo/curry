@@ -44,9 +44,8 @@ typedef enum {
                             for what's normally an occasional feature-
                             detection check.                          */
 
-    /* ── Upvalue / closure captures ─────────────────────────────────── */
-    OP_LOAD_UP,     /* A: push current closure's upvalue[A]             */
-    OP_STORE_UP,    /* A: current closure's upvalue[A] = pop()          */
+    /* ── Closure captures ────────────────────────────────────────────── */
+    OP_LOAD_UP,     /* A: push current closure's captured value A        */
 
     /* ── Stack manipulation ─────────────────────────────────────────── */
     OP_POP,         /* discard top of stack                              */
@@ -178,7 +177,6 @@ typedef enum {
     /* ── Closures ───────────────────────────────────────────────────── */
     OP_CLOSURE,     /* A: push new closure wrapping constants[A] (Chunk*)
                          followed by A upvalue capture instructions      */
-    OP_CLOSE_UP,    /* A: close open upvalue for frame->slots[A] (no pop)*/
 
     /* ── apply / values ─────────────────────────────────────────────── */
     OP_APPLY,       /* (apply f args-list) — f and list on stack         */
@@ -265,6 +263,16 @@ typedef enum {
                           with the list of its values; (call-with-values p c)
                           compiles to  c p SWAP CALL 0 VALUES_TO_LIST APPLY 2
                           so neither call is a C call (full continuations)   */
+
+    OP_FIX_FREE,    /* A B C: the closure in local slot A (or in the box
+                       there) gets captured value B = local slot C. A
+                       closure made before a variable of its letrec group
+                       had a value captured a placeholder; this runs right
+                       after the variable's own store (section 4 of
+                       docs/thoughts/flat-closures-2026-12-21.md). Closures
+                       are flat since then: OP_STORE_UP and OP_CLOSE_UP
+                       were removed, which renumbered the opcodes (.scc
+                       format v18)                                       */
 
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;

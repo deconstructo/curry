@@ -345,12 +345,10 @@
          (rounds   200)
          (done-mtx (make-mutex))
          (done-cv  (make-condvar))
-         ;; `spawn` deep-copies upvalues into the actor's own closure (see
-         ;; vm_snapshot_closure_for_escape in src/vm.c), so a plain
-         ;; `(set! finished #t)` inside actor-body would only ever mutate
-         ;; the actor's private copy and this wait loop would hang forever.
-         ;; A single-element vector is a heap object referenced by pointer,
-         ;; so the shared reference survives the copy.
+         ;; The flag is a single-element vector, shared by pointer with the
+         ;; actor. It dates from when `spawn` gave an actor a private copy
+         ;; of each captured variable; since #448 a captured, assigned
+         ;; variable lives in a box that the threads share.
          (finished (vector #f)))
     (define (actor-body)
       (let lp ((next #f) (count rounds))

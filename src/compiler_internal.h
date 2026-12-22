@@ -68,7 +68,27 @@ typedef struct {
     unsigned long seq; /* #507: when the name was bound (next_bind_seq); the
                           later of a local and a local macro of one name in
                           the same Compiler is the inner binding           */
+    bool   pending_init; /* holds a placeholder until emit_init_store: a body
+                          define, a letrec binding or a named let's loop name.
+                          A closure made meanwhile captures the placeholder
+                          (see FreeFix)                                    */
 } Local;
+
+/* A closure that captured a local while it still held its placeholder
+ * (Local::pending_init). It is given the real value by an OP_FIX_FREE
+ * right after the local's store, if the closure is itself the value of a
+ * local of the same group (target) and no code that could call it runs in
+ * between. Otherwise the local is boxed (BOX_UNINIT), so the closure holds
+ * the box. Section 4 of docs/thoughts/flat-closures-2026-12-21.md. */
+typedef struct {
+    int slot;      /* the captured local                                  */
+    int box_id;    /* its box_id when captured (-1: it cannot be boxed)   */
+    int index;     /* its index among the closure's captured values       */
+    int start;     /* chunk position of the OP_CLOSURE                    */
+    int end;       /* chunk position just after it                        */
+    int target;    /* the local the closure was stored in, or -1          */
+    int after;     /* chunk position just after the target's store        */
+} FreeFix;
 
 typedef struct {
     bool  is_local;    /* captures from enclosing frame locals (true)
@@ -183,6 +203,16 @@ struct Compiler {
      * of its locals may be boxed. */
     bool  no_box;
 
+    /* Closures waiting for a local's value (FreeFix). */
+    FreeFix *fixes;
+    int      fix_count, fix_cap;
+    /* emit_init_store's scan of the code, each instruction once: up to
+     * scan_pc, the start of the last instruction that is not inert
+     * (scan_bad, -1 for none) and of the last access to each local slot
+     * (scan_touch, MAX_LOCALS entries, -1 for none). */
+    int      scan_pc, scan_bad;
+    int     *scan_touch;
+
     /* Tier 2.1 IR arena (src/ir.h) -- one per top-level compiled form,
      * shared by every nested Compiler in that form's compile tree (a
      * child Compiler inherits its enclosing's pointer rather than
@@ -242,6 +272,10 @@ val_t compile_time_eval(val_t expr);    /* compiler_classic.c */
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
+void box_mark_uninit(int box_id, val_t name);
+val_t compiler_compile_boxed(val_t (*body)(void *), void *arg, val_t form);
+int  box_id_of(Compiler *c, val_t name);   /* a placeholder capture that cannot be fixed up */
+void fixes_drop_from(Compiler *c, int from);
 bool box_cte_replay(val_t expr, val_t *out);   /* a later pass of a boxed compile: reuse pass 1's result for expr */
 void box_cte_record(val_t expr, val_t v);
 
@@ -297,8 +331,9 @@ void emit_load(Compiler *c, val_t name, int line);
 void emit_store(Compiler *c, val_t name, int line);
 /* A local of c by slot number, through its box if it has one: the store
  * pops the value on top of the stack into the slot, the load pushes it. */
-void emit_slot_store(Compiler *c, int slot, int line);
 void emit_slot_load(Compiler *c, int slot, int line);
+void emit_init_store(Compiler *c, int slot, int line);   /* the first store of a pending_init local */
+void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line);
 
 int  compile_params(Compiler *c, val_t params);
 void lambda_prescan(Compiler *c, val_t body, int line);

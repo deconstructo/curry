@@ -44,6 +44,7 @@ const char *opcode_name[OP_COUNT] = {
     [OP_CALL_GLOBAL_W]  = "CALL_GLOBAL_W",
     [OP_TAIL_CALL_GLOBAL_W] = "TAIL_CALL_GLOBAL_W",
     [OP_VALUES_TO_LIST] = "VALUES_TO_LIST",
+    [OP_FIX_FREE]       = "FIX_FREE",
     [OP_CONST_W]        = "CONST_W",
     [OP_TRUE]           = "TRUE",
     [OP_FALSE]          = "FALSE",
@@ -56,7 +57,6 @@ const char *opcode_name[OP_COUNT] = {
     [OP_DEF_GLOBAL]     = "DEF_GLOBAL",
     [OP_DEFINED_GLOBAL] = "DEFINED_GLOBAL",
     [OP_LOAD_UP]        = "LOAD_UP",
-    [OP_STORE_UP]       = "STORE_UP",
     [OP_POP]            = "POP",
     [OP_DUP]            = "DUP",
     [OP_SWAP]           = "SWAP",
@@ -110,7 +110,6 @@ const char *opcode_name[OP_COUNT] = {
     [OP_TAIL_CALL_GLOBAL] = "TAIL_CALL_GLOBAL",
     [OP_MODULE_FORM] = "MODULE_FORM",
     [OP_CLOSURE]        = "CLOSURE",
-    [OP_CLOSE_UP]       = "CLOSE_UP",
     [OP_APPLY]          = "APPLY",
     [OP_TAIL_APPLY]     = "TAIL_APPLY",
     [OP_VALUES]         = "VALUES",
@@ -136,7 +135,7 @@ const char *opcode_name[OP_COUNT] = {
 Chunk *chunk_new(void) {
     Chunk *c = (Chunk *)gc_alloc_pinned(sizeof(Chunk));
     c->hdr.type   = T_CHUNK; c->hdr.flags = 0; c->hdr.fwd = 0;
-    c->code       = NULL; c->code_len = 0; c->code_cap = 0;
+    c->code       = NULL; c->code_len = 0; c->code_cap = 0; c->max_label = -1;
     c->constants  = NULL; c->const_len = 0; c->const_cap = 0;
     c->lines      = NULL; c->line_cap = 0;
     c->arity      = 0;
@@ -195,6 +194,7 @@ void chunk_emit16(Chunk *c, uint16_t val, int line) {
 }
 
 void chunk_patch16(Chunk *c, int at, uint16_t target) {
+    if (target > c->max_label) c->max_label = target;
     c->code[at]     = (uint8_t)(target & 0xFF);
     c->code[at + 1] = (uint8_t)(target >> 8);
 }
@@ -340,13 +340,18 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
         fprintf(out, "\n");
         break;
     }
+    case OP_FIX_FREE: {
+        uint8_t a = c->code[off], b = c->code[off + 1], s = c->code[off + 2];
+        off += 3;
+        fprintf(out, "%-16s %4d %4d %4d\n", name, a, b, s);
+        break;
+    }
     case OP_CONST:
     case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
     case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
     case OP_DEFINED_GLOBAL:
-    case OP_LOAD_UP: case OP_STORE_UP:
+    case OP_LOAD_UP:
     case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
-    case OP_CLOSE_UP:
     case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC: case OP_APPLY: case OP_TAIL_APPLY:
     case OP_SLIDE: case OP_MODULE_FORM: case OP_BOX_LOCAL:
     case OP_CAR: case OP_CDR: case OP_CONS: case OP_NULLP: case OP_PAIRP:
@@ -428,9 +433,9 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
     if (op >= OP_COUNT) return -1;
     const int opn = opcode_narrow(op), wide = opn != op, iw = wide ? 2 : 1;
     switch ((OpCode)opn) {
-    case OP_CONST: case OP_APPLY: case OP_TAIL_APPLY: case OP_LOAD_UP: case OP_STORE_UP:
+    case OP_CONST: case OP_APPLY: case OP_TAIL_APPLY: case OP_LOAD_UP:
     case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE: case OP_CALL: case OP_TAIL_CALL:
-    case OP_SELF_TAIL_CALL: case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF:
+    case OP_SELF_TAIL_CALL: case OP_VALUES: case OP_VALUES_REF:
     case OP_MAKEVEC: case OP_BOX_LOCAL:
         return 1;
     case OP_VECREF: case OP_VECSET: case OP_VECLEN: case OP_SETCAR: case OP_SETCDR:
@@ -444,6 +449,8 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
         return iw;
     case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
         return iw + 1;
+    case OP_FIX_FREE:
+        return 3;
     case OP_CLOSURE: {
         if (pc + iw >= c->code_len) return -1;   /* the operand bytes are not all there */
         int ci = c->code[pc + 1] | (wide ? c->code[pc + 2] << 8 : 0);
@@ -454,6 +461,8 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
         return 0;
     }
 }
+
+int chunk_operand_len(const Chunk *c, int pc) { return chunk_operand_bytes(c, pc); }
 
 /* The offset of the instruction that ends exactly at ip, found by decoding
  * from the start of the chunk; -1 if ip is not on an instruction boundary. */

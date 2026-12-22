@@ -133,7 +133,7 @@ the chunk refuse with the verifier's message.
 | Opcodes translated | |
 |---|---|
 | Constants, literals | `CONST`, `CONST_W`, `TRUE`, `FALSE`, `NIL`, `VOID` |
-| Variables | `LOAD_LOCAL`, `STORE_LOCAL`, `LOAD_UP`, `STORE_UP`, `LOAD_GLOBAL`, `STORE_GLOBAL`, `DEF_GLOBAL`, `CLOSE_UP` |
+| Variables | `LOAD_LOCAL`, `STORE_LOCAL`, `LOAD_UP`, `LOAD_GLOBAL`, `STORE_GLOBAL`, `DEF_GLOBAL`, `FIX_FREE` |
 | Boxes (#448) | `BOX_LOCAL`, `UNBOX`, `BOX_SET` |
 | Stack | `POP`, `DUP`, `SWAP`, `SLIDE`, `NOP` |
 | Arithmetic and compare | `ADD`, `SUB`, `MUL`, `NUMEQ`, `LT`, `LE`, `GT`, `GE` |
@@ -189,8 +189,8 @@ check, so Ctrl-C and thread interrupts work in a native loop.
 ### Exceptions
 
 A raise is a `longjmp` to the handler in an enclosing `vm_run`. The handler
-record restores `vm->frame_count`, `vm->sp` and `vm->open_upvalues`, all of
-which are in the `VM` struct, so a native frame needs no cleanup code of its
+record restores `vm->frame_count` and `vm->sp`, both of which are in the
+`VM` struct, so a native frame needs no cleanup code of its
 own: it is already a `CallFrame` and its slots are on the VM stack. This is
 the reason state lives in memory.
 

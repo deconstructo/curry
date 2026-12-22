@@ -128,7 +128,6 @@ curry_val  curry_apply(curry_val proc, int argc, curry_val *argv);
 typedef struct {
     void *sp;
     int   frame_count;
-    void *open_upvalues;
 } CurryVMState;
 
 void curry_vm_state_save(CurryVMState *s);

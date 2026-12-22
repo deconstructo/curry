@@ -694,7 +694,7 @@ static void closure_trampoline(ffi_cif *cif, void *ret, void **args, void *user_
      * rationale to modules/qt6/qt6.cpp's SCHEME_CALL macro at its own
      * C++-callback boundary). Report to stderr and fall through to a
      * zeroed return value instead of propagating -- SCM_PROTECT's own
-     * on_exn path already restores vm->sp/frame_count/open_upvalues via
+     * on_exn path already restores vm->sp/frame_count via
      * its built-in vm_exn_state_save/restore, so no extra manual
      * VM-state bookkeeping is needed here beyond that. */
     ExnHandler h;
