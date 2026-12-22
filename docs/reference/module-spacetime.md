@@ -169,6 +169,12 @@ value, e.g. `'((r . r) (M . mass))`. Numbers become flonum literals and
 the arithmetic is the generic tower's. Note that `sqrt` of a negative
 flonum is a complex number in Scheme, where GLSL gives NaN.
 
+The emitted code calls `sqrt`, `expt`, `sin` and the rest by name, so with
+`sym->scheme` and `sym-bindings` map no variable to such a name, nor to a
+name starting with `%c` (the temporaries; `sym-bindings` refuses those).
+`sym->procedure` and `metric->procedure` rename every variable to an
+internal name themselves, so any sym-var name is safe there.
+
 `(metric->procedure m param-values)` compiles metric `m` with numbers for
 its parameters, e.g. `'((M . 1.0) (a . 0.9))`, into `(proc X out)`. `X` is
 an f64vector `(t x y z)`; `out` an f64vector of 80, filled with g_ij at
