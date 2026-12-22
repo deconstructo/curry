@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797971617821,
+  "lastUpdate": 1797972253104,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37019,6 +37019,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 49.685,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f97b21705bb5bc2bc152ea18b5ef4955e577b439",
+          "message": "Merge pull request #888 from deconstructo/fix/ubsan-stack-depth\n\nbuild: CURRY_SANITIZE option; string-append with no arguments",
+          "timestamp": "2026-12-23T07:43:26+11:00",
+          "tree_id": "160ae5be8d00a62670eab885fe83b142b586e29d",
+          "url": "https://github.com/deconstructo/curry/commit/f97b21705bb5bc2bc152ea18b5ef4955e577b439"
+        },
+        "date": 1797972251356,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.262,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.969,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 148.966,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 157.772,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 50.925,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 79.898,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 69.233,
             "unit": "ms"
           }
         ]
