@@ -206,6 +206,12 @@ struct Compiler {
     /* Closures waiting for a local's value (FreeFix). */
     FreeFix *fixes;
     int      fix_count, fix_cap;
+    /* emit_init_store's scan of the code, each instruction once: up to
+     * scan_pc, the start of the last instruction that is not inert
+     * (scan_bad, -1 for none) and of the last access to each local slot
+     * (scan_touch, MAX_LOCALS entries, -1 for none). */
+    int      scan_pc, scan_bad;
+    int     *scan_touch;
 
     /* Tier 2.1 IR arena (src/ir.h) -- one per top-level compiled form,
      * shared by every nested Compiler in that form's compile tree (a

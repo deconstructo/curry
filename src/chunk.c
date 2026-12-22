@@ -135,7 +135,7 @@ const char *opcode_name[OP_COUNT] = {
 Chunk *chunk_new(void) {
     Chunk *c = (Chunk *)gc_alloc_pinned(sizeof(Chunk));
     c->hdr.type   = T_CHUNK; c->hdr.flags = 0; c->hdr.fwd = 0;
-    c->code       = NULL; c->code_len = 0; c->code_cap = 0;
+    c->code       = NULL; c->code_len = 0; c->code_cap = 0; c->max_label = -1;
     c->constants  = NULL; c->const_len = 0; c->const_cap = 0;
     c->lines      = NULL; c->line_cap = 0;
     c->arity      = 0;
@@ -194,6 +194,7 @@ void chunk_emit16(Chunk *c, uint16_t val, int line) {
 }
 
 void chunk_patch16(Chunk *c, int at, uint16_t target) {
+    if (target > c->max_label) c->max_label = target;
     c->code[at]     = (uint8_t)(target & 0xFF);
     c->code[at + 1] = (uint8_t)(target >> 8);
 }

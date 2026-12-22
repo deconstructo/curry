@@ -152,6 +152,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->self_tail_mutated  = g_compile_self_tail_mutated;
     c->no_box             = false;
     c->fixes = NULL;  c->fix_count = 0;  c->fix_cap = 0;
+    c->scan_pc = 0;  c->scan_bad = -1;  c->scan_touch = NULL;
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
@@ -933,57 +934,38 @@ void fixes_drop_from(Compiler *c, int from) {
     c->fix_count = k;
 }
 
-/* Is the code from..to (positions in c's chunk), which follows the store of
- * a closure into local `target`, free of anything that could call a
- * procedure, copy a closure's captured values, or put something else in
- * `target`? Only then does `target` still hold that closure, not yet run,
- * when the fix-up runs. Everything a run of define stores, closures and
- * boxes emits is allowed; any other instruction (a call, a jump, an
- * arithmetic op that may raise to a handler) is not, nor any access to
- * `target` (a set! of it is a STORE_LOCAL, or a LOAD_LOCAL and BOX_SET). */
-static bool fix_range_is_inert(const Compiler *c, int from, int to, int target) {
+/* Scan the code emitted since the last scan, each instruction once, for
+ * what emit_init_store needs: where the last instruction that is not inert
+ * starts, and where each local slot was last stored or loaded. Inert is
+ * everything a run of define stores, closures and boxes emits; anything
+ * else (a call, a jump, an arithmetic op that may raise to a handler) could
+ * run a closure or copy its captured values. Code is only ever appended, and
+ * patching a jump changes no opcode, so what was scanned stays right. */
+static void fix_scan(Compiler *c) {
     const Chunk *ch = c->chunk;
-    int pc = from;
-    while (pc < to) {
+    if (!c->scan_touch) {
+        c->scan_touch = (int *)gc_alloc_atomic(MAX_LOCALS * sizeof(int));
+        for (int i = 0; i < MAX_LOCALS; i++) c->scan_touch[i] = -1;
+    }
+    int pc = c->scan_pc;
+    while (pc < ch->code_len) {
         int n = chunk_operand_len(ch, pc);
-        if (n < 0) return false;
+        if (n < 0) { c->scan_bad = ch->code_len; pc = ch->code_len; break; }
         switch ((OpCode)opcode_narrow(ch->code[pc])) {
         case OP_STORE_LOCAL: case OP_LOAD_LOCAL:
-            if (ch->code[pc + 1] == target) return false;
+            c->scan_touch[ch->code[pc + 1]] = pc;
             break;
         case OP_VOID: case OP_POP: case OP_CLOSURE: case OP_BOX_LOCAL:
         case OP_BOX_SET: case OP_UNBOX:
         case OP_FIX_FREE: case OP_CONST: case OP_TRUE: case OP_FALSE: case OP_NIL:
             break;
         default:
-            return false;
-        }
-        pc += 1 + n;
-    }
-    return pc == to;
-}
-
-/* Does any jump or handler in c's chunk land in (lo, hi]? Then a path can
- * reach hi without running the instruction at lo: a fix-up for a closure
- * made at lo would write into whatever that path left in its target (an
- * `if` whose other branch is some other value). Unpatched forward jumps
- * hold 0xFFFF, beyond any position here. */
-static bool jump_lands_in(const Compiler *c, int lo, int hi) {
-    const Chunk *ch = c->chunk;
-    for (int pc = 0; pc < ch->code_len; ) {
-        int n = chunk_operand_len(ch, pc);
-        if (n < 0) return true;
-        switch ((OpCode)opcode_narrow(ch->code[pc])) {
-        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER: {
-            int t = ch->code[pc + 1] | (ch->code[pc + 2] << 8);
-            if (t > lo && t <= hi) return true;
+            c->scan_bad = pc;
             break;
         }
-        default: break;
-        }
         pc += 1 + n;
     }
-    return false;
+    c->scan_pc = pc;
 }
 
 void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line) {
@@ -1017,6 +999,7 @@ void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line) 
  * give it to the closures that captured its placeholder. */
 void emit_init_store(Compiler *c, int slot, int line) {
     int here = chunk_pos(c->chunk);
+    fix_scan(c);   /* up to here: the range a fix-up checks ends here */
     /* A closure made by the instruction just before is this local's value. */
     for (int i = 0; i < c->fix_count; i++)
         if (c->fixes[i].target < 0 && c->fixes[i].end == here)
@@ -1033,9 +1016,22 @@ void emit_init_store(Compiler *c, int slot, int line) {
         if (f->slot != slot) { c->fixes[k++] = *f; continue; }
         /* The target's store is either this one (after == the position
          * after it) or an earlier one; the range checked starts after it. */
+        /* The fix-up is right only if the target still holds this closure,
+         * not yet run, when it runs:
+         * - no jump or handler lands in (OP_CLOSURE, here]: every path here
+         *   made the closure and stored it (an `if` whose other branch is
+         *   some other value would otherwise get the fix-up). Every target
+         *   is patched when the code reaches it, so all are <= here, and the
+         *   largest one so far is enough;
+         * - after the target's store, nothing that is not inert, and no
+         *   access to the target slot (a set! of it is a STORE_LOCAL, or a
+         *   LOAD_LOCAL and BOX_SET). The range ends here for another
+         *   target, and is empty when the closure fixes its own variable. */
+        int to = f->target == slot ? f->after : here;
         if (f->target >= 0 && f->after >= 0 &&
-            !jump_lands_in(c, f->start, here) &&
-            fix_range_is_inert(c, f->after, f->target == slot ? f->after : here, f->target)) {
+            c->chunk->max_label <= f->start &&
+            (to == f->after ||
+             (c->scan_bad < f->after && c->scan_touch[f->target] < f->after))) {
             chunk_emit(c->chunk, OP_FIX_FREE, line);
             chunk_emit(c->chunk, (uint8_t)f->target, line);
             chunk_emit(c->chunk, (uint8_t)f->index,  line);

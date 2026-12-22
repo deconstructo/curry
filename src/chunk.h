@@ -37,6 +37,9 @@ typedef struct {
     Hdr       hdr;        /* type = T_CHUNK; must be first               */
     uint8_t  *code;       /* bytecode stream                             */
     int       code_len;   /* used bytes                                  */
+    int       max_label;  /* compile time: the largest jump target patched
+                             so far (chunk_patch16), -1 for none; see
+                             emit_init_store in compiler.c              */
     int       code_cap;   /* allocated bytes                             */
 
     val_t    *constants;  /* constant pool (numbers, strings, symbols,
