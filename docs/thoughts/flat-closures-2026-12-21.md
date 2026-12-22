@@ -278,7 +278,64 @@ Run the whole suite and the five benchmarks above, best of several runs, with id
 
 The gain follows the share of allocation that was `Upvalue`; `graphs` gains most because it also spent 45% of its time making closures. Against Chez (section 2 of the architecture note), `graphs` goes from 83× to 49× slower, `cpstak` from 47× to 38×; the others move by a few points. The remaining gap is calls and global lookups (architecture note, steps 1 and 2).
 
-Not yet done: the whole suite, `bench_ci`, and the counters of 7.1 (the `Upvalue` column is 0 by construction: the type is gone).
+**`bench_ci`, measured 2026-12-22.** `main` before the merge (dfa48daa) against `main` after it (918f7d00), both Release with the same CMake options (the two `CMakeCache.txt` files have the same `BUILD_*`, `CURRY_*` and build type). Seven rounds; each round ran the old build and then the new one, each in a fresh process with `--clear-cache`, on the same `tests/bench_ci.scm` (the file is the same at both commits). Each value is already the median of the file's own runs; the table gives the median of the seven, in ms.
+
+The r7rs-benchmarks suite was running on another core at the same time, so the absolute times may be a little high. Both builds ran under the same load, one after the other, so the comparison between them holds.
+
+| Benchmark | Before | After | Change | Ranges of the seven runs |
+|---|---|---|---|---|
+| fib(25) | 5.93 | 5.91 | −0.3% | overlap |
+| tak(18,12,6) | 1.61 | 1.56 | −2.7% | 1.595–1.611 against 1.517–1.576: no overlap |
+| count-down(3M) | 19.23 | 18.31 | −4.8% | 19.22–19.45 against 18.26–18.68: no overlap |
+| flonum-loop(1M) | 59.41 | 58.65 | −1.3% | overlap |
+| cont-capture(200k) | 162.31 | 161.77 | −0.3% | overlap |
+| alloc-churn(1M) | 16.90 | 16.47 | −2.6% | 16.77–17.46 against 15.98–16.53: no overlap |
+| list-build-walk(500k) | 18.57 | 16.58 | −10.7% | 14.2–20.9 on both sides: too noisy to say |
+
+Nothing is slower. `count-down`, `tak` and `alloc-churn` are faster beyond the noise (no run of the new build was as slow as the fastest run of the old), although `count-down` and `tak` make no closures; a likely reason is that the `OP_CLOSE_UP` instructions and the open-upvalue list are gone from every frame, but that was not measured separately. `bench_ci` has no benchmark that makes closures over captured variables, so it cannot show the gain this change is for (`graphs` above).
+
+**Allocation counters, measured 2026-12-22.** The counters of 7.1 rewritten for flat closures (`BcClosure` with its `GC_size`, captures from the frame and from the enclosing closure, and each `OP_FIX_FREE` run), applied to 918f7d00 in a separate build with the same CMake options and not committed. Same setup as 7.1: each benchmark run once as the harness builds it, with its `.input` file; all 57 gave the expected result. The 7.1 table's "MB" are MiB (2²⁰ bytes): the benchmarks that make no closures (`sboyer`, `nboyer`, `gcbench`) come out the same to 0.1% only in that unit.
+
+**Result: allocation fell by exactly the `Upvalue` share.** All 57 together allocate 24.1% less, the `Upvalue` share in 7.1. For each benchmark that allocates 100 MiB or more, the fall equals its own `Upvalue` share to within 0.4 points (`graphs` −61.7%, `lattice` −53.0%, `cpstak` −51.4%). The ones that allocate about 2 MiB, nearly all of it start-up (`fib`, `tak`, `ack`, `cat`, `wc` and others), fall 10–16%: start-up allocates less too, since the core library's own closures no longer make `Upvalue` objects. The number of closures made is the same in every benchmark, give or take one or two at start-up. Below, the 21 benchmarks where `Upvalue` was 10% or more, then controls:
+
+| Benchmark | Allocated before (MiB) | After (MiB) | Change | Closures % after | Captures per closure | `OP_FIX_FREE` run |
+|---|---|---|---|---|---|---|
+| graphs | 88,206 | 33,757 | −61.7% | 85.7 | 4.52 | 134,493,103 |
+| lattice | 38,201 | 17,958 | −53.0% | 93.3 | 2.85 | 202,463,402 |
+| cpstak | 108,833 | 52,862 | −51.4% | 100.0 | 5.00 | 2 |
+| earley | 18,731 | 9,944 | −46.9% | 53.2 | 9.51 | 43,525,454 |
+| puzzle | 6,327 | 3,389 | −46.4% | 54.6 | 2.69 | 2 |
+| quicksort | 13,195 | 7,076 | −46.4% | 64.8 | 5.00 | 50,120,001 |
+| conform | 18,562 | 10,167 | −45.2% | 63.3 | 1.84 | 81,149,001 |
+| maze | 4,559 | 2,658 | −41.7% | 50.9 | 2.06 | 19,040,001 |
+| matrix | 27,815 | 16,803 | −39.6% | 60.6 | 4.51 | 73,912,501 |
+| compiler | 8,562 | 5,340 | −37.6% | 44.5 | 2.70 | 27,053,009 |
+| peval | 19,061 | 12,374 | −35.1% | 44.1 | 2.02 | 58,984,001 |
+| sum | 112 | 84 | −24.9% | 54.4 | 0.75 | 200,001 |
+| pnpoly | 12,468 | 9,538 | −23.5% | 15.0 | 3.56 | 12,000,001 |
+| parsing | 2,249 | 1,747 | −22.3% | 47.9 | 4.00 | 11,262,502 |
+| scheme | 7,419 | 5,814 | −21.6% | 32.0 | 1.99 | 18,800,001 |
+| simplex | 16,283 | 13,170 | −19.1% | 36.3 | 5.41 | 4,000,001 |
+| slatex | 2,377 | 1,968 | −17.2% | 14.7 | 2.05 | 3,912,060 |
+| mazefun | 9,322 | 7,908 | −15.2% | 12.3 | 1.95 | 8,030,001 |
+| browse | 14,561 | 12,656 | −13.1% | 10.2 | 1.96 | 1,206,101 |
+| mperm | 19,820 | 17,315 | −12.6% | 25.1 | 2.81 | 149 |
+| deriv | 39,827 | 35,250 | −11.5% | 15.6 | 1.00 | 40,000,001 |
+| fib | 2 | 2 | −16.0% | 0.2 | 0.32 | 1 |
+| tak | 2 | 2 | −15.4% | 0.2 | 0.32 | 1 |
+| gcbench | 4,338 | 4,337 | −0.0% | 0.0 | 1.53 | 3 |
+| sboyer | 826 | 825 | −0.1% | 0.0 | 0.92 | 46 |
+| triangl | 399 | 399 | −0.0% | 92.9 | 0.00 | 1 |
+
+`OP_FIX_FREE` is common at run time: hundreds of millions in `lattice` and `graphs`, one per closure in `earley` and `quicksort`. Not explained: `earley`'s captures per closure went from 6.05 (7.1) to 9.51 while its closure bytes stayed the same; the old and new counters may count captures differently, but that was not checked.
+
+**The whole suite, measured 2026-12-22.** 918f7d00, Release with `BUILD_LLVM=ON` and `BUILD_FFI=ON`, the harness's normal single run of each of the 57 benchmarks, divided by the Chez times of the architecture note (section 2). All gave the expected result. The geometric mean is **8.37× Chez**, against 12.1× in the architecture note.
+
+That fall is mostly not from flat closures. The 12.1× was measured at b6132952 (2026-12-20); `fib`, `tak` and `ack`, which make almost no closures, are 13–34% faster than there, but `tak` did not change across this switch (20.02 s against 19.76 s above). Other changes merged between 2026-12-20 and 2026-12-22 give most of it. The gain from flat closures alone is the five-benchmark table above.
+
+Three benchmarks look slower, and the cause is the disk, not curry: `slatex` (1.8× → 14.1×), `tail` and `cat` write files under the suite's directory, which here is on a USB disk. The same `slatex` binary took 55.8 s writing there and 14.5 s writing to the internal disk, with the same CPU time. The suite should be run from the internal disk. Even there `slatex` spends 8 s in the kernel, where Chez takes 3.3 s for the whole run; unbuffered file output would explain it, but that was not checked.
+
+While the suite ran, `bench_ci` and the allocation counters ran on other cores; the timings above may be a little high for that reason.
 
 ## 8. Order of work (separate PRs, each with the matrix)
 
