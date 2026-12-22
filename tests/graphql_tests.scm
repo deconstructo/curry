@@ -79,15 +79,22 @@
    "{\"data\":1} extra"                                             ; 12 text after the value
    "{\"data\":01}"                                                  ; 13 leading zero
    "{\"data\":\"a\\u0000b\"}"                                       ; 14 a NUL in a string
-   "{\"data\":1}"))                                                 ; 15 for the request body check
+   "{\"data\":1}"                                                  ; 15 for the request body check
+   "{\"data\":1}" "{\"data\":1}" "{\"data\":1}"                  ; 16-18 headers, three requests
+   "{\"data\":1}"))                                                 ; 19 a U+0000 in the query
 
 (define gql-listener (tcp-listen gql-port))
 
 (define last-request-body "")   ; the body of the request the server read last
+(define last-request-headers '()) ; its header lines, without the request line
 (define (read-request! in)
   ;; headers up to the blank line, then Content-Length bytes of body
+  (set! last-request-headers '())
+  (read-line in)                  ; the request line
   (let loop ((len 0))
     (let ((line (read-line in)))
+      (if (and (string? line) (not (string=? line "")) (not (string=? line "\r")))
+          (set! last-request-headers (cons (string-trim-both line) last-request-headers)))
       (cond ((or (eof-object? line) (string=? line "") (string=? line "\r"))
              (if (> len 0) (read-string len in) ""))
             ((and (> (string-length line) 15)
@@ -158,6 +165,30 @@
         (has-char? last-request-body (integer->char 1))
         (has-char? last-request-body (integer->char 31)))
   '(#t #f #f))
+
+
+;;; A client's header list: gql_post appended Content-Type to it on every
+;;; request, so it grew by one header per request (and leaked a new list for a
+;;; client without headers); headers were cut at 511 bytes.
+(define (prefixed? s p) (and (>= (string-length s) (string-length p)) (string-ci=? (substring s 0 (string-length p)) p)))
+(define (count-headers name) (length (filter-headers name)))
+(define (filter-headers name)
+  (let loop ((l last-request-headers) (acc '()))
+    (cond ((null? l) acc) ((prefixed? (car l) name) (loop (cdr l) (cons (car l) acc))) (else (loop (cdr l) acc)))))
+(define long-token (make-string 600 #\t))
+(define gql-client2 (graphql-client (string-append "http://127.0.0.1:" (number->string gql-port) "/")
+                                    (list (cons "X-Token" long-token))))
+(graphql-query gql-client2 "{x}")
+(graphql-query gql-client2 "{x}")
+(graphql-query gql-client2 "{x}")
+(check "one Content-Type header on the third request (it grew by one per request)"
+  (count-headers "content-type:") 1)
+(check "a 600-byte header arrives whole (was cut at 511 bytes)"
+  (let ((h (filter-headers "x-token:"))) (and (pair? h) (string-length (car h))))
+  (+ (string-length "X-Token: ") 600))
+(graphql-query gql-client (string #\{ #\a (integer->char 0) #\b #\}))
+(check "a U+0000 in the query is sent as \\u0000 (the query was cut there)"
+  (contains? last-request-body "a\\u0000b") #t)
 
 (tcp-close gql-listener)
 
