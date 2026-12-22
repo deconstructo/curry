@@ -1602,12 +1602,12 @@ static val_t prim_make_vector(int ac, val_t *av, void *ud) {
     } else if (vis_flonum(av[0])) {
         double d = vfloat(av[0]);
         if (!(d >= 0 && d <= (double)UINT32_MAX && d == (double)(uint32_t)d))
-            scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: not an exact non-negative integer");
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-vector: not an exact non-negative integer");
         k = (intptr_t)d;
     } else {
-        scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: not an exact non-negative integer");
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-vector: not an exact non-negative integer");
     }
-    if (k < 0) scm_raise(V_FALSE, "𒀭 ḫiṭītu — make-vector: negative size");
+    if (k < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-vector: negative size");
     if (k > (intptr_t)UINT32_MAX)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-vector: invalid size");
     uint32_t n = (uint32_t)k; val_t fill=ac>1?av[1]:V_VOID;
