@@ -3263,6 +3263,16 @@ static val_t prim_floor_div(int ac, val_t *av, void *ud) {
 
 /* ---- Registration ---- */
 
+
+#ifndef BUILD_FFI
+/* Every %ffi- primitive in a build without the FFI (#786). */
+static val_t prim_no_ffi(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    scm_raise(V_FALSE, "(curry ffi): this curry was built without the FFI; "
+                       "build it with -DBUILD_FFI=ON");
+}
+#endif
+
 void builtins_register(val_t env) {
     /* Type predicates */
     DEF("pair?",        prim_pair_p,      1,1); DEF("null?",       prim_null_p,      1,1); DEF("list?", prim_list_p, 1,1);
@@ -3518,6 +3528,23 @@ void builtins_register(val_t env) {
     /* FFI */
     extern void ffi_register_builtins(val_t env);
     ffi_register_builtins(env);
+#else
+    /* Without the FFI, (curry ffi) and the libraries built on it still import,
+     * so their parts that need no C library work ((curry graphviz) writes DOT
+     * text). Their first foreign call reached an unbound %ffi- name, and the
+     * error named it with the macro's renaming suffix ("%ffi-tensor-ptr3",
+     * #786). Each name is defined to say what is missing instead. */
+    static const char *const no_ffi_names[] = {
+        "%ffi-load", "%ffi-make-fn", "%ffi-call", "%ffi-make-fn-variadic",
+        "%ffi-call-variadic", "%ffi-make-callback", "%ffi-callback-ptr",
+        "%ffi-callback-free!", "%ffi-make-struct-type", "%ffi-struct-size",
+        "%ffi-struct-make", "%ffi-struct-ref", "%ffi-struct-set!",
+        "%ffi-make-cptr", "%ffi-cptr-address", "%ffi-matrix-ptr",
+        "%ffi-matrix-unpin", "%ffi-tensor-ptr", "%ffi-tensor-unpin",
+        "%ffi-bytevector-ptr", "%ffi-bytevector-unpin", "%ffi-peek-bytes",
+    };
+    for (size_t i = 0; i < sizeof no_ffi_names / sizeof no_ffi_names[0]; i++)
+        DEF(no_ffi_names[i], prim_no_ffi, 0, -1);
 #endif
 
     /* Matrices, tensors, and spinors */

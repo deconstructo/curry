@@ -26,6 +26,17 @@ cmake -B build -DBUILD_FFI=ON
 All `%ffi-*` primitives are in the global environment when `BUILD_FFI=ON`.
 The `(curry ffi)` module adds the high-level macros on top.
 
+In a build without the FFI, `(curry ffi)` still imports, so that the parts of
+libraries built on it that need no C library work (`(curry graphviz)` writes DOT
+text). Each foreign call then raises an error naming `-DBUILD_FFI=ON`. To test
+for the FFI in advance, use the feature identifier `ffi`:
+
+```scheme
+(cond-expand
+  (ffi (define libm (foreign-load-library "libm.dylib")))
+  (else (define libm #f)))
+```
+
 ---
 
 ## Loading libraries

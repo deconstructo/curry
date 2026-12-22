@@ -1192,6 +1192,8 @@ static val_t prim_foreignlib_path(int ac, val_t *av, void *ud) {
     return as_foreignlib(av[0])->path;
 }
 
+/* A build without the FFI defines each %ffi- name below as a primitive that
+ * says so (no_ffi_names in builtins.c, #786): add a new %ffi- name there too. */
 void ffi_register_builtins(val_t env) {
     ffi_def(env, "%ffi-load",           prim_ffi_load,          1, 1);
     ffi_def(env, "%ffi-make-fn",        prim_ffi_make_fn,       4, 4);
