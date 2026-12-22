@@ -1252,7 +1252,7 @@ static val_t prim_string_copy(int ac, val_t *av, void *ud) {
     return vptr(r);
 }
 static val_t prim_string_append(int ac, val_t *av, void *ud) {
-    (void)ud; if(ac==0) { String *e=CURRY_NEW_ATOM(String); e->hdr.type=T_STRING; e->hdr.flags=0; e->ilen=0; e->hash=0; e->orig_cap=0; e->ext=NULL; e->data[0]=0; return vptr(e); }
+    (void)ud; if(ac==0) { String *e=CURRY_NEW_FLEX_ATOM(String, 1);   /* data[0] is the NUL */ e->hdr.type=T_STRING; e->hdr.flags=0; e->ilen=0; e->hash=0; e->orig_cap=0; e->ext=NULL; e->data[0]=0; return vptr(e); }
     /* Measure first, allocate once, copy each part in. Folding through
      * scm_string_append copied the growing result once per argument, which
      * is quadratic in the argument count (#629). */
