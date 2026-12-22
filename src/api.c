@@ -153,6 +153,10 @@ uint32_t curry_string_length(curry_val v) {
     API_WANT(vis_string(v), "curry_string_length", "a string");
     return str_len(as_str(v));
 }
+const char *curry_string_view(curry_val v, uint32_t *len_out) {
+    API_WANT(vis_string(v), "curry_string_view", "a string");
+    return str_view(as_str(v), len_out);
+}
 const char *curry_symbol(curry_val v) {
     API_WANT(vis_symbol(v), "curry_symbol", "a symbol");
     return sym_cstr(v);

@@ -48,6 +48,9 @@
 (check "curry_vector_ref_unchecked" (api-vector-ref-unchecked (vector 'p 'q) 1) 'q)
 
 ;; Wrong types: an error naming the accessor, not a crash.
+(check "curry_string_view: length and bytes together" (api-string-view (string #\a (integer->char 0) #\b)) '(3 . 97))
+(check "curry_string_view: empty string" (api-string-view "") '(0 . -1))
+(check "curry_string_view on a symbol raises" (raises-naming? "curry_string_view" (lambda () (api-string-view 'abc))) #t)
 (check "curry_car on a fixnum raises" (raises-naming? "curry_car" (lambda () (api-car 42))) #t)
 (check "curry_car on the empty list raises" (raises-naming? "curry_car" (lambda () (api-car '()))) #t)
 (check "curry_cdr on a string raises" (raises-naming? "curry_cdr" (lambda () (api-cdr "s"))) #t)

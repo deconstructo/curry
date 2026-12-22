@@ -152,6 +152,20 @@
 
 ;;; ---- Summary ----
 
+;;; ---- #754: list->Xvector takes a proper list only ----
+;;; A circular list made the count loop forever, and the second walk had no
+;;; bound; an improper list was cut short without a word.
+
+(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(define circ (list 1 2 3))
+(set-cdr! (cddr circ) circ)
+(check "list->u8vector of a circular list raises" (raises? (lambda () (list->u8vector circ))) #t)
+(check "list->f64vector of a circular list raises" (raises? (lambda () (list->f64vector circ))) #t)
+(check "list->s16vector of an improper list raises" (raises? (lambda () (list->s16vector '(1 2 . 3)))) #t)
+(check "list->f64vector of an improper list raises" (raises? (lambda () (list->f64vector '(1.0 . 2.0)))) #t)
+(check "list->u8vector of the empty list" (u8vector-length (list->u8vector '())) 0)
+(check "list->f64vector of a proper list" (f64vector->list (list->f64vector '(1 2.5))) '(1.0 2.5))
+
 (newline)
 (display "typedvec/srfi-4 tests: ")
 (display pass) (display " passed, ")

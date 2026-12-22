@@ -171,8 +171,10 @@ static const char *resolve_body(int ac, curry_val *av, int idx,
     if (ac <= idx) return NULL;
     curry_val v = av[idx];
     if (curry_is_string(v)) {
-        *len_out = curry_string_length(v);
-        return curry_string(v);
+        uint32_t n;
+        const char *s = curry_string_view(v, &n);
+        *len_out = n;
+        return s;
     }
     if (curry_is_bytevector(v)) {
         uint32_t n = curry_bytevector_length(v);

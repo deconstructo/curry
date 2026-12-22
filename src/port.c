@@ -313,8 +313,18 @@ bool port_char_ready(val_t v) {
 /* Append to a string output port. Several threads may write one port (a
  * parallel map, actors): the buffer grows, and its capacity and pointer change
  * together, so the whole append is one critical section (#453). */
+/* The most a string output port holds: what one string or bytevector can
+ * (a uint32_t length, less one for a string's NUL). get-output-string and
+ * get-output-bytevector rely on it (#754). */
+#define STR_PORT_MAX ((size_t)UINT32_MAX - 1)
+
 static void str_append(Port *p, const void *data, size_t len) {
     spin_lock(&p->lock);
+    if (len > STR_PORT_MAX - p->u.str.len) {
+        spin_unlock(&p->lock);
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE,
+                       "write: a string port holds at most %zu bytes", STR_PORT_MAX);
+    }
     if (p->u.str.len + len + 1 >= p->u.str.cap) {
         size_t cap = p->u.str.cap < 16 ? 16 : p->u.str.cap;
         while (p->u.str.len + len + 1 >= cap) cap *= 2;
@@ -463,6 +473,16 @@ val_t port_open_output_bytevector(void) {
     return v;
 }
 
+/* Room for a snapshot of now bytes, with some to spare for writes made
+ * meanwhile. Clamped to UINT32_MAX: str_append keeps a port within
+ * STR_PORT_MAX, and an input string port is at most UINT32_MAX, so the
+ * result is never below now and the loops below end (#754: it wrapped at
+ * about 3.4 GB, and the loop allocated forever). */
+static uint32_t snapshot_cap(size_t now) {
+    uint64_t cap = (uint64_t)now + now / 4 + 16;
+    return cap > UINT32_MAX ? UINT32_MAX : (uint32_t)cap;
+}
+
 val_t port_get_output_string(val_t v) {
     Port *p = checked_port(v, "get-output-string");
     if (!(p->flags & PORT_STRING))
@@ -475,16 +495,16 @@ val_t port_get_output_string(val_t v) {
     uint32_t cap = 0;
     for (;;) {
         spin_lock(&p->lock);
-        uint32_t now = (uint32_t)p->u.str.len;
+        size_t now = p->u.str.len;
         if (s && now <= cap) {
             memcpy(s->data, p->u.str.buf, now + 1);
             spin_unlock(&p->lock);
-            s->ilen = now;
-            s->orig_cap = now;
+            s->ilen = (uint32_t)now;
+            s->orig_cap = (uint32_t)now;
             return vptr(s);
         }
         spin_unlock(&p->lock);
-        cap = now + now / 4 + 16;
+        cap = snapshot_cap(now);
         s = (String *)gc_alloc_atomic(sizeof(String) + cap + 1);
         s->hdr.type  = T_STRING;
         s->hdr.flags = 0;
@@ -501,15 +521,15 @@ val_t port_get_output_bytevector(val_t v) {
     uint32_t cap = 0;
     for (;;) {
         spin_lock(&p->lock);
-        uint32_t now = (uint32_t)p->u.str.len;
+        size_t now = p->u.str.len;
         if (bv && now <= cap) {
             memcpy(bv->data, p->u.str.buf, now);
             spin_unlock(&p->lock);
-            bv->len = now;
+            bv->len = (uint32_t)now;
             return vptr(bv);
         }
         spin_unlock(&p->lock);
-        cap = now + now / 4 + 16;
+        cap = snapshot_cap(now);
         bv = (Bytevector *)gc_alloc_atomic(sizeof(Bytevector) + cap);
         bv->hdr.type  = T_BYTEVECTOR;
         bv->hdr.flags = 0;

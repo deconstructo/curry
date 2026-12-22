@@ -128,7 +128,9 @@ static void json_escape_n(const char *s, size_t n, Buf *out) {
 /* A Scheme string by its length: one holding U+0000 used to be cut there,
  * since the loop stopped at the first zero byte; now it is written \u0000. */
 static void json_escape(curry_val str, Buf *out) {
-    json_escape_n(curry_string(str), curry_string_length(str), out);
+    uint32_t n;
+    const char *s = curry_string_view(str, &n);
+    json_escape_n(s, n, out);
 }
 
 static void val_to_json(curry_val v, Buf *out);

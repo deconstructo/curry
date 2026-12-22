@@ -198,7 +198,11 @@ static void json_write_value(curry_val v, Out *o) {
         if (!isfinite(d)) { out_str(o, "null"); return; }   /* e.g. a huge bignum */
         num_flonum_to_shortest_cstr(d, buf, sizeof(buf)); out_str(o, buf); return;
     }
-    if (curry_is_string(v)) { write_json_string(curry_string(v), curry_string_length(v), o); return; }
+    if (curry_is_string(v)) {
+        uint32_t n; const char *s = curry_string_view(v, &n);
+        write_json_string(s, n, o);
+        return;
+    }
     /* A symbol used as an alist key serializes as a JSON string key. */
     if (curry_is_symbol(v)) { const char *s = curry_symbol(v); write_json_string(s, strlen(s), o); return; }
     if (curry_is_pair(v) && cdr_circular(v)) { out_fail(o, "circular list"); return; }
