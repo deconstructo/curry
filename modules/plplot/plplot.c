@@ -17,7 +17,7 @@
  * malloc, every array made before the error leaked. */
 
 #include "gc.h"      /* gc_alloc_atomic, gc_alloc */
-#include "object.h"  /* vis_complex */
+#include "numeric.h" /* num_is_real */
 
 /* Any real number: fixnum, flonum, bignum, exact rational. A bignum or a
  * rational used to be read by curry_float as if it were a flonum (garbage);
@@ -25,7 +25,7 @@
 static PLFLT plflt_of(curry_val v) {
     if (curry_is_fixnum(v)) return (PLFLT)curry_fixnum(v);
     if (curry_is_float(v))  return (PLFLT)curry_float(v);
-    if (curry_is_number(v) && !vis_complex(v)) return (PLFLT)curry_number_to_double(v);
+    if (num_is_real(v))   return (PLFLT)curry_number_to_double(v);
     curry_error("plplot: expected a list of real numbers");
 }
 
@@ -68,7 +68,8 @@ static PLFLT **list_to_plflt2d(curry_val lst, int *out_nx, int *out_ny) {
 static double to_double(curry_val v, const char *ctx) {
     if (curry_is_fixnum(v)) return (double)curry_fixnum(v);
     if (curry_is_float(v))  return curry_float(v);
-    curry_error("%s: expected number", ctx);
+    if (num_is_real(v))   return curry_number_to_double(v);
+    curry_error("%s: expected a real number", ctx);
 }
 
 /* ---- Setup / teardown ---- */

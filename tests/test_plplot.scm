@@ -579,7 +579,7 @@
 (plot-init)
 (plot-env 0.0 4.0 0.0 4.0)
 (check "a rational and a bignum in the data are plotted"
-       (raises? (lambda () (plot-line '(1/2 1 3/2) (list 1 (/ (expt 10 30) (expt 10 30)) 3/1))))
+       (raises? (lambda () (plot-line '(1/2 1 3/2) (list 1 (expt 10 30) 3))))
        #f)
 (check "a complex number in the data raises"
        (raises? (lambda () (plot-line '(1 2) '(1 1+2i)))) #t)

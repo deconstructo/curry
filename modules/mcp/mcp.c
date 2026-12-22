@@ -408,7 +408,10 @@ static curry_val json_args_to_alist(curry_val jargs) {
 
 static void exn_msg(curry_val exn, char *buf, size_t cap) {
     if (curry_is_string(exn))   { snprintf(buf,cap,"%s",curry_string(exn)); return; }
-    if (vis_error(exn))         { snprintf(buf,cap,"%s",curry_string(as_err(exn)->message)); return; }
+    /* the message is checked: this runs outside any handler, and an error
+     * object's message can be #f (raise-deferred-error) */
+    if (vis_error(exn) && curry_is_string(as_err(exn)->message))
+                                { snprintf(buf,cap,"%s",curry_string(as_err(exn)->message)); return; }
     if (curry_is_pair(exn) && curry_is_string(curry_cdr(exn)))
                                 { snprintf(buf,cap,"%s",curry_string(curry_cdr(exn))); return; }
     snprintf(buf,cap,"error");
