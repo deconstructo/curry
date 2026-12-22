@@ -36,6 +36,12 @@ val_t modules_load(val_t name_list);
  * raising on failure -- backs cond-expand's `(library <name>)` requirement. */
 bool modules_available(val_t name_list);
 
+/* #859: the file that a library with path name lib_path ("mylib/m") would be
+   loaded from now, the first of <dir>/<lib_path>.so, .dylib, .sld and .scm
+   that exists in the search path, as a real path in out (PATH_MAX bytes).
+   False if none exists.  It does not load or open the file. */
+bool modules_find_file(const char *lib_path, char *out);
+
 /* Module search directories in search order (SRFI-176 scheme.path). Returns
  * the number of entries; *dirs points at internal storage, do not modify. */
 int modules_search_dirs(const char *const **dirs);

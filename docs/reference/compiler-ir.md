@@ -228,9 +228,17 @@ Rules the cache keeps:
   whatever their build type, options or platform, so a `.scc` from `-c` runs
   on any build of the same release.
 - Raise `SCC_FMT_VER` only for a change to the file layout.
-- What the cache still does not notice: a change to a library the script
-  imports, other than one under `lib/` followed by a rebuild (#859), and a
-  change under `lib/` before the rebuild. Use `--clear-cache` for those.
+- **A changed dependency makes the cache miss (#859).** A macro imported
+  from a library, or defined by a file that `load` reads, is expanded into
+  the script's cached code. So the cache records every Scheme library file
+  and every loaded file read while the script ran, each with a hash taken
+  when it was opened, and for a library the name it was found under. The
+  cache misses when one of those files has changed, or when the name now
+  resolves to another file (another `CURRY_MODULE_PATH`, or a new file
+  earlier in the search path). A script that uses `include` is not cached
+  at all. Files that `-c` writes carry no list: they run only when named.
+- What the cache still does not notice: a C module (`.so`, `.dylib`) that
+  changed in place. Use `--clear-cache` for that.
 - Only the top-level script is cached automatically. **A library file
   (`.sld`, `.scm` loaded by `import`) is not**: it is read, expanded and
   compiled again on every run. [`core-library-plan.md`](core-library-plan.md)

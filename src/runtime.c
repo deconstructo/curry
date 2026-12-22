@@ -40,6 +40,7 @@
 #include "symbolic.h"
 #include "surreal.h"
 #include "profiling.h"
+#include "scc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1627,6 +1628,7 @@ val_t scm_load(const char *path, val_t env) {
     val_t port = port_open_file(path, PORT_INPUT);
     if (vis_false(port))
         scm_raise(V_FALSE, "load: cannot open file: %s", path);
+    scc_note_dep(NULL, path);   /* #859: its macros reach the caller's code */
 
     LoadCleanup lc = { load_dir_mark(), port };
     load_push_dir(path);

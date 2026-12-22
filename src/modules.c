@@ -11,7 +11,10 @@
 #include "lang_registry.h"
 #include "curry_features.h"
 #include "vm.h"
+#include "scc.h"
 #include <dlfcn.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -210,10 +213,12 @@ static Module *load_c_module(val_t name, const char *so_path) {
 
 /* ---- Load a Scheme .sld / .scm library file ---- */
 
-static Module *load_scheme_module(val_t name, const char *path) {
+static Module *load_scheme_module(val_t name, const char *lib_path,
+                                  const char *path) {
     val_t mod_env = env_extend(GLOBAL_ENV);
     val_t port = port_open_file(path, PORT_INPUT);
     if (vis_false(port)) return NULL;
+    scc_note_dep(lib_path, path);   /* #859: before any of it is read */
 
     /* A second, independent file-reading loop from scm_load's own (see
      * that function's header comment in runtime.c) -- (include ...)
@@ -476,7 +481,7 @@ static Module *modules_try_load(val_t name_list) {
 
         /* Try .sld (Scheme library definition) */
         snprintf(full, sizeof(full), "%s/%s.sld", search_dirs[i], path_base);
-        mod = load_scheme_module(name_list, full);
+        mod = load_scheme_module(name_list, path_base, full);
         if (mod) {
             /* Prefer self-registration: if the file contained (library ...) or
              * (define-library ...), those forms already registered the module
@@ -489,7 +494,7 @@ static Module *modules_try_load(val_t name_list) {
 
         /* Try .scm */
         snprintf(full, sizeof(full), "%s/%s.scm", search_dirs[i], path_base);
-        mod = load_scheme_module(name_list, full);
+        mod = load_scheme_module(name_list, path_base, full);
         if (mod) {
             Module *self_reg = registry_lookup(name_list);
             if (self_reg) return self_reg;
@@ -508,6 +513,23 @@ val_t modules_load(val_t name_list) {
     char path_base[256];
     name_to_path(name_list, path_base, sizeof(path_base));
     scm_raise(V_FALSE, "module not found: %s", path_base);
+}
+
+bool modules_find_file(const char *lib_path, char *out) {
+    /* The same files, in the same order, as modules_try_load tries. */
+    static const char *const exts[] = { "so", "dylib", "sld", "scm" };
+    for (int i = 0; i < num_search_dirs; i++) {
+        for (size_t e = 0; e < sizeof exts / sizeof exts[0]; e++) {
+            char full[512];
+            int n = snprintf(full, sizeof(full), "%s/%s.%s",
+                             search_dirs[i], lib_path, exts[e]);
+            if (n < 0 || (size_t)n >= sizeof(full)) continue;
+            struct stat st;
+            if (stat(full, &st) == 0 && S_ISREG(st.st_mode))
+                return realpath(full, out) != NULL;
+        }
+    }
+    return false;
 }
 
 /* (library <name>) feature requirement inside cond-expand -- true iff

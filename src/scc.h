@@ -9,7 +9,16 @@
  * The cache is valid when a hash of the source file's contents matches the one
  * recorded at write time, and the Curry version string, the format version,
  * the build ID (a hash of the compiler's sources) and the opcode count are
- * the same as this binary's.
+ * the same as this binary's, and every file the script's code depends on
+ * (below) is unchanged.
+ *
+ * Dependencies (#859): a macro that a script imports from a library, or that
+ * a file it loads defines, is expanded into the script's own cached code. So
+ * each Scheme library file and each file that load reads is recorded, with a
+ * hash taken when it was read. A cache is refused when one of those files has
+ * changed, or when a library name now resolves to a different file (another
+ * CURRY_MODULE_PATH, say). Only the automatic cache checks them: a .scc named
+ * on the command line runs as it is.
  *
  * Cache location: ~/.cache/curry/<abs-path-mirrored>.scc, and nowhere else.
  * A .scc beside a source file is never picked up automatically (#518); it
@@ -23,6 +32,10 @@
  *   8 bytes    build ID, CURRY_SCC_BUILD_ID (uint64_t, little-endian; v17+)
  *   4 bytes    opcode count, OP_COUNT (uint32_t; v17+)
  *   8 bytes    FNV-1a 64 hash of the source (uint64_t, little-endian)
+ *   4 bytes    number of dependencies (uint32_t; v19+), then for each:
+ *              library name (u32 length + bytes; empty for a file that
+ *              load read), the file's real path (u32 length + bytes) and
+ *              the FNV-1a 64 hash of its contents (uint64_t)
  *   4 bytes    number of chunks (uint32_t)
  *   ...        repeated Chunk records
  *   4 bytes    sentinel 0xCAFEBEEF
@@ -38,6 +51,13 @@
    hash.  ok is false when there is no cache to use (no HOME, a pipe, ...). */
 typedef struct { char *path; uint64_t hash; bool ok; } SccKey;
 SccKey scc_key(const char *src_path);
+
+/* #859: record that the code compiled in this process depends on file_path:
+   a Scheme library file found for the library lib_path ("mylib/m"), or, with
+   lib_path NULL, a file that load read.  Call it after the file is opened and
+   before any of it is read: the hash is of the file as it is now, so a change
+   made while it is read only costs a cache miss later. */
+void scc_note_dep(const char *lib_path, const char *file_path);
 
 /* Write chunks to the cache named by key.  Silent on any error. */
 void scc_write_key(SccKey *key, Chunk **chunks, int n_chunks);

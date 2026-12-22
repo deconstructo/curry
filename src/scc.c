@@ -34,7 +34,9 @@
 #include "object.h"
 #include "symbol.h"
 #include "numeric.h"
+#include "modules.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,8 +89,10 @@
  * (docs/thoughts/flat-closures-2026-12-21.md): OP_STORE_UP and OP_CLOSE_UP
  * are gone, which renumbers the opcodes after them, and OP_FIX_FREE is new.
  * The build ID and opcode count already refuse an older file; the number is
- * raised to record the change. */
-#define SCC_FMT_VER     '\x12'   /* v8: persist Chunk.uses_local_macro (issue
+ * raised to record the change.
+ * v19: a list of the files the script depends on, after the source hash
+ * (#859; see scc.h). */
+#define SCC_FMT_VER     '\x13'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -1182,6 +1186,112 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
     return ok;
 }
 
+/* ── Files the compiled code depends on (#859) ──────────────────────────── */
+
+/* Every Scheme library file and every file that load read in this process,
+ * recorded by scc_note_dep. Any thread may load a library, hence the lock.
+ * The strings are malloc'd and live as long as the process. */
+typedef struct { char *lib; char *path; uint64_t hash; } SccDep;
+
+#define SCC_MAX_DEPS     4096   /* more than this: the script is not cached */
+#define SCC_MAX_DEP_STR  4096   /* longest name or path a reader accepts */
+
+static pthread_mutex_t dep_lock = PTHREAD_MUTEX_INITIALIZER;
+static SccDep  *deps;
+static uint32_t n_deps, cap_deps;
+/* A file that could not be recorded, or that changed between two reads in
+ * this process: the code compiled here cannot be checked, so it is not
+ * written to the automatic cache. */
+static bool     deps_broken;
+
+static bool src_hash(const char *src_path, uint64_t *hash_out);
+
+static bool same_lib(const char *a, const char *b) {
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+void scc_note_dep(const char *lib_path, const char *file_path) {
+    char abs[PATH_MAX];
+    uint64_t h = 0;
+    /* The hash and real path are taken outside the lock: they read the disk. */
+    bool ok = realpath(file_path, abs) && src_hash(abs, &h)
+              && strlen(abs) <= SCC_MAX_DEP_STR
+              && (!lib_path || strlen(lib_path) <= SCC_MAX_DEP_STR);
+
+    pthread_mutex_lock(&dep_lock);
+    if (!ok) { deps_broken = true; goto out; }
+    for (uint32_t i = 0; i < n_deps; i++) {
+        if (strcmp(deps[i].path, abs) != 0) continue;
+        if (deps[i].hash != h) { deps_broken = true; goto out; }
+        if (same_lib(deps[i].lib, lib_path)) goto out;   /* already recorded */
+    }
+    if (n_deps >= SCC_MAX_DEPS) { deps_broken = true; goto out; }
+    if (n_deps == cap_deps) {
+        uint32_t cap = cap_deps ? cap_deps * 2 : 16;
+        SccDep *nd = realloc(deps, cap * sizeof *nd);
+        if (!nd) { deps_broken = true; goto out; }
+        deps = nd; cap_deps = cap;
+    }
+    {
+        char *p = strdup(abs);
+        char *l = lib_path ? strdup(lib_path) : NULL;
+        if (!p || (lib_path && !l)) {
+            free(p); free(l);
+            deps_broken = true;
+            goto out;
+        }
+        deps[n_deps++] = (SccDep){ l, p, h };
+    }
+out:
+    pthread_mutex_unlock(&dep_lock);
+}
+
+/* Write the dependency list.  with_deps false writes an empty one: a file
+ * that -c wrote runs only when named, and is never checked against them. */
+static bool write_deps(FILE *f, bool with_deps) {
+    if (!with_deps) return wu32(f, 0);
+    pthread_mutex_lock(&dep_lock);
+    bool ok = !deps_broken && wu32(f, n_deps);
+    for (uint32_t i = 0; i < n_deps && ok; i++) {
+        const char *lib = deps[i].lib ? deps[i].lib : "";
+        ok = wstr(f, lib, (uint32_t)strlen(lib))
+          && wstr(f, deps[i].path, (uint32_t)strlen(deps[i].path))
+          && wu64(f, deps[i].hash);
+    }
+    pthread_mutex_unlock(&dep_lock);
+    return ok;
+}
+
+/* Read the dependency list.  With check, false unless every file is as it
+ * was: the same contents, and for a library, still the file its name
+ * resolves to.  Without check (a .scc named on the command line), the list
+ * is only read past. */
+static bool read_deps(FILE *f, bool check) {
+    uint32_t n;
+    if (!ru32(f, &n) || n > SCC_MAX_DEPS) return false;
+    if (!scc_fits(f, n, 16)) return false;   /* two lengths and a hash */
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t llen, plen;
+        uint64_t h, now;
+        char *lib = rstr(f, &llen);
+        char *path = lib ? rstr(f, &plen) : NULL;
+        bool ok = path && ru64(f, &h)
+                  && llen <= SCC_MAX_DEP_STR && plen <= SCC_MAX_DEP_STR
+                  && strlen(lib) == llen && strlen(path) == plen;
+        if (ok && check) {
+            if (llen > 0) {
+                char found[PATH_MAX];
+                ok = modules_find_file(lib, found) && strcmp(found, path) == 0;
+            }
+            ok = ok && src_hash(path, &now) && now == h;
+        }
+        free(lib);
+        free(path);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 /* ── Cache path helpers ─────────────────────────────────────────────────── */
 
 /* Replace the last extension in path with ".scc" (or append if none).
@@ -1278,6 +1388,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ok = ok && wu32(f, (uint32_t)OP_COUNT);
 
     ok = ok && wu64(f, hash);
+    ok = ok && write_deps(f, private_file);   /* #859 */
 
     ok = ok && wu32(f, (uint32_t)n_chunks);
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
@@ -1344,6 +1455,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     } else {
         if (fseek(f, 8, SEEK_CUR) != 0) goto done;
     }
+    if (!read_deps(f, src_path != NULL)) goto done;   /* #859 */
 
     uint32_t n_chunks;
     if (!ru32(f, &n_chunks)) goto done;
