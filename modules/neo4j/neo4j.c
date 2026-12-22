@@ -40,6 +40,7 @@
 
 #include <curry.h>
 #include <curry_checked_args.h>
+#include "gc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,14 +136,18 @@ static uint8_t net_byte(NeoConn *c) {
 
 /* ---- PackStream writer --------------------------------------------------*/
 
+/* A message being built. Its bytes are GC memory (atomic: no pointers), not
+ * malloc'd: an error raised while a message is encoded or sent jumps past
+ * any free, and malloc'd buffers leaked, one per failed call (#892, #898). */
 typedef struct { uint8_t *data; size_t len, cap; } PSBuf;
 
 static void ps_grow(PSBuf *b, size_t need) {
     if (b->len + need <= b->cap) return;
     size_t nc = b->cap ? b->cap * 2 : 256;
     while (nc < b->len + need) nc *= 2;
-    uint8_t *nd = realloc(b->data, nc);
-    if (!nd) curry_error("neo4j: out of memory");   /* b->data is still b's */
+    uint8_t *nd = gc_alloc_atomic(nc);
+    if (!nd) curry_error("neo4j: out of memory");
+    if (b->len) memcpy(nd, b->data, b->len);
     b->data = nd;
     b->cap = nc;
 }
@@ -740,7 +745,6 @@ static NeoConn *bolt_connect(const char *host, int port,
     PSBuf msg = {0};
     build_hello(&msg, user, password, major, minor);
     bolt_send(c, &msg);
-    free(msg.data);
     /* bolt_expect_success raises directly (curry_error/longjmp) on a
      * FAILURE reply (e.g. bad credentials) without returning to this
      * frame, so a failure here leaks c (and, for a TLS connection, the
@@ -757,7 +761,6 @@ static NeoConn *bolt_connect(const char *host, int port,
         PSBuf lmsg = {0};
         build_logon(&lmsg, user, password);
         bolt_send(c, &lmsg);
-        free(lmsg.data);
         bolt_expect_success(c);
     }
 
@@ -776,13 +779,9 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     curry_val params = ps_snapshot(params_alist);   /* #892: the header's count */
     int nparams = (int)curry_vector_length(params);
 
-    /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map}.
-     * One buffer per thread, emptied and reused by each call: an error raised
-     * while the parameters are encoded or the message is sent jumps past any
-     * free, and a buffer made for the call would leak (#892). */
-    static _Thread_local PSBuf run_buf;
+    /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map} */
+    PSBuf run_buf = {0};
     PSBuf *run = &run_buf;
-    run->len = 0;
     ps_struct_hdr(run, 0x10, 3);
     ps_cstr(run, cypher);
     /* params */
@@ -799,17 +798,13 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     /* metadata (empty) */
     ps_map_hdr(run, 0);
     bolt_send(c, run);
-    if (run->cap > ((size_t)1 << 20)) {   /* keep no large buffer between calls */
-        free(run->data);
-        run->data = NULL; run->cap = 0;
-    }
 
     /* Read SUCCESS from RUN to get field names */
     BoltMsg run_resp = bolt_recv_msg(c);
     if (run_resp.type == BOLT_FAILURE) {
         /* Extract error and RESET */
         PSBuf reset = {0}; ps_struct_hdr(&reset, 0x0F, 0);
-        bolt_send(c, &reset); free(reset.data);
+        bolt_send(c, &reset);
         bolt_recv_msg(c);  /* consume RESET response */
         const char *msg = "query error";
         curry_val mv = alist_get(run_resp.payload, "message");
@@ -828,7 +823,6 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     ps_map_hdr(&pull, 1);
     ps_cstr(&pull, "n"); ps_int(&pull, -1);
     bolt_send(c, &pull);
-    free(pull.data);
 
     /* Collect RECORD messages until SUCCESS or FAILURE */
     curry_val rows = curry_nil();
@@ -895,7 +889,7 @@ static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = (NeoConn *)curry_handle_release(av[0], "neo4j-conn", "neo4j-disconnect");   /* a transaction handle no longer ends the connection */
     PSBuf bye = {0}; ps_struct_hdr(&bye, 0x02, 0);
-    bolt_send(c, &bye); free(bye.data);
+    bolt_send(c, &bye);
     /* Read (but ignore) the GOODBYE response if any */
 #ifdef HAVE_NEO4J_TLS
     if (c->ssl) {
@@ -923,7 +917,7 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     PSBuf begin = {0};
     ps_struct_hdr(&begin, 0x11, 1);
     ps_map_hdr(&begin, 0);  /* empty metadata */
-    bolt_send(c, &begin); free(begin.data);
+    bolt_send(c, &begin);
     bolt_expect_success(c);
     return conn_box(c, 1);
 }
@@ -932,7 +926,7 @@ static curry_val fn_commit(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-commit");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x12, 0);
-    bolt_send(c, &msg); free(msg.data);
+    bolt_send(c, &msg);
     bolt_expect_success(c);
     return curry_void();
 }
@@ -941,7 +935,7 @@ static curry_val fn_rollback(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-rollback");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x13, 0);
-    bolt_send(c, &msg); free(msg.data);
+    bolt_send(c, &msg);
     bolt_expect_success(c);
     return curry_void();
 }
