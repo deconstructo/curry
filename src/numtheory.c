@@ -1072,6 +1072,9 @@ static val_t prim_best_rational_approx(int ac, val_t *av, void *ud) {
      * whose denominator is ≤ max_denom.  Then consider semi-convergents on the
      * final partial quotient. */
     val_t x = av[0], max_den = av[1];
+    /* 0 or a negative bound returned 0, and 2.5 raised from quotient */
+    if (!(vis_fixnum(max_den) || vis_bignum(max_den)) || num_lt(max_den, vfix(1)))
+        scm_raise(V_FALSE, "best-rational-approx: the bound must be an exact integer, 1 or more");
     val_t cf;
     if (vis_flonum(x))      cf = cf_flonum(vfloat(x), 100);
     else                    cf = cf_exact(x);
@@ -1094,7 +1097,17 @@ static val_t prim_best_rational_approx(int ac, val_t *av, void *ud) {
                 if (num_gt(m, vfix(0))) {
                     val_t pm = num_add(num_mul(m, p_prev1), p_prev2);
                     val_t qm = num_add(num_mul(m, q_prev1), q_prev2);
-                    best = num_div(pm, qm);
+                    val_t semi = num_div(pm, qm);
+                    /* The semi-convergent is not always closer than the last
+                     * convergent (best): only when m is more than half of a,
+                     * and at exactly half it depends on x. It replaced best
+                     * whenever m > 0, so (best-rational-approx 3.14159 10)
+                     * gave 25/8 instead of 22/7 (#759). Compare the errors
+                     * exactly; on a tie keep the convergent, which has the
+                     * smaller denominator. */
+                    val_t xe = num_exact(x);
+                    if (num_lt(num_abs(num_sub(xe, semi)), num_abs(num_sub(xe, best))))
+                        best = semi;
                 }
             }
             break;
