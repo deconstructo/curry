@@ -125,6 +125,7 @@ else:
         b[lo + 5] = 0            # a NUL inside the name
 open(p, 'wb').write(b)
 PY
+    if [ $? -ne 0 ]; then bad "forged $forge: could not forge the file"; continue; fi
     out="$(run "$dir/a" "$M")"; rc=$?
     if [ "$out" = 10 ] && [ $rc -eq 0 ]; then ok "forged $forge: refused, compiled again"
     else bad "forged $forge: status $rc, output '$out'"; fi

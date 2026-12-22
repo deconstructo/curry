@@ -44,6 +44,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 
 /* ── Format constants ───────────────────────────────────────────────────── */
 
@@ -1230,6 +1231,7 @@ static bool fd_hash(int fd, uint64_t *hash_out) {
     off_t off = 0;
     for (;;) {
         ssize_t n = pread(fd, buf, sizeof buf, off);
+        if (n < 0 && errno == EINTR) continue;   /* the collector's signals */
         if (n < 0) return false;
         if (n == 0) break;
         for (ssize_t i = 0; i < n; i++) { h ^= buf[i]; h *= 1099511628211ULL; }
@@ -1334,6 +1336,9 @@ static bool dep_holds(const char *lib, const char *opened, const char *path,
     char found[PATH_MAX];
     uint64_t now;
     if (*lib && !*path)                 /* a library that was not found */
+        /* A file that exists but did not load (a .so whose own libraries
+         * are missing) was recorded as absent too, so such a script misses
+         * every time: again a lost cache, never a stale one. */
         return !modules_find_file(lib, found);
     if (!*path) return false;
     if (*lib) {
