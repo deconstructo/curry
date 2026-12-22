@@ -1,6 +1,6 @@
 # Flat closures (2026-12-21)
 
-Status: design note, 2026-12-21. **No code has changed.** The questions in section 9 were answered on 2026-12-22 (see there), and step 3 of section 8, the measurement, is done (section 7.1). Facts were checked against `main` at c54b7933.
+Status: design note, 2026-12-21. **Done 2026-12-22: closures are flat (steps 4 and 5, section 10).** The questions in section 9 were answered on 2026-12-22 (see there), and step 3 of section 8, the measurement, is done (section 7.1). Facts were checked against `main` at c54b7933.
 
 This is a first piece of weak points W4 and W5 in `architecture-direction-2026-12-20.md`: large objects and too much allocation. It can be done before the big steps in that note, and it does not depend on them.
 
@@ -265,6 +265,21 @@ Closures with no captures are 0.5% of all allocation; only `triangl` (93%, 8 mil
 
 Run the whole suite and the five benchmarks above, best of several runs, with identical CMake options. Also run `bench_ci`, and the counters of 7.1 again: the `Upvalue` column should be 0 and the closure column unchanged.
 
+**Measured 2026-12-22**, the five benchmarks and `tak` as a control. `main` (dfa48daa) against the branch, both Release with `BUILD_LLVM=ON` and `BUILD_FFI=ON`, best of 3 runs of the r7rs-benchmarks harness (`/usr/bin/time` real time), one run at a time on an otherwise idle M1 Max. Both binaries gave the expected result on every run.
+
+| Benchmark | `main` | flat closures | Change | `Upvalue` share of bytes (7.1) |
+|---|---|---|---|---|
+| graphs | 132.22 s | 73.15 s | −45% (1.81×) | 61.7% |
+| cpstak | 87.86 s | 71.25 s | −19% (1.23×) | 51.4% |
+| lattice | 69.04 s | 60.87 s | −12% (1.13×) | 53.0% |
+| conform | 46.83 s | 42.34 s | −10% (1.11×) | 45.2% |
+| peval | 34.91 s | 31.83 s | −9% (1.10×) | 35.1% |
+| tak (control) | 20.02 s | 19.76 s | −1% (noise) | 0.1% |
+
+The gain follows the share of allocation that was `Upvalue`; `graphs` gains most because it also spent 45% of its time making closures. Against Chez (section 2 of the architecture note), `graphs` goes from 83× to 49× slower, `cpstak` from 47× to 38×; the others move by a few points. The remaining gap is calls and global lookups (architecture note, steps 1 and 2).
+
+Not yet done: the whole suite, `bench_ci`, and the counters of 7.1 (the `Upvalue` column is 0 by construction: the type is gone).
+
 ## 8. Order of work (separate PRs, each with the matrix)
 
 1. **The cache format number** (6.3). It already exists; this step is only to raise it in the switch PR (step 4), and, if Scáth wants it, to make a forgotten raise impossible.
@@ -277,10 +292,29 @@ Run the whole suite and the five benchmarks above, best of several runs, with id
    - remove `Upvalue`, `OP_CLOSE_UP` and the 26 close calls;
    - bytecode JIT, debugger and introspection.
 
-   This is one PR, because the two representations cannot live side by side. It gets an independent code review and security review.
-5. **Remove** the snapshot code in `actors.c`, `future.c` and `env.c`, and the comments that describe the old protocol.
+   This is one PR, because the two representations cannot live side by side. It gets an independent code review and security review. **Done 2026-12-22 (section 10).**
+5. **Remove** the snapshot code in `actors.c`, `future.c` and `env.c`, and the comments that describe the old protocol. **Done in the same PR**: once closures were flat, the snapshot function only returned its argument.
 
 ## 9. Questions for Scáth
 
 1. In section 5 G1, if the box pass gives up, should that be a compile error that names the form, or should we keep the form uncompiled? An error is simpler and honest. Today the fallback quietly gives the semantics from before #448. **Decided 2026-12-22 (Scáth): a compile error that names the form.**
 2. Should step 1 (the cache format number) go ahead now, on its own? **Scáth: yes (2026-12-22).** The number turned out to exist already (correction in 6.3).
+3. Section 6.2's breaking-change candidates. **Decided 2026-12-22 (Scáth): remove both.** They are removed in the same PR, with a changelog entry marked breaking.
+   - `CurryVMState.open_upvalues` in `include/curry.h`: still there, now always NULL. Removing it changes the struct an embedding program allocates. For: one dead field fewer. Against: a program built against the old header must be recompiled.
+   - `T_UPVALUE` (54) in `src/object.h` and its type name `upvalue`: still defined, never made. For removing: one type fewer. Against: none known; an out-of-tree C module that names it would no longer compile.
+
+## 10. What was done (2026-12-22)
+
+**Step 4, the switch.** `BcClosure.free_vals[]` holds the captured values; `OP_CLOSURE` copies them and `OP_LOAD_UP` is one load. Removed: `Upvalue`, the open-upvalue list, `vm_close_upvalues` and its call sites, `OP_STORE_UP`, `OP_CLOSE_UP` (opcodes renumbered, `.scc` v18), the `.scc` verifier's tracking of open upvalues, and the open-upvalue field of the saved exception state. The JIT reads `free_vals` directly.
+
+**Section 4, as built.** Body defines, `letrec` bindings and a named let's loop name hold a placeholder until their store (`Local::pending_init`). Every `OP_CLOSURE` goes through `emit_closure`, which records each capture of such a local (`FreeFix`), and every first store through `emit_init_store`. There, `OP_FIX_FREE target index slot` is emitted when the closure was stored into a local of the group right after it was made, and the target surely still holds it, not yet run: no jump or handler lands between the `OP_CLOSURE` and the fixed local's store, and after the target's store only inert instructions run (stores, closures, boxes, constants; no call, no jump) and none touches the target slot. Otherwise the local gets a box (`BOX_UNINIT`, a new reason in the box plan).
+
+The first version allowed two cases that the independent review found: an `if` whose other branch left a different closure in the target, and a `set!` of the target before the fix-up. Both wrote into an unrelated closure; both are now tests. The second review found the checks quadratic per store (n⁴ compile time for n mutually recursive defines); they are now incremental (`Chunk.max_label`, `fix_scan`). A third review found nothing.
+
+Across the 718 files of the G1 survey: 17,960 fix-ups and no box for the new reason. In real code, a closure that captures a placeholder is always one that can be fixed up.
+
+**Other changes.** The IR self-checks compile through the box pass (`compiler_compile_boxed`), as every compile now must. A `set!` of a captured variable without its box can only occur in a pass whose code is thrown away; for a local that cannot have a box it is a compile error.
+
+**Tests.** `tests/flat_closure_letrec_tests.scm` (28 checks: the cases of section 6.1 and the review's programs), also with `CURRY_JIT=force`.
+
+**Found on the way.** #866: a `case-lambda` clause that calls a later body define raises "variable used before its definition" (on `main` too).
