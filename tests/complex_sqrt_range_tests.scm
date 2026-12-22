@@ -139,7 +139,11 @@
 ;; complex functions: inf * 0 and inf / inf gave NaN
 (check "sin(+inf i): real part 0" (real-part (sin (make-rectangular 0.0 +inf.0))) 0.0)
 (check "sin(+inf i): imaginary part" (imag-part (sin (make-rectangular 0.0 +inf.0))) +inf.0)
-(check "cos(+inf i)" (real-part (cos (make-rectangular 0.0 +inf.0))) +inf.0)
+(check "cos(+inf i): real part" (real-part (cos (make-rectangular 0.0 +inf.0))) +inf.0)
+(check "cos(+inf i): imaginary part 0" (imag-part (cos (make-rectangular 0.0 +inf.0))) 0.0)
+(check "cos(3 + 5e-324i): imaginary part +0" (eqv? (imag-part (cos (make-rectangular 3.0 5e-324))) 0.0) #t)
+(check "sin(-0 + nan i): real part -0" (eqv? (real-part (sin (make-rectangular -0.0 +nan.0))) -0.0) #t)
+(check "tanh(inf + nan i): imaginary part +0" (eqv? (imag-part (tanh (make-rectangular +inf.0 (- +nan.0)))) 0.0) #t)
 (check "sinh(+inf + 0i): imaginary part 0" (imag-part (sinh (make-rectangular +inf.0 0.0))) 0.0)
 (check "cosh(+inf + 0i): imaginary part 0" (imag-part (cosh (make-rectangular +inf.0 0.0))) 0.0)
 (check-rel "tanh(1.4e308 i) is i tan(1.4e308)" (imag-part (tanh (make-rectangular 0.0 1.4e308))) -22.010056007008945)

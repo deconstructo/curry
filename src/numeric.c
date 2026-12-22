@@ -2204,7 +2204,10 @@ val_t num_acos(val_t v) {
  * libm's csin, ccos, ...: those give a zero with another sign on macOS than
  * on glibc ((csin 2+0i) is 0.909-0i on glibc, +0i on macOS) (#877). */
 static double trig_mul(double x, double y) {
-    return x == 0.0 ? x * copysign(1.0, y) : x * y;
+    /* A NaN y gives x itself: the sign of a NaN differs between platforms
+     * (inf - inf is -NaN on x86-64), and C99 gives sin(+-0 + i NaN) = +-0. */
+    if (x == 0.0) return isnan(y) ? x : x * copysign(1.0, y);
+    return x * y;
 }
 
 /* tanh(a + bi) by Kahan's formula, as FreeBSD's ctanh: no 2a or 2b, which
@@ -2216,7 +2219,7 @@ static void complex_tanh_parts(double a, double b, double *re, double *im) {
     if (isnan(a)) { *re = a; *im = (b == 0.0) ? b : a; return; }
     if (isinf(a)) {
         *re = copysign(1.0, a);
-        *im = isfinite(b) ? copysign(0.0, sin(b) * cos(b)) : copysign(0.0, b);
+        *im = isfinite(b) ? copysign(0.0, sin(b) * cos(b)) : isnan(b) ? 0.0 : copysign(0.0, b);
         return;
     }
     if (!isfinite(b)) {   /* tan of an infinity or NaN */
@@ -2362,7 +2365,11 @@ val_t num_cos(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(trig_mul(cos(a), cosh(b))), num_make_float(-trig_mul(sin(a), sinh(b)) + 0.0));
+        /* A zero imaginary part is +0.0. Written as "x + 0.0" this depended on
+         * the compiler: a fused multiply-add keeps -0.0. */
+        double im = -trig_mul(sin(a), sinh(b));
+        if (im == 0.0) im = 0.0;
+        return num_make_complex(num_make_float(trig_mul(cos(a), cosh(b))), num_make_float(im));
     }
     return num_make_float(cos(num_to_double(v)));
 }
