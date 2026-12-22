@@ -69,6 +69,7 @@ add_test(NAME escape_restores COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE
 add_test(NAME exception_model COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/exception_model_tests.scm)
 add_test(NAME vm_overflow_unwind COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_overflow_unwind_tests.scm)
 add_test(NAME box_conversion COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/box_conversion_tests.scm)
+add_test(NAME flat_closure_gaps COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/flat_closure_gaps_tests.scm)
 add_test(NAME invalid_input COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/invalid_input_tests.scm)
 add_test(NAME import_sets COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/import_sets_tests.scm)
 add_test(NAME full_continuations COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_tests.scm)
@@ -544,7 +545,7 @@ if(BUILD_LLVM)
     # the whole suite this way: CURRY_JIT=force ctest --test-dir build
     foreach(t r7rs r6rs syntax_rules syntax_case dynamic_wind numeric_ext
               actors add_mul_first_arg fixnum_gcd_add sexagesimal hash_tombstone string_case jit jit_bytecode
-              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop jit_warm_type_errors invalid_input import_sets call_cc_full call_cc_share)
+              continuation_expired escape_restores guard_reraise after_thunk_unwind exception_model eval_contract vm_overflow_unwind actor_closure box_conversion flat_closure_gaps macro_body_defines keyword_shadowing internal_names macro_scoping vm_batch_541 do_loop jit_warm_type_errors invalid_input import_sets call_cc_full call_cc_share)
         add_test(NAME jit_force_${t}
                  COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/${t}_tests.scm)
         set_tests_properties(jit_force_${t} PROPERTIES ENVIRONMENT "CURRY_JIT=force")

@@ -883,6 +883,20 @@ void emit_store(Compiler *c, val_t name, int line) {
     emit_constop(c, OP_STORE_GLOBAL, chunk_add_const(c->chunk, name), line);
 }
 
+void emit_slot_store(Compiler *c, int slot, int line) {
+    if (c->locals[slot].boxed) {   /* [value] -> [value, box] -> [] */
+        emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
+        emit(c, OP_BOX_SET, line);
+    } else {
+        emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
+    }
+}
+
+void emit_slot_load(Compiler *c, int slot, int line) {
+    emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
+    if (c->locals[slot].boxed) emit(c, OP_UNBOX, line);
+}
+
 /* ── Parameter list helpers ───────────────────────────────────────────── */
 
 /* Returns arity; -1 if rest param (improper list).

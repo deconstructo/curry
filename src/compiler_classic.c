@@ -1080,11 +1080,15 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         /* Outer wrapper, now with arity = argc instead of 0 */
         Compiler *outer = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
         init_compiler(outer, c, as_sym(loop_name)->data);
-        outer->no_box = true;   /* its params are forwarded raw, see below */
+        /* Its params are forwarded raw, see below, so they get no box; the
+         * loop name gets one if the body set!s it (gap G2/G3, flat closures;
+         * same as ir_emit.c). */
+        outer->no_box = true;
         /* Slots 0..argc-1 = the loop variables, matching an ordinary
          * function's own param-binding convention exactly (same helper
          * compile_lambda itself uses). */
         outer->chunk->arity = compile_params(outer, fwd);
+        outer->no_box = false;
 
         /* One more slot (argc) = loop_name's own self-reference
          * placeholder, captured as an upvalue by the inner recursive
@@ -1093,6 +1097,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         add_local(outer, loop_name);
         mark_initialised(outer);
         emit(outer, OP_VOID, line);
+        box_bind(outer, argc);
 
         /* Inner loop lambda; loop_name resolves as upvalue from outer's
          * slot argc. Arm the self-tail-call thread-local so a tail-
@@ -1107,8 +1112,8 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         g_compile_self_tail_name    = loop_name;
         g_compile_self_tail_mutated = body_mentions_set_target(c, body, loop_name);
         compile_lambda(outer, fwd, body, as_sym(loop_name)->data, line);
-        emit_ab(outer, OP_STORE_LOCAL, (uint8_t)argc, line);  /* store closure → slot argc */
-        emit_ab(outer, OP_LOAD_LOCAL,  (uint8_t)argc, line);  /* callee */
+        emit_slot_store(outer, argc, line);  /* store closure → slot argc */
+        emit_slot_load(outer, argc, line);   /* callee */
         for (int i = 0; i < argc; i++)
             emit_ab(outer, OP_LOAD_LOCAL, (uint8_t)i, line);  /* forward outer's own params as args */
         emit_ab(outer, OP_TAIL_CALL, (uint8_t)argc, line);
