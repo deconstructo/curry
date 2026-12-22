@@ -933,21 +933,26 @@ void fixes_drop_from(Compiler *c, int from) {
     c->fix_count = k;
 }
 
-/* Is the code from..to (positions in c's chunk) free of anything that
- * could call a procedure or copy a closure's captured values? Only then
- * is a closure stored at `from` sure not to have run before its fix-up.
- * Everything a run of define stores, closures and boxes emits is allowed;
- * any other instruction (a call, a jump, an arithmetic op that may raise
- * to a handler) is not. */
-static bool fix_range_is_inert(const Compiler *c, int from, int to) {
+/* Is the code from..to (positions in c's chunk), which follows the store of
+ * a closure into local `target`, free of anything that could call a
+ * procedure, copy a closure's captured values, or put something else in
+ * `target`? Only then does `target` still hold that closure, not yet run,
+ * when the fix-up runs. Everything a run of define stores, closures and
+ * boxes emits is allowed; any other instruction (a call, a jump, an
+ * arithmetic op that may raise to a handler) is not, nor any access to
+ * `target` (a set! of it is a STORE_LOCAL, or a LOAD_LOCAL and BOX_SET). */
+static bool fix_range_is_inert(const Compiler *c, int from, int to, int target) {
     const Chunk *ch = c->chunk;
     int pc = from;
     while (pc < to) {
         int n = chunk_operand_len(ch, pc);
         if (n < 0) return false;
         switch ((OpCode)opcode_narrow(ch->code[pc])) {
-        case OP_VOID: case OP_POP: case OP_CLOSURE: case OP_STORE_LOCAL:
-        case OP_LOAD_LOCAL: case OP_BOX_LOCAL: case OP_BOX_SET: case OP_UNBOX:
+        case OP_STORE_LOCAL: case OP_LOAD_LOCAL:
+            if (ch->code[pc + 1] == target) return false;
+            break;
+        case OP_VOID: case OP_POP: case OP_CLOSURE: case OP_BOX_LOCAL:
+        case OP_BOX_SET: case OP_UNBOX:
         case OP_FIX_FREE: case OP_CONST: case OP_TRUE: case OP_FALSE: case OP_NIL:
             break;
         default:
@@ -958,8 +963,32 @@ static bool fix_range_is_inert(const Compiler *c, int from, int to) {
     return pc == to;
 }
 
+/* Does any jump or handler in c's chunk land in (lo, hi]? Then a path can
+ * reach hi without running the instruction at lo: a fix-up for a closure
+ * made at lo would write into whatever that path left in its target (an
+ * `if` whose other branch is some other value). Unpatched forward jumps
+ * hold 0xFFFF, beyond any position here. */
+static bool jump_lands_in(const Compiler *c, int lo, int hi) {
+    const Chunk *ch = c->chunk;
+    for (int pc = 0; pc < ch->code_len; ) {
+        int n = chunk_operand_len(ch, pc);
+        if (n < 0) return true;
+        switch ((OpCode)opcode_narrow(ch->code[pc])) {
+        case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE: case OP_PUSH_HANDLER: {
+            int t = ch->code[pc + 1] | (ch->code[pc + 2] << 8);
+            if (t > lo && t <= hi) return true;
+            break;
+        }
+        default: break;
+        }
+        pc += 1 + n;
+    }
+    return false;
+}
+
 void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line) {
     int ci = chunk_add_const(parent->chunk, (val_t)(uintptr_t)ch);
+    int start = chunk_pos(parent->chunk);
     emit_constop(parent, OP_CLOSURE, ci, line);
     for (int i = 0; i < child->upval_count; i++) {
         chunk_emit(parent->chunk, child->upvals[i].is_local ? 1 : 0, line);
@@ -979,7 +1008,8 @@ void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line) 
             parent->fixes = nf; parent->fix_cap = ncap;
         }
         parent->fixes[parent->fix_count++] =
-            (FreeFix){ .slot = slot, .box_id = l->box_id, .index = i, .end = end, .target = -1 };
+            (FreeFix){ .slot = slot, .box_id = l->box_id, .index = i, .start = start,
+                       .end = end, .target = -1, .after = -1 };
     }
 }
 
@@ -992,12 +1022,20 @@ void emit_init_store(Compiler *c, int slot, int line) {
         if (c->fixes[i].target < 0 && c->fixes[i].end == here)
             c->fixes[i].target = slot;
     emit_slot_store(c, slot, line);
+    int after = chunk_pos(c->chunk);
+    for (int i = 0; i < c->fix_count; i++)
+        if (c->fixes[i].target == slot && c->fixes[i].after < 0)
+            c->fixes[i].after = after;
     c->locals[slot].pending_init = false;
     int k = 0;
     for (int i = 0; i < c->fix_count; i++) {
         FreeFix *f = &c->fixes[i];
         if (f->slot != slot) { c->fixes[k++] = *f; continue; }
-        if (f->target >= 0 && fix_range_is_inert(c, f->end, here)) {
+        /* The target's store is either this one (after == the position
+         * after it) or an earlier one; the range checked starts after it. */
+        if (f->target >= 0 && f->after >= 0 &&
+            !jump_lands_in(c, f->start, here) &&
+            fix_range_is_inert(c, f->after, f->target == slot ? f->after : here, f->target)) {
             chunk_emit(c->chunk, OP_FIX_FREE, line);
             chunk_emit(c->chunk, (uint8_t)f->target, line);
             chunk_emit(c->chunk, (uint8_t)f->index,  line);

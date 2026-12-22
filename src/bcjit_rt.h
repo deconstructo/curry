@@ -49,8 +49,8 @@ typedef struct {
 val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
                    BcJitFrame *out, int32_t max_height);
 
-/* Function exit: close upvalues that point into the frame, pop the
- * CallFrame, put vm->sp back where it was at entry. */
+/* Function exit: pop the CallFrame, put vm->sp back where it was at
+ * entry. */
 void bcjit_leave(val_t *slots, val_t *entry_sp);
 
 /* Tail call to the function itself: what OP_SELF_TAIL_CALL does. Moves the

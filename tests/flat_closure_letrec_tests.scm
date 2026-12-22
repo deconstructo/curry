@@ -148,6 +148,49 @@
         (lambda (k) (if (> k 0) (+ 1 ((loop 2) (- k 1))) 0)))))
 (check "a closure over the loop name escapes" ((loop-escapes) 3) 3)
 
+;; ── Fix-ups that must not happen (independent review, 2026-12-22) ────
+;; A fix-up writes into whatever closure its target holds when it runs, so
+;; it is emitted only when that is surely the closure it was made for.
+
+(define (mk a) (lambda () a))
+
+;; 14. A branch: when c is true, f is k, not the new lambda. A fix-up there
+;;     wrote g into k's captured value.
+(define k14 (mk 'original))
+(define (branch c)
+  (define f (if c k14 (lambda () (g))))
+  (define (g) 'g)
+  f)
+(branch #t)
+(check "a branch: another closure is not fixed up" (k14) 'original)
+(check "a branch: the lambda still sees g" ((branch #f)) 'g)
+(define (branch-const c)
+  (define f (if c 5 (lambda () (g))))
+  (define (g) 'g)
+  f)
+(check "a branch: a constant in the other branch" (branch-const #t) 5)
+(define k14b (mk 'original))
+(define (letrec-or c)
+  (letrec ((f (or c (lambda () (g)))) (g (lambda () 'g))) f))
+(letrec-or k14b)
+(check "letrec with or: another closure is not fixed up" (k14b) 'original)
+
+;; 15. The target is assigned before the variable it waits for has a value.
+(define k15 (mk 'original))
+(define (reassigned k)
+  (define f (lambda () (g)))
+  (define h (set! f k))
+  (define (g) 'g)
+  f)
+(reassigned k15)
+(check "a set! of the target: another closure is not fixed up" (k15) 'original)
+(define (reassigned-const)
+  (define f (lambda () (g)))
+  (define h (set! f 1))
+  (define (g) 'g)
+  f)
+(check "a set! of the target to a constant" (reassigned-const) 1)
+
 (display "flat_closure_letrec: ") (display pass) (display " passed, ")
 (display fail) (display " failed") (newline)
 (exit (if (= fail 0) 0 1))

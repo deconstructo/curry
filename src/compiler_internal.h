@@ -84,8 +84,10 @@ typedef struct {
     int slot;      /* the captured local                                  */
     int box_id;    /* its box_id when captured (-1: it cannot be boxed)   */
     int index;     /* its index among the closure's captured values       */
-    int end;       /* chunk position just after the OP_CLOSURE            */
+    int start;     /* chunk position of the OP_CLOSURE                    */
+    int end;       /* chunk position just after it                        */
     int target;    /* the local the closure was stored in, or -1          */
+    int after;     /* chunk position just after the target's store        */
 } FreeFix;
 
 typedef struct {

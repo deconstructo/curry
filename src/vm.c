@@ -750,9 +750,8 @@ static inline __attribute__((always_inline)) bool pop_frame(CallFrame **frame_pt
  * interpreter keeps every frame's resume point in frame->ip (nothing is
  * cached in a C local across a call), and native code (bcjit.cpp) keeps its
  * values in the same stack slots and marks frame->ip before every call, so
- * the copy is a complete snapshot of both. Open upvalues are closed first: a
- * captured-and-assigned variable is boxed by the compiler (#448), so closing
- * copies a value that cannot change.
+ * the copy is a complete snapshot of both. Closures are flat, so no closure
+ * points into the copied stack.
  *
  * C frames. A frame made from C (FRAME_FROM_C: a nested vm_run, or native
  * code) has a C caller that a copy does not contain. Two kinds exist.
