@@ -1,5 +1,6 @@
 ;;; A flonum power of a surreal has an exact omega-exponent (0.3 is 3/10), so exponents add up
-;;; and a quotient of single terms is exact (#729).
+;;; and a quotient of single terms is exact (#729). A negative integer power of a surreal
+;;; with several terms, down to the most negative fixnum (#769).
 
 (define pass 0)
 (define fail 0)
@@ -57,6 +58,35 @@
 (check "0.999999 is 999999/1000000" (car (car (surreal-terms (expt omega 0.999999)))) 999999/1000000)
 (check "a tiny exponent is not 0: omega^5e-324 is above 1" (> (expt omega 5e-324) 1) #t)
 (check "omega^0.0 is 1" (surreal-terms (expt omega 0.0)) '((0 . 1.0)))
+
+;; #769: (expt t n) for n < 0 recursed on (- n), which for the most negative fixnum,
+;; -2^61, is the same fixnum: a call stack overflow. The magnitude is now taken as unsigned.
+(define (raise-message thunk)
+  (guard (e (#t (if (error-object? e) (error-object-message e) e))) (thunk) #f))
+(define (mentions? msg text) (and (string? msg) (string-contains msg text) #t))
+(check "(1+omega)^-2 is 1 / (1+omega)^2"
+       (surreal-terms (expt (+ omega 1) -2))
+       (surreal-terms (/ 1 (expt (+ omega 1) 2))))
+(check "(1+omega)^(-2^61) stops at the term limit, not the stack"
+       (mentions? (raise-message (lambda () (expt (+ omega 1) (- (expt 2 61))))) "too many terms")
+       #t)
+(check "a surreal zero to the power -2^61 is division by zero"
+       (mentions? (raise-message (lambda () (expt (- omega omega) (- (expt 2 61))))) "division by zero")
+       #t)
+;; the preamble was written into the message and added again when it was shown
+(define (preambles msg)
+  (if (string? msg)
+      (let loop ((cs (string->list msg)) (n 0))
+        (cond ((null? cs) n)
+              ((char=? (car cs) #\x1202D) (loop (cdr cs) (+ n 1)))
+              (else (loop (cdr cs) n))))
+      0))
+(check "surreal division by zero: one preamble at most"
+       (<= (preambles (raise-message (lambda () (/ 1 (- omega omega))))) 1) #t)
+(check "make-vector -1: one preamble at most"
+       (<= (preambles (raise-message (lambda () (make-vector -1)))) 1) #t)
+(check "make-vector 'a: one preamble at most"
+       (<= (preambles (raise-message (lambda () (make-vector 'a)))) 1) #t)
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))

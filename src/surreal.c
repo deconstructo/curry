@@ -4,6 +4,7 @@
 #include "gc.h"
 #include "numeric.h"
 #include "port.h"
+#include "symbol.h"   /* EC_DIVISION_BY_ZERO */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -238,7 +239,7 @@ val_t sur_div(val_t a, val_t b) {
     if (!vis_surreal(b)) b = sur_from_val(b);
     Surreal *sb = as_surreal(b);
     if (sb->nterms == 0)
-        scm_raise(V_FALSE, "𒀭 ḫiṭītu — ina ṣifri pašāṭum lā leqû: surreal division by zero");
+        scm_raise_code(EC_DIVISION_BY_ZERO, "surreal division by zero");
 
     val_t *qexps   = (val_t *)gc_alloc_raw_pinned(MAX_TERMS * sizeof(val_t));
     val_t *qcoeffs = (val_t *)gc_alloc_raw_pinned(MAX_TERMS * sizeof(val_t));
@@ -334,15 +335,17 @@ val_t sur_expt(val_t base, val_t exp) {
     if (vis_fixnum(exp)) {
         intptr_t n = vunfix(exp);
         if (n == 0) return SUR_ONE;
-        if (n < 0) return sur_div(SUR_ONE, sur_expt(base, vfix(-n)));
+        /* The magnitude as unsigned: vfix(-n) of the most negative fixnum is the
+         * same fixnum, so recursing on it never ended (#769). */
+        uintptr_t m = n < 0 ? (uintptr_t)0 - (uintptr_t)n : (uintptr_t)n;
         /* by squaring: the loop that multiplied n times stopped at MAX_TERMS, so (expt t 100) was
          * (expt t 64) (#728) */
         val_t r = SUR_ONE, bb = base;
-        for (intptr_t k = n; k > 0; k >>= 1) {
+        for (uintptr_t k = m; k > 0; k >>= 1) {
             if (k & 1) r = sur_mul(r, bb);
             if (k > 1) bb = sur_mul(bb, bb);
         }
-        return r;
+        return n < 0 ? sur_div(SUR_ONE, r) : r;
     }
 
     /* A non-integer power of x0 + d (nothing infinite, x0 nonzero):
