@@ -96,17 +96,9 @@ bool curry_is_number(curry_val v)    { return vis_number(v); }
  * or exact rational a module has no way to introspect through the rest
  * of this API. Lossy where the exact value doesn't fit a double exactly
  * (same tradeoff as Scheme's own exact->inexact). Returns NAN if v isn't
- * a number, rather than raising: every other accessor in this header
- * (curry_fixnum, curry_float, curry_car/curry_cdr, etc.) assumes the
- * caller already checked the type and is unsafe on a mismatch, except
- * curry_error itself, which is self-documenting (its name says so, and
- * it's declared noreturn). A second raising function that looks like an
- * ordinary accessor would be a surprise here — worse, raising means a
- * longjmp through Curry's exception machinery, which is fine from
- * Scheme-evaluation context but takes down the whole process if called
- * from embedder C with no handler installed (scm_raise_val falls through
- * to abort()). Check curry_is_number(v) first if you need to distinguish
- * "wasn't a number" from a legitimate NaN input. */
+ * a number, rather than raising (this predates the checked accessors below,
+ * #762, and callers rely on the NAN). Check curry_is_number(v) first if you
+ * need to distinguish "wasn't a number" from a legitimate NaN input. */
 double curry_number_to_double(curry_val v) {
     if (!vis_number(v)) return NAN;
     return num_to_double(v);
@@ -117,17 +109,62 @@ const char *curry_error_message(curry_val v) {
     return vis_string(msg) ? str_data(as_str(msg)) : NULL;
 }
 
-/* ---- Value accessors ---- */
+/* ---- Value accessors ----
+ *
+ * Each accessor checks the value's type (and an index, where it takes one)
+ * and raises a Scheme error naming itself if it is wrong (#762). They used to
+ * assume the type, so a module that forgot a check crashed curry, or read the
+ * wrong memory, on a wrong argument. The _unchecked forms keep the old
+ * behaviour, for loops that have checked already. */
 
-intptr_t    curry_fixnum(curry_val v)  { return vunfix(v); }
-double      curry_float(curry_val v)   { return vis_fixnum(v) ? (double)vunfix(v) : vfloat(v); }
-bool        curry_bool(curry_val v)    { return v != V_FALSE; }
-uint32_t    curry_char(curry_val v)    { return vunchr(v); }
-const char *curry_string(curry_val v)  { return str_data(as_str(v)); }
-uint32_t    curry_string_length(curry_val v) { return str_len(as_str(v)); }
-const char *curry_symbol(curry_val v)  { return sym_cstr(v); }
-curry_val   curry_car(curry_val v)     { return vcar(v); }
-curry_val   curry_cdr(curry_val v)     { return vcdr(v); }
+#define API_WANT(ok, fn, what) \
+    do { if (!(ok)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, fn ": not " what); } while (0)
+#define API_INDEX(i, n, fn) \
+    do { if ((i) >= (n)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, fn ": index %u out of range (length %u)", \
+                                        (unsigned)(i), (unsigned)(n)); } while (0)
+
+intptr_t    curry_fixnum_unchecked(curry_val v)  { return vunfix(v); }
+double      curry_float_unchecked(curry_val v)   { return vis_fixnum(v) ? (double)vunfix(v) : vfloat(v); }
+uint32_t    curry_char_unchecked(curry_val v)    { return vunchr(v); }
+const char *curry_string_unchecked(curry_val v)  { return str_data(as_str(v)); }
+uint32_t    curry_string_length_unchecked(curry_val v) { return str_len(as_str(v)); }
+const char *curry_symbol_unchecked(curry_val v)  { return sym_cstr(v); }
+curry_val   curry_car_unchecked(curry_val v)     { return vcar(v); }
+curry_val   curry_cdr_unchecked(curry_val v)     { return vcdr(v); }
+
+intptr_t curry_fixnum(curry_val v) {
+    API_WANT(vis_fixnum(v), "curry_fixnum", "a fixnum");
+    return vunfix(v);
+}
+double curry_float(curry_val v) {
+    API_WANT(vis_fixnum(v) || vis_flonum(v), "curry_float", "a fixnum or a flonum");
+    return curry_float_unchecked(v);
+}
+bool curry_bool(curry_val v) { return v != V_FALSE; }   /* any value is true or false */
+uint32_t curry_char(curry_val v) {
+    API_WANT(vis_char(v), "curry_char", "a character");
+    return vunchr(v);
+}
+const char *curry_string(curry_val v) {
+    API_WANT(vis_string(v), "curry_string", "a string");
+    return str_data(as_str(v));
+}
+uint32_t curry_string_length(curry_val v) {
+    API_WANT(vis_string(v), "curry_string_length", "a string");
+    return str_len(as_str(v));
+}
+const char *curry_symbol(curry_val v) {
+    API_WANT(vis_symbol(v), "curry_symbol", "a symbol");
+    return sym_cstr(v);
+}
+curry_val curry_car(curry_val v) {
+    API_WANT(vis_pair(v), "curry_car", "a pair");
+    return vcar(v);
+}
+curry_val curry_cdr(curry_val v) {
+    API_WANT(vis_pair(v), "curry_cdr", "a pair");
+    return vcdr(v);
+}
 
 /* ---- Calling Scheme from C ---- */
 
@@ -174,9 +211,23 @@ curry_val curry_make_vector(uint32_t len, curry_val fill) {
     return vptr(v);
 }
 
-uint32_t  curry_vector_length(curry_val v)              { return as_vec(v)->len; }
-curry_val curry_vector_ref(curry_val v, uint32_t i)     { return as_vec(v)->data[i]; }
-void      curry_vector_set(curry_val v, uint32_t i, curry_val val) {
+uint32_t  curry_vector_length_unchecked(curry_val v)          { return as_vec(v)->len; }
+curry_val curry_vector_ref_unchecked(curry_val v, uint32_t i) { return as_vec(v)->data[i]; }
+void      curry_vector_set_unchecked(curry_val v, uint32_t i, curry_val val) {
+    as_vec(v)->data[i] = val;
+}
+uint32_t curry_vector_length(curry_val v) {
+    API_WANT(vis_vector(v), "curry_vector_length", "a vector");
+    return as_vec(v)->len;
+}
+curry_val curry_vector_ref(curry_val v, uint32_t i) {
+    API_WANT(vis_vector(v), "curry_vector_ref", "a vector");
+    API_INDEX(i, as_vec(v)->len, "curry_vector_ref");
+    return as_vec(v)->data[i];
+}
+void curry_vector_set(curry_val v, uint32_t i, curry_val val) {
+    API_WANT(vis_vector(v), "curry_vector_set", "a vector");
+    API_INDEX(i, as_vec(v)->len, "curry_vector_set");
     as_vec(v)->data[i] = val;
 }
 
@@ -189,12 +240,30 @@ curry_val curry_make_bytevector(uint32_t len, uint8_t fill) {
     return vptr(b);
 }
 
-uint32_t curry_bytevector_length(curry_val v)                  { return as_bytes(v)->len; }
-uint8_t  curry_bytevector_ref(curry_val v, uint32_t i)         { return as_bytes(v)->data[i]; }
-void     curry_bytevector_set(curry_val v, uint32_t i, uint8_t b) {
+uint32_t curry_bytevector_length_unchecked(curry_val v)          { return as_bytes(v)->len; }
+uint8_t  curry_bytevector_ref_unchecked(curry_val v, uint32_t i) { return as_bytes(v)->data[i]; }
+void     curry_bytevector_set_unchecked(curry_val v, uint32_t i, uint8_t b) {
     as_bytes(v)->data[i] = b;
 }
-const uint8_t *curry_bytevector_data(curry_val v)              { return as_bytes(v)->data; }
+const uint8_t *curry_bytevector_data_unchecked(curry_val v)      { return as_bytes(v)->data; }
+uint32_t curry_bytevector_length(curry_val v) {
+    API_WANT(vis_bytes(v), "curry_bytevector_length", "a bytevector");
+    return as_bytes(v)->len;
+}
+uint8_t curry_bytevector_ref(curry_val v, uint32_t i) {
+    API_WANT(vis_bytes(v), "curry_bytevector_ref", "a bytevector");
+    API_INDEX(i, as_bytes(v)->len, "curry_bytevector_ref");
+    return as_bytes(v)->data[i];
+}
+void curry_bytevector_set(curry_val v, uint32_t i, uint8_t b) {
+    API_WANT(vis_bytes(v), "curry_bytevector_set", "a bytevector");
+    API_INDEX(i, as_bytes(v)->len, "curry_bytevector_set");
+    as_bytes(v)->data[i] = b;
+}
+const uint8_t *curry_bytevector_data(curry_val v) {
+    API_WANT(vis_bytes(v), "curry_bytevector_data", "a bytevector");
+    return as_bytes(v)->data;
+}
 
 /* ---- Handles to C objects (see curry.h) ---- */
 
