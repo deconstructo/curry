@@ -219,6 +219,24 @@
        (best-rational-approx 1/3 10) 1/3)
 (check "best-rational-approx √2 5"
        (best-rational-approx (sqrt 2.0) 5) 7/5)
+;;; #759: a semi-convergent replaced the last convergent even when it was
+;;; farther from x. π's next partial quotient after 22/7 is 15; with denominator
+;;; ≤ 10 the only semi-convergent is (22+3)/(7+1) = 25/8, worse than 22/7.
+(check "best-rational-approx 3.14159 10 keeps 22/7 (gave 25/8)"
+       (best-rational-approx 3.14159 10) 22/7)
+;;; The expected values below are the closest fractions found by trying every
+;;; denominator up to the bound.
+;;; π: 22/7, then partial quotient 15; semi-convergents (22m+3)/(7m+1).
+(check "best-rational-approx π 56: m = 7 of 15 is worse, 22/7"
+       (best-rational-approx 3.141592653589793 56) 22/7)
+(check "best-rational-approx π 57: m = 8 of 15 is better, 179/57"
+       (best-rational-approx 3.141592653589793 57) 179/57)
+;;; e = [2; 1, 2, 1, 1, 4, ...]: 11/4, 19/7, then partial quotient 4;
+;;; semi-convergents (19m+11)/(7m+4).
+(check "best-rational-approx e 17: m = 1 of 4 is worse, 19/7"
+       (best-rational-approx 2.718281828459045 17) 19/7)
+(check "best-rational-approx e 18: m = 2 of 4 (exactly half) is better here, 49/18"
+       (best-rational-approx 2.718281828459045 18) 49/18)
 
 ;;; ----------------------------------------------------------------------
 ;;; Number predicates

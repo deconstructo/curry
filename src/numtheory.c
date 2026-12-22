@@ -1094,7 +1094,17 @@ static val_t prim_best_rational_approx(int ac, val_t *av, void *ud) {
                 if (num_gt(m, vfix(0))) {
                     val_t pm = num_add(num_mul(m, p_prev1), p_prev2);
                     val_t qm = num_add(num_mul(m, q_prev1), q_prev2);
-                    best = num_div(pm, qm);
+                    val_t semi = num_div(pm, qm);
+                    /* The semi-convergent is not always closer than the last
+                     * convergent (best): only when m is more than half of a,
+                     * and at exactly half it depends on x. It replaced best
+                     * whenever m > 0, so (best-rational-approx 3.14159 10)
+                     * gave 25/8 instead of 22/7 (#759). Compare the errors
+                     * exactly; on a tie keep the convergent, which has the
+                     * smaller denominator. */
+                    val_t xe = num_exact(x);
+                    if (num_lt(num_abs(num_sub(xe, semi)), num_abs(num_sub(xe, best))))
+                        best = semi;
                 }
             }
             break;
