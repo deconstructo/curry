@@ -133,6 +133,21 @@ These are places where code today relies on shared upvalues without saying so. E
   - a proof that it is never captured before it is set.
 - **G4. Compiles with no box session.** `box_bind` does nothing when `g_box_session` is NULL. The two public entry points (`compiler_compile` and `compiler_compile_script`) open a session. Compile-time evaluation, `eval`, library bodies and the REPL all have to be checked to go through them.
 
+### 5.1 Status (2026-12-22): all four closed
+
+Tests: `tests/test_box_pass_mismatch.sh` (G1) and `tests/flat_closure_gaps_tests.scm` (G2 to G4).
+
+- **G1.** With the fallback turned into an abort, it fired 0 times: in the 290 tests, and in 718 files compiled with `-c` (every `.scm` and `.sld` file in the repository, `lib/` included, and the 57 r7rs-benchmarks). It is now:
+  - a raise in pass 2: raised as it is;
+  - a different number of boxable locals: a compile error that names the form (Scáth's decision).
+  A Debug build has a hook, `CURRY_DEBUG_BOX_MISMATCH`, so the test can reach the error.
+- **G2 and G3, the named-let loop name.** It was not boxable in either way a named `let` compiles, spliced or in the wrapper. A body that `set!`s the loop name was therefore relying on a shared `Upvalue`. It now gets `box_bind`, with box-aware store and load (`emit_slot_store`, `emit_slot_load`); the wrapper's `no_box` now covers only its parameters. An ordinary loop gets no box and the same bytecode. It was not a bug before the switch: a full-continuation capture closes open `Upvalue`s first (3.4), so re-entry did not undo the `set!`.
+- **G3, the other sites.**
+  - The `define-record-type` slot: its value is stored before any accessor captures it.
+  - The `letrec` placeholders without `box_bind` are in `compiler_classic.c`, which only the IR self-checks run. `letrec` on the IR path lowers to internal defines, which call `box_bind`.
+  - The other `add_local` calls all have their `box_bind`.
+- **G4.** All bytecode is compiled through `compiler_compile` or `compiler_compile_script`. Their callers: `compile_time_eval` (macro transformers), `vm_eval` (`eval`, library bodies), `main.c` (scripts, `-e`, the REPL) and the Jupyter kernel. `compiler_ir_lower_for_jit` and `compiler_ir_session_new_root` make root compilers outside a session, but they have no callers (left over from the source JIT removed in #816) and emit no bytecode.
+
 ## 6. Behaviour, compatibility and the cache
 
 ### 6.1 Intended behaviour change
@@ -166,7 +181,7 @@ The chunk format does not change, but the code means something different: there 
 ## 8. Order of work (separate PRs, each with the matrix)
 
 1. **The cache format number** (6.3). It already exists; this step is only to raise it in the switch PR (step 4), and, if Scáth wants it, to make a forgotten raise impossible.
-2. **Close gaps G1 to G4**, still with `Upvalue`. Tests first. Turn the G1 fallback into an abort in Debug builds and run everything.
+2. **Close gaps G1 to G4**, still with `Upvalue`. Tests first. Turn the G1 fallback into an abort in Debug builds and run everything. Done 2026-12-22: section 5.1.
 3. **Measure** (section 7).
 4. **The switch:**
    - flat layout;
