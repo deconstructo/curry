@@ -71,6 +71,9 @@ int scm_list_length(val_t lst) {
     while (vis_pair(lst)) {
         n++; lst = vcdr(lst);
         if (!(n & 1)) {
+            /* The cells slow walks were pairs when lst passed them, but another
+             * thread may have changed a cdr since (#892). */
+            if (!vis_pair(slow)) return -1;
             slow = vcdr(slow);
             if (slow == lst && vis_pair(lst)) return -1;
         }
@@ -2940,7 +2943,7 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
     r->hdr.type = T_RECORD; r->hdr.flags = 0;
     r->rtd = rtd;
     val_t l = av[1];
-    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = vcar(l); l = vcdr(l); }
+    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = list_next_car(l, "%record-ctor-apply"); l = vcdr(l); }
     return vptr(r);
 }
 static val_t prim_record_pred(int ac, val_t *av, void *ud) {
@@ -3135,7 +3138,7 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
     for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
     val_t f = av[1];
-    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = list_next_car(f, "make-record-type"); f = vcdr(f); }
+    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = list_next_car(f, "%make-record-type"); f = vcdr(f); }
     return vptr(rtd);
 }
 
