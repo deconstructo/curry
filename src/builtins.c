@@ -1607,7 +1607,7 @@ static val_t prim_make_vector(int ac, val_t *av, void *ud) {
     } else {
         scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-vector: not an exact non-negative integer");
     }
-    if (k < 0) scm_raise(V_FALSE, "make-vector: negative size");
+    if (k < 0) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-vector: negative size");
     if (k > (intptr_t)UINT32_MAX)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "make-vector: invalid size");
     uint32_t n = (uint32_t)k; val_t fill=ac>1?av[1]:V_VOID;
