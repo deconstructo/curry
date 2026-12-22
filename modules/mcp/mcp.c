@@ -397,6 +397,9 @@ static curry_val json_args_to_alist(curry_val jargs) {
         curry_val kv=curry_car(jargs); jargs=curry_cdr(jargs);
         if (!curry_is_pair(kv)) continue;
         curry_val k=curry_car(kv);
+        /* "arguments" should be an object, but a client may send an array:
+         * [[1,2]] gives the pair (1 2), whose key is neither (#762 review). */
+        if (!curry_is_string(k) && !curry_is_symbol(k)) continue;
         const char *ks=curry_is_string(k)?curry_string(k):curry_symbol(k);
         out=curry_make_pair(curry_make_pair(curry_make_symbol(ks),curry_cdr(kv)),out);
     }
@@ -502,6 +505,21 @@ static void handle_resources_read(const char *id, curry_val params) {
 
 /* ---- Request dispatch ---- */
 
+/* dispatch with an error that escapes it (a request shaped in a way no
+ * handler expected; the module API accessors raise on a wrong type, #762)
+ * answered as a JSON-RPC error. Without this, such an error ended mcp-serve,
+ * leaking its line buffer, and in an SSE connection thread it skipped the
+ * unlock of s_dispatch_lock, so every later request waited for ever. */
+static void dispatch_protected(curry_val req) {
+    char errbuf[512]=""; bool failed=false;
+    ExnHandler h;
+    SCM_PROTECT(h,
+        { dispatch(req); },
+        { failed=true; exn_msg(h.exn,errbuf,sizeof(errbuf)); }
+    );
+    if (failed) emit_error("null",-32603,errbuf);
+}
+
 static void dispatch(curry_val req) {
     curry_val method_v=aget(req,"method");
     if (!curry_is_string(method_v)) return;
@@ -598,7 +616,7 @@ static curry_val fn_mcp_serve(int ac, curry_val *av, void *ud) {
         if (n==0) continue;
         const char *p=line;
         curry_val req=parse_val(&p);
-        if (curry_is_pair(req)) dispatch(req);
+        if (curry_is_pair(req)) dispatch_protected(req);
     }
     free(line);
     return curry_void();
@@ -808,7 +826,7 @@ static void handle_sse_post(int fd, HttpReq *req) {
     curry_val rpc = parse_val(&p);
     if (curry_is_pair(rpc)) {
         pthread_mutex_lock(&s_dispatch_lock);
-        dispatch(rpc);
+        dispatch_protected(rpc);
         pthread_mutex_unlock(&s_dispatch_lock);
     }
     t_sse_session = NULL;

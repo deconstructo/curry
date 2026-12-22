@@ -364,6 +364,14 @@ OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":5,"params":
     | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
 check_contains "a request ending in a backslash does not stop the server" "$OUT" '"info"'
 
+# "arguments" as an array of arrays: [[1,2]] gives a pair whose key is a number.
+# curry_symbol(1) read the wrong memory; with the checked accessors (#762) it
+# raised outside any handler. Such an entry is now skipped, and the server
+# answers the next request.
+OUT=$(printf '%s\n%s\n' '{"jsonrpc":"2.0","method":"tools/call","id":12,"params":{"name":"len","arguments":[[1,2]]}}' '{"jsonrpc":"2.0","method":"tools/list","id":13,"params":{}}' \
+    | CURRY_MODULE_PATH="$MOD_PATH" "$CURRY" <(cat "$LIMITS_SCM"; echo '(mcp-serve)') 2>/dev/null || true)
+check_contains "arguments as an array of arrays: the server answers the next request" "$OUT" '"id":13'
+
 # ================================================================
 # Summary
 # ================================================================
