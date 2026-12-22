@@ -2198,15 +2198,18 @@ val_t num_acos(val_t v) {
     }
     return num_make_float(acos(d));
 }
-/* x * y where x is a sine or cosine and y a cosh or sinh, which may be
- * infinite: an exact zero x gives a zero with the product's sign, not NaN
+/* x * y where one factor is a sine or cosine and the other a cosh or sinh,
+ * which may be infinite: an exact zero gives a zero with the product's sign, not NaN
  * (sin 0 * cosh inf). The written-out formulas below are kept rather than
  * libm's csin, ccos, ...: those give a zero with another sign on macOS than
  * on glibc ((csin 2+0i) is 0.909-0i on glibc, +0i on macOS) (#877). */
 static double trig_mul(double x, double y) {
     /* A NaN y gives x itself: the sign of a NaN differs between platforms
      * (inf - inf is -NaN on x86-64), and C99 gives sin(+-0 + i NaN) = +-0. */
-    if (x == 0.0) return isnan(y) ? x : x * copysign(1.0, y);
+    if (x == 0.0 || y == 0.0) {   /* the zero may be either factor */
+        double z = (x == 0.0) ? x : y, o = (x == 0.0) ? y : x;
+        return isnan(o) ? z : z * copysign(1.0, o);
+    }
     return x * y;
 }
 
