@@ -492,7 +492,10 @@ static void handle_resources_read(const char *id, curry_val params) {
     sb_s(&r,"{\"contents\":[{\"uri\":"); sb_quoted(&r,curry_string(uri_v));
     sb_s(&r,",\"mimeType\":\"text/plain\",\"text\":");
     if (curry_is_pair(result) && curry_is_symbol(curry_car(result)) &&
-        strcmp(curry_symbol(curry_car(result)),"mcp-text")==0) {
+        strcmp(curry_symbol(curry_car(result)),"mcp-text")==0 &&
+        curry_is_string(curry_cdr(result))) {
+        /* checked as sb_content_text does for tools: (mcp-text . 42) is
+         * written as a value below, instead of raising with r half built */
         sb_quoted(&r,curry_string(curry_cdr(result)));
     } else if (curry_is_string(result)) {
         sb_quoted(&r,curry_string(result));

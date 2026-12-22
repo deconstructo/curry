@@ -568,6 +568,31 @@
 
 (newline)
 ;; Set CURRY_KEEP_TEST_OUTPUT to keep the plots for viewing.
+;;; Conversion of the data lists (#762 review). Exact rationals and bignums
+;;; were read by curry_float as if they were flonums (garbage); they are now
+;;; converted. Each row of z was sized from the first row, and a longer later
+;;; row was written past the end of its array; rows of different lengths now
+;;; raise.
+(define out-conv (tmp-file "curry-plplot-conv" ".svg"))
+(plot-device "svg")
+(plot-output out-conv)
+(plot-init)
+(plot-env 0.0 4.0 0.0 4.0)
+(check "a rational and a bignum in the data are plotted"
+       (raises? (lambda () (plot-line '(1/2 1 3/2) (list 1 (/ (expt 10 30) (expt 10 30)) 3/1))))
+       #f)
+(check "a complex number in the data raises"
+       (raises? (lambda () (plot-line '(1 2) '(1 1+2i)))) #t)
+(check "a non-number in the data raises"
+       (raises? (lambda () (plot-line '(1 2) '(1 "two")))) #t)
+(check "a bad second list raises (the first list's array is the collector's)"
+       (raises? (lambda () (plot-error-y '(1 2) '(0 0) '(1 x)))) #t)
+(check "z rows of different lengths raise (a longer row overflowed its array)"
+       (raises? (lambda () (plot-3d-surface '(1 2) '(1 2) '((1 2) (3 4 5 6 7 8))))) #t)
+(check "z rows: a shorter later row raises too"
+       (raises? (lambda () (plot-3d-mesh '(1 2) '(1 2) '((1 2) (3))))) #t)
+(plot-end)
+
 (unless (get-environment-variable "CURRY_KEEP_TEST_OUTPUT")
   (for-each (lambda (p) (guard (e (#t #f)) (delete-file p))) tmp-files))
 (display pass) (display " passed, ")

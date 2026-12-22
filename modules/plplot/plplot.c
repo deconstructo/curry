@@ -9,48 +9,60 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- Array conversion helpers ---- */
+/* ---- Array conversion helpers ----
+ *
+ * The arrays are the collector's (gc.h), not malloc'd: PLplot draws at once
+ * and keeps no pointer to them, and an error raised part way (a bad element,
+ * or a bad argument converted after an earlier list) leaks nothing. With
+ * malloc, every array made before the error leaked. */
+
+#include "gc.h"      /* gc_alloc_atomic, gc_alloc */
+#include "object.h"  /* vis_complex */
+
+/* Any real number: fixnum, flonum, bignum, exact rational. A bignum or a
+ * rational used to be read by curry_float as if it were a flonum (garbage);
+ * since #762 that raises, so convert it instead. */
+static PLFLT plflt_of(curry_val v) {
+    if (curry_is_fixnum(v)) return (PLFLT)curry_fixnum(v);
+    if (curry_is_float(v))  return (PLFLT)curry_float(v);
+    if (curry_is_number(v) && !vis_complex(v)) return (PLFLT)curry_number_to_double(v);
+    curry_error("plplot: expected a list of real numbers");
+}
 
 static PLFLT *list_to_plflt(curry_val lst, int *out_n) {
     int n = 0;
     for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p)) n++;
     *out_n = n;
     if (n == 0) return NULL;
-    PLFLT *arr = malloc((size_t)n * sizeof(PLFLT));
+    PLFLT *arr = gc_alloc_atomic((size_t)n * sizeof(PLFLT));
     int i = 0;
-    for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p), i++) {
-        curry_val v = curry_car(p);
-        arr[i] = curry_is_fixnum(v) ? (PLFLT)curry_fixnum(v)
-                                    : (PLFLT)curry_float(v);
-    }
+    for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p), i++)
+        arr[i] = plflt_of(curry_car(p));
     return arr;
 }
 
+/* Every row must have as many numbers as the first. Each row's array was
+ * sized from the first row's length, and a longer later row was written past
+ * its end (a heap overflow); a shorter one left numbers unset. */
 static PLFLT **list_to_plflt2d(curry_val lst, int *out_nx, int *out_ny) {
     int ny = 0;
     for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p)) ny++;
     if (ny == 0) { *out_nx = *out_ny = 0; return NULL; }
     int nx = 0;
     for (curry_val p = curry_car(lst); curry_is_pair(p); p = curry_cdr(p)) nx++;
-    PLFLT **arr = malloc((size_t)ny * sizeof(PLFLT *));
+    PLFLT **arr = gc_alloc((size_t)ny * sizeof(PLFLT *));
     int i = 0;
     for (curry_val row = lst; curry_is_pair(row); row = curry_cdr(row), i++) {
-        arr[i] = malloc((size_t)nx * sizeof(PLFLT));
+        int len = 0;
+        for (curry_val p = curry_car(row); curry_is_pair(p); p = curry_cdr(p)) len++;
+        if (len != nx) curry_error("plplot: every row of z must have the same length");
+        arr[i] = gc_alloc_atomic((size_t)(nx > 0 ? nx : 1) * sizeof(PLFLT));
         int j = 0;
-        for (curry_val p = curry_car(row); curry_is_pair(p); p = curry_cdr(p), j++) {
-            curry_val v = curry_car(p);
-            arr[i][j] = curry_is_fixnum(v) ? (PLFLT)curry_fixnum(v)
-                                           : (PLFLT)curry_float(v);
-        }
+        for (curry_val p = curry_car(row); curry_is_pair(p); p = curry_cdr(p), j++)
+            arr[i][j] = plflt_of(curry_car(p));
     }
     *out_nx = nx; *out_ny = ny;
     return arr;
-}
-
-static void free2d(PLFLT **arr, int ny) {
-    if (!arr) return;
-    for (int i = 0; i < ny; i++) free(arr[i]);
-    free(arr);
 }
 
 static double to_double(curry_val v, const char *ctx) {
@@ -144,8 +156,8 @@ static curry_val fn_plot_line(int ac, curry_val *av, void *ud) {
     int nx, ny;
     PLFLT *x = list_to_plflt(av[0], &nx);
     PLFLT *y = list_to_plflt(av[1], &ny);
-    if (!x || !y || nx != ny) { free(x); free(y); curry_error("plot-line: x and y must be equal-length number lists"); }
-    plline(nx, x, y); free(x); free(y); return curry_void();
+    if (!x || !y || nx != ny) { curry_error("plot-line: x and y must be equal-length number lists"); }
+    plline(nx, x, y); return curry_void();
 }
 static curry_val fn_plot_points(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
@@ -153,8 +165,8 @@ static curry_val fn_plot_points(int ac, curry_val *av, void *ud) {
     PLFLT *x = list_to_plflt(av[0], &nx);
     PLFLT *y = list_to_plflt(av[1], &ny);
     PLINT sym = (PLINT)to_double(av[2], "plot-points");
-    if (!x || !y || nx != ny) { free(x); free(y); curry_error("plot-points: length mismatch"); }
-    plpoin(nx, x, y, sym); free(x); free(y); return curry_void();
+    if (!x || !y || nx != ny) { curry_error("plot-points: length mismatch"); }
+    plpoin(nx, x, y, sym); return curry_void();
 }
 static curry_val fn_plot_histogram(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
@@ -162,22 +174,21 @@ static curry_val fn_plot_histogram(int ac, curry_val *av, void *ud) {
     PLFLT *data = list_to_plflt(av[0], &n);
     if (!data) curry_error("plot-histogram: empty data");
     plhist(n, data, (PLFLT)to_double(av[1],"plot-histogram"), (PLFLT)to_double(av[2],"plot-histogram"),
-           (PLINT)to_double(av[3],"plot-histogram"), 0);
-    free(data); return curry_void();
+           (PLINT)to_double(av[3],"plot-histogram"), 0); return curry_void();
 }
 static curry_val fn_plot_error_y(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int nx, nymin, nymax;
     PLFLT *x = list_to_plflt(av[0], &nx), *ymin = list_to_plflt(av[1], &nymin), *ymax = list_to_plflt(av[2], &nymax);
-    if (nx != nymin || nx != nymax) { free(x); free(ymin); free(ymax); curry_error("plot-error-y: length mismatch"); }
-    plerry(nx, x, ymin, ymax); free(x); free(ymin); free(ymax); return curry_void();
+    if (nx != nymin || nx != nymax) { curry_error("plot-error-y: length mismatch"); }
+    plerry(nx, x, ymin, ymax); return curry_void();
 }
 static curry_val fn_plot_error_x(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int nxmin, nxmax, ny;
     PLFLT *xmin = list_to_plflt(av[0], &nxmin), *xmax = list_to_plflt(av[1], &nxmax), *y = list_to_plflt(av[2], &ny);
-    if (nxmin != nxmax || nxmin != ny) { free(xmin); free(xmax); free(y); curry_error("plot-error-x: length mismatch"); }
-    plerrx(nxmin, xmin, xmax, y); free(xmin); free(xmax); free(y); return curry_void();
+    if (nxmin != nxmax || nxmin != ny) { curry_error("plot-error-x: length mismatch"); }
+    plerrx(nxmin, xmin, xmax, y); return curry_void();
 }
 
 /* ---- 3D plotting ---- */
@@ -202,24 +213,24 @@ static curry_val fn_plot_3d_line(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int nx, ny, nz;
     PLFLT *x=list_to_plflt(av[0],&nx), *y=list_to_plflt(av[1],&ny), *z=list_to_plflt(av[2],&nz);
-    if (nx!=ny||nx!=nz){free(x);free(y);free(z);curry_error("plot-3d-line: length mismatch");}
-    plline3(nx,x,y,z); free(x); free(y); free(z); return curry_void();
+    if (nx!=ny||nx!=nz){curry_error("plot-3d-line: length mismatch");}
+    plline3(nx,x,y,z); return curry_void();
 }
 static curry_val fn_plot_3d_surface(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int nx,ny,nzc,nzr;
     PLFLT *x=list_to_plflt(av[0],&nx), *y=list_to_plflt(av[1],&ny);
     PLFLT **z=list_to_plflt2d(av[2],&nzc,&nzr);
-    if(!x||!y||!z||nx!=nzc||ny!=nzr){free(x);free(y);free2d(z,nzr);curry_error("plot-3d-surface: dimension mismatch");}
-    plsurf3d(x,y,(const PLFLT*const*)z,nx,ny,0,NULL,0); free(x);free(y);free2d(z,nzr); return curry_void();
+    if(!x||!y||!z||nx!=nzc||ny!=nzr){curry_error("plot-3d-surface: dimension mismatch");}
+    plsurf3d(x,y,(const PLFLT*const*)z,nx,ny,0,NULL,0); return curry_void();
 }
 static curry_val fn_plot_3d_mesh(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int nx,ny,nzc,nzr;
     PLFLT *x=list_to_plflt(av[0],&nx), *y=list_to_plflt(av[1],&ny);
     PLFLT **z=list_to_plflt2d(av[2],&nzc,&nzr);
-    if(!x||!y||!z||nx!=nzc||ny!=nzr){free(x);free(y);free2d(z,nzr);curry_error("plot-3d-mesh: dimension mismatch");}
-    plmesh(x,y,(const PLFLT*const*)z,nx,ny,3); free(x);free(y);free2d(z,nzr); return curry_void();
+    if(!x||!y||!z||nx!=nzc||ny!=nzr){curry_error("plot-3d-mesh: dimension mismatch");}
+    plmesh(x,y,(const PLFLT*const*)z,nx,ny,3); return curry_void();
 }
 
 /* ---- Layout ---- */
