@@ -24,8 +24,18 @@ option(CURRY_GC_STRESS "Collect very often, to find lost GC references" OFF)
 if(CURRY_GC_STRESS)
   add_compile_definitions(CURRY_GC_STRESS)
 endif()
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+# Sanitisers, for testing (#791): -DCURRY_SANITIZE=undefined, address, or
+# both as "address,undefined". Such a build is compiled at -O1, also as
+# Debug: at -O0 every check keeps its own stack slot, and the compiler's
+# recursive functions grow so much (ir_emit from 736 bytes to 16 KB) that
+# its stack guard stops a nest of about 450 lambdas instead of 8000.
+set(CURRY_SANITIZE "" CACHE STRING "Sanitisers to build with (-fsanitize=...), e.g. undefined")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CURRY_SANITIZE)
   add_compile_options(-g -O0)
+endif()
+if(CURRY_SANITIZE)
+  add_compile_options(-g -O1 -fno-omit-frame-pointer -fsanitize=${CURRY_SANITIZE})
+  add_link_options(-fsanitize=${CURRY_SANITIZE})
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   add_compile_options(-O2)

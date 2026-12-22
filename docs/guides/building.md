@@ -55,6 +55,22 @@ directory at build time (see `CURRY_QT6_PLUGIN_DIR` in `modules/qt6/qt6.cpp`),
 so `(import (curry qt6))` no longer aborts with *"Could not find the Qt
 platform plugin cocoa"* — no `QT_QPA_PLATFORM_PLUGIN_PATH` env var needed.
 
+### Sanitiser builds
+
+```bash
+cmake -B build-san -DCMAKE_BUILD_TYPE=Debug -DCURRY_SANITIZE=undefined
+cmake --build build-san -j$(sysctl -n hw.logicalcpu)
+ctest --test-dir build-san
+```
+
+`CURRY_SANITIZE` takes what `-fsanitize=` takes: `undefined`, `address`, or
+`address,undefined`. Use it rather than adding `-fsanitize` to
+`CMAKE_C_FLAGS`. It builds at `-O1`, also for Debug, because at `-O0` each
+sanitiser check keeps its own stack slot: the compiler's recursive functions
+then use about twenty times the stack (`ir_emit` grows from 736 bytes to
+16 KB), and the compiler's stack guard stops `nested_lambda_compile` and the
+600-binding `let*` check in `cli` with "compile: call stack overflow" (#791).
+
 ## Dependencies
 
 Required: `libgc` (Boehm GC), `libgmp`, `libmpfr`, pthreads, CMake ≥ 3.20, C11 compiler.
