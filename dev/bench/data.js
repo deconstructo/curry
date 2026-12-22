@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797946687630,
+  "lastUpdate": 1797969396532,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -36901,6 +36901,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 69.804,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "800486fe47ff25bf3b6b0c5514c070ab62ca69df",
+          "message": "Merge pull request #884 from deconstructo/fix/ffi-pinned-exports\n\nffi: without the FFI, each %ffi- name says so; ffi feature",
+          "timestamp": "2026-12-23T06:55:58+11:00",
+          "tree_id": "89553a08e5d1313e132cd30a242dbf060ed5c096",
+          "url": "https://github.com/deconstructo/curry/commit/800486fe47ff25bf3b6b0c5514c070ab62ca69df"
+        },
+        "date": 1797969394903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 10.411,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.031,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 90.773,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 90.622,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 43.484,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 49.938,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 43.046,
             "unit": "ms"
           }
         ]
