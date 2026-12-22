@@ -159,6 +159,12 @@ std::vector<Insn> decode(const Chunk *ch) {
             in.a = code[pc + 1] | (code[pc + 2] << 8);
             break;
 
+        case OP_FIX_FREE:   /* a = closure slot, b = index | value slot << 8 */
+            operands = 3; need(pc + 1, 3);
+            in.a = code[pc + 1];
+            in.b = code[pc + 2] | (code[pc + 3] << 8);
+            break;
+
         case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
             operands = iw + 1;
             in.a = const_index();
@@ -202,7 +208,7 @@ Effect effect_of(const Insn &in) {
         return {1, 0, true, false};
     case OP_DUP:   return {1, 2, true, false};
     case OP_SWAP:  return {2, 2, true, false};
-    case OP_NOP: case OP_CLOSE_UP: case OP_BOX_LOCAL:
+    case OP_NOP: case OP_CLOSE_UP: case OP_BOX_LOCAL: case OP_FIX_FREE:
         return {0, 0, true, false};
     case OP_UNBOX: return {1, 1, true, false};
     case OP_BOX_SET: return {2, 0, true, false};
@@ -273,8 +279,10 @@ Layout analyse(const Chunk *ch) {
         if (h < e.pops) refuse("stack underflow at offset " + std::to_string(in.pc));
         /* A local is a stack position below the operands being used. */
         if ((in.op == OP_LOAD_LOCAL || in.op == OP_STORE_LOCAL || in.op == OP_CLOSE_UP ||
-             in.op == OP_BOX_LOCAL) &&
+             in.op == OP_BOX_LOCAL || in.op == OP_FIX_FREE) &&
             in.a >= h)
+            refuse("local slot out of range at offset " + std::to_string(in.pc));
+        if (in.op == OP_FIX_FREE && (in.b >> 8) >= h)
             refuse("local slot out of range at offset " + std::to_string(in.pc));
         if (in.op == OP_LOAD_UP || in.op == OP_STORE_UP) {
             if (in.a >= ch->upval_count)
@@ -714,6 +722,11 @@ struct Emitter {
         case OP_CLOSURE:
             set_sp(h);
             put(h, call("bcjit_closure", i64, {ptr, ptr, i32}, {self, slots, c32(in.pc)}));
+            break;
+        case OP_FIX_FREE:
+            set_sp(h);
+            call("bcjit_fix_free", voidt, {ptr, i32, i32, i32},
+                 {slots, c32(in.a), c32(in.b & 0xff), c32(in.b >> 8)});
             break;
         case OP_CLOSE_UP:
             call("bcjit_close_up", voidt, {ptr}, {slot(in.a)});

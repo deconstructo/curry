@@ -100,12 +100,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
     }
 
     /* In parent: emit OP_CLOSURE followed by upvalue descriptors */
-    int ci = chunk_add_const(parent->chunk, (val_t)(uintptr_t)ch);
-    emit_constop(parent, OP_CLOSURE, ci, line);
-    for (int i = 0; i < c->upval_count; i++) {
-        chunk_emit(parent->chunk, c->upvals[i].is_local ? 1 : 0, line);
-        chunk_emit(parent->chunk, (uint8_t)c->upvals[i].index,   line);
-    }
+    emit_closure(parent, c, ch, line);
 }
 
 /* ── Special forms ───────────────────────────────────────────────────── */
@@ -141,14 +136,10 @@ void emit_define_store_novoid(Compiler *c, val_t name, int line) {
         /* Internal define: check if pre-declared local slot exists */
         int slot = resolve_local(c, name);
         if (slot >= 0 && c->locals[slot].depth < 0) {
-            /* Initialise the pre-declared slot */
+            /* Initialise the pre-declared slot (#448: a box was made at the
+             * reservation; closures made since may need fixing up) */
             c->locals[slot].depth = c->scope_depth;
-            if (c->locals[slot].boxed) {   /* #448: the box was made at the reservation */
-                emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
-                emit(c, OP_BOX_SET, line);
-            } else {
-                emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
-            }
+            emit_init_store(c, slot, line);
         } else if (slot >= 0 && c->locals[slot].depth == c->scope_depth) {
             /* The name is already defined in this scope (#494): the second
              * define assigns it, as it does at top level. */
@@ -1096,6 +1087,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
          * to slot argc now that the params occupy 0..argc-1. */
         add_local(outer, loop_name);
         mark_initialised(outer);
+        outer->locals[argc].pending_init = true;   /* until the loop closure is stored */
         emit(outer, OP_VOID, line);
         box_bind(outer, argc);
 
@@ -1112,19 +1104,13 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         g_compile_self_tail_name    = loop_name;
         g_compile_self_tail_mutated = body_mentions_set_target(c, body, loop_name);
         compile_lambda(outer, fwd, body, as_sym(loop_name)->data, line);
-        emit_slot_store(outer, argc, line);  /* store closure → slot argc */
+        emit_init_store(outer, argc, line);  /* store closure → slot argc */
         emit_slot_load(outer, argc, line);   /* callee */
         for (int i = 0; i < argc; i++)
             emit_ab(outer, OP_LOAD_LOCAL, (uint8_t)i, line);  /* forward outer's own params as args */
         emit_ab(outer, OP_TAIL_CALL, (uint8_t)argc, line);
         Chunk *och = end_compiler(outer);
-
-        int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)och);
-        emit_constop(c, OP_CLOSURE, ci, line);
-        for (int i = 0; i < outer->upval_count; i++) {
-            chunk_emit(c->chunk, outer->upvals[i].is_local ? 1 : 0, line);
-            chunk_emit(c->chunk, (uint8_t)outer->upvals[i].index,   line);
-        }
+        emit_closure(c, outer, och, line);
         /* Compile each init value in c's OWN scope -- the true
          * enclosing environment R7RS mandates -- rather than outer's,
          * pushed after the callee exactly like the plain-let branch
@@ -1238,7 +1224,9 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
         val_t name = vcar(vcar(b));
         add_local(lc, name);
         lc->locals[lc->local_count - 1].depth = -1;   /* uninitialised until its init has run (#752) */
+        lc->locals[lc->local_count - 1].pending_init = true;
         emit(lc, OP_VOID, line);
+        box_bind(lc, lc->local_count - 1);   /* as a body define (prescan_reserve) */
         b = vcdr(b);
     }
 
@@ -1250,7 +1238,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     while (vis_pair(b)) {
         val_t init = vcar(vcdr(vcar(b)));
         compile(lc, init, false, line);
-        emit_ab(lc, OP_STORE_LOCAL, (uint8_t)(base_slot + i), line);
+        emit_init_store(lc, base_slot + i, line);
         lc->locals[base_slot + i].depth = lc->scope_depth;   /* initialised */
         b = vcdr(b); i++;
     }
@@ -1259,13 +1247,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     end_scope(lc, line);
 
     Chunk *lch = end_compiler(lc);
-
-    int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)lch);
-    emit_constop(c, OP_CLOSURE, ci, line);
-    for (int k = 0; k < lc->upval_count; k++) {
-        chunk_emit(c->chunk, lc->upvals[k].is_local ? 1 : 0, line);
-        chunk_emit(c->chunk, (uint8_t)lc->upvals[k].index, line);
-    }
+    emit_closure(c, lc, lch, line);
     emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
 }
 
@@ -1782,12 +1764,7 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     end_scope(d, line);
 
     Chunk *dch = end_compiler(d);
-    int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)dch);
-    emit_constop(c, OP_CLOSURE, ci, line);
-    for (int k = 0; k < lc->upval_count; k++) {
-        chunk_emit(c->chunk, lc->upvals[k].is_local ? 1 : 0, line);
-        chunk_emit(c->chunk, (uint8_t)lc->upvals[k].index, line);
-    }
+    emit_closure(c, lc, dch, line);
 
     /* The closure and the inits wait on the stack as pending values while
      * each init compiles (see compile_call), then OP_CALL consumes them. */

@@ -345,6 +345,7 @@ void JITSession::register_runtime_symbols() {
     add("bcjit_call",         (void *)bcjit_call);
     add("bcjit_closure",      (void *)bcjit_closure);
     add("bcjit_close_up",     (void *)bcjit_close_up);
+    add("bcjit_fix_free",     (void *)bcjit_fix_free);
 
     /* Comparison wrappers (bool → val_t). */
     add("curry_jit_lt",            (void *)curry_jit_lt);

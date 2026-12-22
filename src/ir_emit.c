@@ -799,12 +799,7 @@ void ir_emit(Compiler *c, IRNode *n) {
 
         /* In parent: emit OP_CLOSURE followed by upvalue descriptors --
          * matches compile_lambda exactly. */
-        int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)ch);
-        emit_constop(c, OP_CLOSURE, ci, n->line);
-        for (int i = 0; i < child->upval_count; i++) {
-            chunk_emit(c->chunk, child->upvals[i].is_local ? 1 : 0, n->line);
-            chunk_emit(c->chunk, (uint8_t)child->upvals[i].index,   n->line);
-        }
+        emit_closure(c, child, ch, n->line);
         /* Tier 2.3: see g_last_lambda_upval_count's own comment -- last
          * statement in this case, after `child` is otherwise done with. */
         g_last_lambda_upval_count = child->upval_count;
@@ -889,6 +884,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             outer->no_box = false;
             add_local(outer, loop_name0);
             mark_initialised(outer);
+            outer->locals[argc0].pending_init = true;   /* until the loop closure is stored */
             emit(outer, OP_VOID, n->line);
             box_bind(outer, argc0);
             g_compile_self_tail_name    = loop_name0;
@@ -896,19 +892,13 @@ void ir_emit(Compiler *c, IRNode *n) {
             IRNode *loop_lambda0 = ir_lower_lambda(outer, fwd0, body0,
                                                     as_sym(loop_name0)->data, n->line);
             ir_emit(outer, loop_lambda0);
-            emit_slot_store(outer, argc0, n->line);
+            emit_init_store(outer, argc0, n->line);
             emit_slot_load(outer, argc0, n->line);
             for (int i = 0; i < argc0; i++)
                 emit_ab(outer, OP_LOAD_LOCAL, (uint8_t)i, n->line);
             emit_ab(outer, OP_TAIL_CALL, (uint8_t)argc0, n->line);
             Chunk *och = end_compiler(outer);
-
-            int ci = chunk_add_const(c->chunk, (val_t)(uintptr_t)och);
-            emit_constop(c, OP_CLOSURE, ci, n->line);
-            for (int i = 0; i < outer->upval_count; i++) {
-                chunk_emit(c->chunk, outer->upvals[i].is_local ? 1 : 0, n->line);
-                chunk_emit(c->chunk, (uint8_t)outer->upvals[i].index,   n->line);
-            }
+            emit_closure(c, outer, och, n->line);
             /* Compile each init value in c's OWN scope, pushed after
              * the callee -- the true enclosing environment R7RS
              * mandates. See issue #120. */
@@ -989,6 +979,7 @@ void ir_emit(Compiler *c, IRNode *n) {
 
         int loop_slot = add_local(c, loop_name);
         mark_initialised(c);
+        c->locals[loop_slot].pending_init = true;   /* until the loop closure is stored */
         emit(c, OP_VOID, n->line);
         box_bind(c, loop_slot);   /* the body may set! it (gap G3, flat closures) */
 
@@ -1001,7 +992,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         IRNode *loop_lambda = ir_lower_lambda(c, fwd, body,
                                                as_sym(loop_name)->data, n->line);
         ir_emit(c, loop_lambda);
-        emit_slot_store(c, loop_slot, n->line);  /* store closure */
+        emit_init_store(c, loop_slot, n->line);  /* store closure */
         emit_slot_load(c, loop_slot, n->line);   /* callee */
         reserve_pending_slot(c);  /* the callee just loaded, a pending value too */
         /* Re-push a fresh copy of each already-computed init value from

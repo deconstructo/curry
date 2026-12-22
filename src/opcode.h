@@ -266,6 +266,13 @@ typedef enum {
                           compiles to  c p SWAP CALL 0 VALUES_TO_LIST APPLY 2
                           so neither call is a C call (full continuations)   */
 
+    OP_FIX_FREE,    /* A B C: the closure in local slot A (or in the box
+                       there) gets captured value B = local slot C. A
+                       closure made before a variable of its letrec group
+                       had a value captured a placeholder; this runs right
+                       after the variable's own store (section 4 of
+                       docs/thoughts/flat-closures-2026-12-21.md)        */
+
     OP_COUNT        /* sentinel — number of opcodes                      */
 } OpCode;
 

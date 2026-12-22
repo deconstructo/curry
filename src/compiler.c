@@ -150,6 +150,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->self_tail_name     = g_compile_self_tail_name;
     c->self_tail_mutated  = g_compile_self_tail_mutated;
     c->no_box             = false;
+    c->fixes = NULL;  c->fix_count = 0;  c->fix_cap = 0;
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
@@ -197,6 +198,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
 }
 
 Chunk *end_compiler(Compiler *c) {
+    fixes_drop_from(c, 0);
     /* Return whatever the body left on the stack (compile_seq always leaves
        one value; for tail-called BcClosures the frame is reused so OP_RETURN
        here is dead code, but it still needs to be well-formed). */
@@ -327,6 +329,9 @@ void dbg_compile_inline_bind(Compiler *c, int slot, val_t name) {
 
 void end_scope(Compiler *c, int line) {
     c->scope_depth--;
+    int keep = c->local_count;
+    while (keep > 0 && c->locals[keep - 1].depth > c->scope_depth) keep--;
+    fixes_drop_from(c, keep);
     int n = 0;
     while (c->local_count > 0 &&
            c->locals[c->local_count - 1].depth > c->scope_depth) {
@@ -640,6 +645,7 @@ int add_local(Compiler *c, val_t name) {
     l->captured = false;
     l->box_id   = -1;
     l->boxed    = false;
+    l->pending_init = false;
     l->seq      = next_bind_seq();
     l->dbg_idx  = chunk_local_debug_add(c->chunk, name, c->local_count,
                                         chunk_pos(c->chunk));
@@ -721,6 +727,7 @@ int reserve_pending_slot(Compiler *c) {
     c->locals[slot].captured = false;
     c->locals[slot].box_id   = -1;
     c->locals[slot].boxed    = false;
+    c->locals[slot].pending_init = false;
     /* Must match c->scope_depth (the CURRENT depth, not deeper): this
      * physical array slot may retain a stale, deeper .depth value from
      * whatever local last occupied it (e.g. an earlier sibling argument's
@@ -883,13 +890,115 @@ void emit_store(Compiler *c, val_t name, int line) {
     emit_constop(c, OP_STORE_GLOBAL, chunk_add_const(c->chunk, name), line);
 }
 
-void emit_slot_store(Compiler *c, int slot, int line) {
+static void emit_slot_store(Compiler *c, int slot, int line) {
     if (c->locals[slot].boxed) {   /* [value] -> [value, box] -> [] */
         emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
         emit(c, OP_BOX_SET, line);
     } else {
         emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
     }
+}
+
+/* ── Closures that captured a placeholder (FreeFix) ─────────────────────
+ * Section 4 of docs/thoughts/flat-closures-2026-12-21.md. A body define, a
+ * letrec binding and a named let's loop name get a slot holding a
+ * placeholder before their value is computed (Local::pending_init). A
+ * closure made in between captures the placeholder. emit_closure records
+ * each such capture; emit_init_store, at the local's store, either emits an
+ * OP_FIX_FREE that gives the closure the value, or marks the local for a
+ * box (BOX_UNINIT), and the next pass boxes it, so the closure captures
+ * the box. A boxed local records nothing: its box exists from the start. */
+
+static void fix_unfixable(Compiler *c, const FreeFix *f) {
+    box_mark_uninit(f->box_id, c->locals[f->slot].name);
+}
+
+/* Closures waiting for a local at slot >= from, or stored in one, are
+ * not fixed up (the scope or function is ending): their locals get boxes. */
+void fixes_drop_from(Compiler *c, int from) {
+    int k = 0;
+    for (int i = 0; i < c->fix_count; i++) {
+        FreeFix *f = &c->fixes[i];
+        if (f->slot >= from || f->target >= from) fix_unfixable(c, f);
+        else c->fixes[k++] = *f;
+    }
+    c->fix_count = k;
+}
+
+/* Is the code from..to (positions in c's chunk) free of anything that
+ * could call a procedure or copy a closure's captured values? Only then
+ * is a closure stored at `from` sure not to have run before its fix-up.
+ * Everything a run of define stores, closures and boxes emits is allowed;
+ * any other instruction (a call, a jump, an arithmetic op that may raise
+ * to a handler) is not. */
+static bool fix_range_is_inert(const Compiler *c, int from, int to) {
+    const Chunk *ch = c->chunk;
+    int pc = from;
+    while (pc < to) {
+        int n = chunk_operand_len(ch, pc);
+        if (n < 0) return false;
+        switch ((OpCode)opcode_narrow(ch->code[pc])) {
+        case OP_VOID: case OP_POP: case OP_CLOSURE: case OP_STORE_LOCAL:
+        case OP_LOAD_LOCAL: case OP_BOX_LOCAL: case OP_BOX_SET: case OP_UNBOX:
+        case OP_FIX_FREE: case OP_CONST: case OP_TRUE: case OP_FALSE: case OP_NIL:
+            break;
+        default:
+            return false;
+        }
+        pc += 1 + n;
+    }
+    return pc == to;
+}
+
+void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line) {
+    int ci = chunk_add_const(parent->chunk, (val_t)(uintptr_t)ch);
+    emit_constop(parent, OP_CLOSURE, ci, line);
+    for (int i = 0; i < child->upval_count; i++) {
+        chunk_emit(parent->chunk, child->upvals[i].is_local ? 1 : 0, line);
+        chunk_emit(parent->chunk, (uint8_t)child->upvals[i].index,   line);
+    }
+    int end = chunk_pos(parent->chunk);
+    for (int i = 0; i < child->upval_count; i++) {
+        if (!child->upvals[i].is_local) continue;
+        int slot = child->upvals[i].index;
+        Local *l = &parent->locals[slot];
+        if (!l->pending_init || l->boxed) continue;
+        if (parent->fix_count == parent->fix_cap) {
+            int ncap = parent->fix_cap ? parent->fix_cap * 2 : 8;
+            FreeFix *nf = (FreeFix *)gc_alloc_atomic((size_t)ncap * sizeof(FreeFix));
+            if (parent->fix_count)
+                memcpy(nf, parent->fixes, (size_t)parent->fix_count * sizeof(FreeFix));
+            parent->fixes = nf; parent->fix_cap = ncap;
+        }
+        parent->fixes[parent->fix_count++] =
+            (FreeFix){ .slot = slot, .box_id = l->box_id, .index = i, .end = end, .target = -1 };
+    }
+}
+
+/* The value of a pending_init local is on top of the stack: store it, then
+ * give it to the closures that captured its placeholder. */
+void emit_init_store(Compiler *c, int slot, int line) {
+    int here = chunk_pos(c->chunk);
+    /* A closure made by the instruction just before is this local's value. */
+    for (int i = 0; i < c->fix_count; i++)
+        if (c->fixes[i].target < 0 && c->fixes[i].end == here)
+            c->fixes[i].target = slot;
+    emit_slot_store(c, slot, line);
+    c->locals[slot].pending_init = false;
+    int k = 0;
+    for (int i = 0; i < c->fix_count; i++) {
+        FreeFix *f = &c->fixes[i];
+        if (f->slot != slot) { c->fixes[k++] = *f; continue; }
+        if (f->target >= 0 && fix_range_is_inert(c, f->end, here)) {
+            chunk_emit(c->chunk, OP_FIX_FREE, line);
+            chunk_emit(c->chunk, (uint8_t)f->target, line);
+            chunk_emit(c->chunk, (uint8_t)f->index,  line);
+            chunk_emit(c->chunk, (uint8_t)slot,      line);
+        } else {
+            fix_unfixable(c, f);
+        }
+    }
+    c->fix_count = k;
 }
 
 void emit_slot_load(Compiler *c, int slot, int line) {
@@ -1099,6 +1208,7 @@ static void prescan_reserve(Compiler *c, val_t name, int line, val_t *collect) {
     if (collect) { *collect = scm_cons(name, *collect); return; }
     add_local(c, name);
     c->locals[c->local_count - 1].depth = -1; /* uninitialised */
+    c->locals[c->local_count - 1].pending_init = true;
     emit(c, OP_VOID, line); /* reserve stack slot */
     box_bind(c, c->local_count - 1);   /* #448: boxed if captured and assigned */
 }
@@ -1681,7 +1791,7 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
  * that bound a different number of locals kept pass 1's unboxed code, and
  * one that bound the same number of other locals boxed the wrong ones;
  * with flat closures either would lose a set!. */
-enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
+enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2, BOX_UNINIT = 4 };
 
 /* The compile-time evaluations (macro transformers) a compile makes, in
  * order: each expression and its result. Pass 1 records them and later
@@ -1732,6 +1842,18 @@ void box_bind(Compiler *c, int slot) {
         if (l->dbg_idx >= 0 && l->dbg_idx < c->chunk->local_debug_len)
             c->chunk->local_debug[l->dbg_idx].slot |= LDBG_BOXED;
     }
+}
+
+/* A FreeFix that cannot be done: its local needs a box. One that cannot
+ * have one would be miscompiled, so it is an error. */
+void box_mark_uninit(int box_id, val_t name) {
+    BoxSession *s = g_box_session;
+    if (box_id < 0 || !s)
+        scm_raise(V_FALSE,
+                  "compile: internal error: %s is captured by a closure before it has "
+                  "a value, and it cannot be given a box; please report it",
+                  vis_symbol(name) ? sym_cstr(name) : "a variable");
+    if (box_id < s->cap) s->flags[box_id] |= BOX_UNINIT;
 }
 
 void box_mark_captured(Compiler *c, int slot) {
@@ -1814,8 +1936,11 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
          * for a call to return can be restored from a copy. A function with no
          * call can never be captured while it runs and keeps its plain slots
          * (a counting loop that assigns locals and calls nothing pays nothing). */
-        if ((s.flags[i] & BOX_ASSIGNED) &&
-            ((s.flags[i] & BOX_CAPTURED) || (s.owner[i] && chunk_has_call(s.owner[i])))) {
+        /* A local captured while it held its placeholder by a closure that
+         * cannot be fixed up (FreeFix) is boxed too. */
+        if ((s.flags[i] & BOX_UNINIT) ||
+            ((s.flags[i] & BOX_ASSIGNED) &&
+             ((s.flags[i] & BOX_CAPTURED) || (s.owner[i] && chunk_has_call(s.owner[i]))))) {
             if (!*need_plan) {
                 *need_plan = (uint8_t *)gc_alloc_atomic((size_t)s.next_id);
                 memset(*need_plan, 0, (size_t)s.next_id);

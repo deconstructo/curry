@@ -44,6 +44,7 @@ const char *opcode_name[OP_COUNT] = {
     [OP_CALL_GLOBAL_W]  = "CALL_GLOBAL_W",
     [OP_TAIL_CALL_GLOBAL_W] = "TAIL_CALL_GLOBAL_W",
     [OP_VALUES_TO_LIST] = "VALUES_TO_LIST",
+    [OP_FIX_FREE]       = "FIX_FREE",
     [OP_CONST_W]        = "CONST_W",
     [OP_TRUE]           = "TRUE",
     [OP_FALSE]          = "FALSE",
@@ -340,6 +341,12 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
         fprintf(out, "\n");
         break;
     }
+    case OP_FIX_FREE: {
+        uint8_t a = c->code[off], b = c->code[off + 1], s = c->code[off + 2];
+        off += 3;
+        fprintf(out, "%-16s %4d %4d %4d\n", name, a, b, s);
+        break;
+    }
     case OP_CONST:
     case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
     case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
@@ -444,6 +451,8 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
         return iw;
     case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL:
         return iw + 1;
+    case OP_FIX_FREE:
+        return 3;
     case OP_CLOSURE: {
         if (pc + iw >= c->code_len) return -1;   /* the operand bytes are not all there */
         int ci = c->code[pc + 1] | (wide ? c->code[pc + 2] << 8 : 0);
@@ -454,6 +463,8 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
         return 0;
     }
 }
+
+int chunk_operand_len(const Chunk *c, int pc) { return chunk_operand_bytes(c, pc); }
 
 /* The offset of the instruction that ends exactly at ip, found by decoding
  * from the start of the chunk; -1 if ip is not on an instruction boundary. */

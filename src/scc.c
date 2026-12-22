@@ -917,6 +917,9 @@ static bool verify_stack(const Chunk *c, const int *next) {
         case OP_BOX_LOCAL:
             if (a >= h) goto done;
             break;
+        case OP_FIX_FREE:
+            if (a >= h || code[pc + 3] >= h) goto done;
+            break;
         case OP_CLOSE_UP:
             if (a >= h) goto done;
             /* closes every open upvalue at or above this slot */
@@ -1108,6 +1111,10 @@ static bool verify_chunk(const Chunk *c) {
             operands = 2;
             if (pc + 2 >= len) goto out;
             break;   /* targets are checked once every instruction start is known */
+        case OP_FIX_FREE:   /* the captured-value index is checked when it runs */
+            operands = 3;
+            if (pc + 3 >= len) goto out;
+            break;
         case OP_CLOSURE: {
             if (pc + iw >= len) goto out;
             if (ci >= c->const_len || !vis_type(c->constants[ci], T_CHUNK)) goto out;

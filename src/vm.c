@@ -606,6 +606,25 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
     return cl;
 }
 
+/* OP_FIX_FREE t i s: the closure in slots[t] (or in the box there) made
+ * before slots[s] had its value gets captured value i = slots[s] (section 4
+ * of docs/thoughts/flat-closures-2026-12-21.md). With shared Upvalues the
+ * closure already sees the slot, so this only checks, in a Debug build,
+ * that the compiler named the right capture. */
+void vm_fix_free(val_t *slots, int t, int i, int s) {
+    val_t v = slots[t];
+    if (vis_pair(v)) v = vcar(v);   /* a boxed local (#448) */
+    if (!vis_bcclosure(v) || i >= as_bcclosure(v)->upval_count)
+        scm_raise(V_FALSE, "internal error: FIX_FREE on something that is not a closure");
+#ifndef NDEBUG
+    Upvalue *up = as_bcclosure(v)->upvals[i];
+    if (!up || up->location != &slots[s])
+        scm_raise(V_FALSE, "internal error: FIX_FREE names the wrong captured variable");
+#else
+    (void)s;
+#endif
+}
+
 /* ── Upvalue management ──────────────────────────────────────────────── */
 
 /* Find or create an open Upvalue for `slot` in the open-upvalue list.
@@ -1796,6 +1815,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         [OP_BOX_LOCAL]   = &&L_OP_BOX_LOCAL,   [OP_UNBOX]        = &&L_OP_UNBOX,
         [OP_BOX_SET]     = &&L_OP_BOX_SET,
         [OP_VALUES_TO_LIST] = &&L_OP_VALUES_TO_LIST,
+        [OP_FIX_FREE]    = &&L_OP_FIX_FREE,
     };
 #   define CASE(op)  L_##op:
 #   define NEXT      goto L_DISPATCH
@@ -2689,6 +2709,12 @@ retry_tailg:
         /* [consumer, v] -> [consumer, (v ...)]: v is what a producer returned, a
          * multiple-values object or a single value. (call-with-values p c) is
          * c p SWAP CALL 0 VALUES_TO_LIST APPLY 2. */
+        CASE(OP_FIX_FREE) {
+            uint8_t t = READ_U8(), i = READ_U8(), s = READ_U8();
+            vm_fix_free(frame->slots, t, i, s);
+            NEXT;
+        }
+
         CASE(OP_VALUES_TO_LIST) {
             val_t top = vm->sp[-1];
             val_t lst = V_NIL;
@@ -3233,6 +3259,10 @@ val_t bcjit_closure(BcClosure *self, val_t *slots, int32_t pc) {
     int ci = code[pc + 1] | (wide ? code[pc + 2] << 8 : 0);
     Chunk *ch = vunptr(Chunk, self->chunk->constants[ci]);
     return vptr(make_closure_capturing(self, slots, ch, code + pc + 2 + wide));
+}
+
+void bcjit_fix_free(val_t *slots, int32_t t, int32_t i, int32_t s) {
+    vm_fix_free(slots, t, i, s);
 }
 
 void bcjit_close_up(val_t *slot) {

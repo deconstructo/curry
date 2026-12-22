@@ -266,6 +266,7 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals);
 
 /* Close all open upvalues up to and including `last` stack slot */
 void vm_close_upvalues(val_t *last);
+void vm_fix_free(val_t *slots, int t, int i, int s);   /* OP_FIX_FREE */
 
 /* Room for an unwind action after an overflow (#466), see vm.c. */
 bool vm_relax_enter(void);
