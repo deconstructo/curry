@@ -1189,9 +1189,16 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
 /* ── Files the compiled code depends on (#859) ──────────────────────────── */
 
 /* Every Scheme library file and every file that load read in this process,
- * recorded by scc_note_dep. Any thread may load a library, hence the lock.
- * The strings are malloc'd and live as long as the process. */
-typedef struct { char *lib; char *path; uint64_t hash; } SccDep;
+ * and every library name that was looked for and not found, recorded by
+ * scc_note_dep and scc_note_absent. Any thread may load a library, hence the
+ * lock. The strings are malloc'd and live as long as the process.
+ *
+ *   lib     the library's path name ("mylib/m"), or NULL for a loaded file
+ *   opened  for a loaded file, the path it was opened by, made absolute but
+ *           not resolved: a symbolic link on it may later point elsewhere
+ *   path    the file's real path; NULL for a library that was not found
+ */
+typedef struct { char *lib; char *opened; char *path; uint64_t hash; } SccDep;
 
 #define SCC_MAX_DEPS     4096   /* more than this: the script is not cached */
 #define SCC_MAX_DEP_STR  4096   /* longest name or path a reader accepts */
@@ -1206,44 +1213,106 @@ static bool     deps_broken;
 
 static bool src_hash(const char *src_path, uint64_t *hash_out);
 
-static bool same_lib(const char *a, const char *b) {
+static bool same_str(const char *a, const char *b) {
     return a == b || (a && b && strcmp(a, b) == 0);
 }
 
-void scc_note_dep(const char *lib_path, const char *file_path) {
-    char abs[PATH_MAX];
-    uint64_t h = 0;
-    /* The hash and real path are taken outside the lock: they read the disk. */
-    bool ok = realpath(file_path, abs) && src_hash(abs, &h)
-              && strlen(abs) <= SCC_MAX_DEP_STR
-              && (!lib_path || strlen(lib_path) <= SCC_MAX_DEP_STR);
+static bool fits_dep_str(const char *s) {
+    return !s || strlen(s) <= SCC_MAX_DEP_STR;
+}
 
-    pthread_mutex_lock(&dep_lock);
-    if (!ok) { deps_broken = true; goto out; }
-    for (uint32_t i = 0; i < n_deps; i++) {
-        if (strcmp(deps[i].path, abs) != 0) continue;
-        if (deps[i].hash != h) { deps_broken = true; goto out; }
-        if (same_lib(deps[i].lib, lib_path)) goto out;   /* already recorded */
+/* FNV-1a 64 of an open regular file, read with pread from offset 0, so the
+ * file position (and a FILE* opened on fd that has read nothing yet) is left
+ * as it was. */
+static bool fd_hash(int fd, uint64_t *hash_out) {
+    uint64_t h = 14695981039346656037ULL;
+    unsigned char buf[8192];
+    off_t off = 0;
+    for (;;) {
+        ssize_t n = pread(fd, buf, sizeof buf, off);
+        if (n < 0) return false;
+        if (n == 0) break;
+        for (ssize_t i = 0; i < n; i++) { h ^= buf[i]; h *= 1099511628211ULL; }
+        off += n;
     }
-    if (n_deps >= SCC_MAX_DEPS) { deps_broken = true; goto out; }
+    *hash_out = h;
+    return true;
+}
+
+/* Append an entry; takes ownership of the strings.  Called with dep_lock. */
+static void add_dep_locked(char *lib, char *opened, char *path, uint64_t h) {
+    for (uint32_t i = 0; i < n_deps; i++) {
+        SccDep *d = &deps[i];
+        if (path && d->path && strcmp(d->path, path) == 0 && d->hash != h) {
+            deps_broken = true;   /* changed between two reads */
+            goto drop;
+        }
+        if (same_str(d->lib, lib) && same_str(d->opened, opened)
+            && same_str(d->path, path) && d->hash == h)
+            goto drop;            /* already recorded */
+    }
+    if (n_deps >= SCC_MAX_DEPS) { deps_broken = true; goto drop; }
     if (n_deps == cap_deps) {
         uint32_t cap = cap_deps ? cap_deps * 2 : 16;
         SccDep *nd = realloc(deps, cap * sizeof *nd);
-        if (!nd) { deps_broken = true; goto out; }
+        if (!nd) { deps_broken = true; goto drop; }
         deps = nd; cap_deps = cap;
     }
-    {
-        char *p = strdup(abs);
-        char *l = lib_path ? strdup(lib_path) : NULL;
-        if (!p || (lib_path && !l)) {
-            free(p); free(l);
-            deps_broken = true;
-            goto out;
+    deps[n_deps++] = (SccDep){ lib, opened, path, h };
+    return;
+drop:
+    free(lib); free(opened); free(path);
+}
+
+void scc_note_dep(const char *lib_path, const char *file_path, int fd) {
+    /* The disk is read outside the lock. */
+    char real[PATH_MAX], opened[PATH_MAX];
+    struct stat fst, pst;
+    uint64_t h = 0;
+    bool ok = fd >= 0 && fstat(fd, &fst) == 0 && S_ISREG(fst.st_mode)
+              && realpath(file_path, real)
+              /* the real path names the file that was opened */
+              && stat(real, &pst) == 0
+              && pst.st_dev == fst.st_dev && pst.st_ino == fst.st_ino
+              && fd_hash(fd, &h);
+    if (ok && !lib_path) {
+        if (file_path[0] == '/') {
+            ok = strlen(file_path) < sizeof opened;
+            if (ok) strcpy(opened, file_path);
+        } else {
+            char cwd[PATH_MAX];
+            int n = getcwd(cwd, sizeof cwd)
+                    ? snprintf(opened, sizeof opened, "%s/%s", cwd, file_path) : -1;
+            ok = n > 0 && (size_t)n < sizeof opened;
         }
-        deps[n_deps++] = (SccDep){ l, p, h };
     }
-out:
+    ok = ok && fits_dep_str(lib_path) && fits_dep_str(real)
+            && (lib_path || fits_dep_str(opened));
+
+    char *l = NULL, *o = NULL, *p = NULL;
+    if (ok) {
+        l = lib_path ? strdup(lib_path) : NULL;
+        o = lib_path ? NULL : strdup(opened);
+        p = strdup(real);
+        ok = p && (lib_path ? l != NULL : o != NULL);
+    }
+    pthread_mutex_lock(&dep_lock);
+    if (ok) add_dep_locked(l, o, p, h);
+    else { deps_broken = true; free(l); free(o); free(p); }
     pthread_mutex_unlock(&dep_lock);
+}
+
+void scc_note_absent(const char *lib_path) {
+    char *l = fits_dep_str(lib_path) ? strdup(lib_path) : NULL;
+    pthread_mutex_lock(&dep_lock);
+    if (l) add_dep_locked(l, NULL, NULL, 0);
+    else deps_broken = true;
+    pthread_mutex_unlock(&dep_lock);
+}
+
+static bool wdepstr(FILE *f, const char *s) {
+    if (!s) s = "";
+    return wstr(f, s, (uint32_t)strlen(s));
 }
 
 /* Write the dependency list.  with_deps false writes an empty one: a file
@@ -1252,41 +1321,55 @@ static bool write_deps(FILE *f, bool with_deps) {
     if (!with_deps) return wu32(f, 0);
     pthread_mutex_lock(&dep_lock);
     bool ok = !deps_broken && wu32(f, n_deps);
-    for (uint32_t i = 0; i < n_deps && ok; i++) {
-        const char *lib = deps[i].lib ? deps[i].lib : "";
-        ok = wstr(f, lib, (uint32_t)strlen(lib))
-          && wstr(f, deps[i].path, (uint32_t)strlen(deps[i].path))
-          && wu64(f, deps[i].hash);
-    }
+    for (uint32_t i = 0; i < n_deps && ok; i++)
+        ok = wdepstr(f, deps[i].lib) && wdepstr(f, deps[i].opened)
+          && wdepstr(f, deps[i].path) && wu64(f, deps[i].hash);
     pthread_mutex_unlock(&dep_lock);
     return ok;
 }
 
-/* Read the dependency list.  With check, false unless every file is as it
- * was: the same contents, and for a library, still the file its name
- * resolves to.  Without check (a .scc named on the command line), the list
- * is only read past. */
+/* One dependency read from a file, checked against the disk as it is now. */
+static bool dep_holds(const char *lib, const char *opened, const char *path,
+                      uint64_t h) {
+    char found[PATH_MAX];
+    uint64_t now;
+    if (*lib && !*path)                 /* a library that was not found */
+        return !modules_find_file(lib, found);
+    if (!*path) return false;
+    if (*lib) {
+        /* Still the file the name resolves to.  modules_find_file only looks
+         * for a file that exists; modules_try_load moves on past one it
+         * cannot load, so then the cache misses every time: a lost cache,
+         * never a stale one. */
+        if (!modules_find_file(lib, found) || strcmp(found, path) != 0)
+            return false;
+    } else {
+        /* Still the file its path leads to, through any symbolic link. */
+        if (!*opened || !realpath(opened, found) || strcmp(found, path) != 0)
+            return false;
+    }
+    return src_hash(path, &now) && now == h;
+}
+
+/* Read the dependency list.  With check, false unless every dependency still
+ * holds (dep_holds).  Without check (a .scc named on the command line), the
+ * list is only read past. */
 static bool read_deps(FILE *f, bool check) {
     uint32_t n;
     if (!ru32(f, &n) || n > SCC_MAX_DEPS) return false;
-    if (!scc_fits(f, n, 16)) return false;   /* two lengths and a hash */
+    if (!scc_fits(f, n, 20)) return false;   /* three lengths and a hash */
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t llen, plen;
-        uint64_t h, now;
-        char *lib = rstr(f, &llen);
-        char *path = lib ? rstr(f, &plen) : NULL;
-        bool ok = path && ru64(f, &h)
-                  && llen <= SCC_MAX_DEP_STR && plen <= SCC_MAX_DEP_STR
-                  && strlen(lib) == llen && strlen(path) == plen;
-        if (ok && check) {
-            if (llen > 0) {
-                char found[PATH_MAX];
-                ok = modules_find_file(lib, found) && strcmp(found, path) == 0;
-            }
-            ok = ok && src_hash(path, &now) && now == h;
+        char *s[3] = { NULL, NULL, NULL };
+        uint32_t len[3];
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; k++) {
+            s[k] = rstr(f, &len[k]);
+            ok = s[k] && len[k] <= SCC_MAX_DEP_STR && strlen(s[k]) == len[k];
         }
-        free(lib);
-        free(path);
+        uint64_t h;
+        ok = ok && ru64(f, &h);
+        if (ok && check) ok = dep_holds(s[0], s[1], s[2], h);
+        for (int k = 0; k < 3; k++) free(s[k]);
         if (!ok) return false;
     }
     return true;

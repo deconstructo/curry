@@ -232,13 +232,19 @@ Rules the cache keeps:
   from a library, or defined by a file that `load` reads, is expanded into
   the script's cached code. So the cache records every Scheme library file
   and every loaded file read while the script ran, each with a hash taken
-  when it was opened, and for a library the name it was found under. The
-  cache misses when one of those files has changed, or when the name now
-  resolves to another file (another `CURRY_MODULE_PATH`, or a new file
-  earlier in the search path). A script that uses `include` is not cached
-  at all. Files that `-c` writes carry no list: they run only when named.
+  when it was opened, and for a library the name it was found under; also
+  each library name that was looked for and not found. The cache misses
+  when one of those files has changed, when the name now resolves to
+  another file (another `CURRY_MODULE_PATH`, or a new file earlier in the
+  search path) or to a file where there was none, or when a loaded file's
+  path now leads elsewhere (a symbolic link). A script that uses `include`
+  is not cached at all. Files that `-c` writes carry no list: they run only
+  when named.
 - What the cache still does not notice: a C module (`.so`, `.dylib`) that
-  changed in place. Use `--clear-cache` for that.
+  changed, and a file whose existence the script tests itself
+  (`file-exists?`). Use `--clear-cache` for those. Every file loaded during
+  the run counts, so a script that loads a file it writes afresh each run
+  always misses.
 - Only the top-level script is cached automatically. **A library file
   (`.sld`, `.scm` loaded by `import`) is not**: it is read, expanded and
   compiled again on every run. [`core-library-plan.md`](core-library-plan.md)

@@ -218,7 +218,7 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
     val_t mod_env = env_extend(GLOBAL_ENV);
     val_t port = port_open_file(path, PORT_INPUT);
     if (vis_false(port)) return NULL;
-    scc_note_dep(lib_path, path);   /* #859: before any of it is read */
+    scc_note_dep(lib_path, path, fileno(as_port(port)->u.fp));   /* #859 */
 
     /* A second, independent file-reading loop from scm_load's own (see
      * that function's header comment in runtime.c) -- (include ...)
@@ -503,6 +503,9 @@ static Module *modules_try_load(val_t name_list) {
         }
     }
 
+    /* #859: code compiled now may depend on its absence (cond-expand's
+     * (library ...), or an import that a guard catches). */
+    scc_note_absent(path_base);
     return NULL;
 }
 
