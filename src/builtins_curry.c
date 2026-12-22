@@ -2063,7 +2063,7 @@ val_t type_of_val(val_t v) {
         [T_CPTR] = "c-pointer", [T_FOREIGN_LIB] = "foreign-library",
         [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
         [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
-        [T_UPVALUE] = "upvalue", [T_TYPEDVEC] = "typed-vector",
+        [T_TYPEDVEC] = "typed-vector",
         [T_SYNTAX_OBJ] = "syntax-object",
     };
     uint32_t t = vunptr(Hdr, v)->type;
