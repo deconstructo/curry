@@ -30,6 +30,8 @@
 
 ;;; ---- sym-scheme ----
 
+(define (close? a b tol) (<= (abs (- a b)) (* tol (max 1.0 (abs a) (abs b)))))
+
 (define r (sym-var 'r))
 (define M (sym-var 'M))
 
@@ -42,12 +44,30 @@
        (call-with-values (lambda () (sym-bindings (list (expt (+ r M) 3) (sqrt (+ r M))) '((r . r) (M . M))))
          (lambda (b res) (list (length b) (cadr (car b)) res)))
        '(1 (+ r M) ((* %c0 %c0 %c0) (sqrt %c0))))
+(define s (sym-var 's))
+(define q (sym-var 'q))
+(check "sym->procedure: negation, quotient, negative and large powers, sec, cot, sign"
+       (let ((f (sym->procedure (list s q)
+                                (+ (- s) (/ s q) (expt s -3) (expt q 10) (sec s) (cot q) (sign (- s q)))))
+             (x 0.7) (y 1.3))
+         (close? (f x y)
+                 (+ (- x) (/ x y) (/ 1.0 (* x x x)) (expt y 10) (/ 1.0 (cos x)) (/ 1.0 (tan y)) -1.0)
+                 1e-13))
+       #t)
+(check "sym->procedure: a variable named like a builtin (sqrt) does not shadow it"
+       (let ((v (sym-var 'sqrt))) ((sym->procedure (list v) (sqrt (+ v 1))) 3.0))
+       2.0)
+(check "sym->procedure: a variable named like a temporary (%c0) is not captured"
+       (let ((c (sym-var '%c0)))
+         ((sym->procedure (list s q c) (+ (* (+ s q) (+ s q) c) (+ s q))) 1.0 2.0 5.0))
+       48.0)
+(check "sym-bindings: a var-map symbol with the temporaries' prefix raises"
+       (raises? (lambda () (sym-bindings (list (* (+ s q) (+ s q))) '((s . s) (q . %c0))))) #t)
 (check "metric->procedure: a parameter without a value raises"
        (raises? (lambda () (metric->procedure (kerr-metric) '((M . 1.0))))) #t)
 
 ;;; ---- metric->procedure against the CAS ----
 
-(define (close? a b tol) (<= (abs (- a b)) (* tol (max 1.0 (abs a) (abs b)))))
 
 (define (cas-at expr point params)
   ;; substitute coordinates and parameters, then a number
@@ -76,6 +96,27 @@
                   (loop k i (+ j 1)
                         (and ok (close? (f64vector-ref out (+ (* 16 k) (* 4 i) j)) cas 1e-12)))))))
        #t)
+
+;; g · (g^-1 P) = P where g_tt is about 0 (the static limit, r = 2 M on the
+;; equator, Cartesian x = sqrt(r² + a²)) and where it is positive (inside the
+;; ergosphere): a solve without pivoting divides by g_tt there.
+(define (raise-ok? X)
+  (let* ((gi (make-geodesic-integrator kerr-proc))
+         (P (f64vector -1.0 0.3 -0.2 0.1))
+         (u (geodesic-raise gi X P (make-f64vector 4 0.0)))
+         (g (geodesic-metric-at gi X)))
+    (let loop ((i 0) (ok #t))
+      (if (= i 4) ok
+          (loop (+ i 1)
+                (and ok (close? (let sum ((j 0) (acc 0.0))
+                                  (if (= j 4) acc
+                                      (sum (+ j 1) (+ acc (* (f64vector-ref g (+ (* 4 i) j)) (f64vector-ref u j))))))
+                                (f64vector-ref P i) 1e-9)))))))
+(define static-limit (f64vector 0.0 (sqrt (+ 4.0 0.81)) 0.0 0.0))
+(check "Kerr: g_tt is about 0 at the static limit" (< (abs (f64vector-ref (kerr-proc static-limit (make-f64vector 80 0.0)) 0)) 1e-12) #t)
+(check "geodesic-raise: g · raise(P) = P at the static limit" (raise-ok? static-limit) #t)
+(check "geodesic-raise: g · raise(P) = P inside the ergosphere"
+       (raise-ok? (f64vector 0.0 (sqrt (+ (* 1.7 1.7) 0.81)) 0.0 0.0)) #t)
 
 ;;; ---- rays, as in spacetime_gpu_tests.scm ----
 
@@ -139,6 +180,8 @@
 
 (check "Schwarzschild: b = 5.15 M is captured (limit 3√3 M ≈ 5.196 M)" (car (list-ref s-rays 0)) 2)
 (check "Schwarzschild: b = 5.25 M escapes" (car (list-ref s-rays 1)) 1)
+(check "Schwarzschild: every ray from b = 5.25 M on escapes"
+       (map car (cdr s-rays)) '(1 1 1 1 1))
 (for-each
  (lambda (b ray)
    (when (= (car ray) 1)
@@ -164,6 +207,10 @@
 (check "Kerr a=0.9: retrograde b = 6.98 M escapes" (car (list-ref k-rays 3)) 1)
 (check "Kerr: energy conserved on escaping rays"
        (and (< (abs (list-ref (list-ref k-rays 1) 5)) 1e-8) (< (abs (list-ref (list-ref k-rays 3) 5)) 1e-8)) #t)
+;; Only escaping rays: a captured ray is stopped at r < 1.2 M, near the ring
+;; singularity, where the step size does not keep the error small.
+(check "Kerr: Hamiltonian conserved on escaping rays"
+       (and (< (abs (list-ref (list-ref k-rays 1) 4)) 1e-6) (< (abs (list-ref (list-ref k-rays 3) 4)) 1e-6)) #t)
 
 ;;; ---- Summary ----
 

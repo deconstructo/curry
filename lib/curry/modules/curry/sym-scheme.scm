@@ -25,6 +25,11 @@
 ;;; var-map is an alist from a sym-var or sym-fn NAME (a symbol) to the
 ;;; Scheme symbol that holds its value, e.g. '((r . r) (M . mass)).  A name
 ;;; not in var-map raises an error, as in (curry glsl).
+;;; The emitted code calls sqrt, expt, sin, ... and %sign by those names, so
+;;; with sym->scheme and sym-bindings, map no variable to one of them; and
+;;; sym-bindings refuses var-map symbols that start with its prefix (%c by
+;;; default), the names of its temporaries.  sym->procedure renames every
+;;; variable to an internal name itself (internal-names gives the alist).
 ;;;
 ;;; Numbers are emitted as inexact (flonum) literals and the arithmetic is
 ;;; the generic tower's.  Integer powers up to 8 become multiplications;
@@ -40,7 +45,7 @@
 
 (define-library (curry sym-scheme)
   (import (scheme base) (scheme inexact) (scheme eval))
-  (export sym->scheme sym-bindings sym->procedure sym-compile)
+  (export sym->scheme sym-bindings sym->procedure sym-compile internal-names)
   (begin
 
     ;; curry's map may run in parallel above a threshold; the walks below
@@ -152,6 +157,16 @@
             (names (make-hash-table))
             (bindings '())
             (k 0))
+        ;; A temporary must not capture a variable: refuse var-map symbols
+        ;; that start with the temporaries' prefix.
+        (for-each
+         (lambda (e)
+           (when (and (symbol? (cdr e))
+                      (let ((n (symbol->string (cdr e))))
+                        (and (>= (string-length n) (string-length prefix))
+                             (string=? (substring n 0 (string-length prefix)) prefix))))
+             (error "sym-bindings: a var-map symbol starts with the temporaries' prefix" (cdr e) prefix)))
+         var-map)
         (for-each
          (lambda (e)
            (walk e var-map
@@ -191,10 +206,19 @@
       (eval `(let (,sign-definition) ,datum)
             (apply environment '(scheme base) '(scheme inexact) libraries)))
 
+    ;; Internal names %v0, %v1, ... for variables, so that a variable named
+    ;; like a procedure the generated code calls (sqrt, exp, %sign) cannot
+    ;; shadow it.  Returns an alist from each name to its internal symbol.
+    (define (internal-names names)
+      (let loop ((ns names) (k 0) (acc '()))
+        (if (null? ns) (reverse acc)
+            (loop (cdr ns) (+ k 1)
+                  (cons (cons (car ns) (string->symbol (string-append "%v" (number->string k)))) acc)))))
+
     (define (sym->procedure vars expr)
       (let* ((names (smap (lambda (v)
                             (unless (sym-var? v) (error "sym->procedure: not a sym-var" v))
                             (sym-var-name v))
                           vars))
-             (var-map (smap (lambda (n) (cons n n)) names)))
-        (sym-compile `(lambda ,names ,(sym->scheme expr var-map)))))))
+             (var-map (internal-names names)))
+        (sym-compile `(lambda ,(smap cdr var-map) ,(sym->scheme expr var-map)))))))

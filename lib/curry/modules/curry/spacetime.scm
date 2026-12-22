@@ -290,8 +290,9 @@ float geodesic_hamiltonian(vec4 X, vec4 P) {
                       (error "metric->procedure: no number given for metric parameter" (sym-var-name p)))))
                 (metric-parameters m))
       (let* ((pnames (smap sym-var-name (metric-parameters m)))
-             (var-map (append '((t . t) (x . x) (y . y) (z . z))
-                              (smap (lambda (n) (cons n n)) pnames)))
+             ;; internal names, so a parameter cannot shadow a procedure the
+             ;; generated code calls (e.g. a parameter named exp)
+             (var-map (internal-names (append '(t x y z) pnames)))
              (ds (metric-derivatives m))
              (slots '())
              (exprs '()))
@@ -318,12 +319,13 @@ float geodesic_hamiltonian(vec4 X, vec4 P) {
                                               (f64vector-set! %out ,(+ (* 16 k) (* 4 i) j) %v)
                                               (f64vector-set! %out ,(+ (* 16 k) (* 4 j) i) %v))
                                            acc)))))))
-                  (params (smap (lambda (n) (list n (inexact (cdr (assq n param-values))))) pnames)))
+                  (params (smap (lambda (n) (list (cdr (assq n var-map)) (inexact (cdr (assq n param-values))))) pnames))
+                  (v (lambda (n) (cdr (assq n var-map)))))
               (sym-compile
                `(let ,params
                   (lambda (%X %out)
-                    (let* ((t (f64vector-ref %X 0)) (x (f64vector-ref %X 1))
-                           (y (f64vector-ref %X 2)) (z (f64vector-ref %X 3))
+                    (let* ((,(v 't) (f64vector-ref %X 0)) (,(v 'x) (f64vector-ref %X 1))
+                           (,(v 'y) (f64vector-ref %X 2)) (,(v 'z) (f64vector-ref %X 3))
                            ,@bindings)
                       ,@stores
                       %out)))
