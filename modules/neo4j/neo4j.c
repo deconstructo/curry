@@ -252,17 +252,23 @@ static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
             curry_error("neo4j: a parameter is nested more than %d deep", PS_MAX_DEPTH);
         curry_val vec = ps_snapshot(v);
         uint32_t n = curry_vector_length(vec);
-        /* alist detection: non-nil list where every car is a pair */
+        /* alist detection: every element is a pair whose car is a symbol or a
+         * string, the only keys a PackStream map can have. A list of lists
+         * such as ((1 2) (3 4)) is a list: taken as an alist it was sent as
+         * a map with integer keys, which the server refuses. */
         bool is_alist = true;
-        for (uint32_t i = 0; i < n; i++)
-            if (!curry_is_pair(curry_vector_ref(vec, i))) { is_alist = false; break; }
+        for (uint32_t i = 0; i < n; i++) {
+            curry_val e = curry_vector_ref(vec, i);
+            if (!curry_is_pair(e) || !(curry_is_symbol(curry_car(e)) || curry_is_string(curry_car(e))))
+                { is_alist = false; break; }
+        }
         if (is_alist) {
             ps_map_hdr(b, (size_t)n);
             for (uint32_t i = 0; i < n; i++) {
                 curry_val kv = curry_vector_ref(vec, i);
                 curry_val k = curry_car(kv), val2 = curry_cdr(kv);
                 if (curry_is_symbol(k)) ps_cstr(b, curry_symbol(k));
-                else ps_from_scheme_d(b, k, depth + 1);
+                else ps_cstr(b, curry_string(k));
                 ps_from_scheme_d(b, val2, depth + 1);
             }
         } else {
@@ -526,10 +532,18 @@ static void build_hello(PSBuf *msg, const char *user, const char *password, int 
             ps_cstr(msg, "credentials"); ps_cstr(msg, password);
         }
     } else {
-        /* Bolt 5.1+: HELLO without auth */
+        /* Bolt 5.1+: HELLO without auth. From Bolt 5.3 the server requires
+         * bolt_agent, a map of strings with at least "product"; without it
+         * neo4j refuses the connection ("Illegal value for field bolt_agent"). */
+        bool agent = (bolt_major > 5) || (bolt_major == 5 && bolt_minor >= 3);
         ps_struct_hdr(msg, 0x01, 1);
-        ps_map_hdr(msg, 1);
+        ps_map_hdr(msg, agent ? 2 : 1);
         ps_cstr(msg, "user_agent"); ps_cstr(msg, "curry-neo4j/1.0");
+        if (agent) {
+            ps_cstr(msg, "bolt_agent");
+            ps_map_hdr(msg, 1);
+            ps_cstr(msg, "product"); ps_cstr(msg, "curry-neo4j/1.0");
+        }
     }
 }
 

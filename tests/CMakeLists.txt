@@ -475,6 +475,10 @@ if(BUILD_MODULE_NEO4J AND TARGET curry_neo4j)
     add_test(NAME neo4j COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_tests.scm)
     set_tests_properties(neo4j PROPERTIES
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    # Needs a running server: skipped unless CURRY_NEO4J_PORT is set (see the file)
+    add_test(NAME neo4j_live COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_live_tests.scm)
+    set_tests_properties(neo4j_live PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}" SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
 
 # No dedicated suite existed for (curry image) before issue #167's fix

@@ -1,0 +1,50 @@
+;;; neo4j_live_tests.scm — (curry neo4j) against a running Neo4j server.
+;;;
+;;; Skipped (exit 77) unless CURRY_NEO4J_PORT is set; CURRY_NEO4J_HOST defaults
+;;; to 127.0.0.1. The server must allow connections without a login
+;;; (dbms.security.auth_enabled=false). For example, with Homebrew's neo4j and a
+;;; neo4j.conf in a scratch directory that sets the data, logs and run
+;;; directories there, auth off and server.bolt.listen_address=127.0.0.1:17687:
+;;;   NEO4J_CONF=<dir> neo4j console
+;;;   CURRY_NEO4J_PORT=17687 ctest --test-dir build -R neo4j_live
+;;;
+;;; Covers: the Bolt 5.3+ HELLO (bolt_agent), parameter encoding of scalars,
+;;; lists, maps and lists of lists, and the parameters that must raise before
+;;; anything is sent: circular, self-containing, dotted and too deeply nested
+;;; lists (#892). The connection must still work after those errors.
+
+(import (scheme base) (scheme write) (scheme process-context) (curry neo4j))
+
+(define port-text (get-environment-variable "CURRY_NEO4J_PORT"))
+(unless port-text
+  (display "CURRY_NEO4J_PORT is not set: skipped") (newline)
+  (exit 77))
+(define host (or (get-environment-variable "CURRY_NEO4J_HOST") "127.0.0.1"))
+(define port (string->number port-text))
+
+(define pass 0) (define fail 0)
+(define (check label got expected)
+  (if (equal? got expected) (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label) (display " got ") (write got)
+             (display " expected ") (write expected) (newline) (set! fail (+ fail 1)))))
+(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(define db (neo4j-connect host port))
+(check "plain" (neo4j-run db "RETURN 1 AS n, 'hello' AS s") '(((n . 1) (s . "hello"))))
+(check "scalar params" (neo4j-run db "RETURN $a + $b AS n" '((a . 2) (b . 3))) '(((n . 5))))
+(check "list param" (neo4j-run db "RETURN size($l) AS n" '((l . (1 2 3 4)))) '(((n . 4))))
+(check "map param" (neo4j-run db "RETURN $m.x AS x" '((m . ((x . 7) (y . 8))))) '(((x . 7))))
+(check "nested list" (neo4j-run db "RETURN $l[1][0] AS x" '((l . ((1 2) (3 4))))) '(((x . 3))))
+(define (nest k) (let loop ((i 0) (v 1)) (if (= i k) v (loop (+ i 1) (list v)))))
+(check "200 deep is accepted" (neo4j-run db "RETURN size($l) AS n" (list (cons 'l (nest 200)))) '(((n . 1))))
+(check "300 deep raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l (nest 300)))))) #t)
+(define circ (list 1 2 3)) (set-cdr! (cddr circ) circ)
+(check "circular list value raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l circ))))) #t)
+(define self (list 1 2)) (set-car! self self)
+(check "list holding itself raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l self))))) #t)
+(check "dotted value raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" '((l . (1 . 2)))))) #t)
+(define cparams (list (cons 'a 1))) (set-cdr! cparams cparams)
+(check "circular params alist raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" cparams))) #t)
+(check "connection still usable after errors" (neo4j-run db "RETURN $a AS n" '((a . 42))) '(((n . 42))))
+(neo4j-disconnect db)
+(display pass) (display " passed, ") (display fail) (display " failed") (newline)
+(if (> fail 0) (exit 1) (exit 0))
