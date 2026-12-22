@@ -925,6 +925,12 @@ val_t sx_solve(val_t expr, val_t var) {
     check_c_stack_depth("symbolic");
     /* Normalise: expand and collect */
     val_t p = sx_simplify(sx_expand(expr));
+    /* x does not occur: a nonzero number has no roots, but 0 has every x and
+     * a symbolic constant (a - 1, or exp(2x) - 1 solved for (exp x), whose
+     * exp(2x) is independent of the unknown) has none or every x depending
+     * on its value. Not solved: #f, as for (sin x). Both gave () (#795). */
+    if (!sx_depends_on(p, var))
+        return vis_number(p) && !num_is_zero(p) ? V_NIL : V_FALSE;
     int dp;
     val_t *cp = expr_to_poly(p, var, &dp);
 
@@ -955,12 +961,10 @@ val_t sx_solve(val_t expr, val_t var) {
         return V_FALSE;
     }
 
-    if (dp < 0) return V_NIL; /* 0 = 0 — infinite solutions; return empty */
-
-    if (dp == 0) {
-        /* Non-zero constant = 0 — no solution */
-        return V_NIL;
-    }
+    /* Degree 0 or the zero polynomial cannot depend on var, which the check
+     * above has handled; as it does, a number other than 0 has no roots and
+     * anything else is not solved. */
+    if (dp <= 0) return dp == 0 && vis_number(cp[0]) && !num_is_zero(cp[0]) ? V_NIL : V_FALSE;
 
     if (dp == 1) {
         /* Linear: c[1]*x + c[0] = 0 → x = -c[0]/c[1] */

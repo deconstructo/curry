@@ -1,5 +1,6 @@
 ;;; A function application such as (sin x) as the unknown (#764), and Groebner
-;;; bases with known answers (#785: x - 2 gave an empty basis).
+;;; bases with known answers (#785: x - 2 gave an empty basis). solve of an
+;;; equation, and of an expression in which the unknown does not occur (#795).
 (import (scheme base) (scheme write) (scheme process-context))
 
 (define pass 0)
@@ -92,6 +93,21 @@
                     bad
                     (cons (list f g) bad))))))
   '())
+
+;; #795: an equation, as solve-system takes, gave #f
+(check "solve an equation" (solve (equation (* 2 x) 4) x) '(2))
+(check "solve a quadratic equation" (solve (equation (* x x) 9) x) '(3 -3))
+(check "solve an equation in (sin x)" (solve (equation (* 2 s) 1) s) '(1/2))
+;; #795: the unknown does not occur. A nonzero number has no roots; anything
+;; else (0, a symbolic constant) is not solved: #f. Both gave ().
+(check "solve 5: no roots" (solve 5 x) '())
+(check "solve 0: every x, not solved" (solve 0 x) #f)
+(check "solve a - 1 for x: not solved" (solve (- a 1) x) #f)
+(check "solve exp(2x) - 1 for (exp x): exp(2x) is independent, not solved"
+       (solve (- (exp (* 2 x)) 1) (exp x)) #f)
+(check "solve exp(x)^2 - 1 for (exp x) still works"
+       (solve (- (* (exp x) (exp x)) 1) (exp x)) '(1 -1))
+(check "solve (sin x) - x for (sin x) is still (x)" (solve (- s x) s) (list x))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (exit (if (> fail 0) 1 0))
