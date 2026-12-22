@@ -31,13 +31,15 @@
 ;;;   (make-metric (list (list g00 g01 g02 g03) ...) (list (sym-var 'k)))
 
 (define-library (curry spacetime)
-  (import (scheme base) (scheme inexact) (curry glsl))
+  (import (scheme base) (scheme inexact) (curry glsl) (curry sym-scheme) (curry f64vector))
   (export spacetime-coordinates make-metric metric? metric-components
           metric-parameters metric-component metric-derivatives
           minkowski-metric kerr-schild-metric
           schwarzschild-metric kerr-metric reissner-nordstrom-metric
           kerr-newman-metric
-          metric->glsl geodesic-glsl)
+          metric->glsl geodesic-glsl
+          metric->procedure make-geodesic-integrator geodesic-integrator?
+          geodesic-metric-at geodesic-raise geodesic-hamiltonian geodesic-rk4!)
   (begin
 
     ;; Sequential map: curry's map may run in parallel threads above a
@@ -272,6 +274,174 @@ float geodesic_hamiltonian(vec4 X, vec4 P) {
     return 0.5 * dot(P, inverse(g) * P);
 }
 ")
+
+;; ---- CPU: the same metric and integrator in Scheme ----
+
+    ;; A compiled procedure (proc X out) for metric m.  param-values is an
+    ;; alist giving a number for every parameter of m, e.g.
+    ;; '((M . 1.0) (a . 0.9)).  X is an f64vector (t x y z); out an
+    ;; f64vector of 80: out[16k + 4i + j] is g_ij for k = 0 and ∂_(k-1) g_ij
+    ;; for k = 1..4.  Returns out.  Common subexpressions are computed once,
+    ;; as in metric->glsl.
+    (define (metric->procedure m param-values)
+      (for-each (lambda (p)
+                  (let ((e (assq (sym-var-name p) param-values)))
+                    (unless (and e (real? (cdr e)))
+                      (error "metric->procedure: no number given for metric parameter" (sym-var-name p)))))
+                (metric-parameters m))
+      (let* ((pnames (smap sym-var-name (metric-parameters m)))
+             (var-map (append '((t . t) (x . x) (y . y) (z . z))
+                              (smap (lambda (n) (cons n n)) pnames)))
+             (ds (metric-derivatives m))
+             (slots '())
+             (exprs '()))
+        (define (add! k i j e)
+          (set! slots (cons (list k i j) slots))
+          (set! exprs (cons e exprs)))
+        (do ((i 0 (+ i 1))) ((= i 4))
+          (do ((j i (+ j 1))) ((= j 4))
+            (add! 0 i j (metric-component m i j))
+            (do ((k 0 (+ k 1))) ((= k 4))
+              (add! (+ k 1) i j (vector-ref (vector-ref (vector-ref ds k) i) j)))))
+        (call-with-values
+            (lambda () (sym-bindings (reverse exprs) var-map))
+          (lambda (bindings results)
+            (let ((stores
+                   (let loop ((ss (reverse slots)) (rs results) (acc '()))
+                     (if (null? ss) (reverse acc)
+                         (let* ((k (car (car ss))) (i (cadr (car ss))) (j (caddr (car ss)))
+                                (v (car rs)))
+                           (loop (cdr ss) (cdr rs)
+                                 (if (= i j)
+                                     (cons `(f64vector-set! %out ,(+ (* 16 k) (* 4 i) j) ,v) acc)
+                                     (cons `(let ((%v ,v))
+                                              (f64vector-set! %out ,(+ (* 16 k) (* 4 i) j) %v)
+                                              (f64vector-set! %out ,(+ (* 16 k) (* 4 j) i) %v))
+                                           acc)))))))
+                  (params (smap (lambda (n) (list n (inexact (cdr (assq n param-values))))) pnames)))
+              (sym-compile
+               `(let ,params
+                  (lambda (%X %out)
+                    (let* ((t (f64vector-ref %X 0)) (x (f64vector-ref %X 1))
+                           (y (f64vector-ref %X 2)) (z (f64vector-ref %X 3))
+                           ,@bindings)
+                      ,@stores
+                      %out)))
+               '(curry f64vector)))))))
+
+    ;; Geodesics on the CPU, the same Hamiltonian form as geodesic-glsl:
+    ;; dX^m/dλ = u^m, dP_m/dλ = ½ u^a u^b ∂_m g_ab, u = g^-1 P.  X and P
+    ;; are f64vectors of 4.  An integrator holds scratch vectors, so a
+    ;; thread must use its own: make one per thread.
+    (define-record-type <geodesic-integrator>
+      (%make-geodesic-integrator metric m lu rhs u dx dp k xt pt)
+      geodesic-integrator?
+      (metric gi-metric) (m gi-m) (lu gi-lu) (rhs gi-rhs) (u gi-u)
+      (dx gi-dx) (dp gi-dp) (k gi-k) (xt gi-xt) (pt gi-pt))
+
+    ;; metric-proc: from metric->procedure.
+    (define (make-geodesic-integrator metric-proc)
+      (%make-geodesic-integrator metric-proc
+                                 (make-f64vector 80 0.0) (make-f64vector 16 0.0)
+                                 (make-f64vector 4 0.0) (make-f64vector 4 0.0)
+                                 (make-f64vector 4 0.0) (make-f64vector 4 0.0)
+                                 (make-f64vector 32 0.0)
+                                 (make-f64vector 4 0.0) (make-f64vector 4 0.0)))
+
+    ;; The 80 values of metric->procedure at X, in the integrator's scratch
+    ;; vector: valid until the integrator's next call.
+    (define (geodesic-metric-at gi X)
+      ((gi-metric gi) X (gi-m gi)))
+
+    ;; u = g^-1 P with g already in (gi-m gi): Gaussian elimination with
+    ;; partial pivoting, into (gi-u gi).
+    (define (solve! gi P)
+      (let ((m (gi-m gi)) (a (gi-lu gi)) (b (gi-rhs gi)) (u (gi-u gi)))
+        (do ((i 0 (+ i 1))) ((= i 16)) (f64vector-set! a i (f64vector-ref m i)))
+        (do ((i 0 (+ i 1))) ((= i 4)) (f64vector-set! b i (f64vector-ref P i)))
+        (do ((c 0 (+ c 1))) ((= c 4))
+          (let ((piv c))
+            (do ((r (+ c 1) (+ r 1))) ((= r 4))
+              (when (> (abs (f64vector-ref a (+ (* 4 r) c))) (abs (f64vector-ref a (+ (* 4 piv) c))))
+                (set! piv r)))
+            (unless (= piv c)
+              (do ((j 0 (+ j 1))) ((= j 4))
+                (let ((tmp (f64vector-ref a (+ (* 4 c) j))))
+                  (f64vector-set! a (+ (* 4 c) j) (f64vector-ref a (+ (* 4 piv) j)))
+                  (f64vector-set! a (+ (* 4 piv) j) tmp)))
+              (let ((tmp (f64vector-ref b c)))
+                (f64vector-set! b c (f64vector-ref b piv))
+                (f64vector-set! b piv tmp)))
+            (let ((d (f64vector-ref a (+ (* 4 c) c))))
+              (when (= d 0.0) (error "geodesic: the metric is singular here"))
+              (do ((r (+ c 1) (+ r 1))) ((= r 4))
+                (let ((f (/ (f64vector-ref a (+ (* 4 r) c)) d)))
+                  (do ((j c (+ j 1))) ((= j 4))
+                    (f64vector-set! a (+ (* 4 r) j)
+                                    (- (f64vector-ref a (+ (* 4 r) j)) (* f (f64vector-ref a (+ (* 4 c) j))))))
+                  (f64vector-set! b r (- (f64vector-ref b r) (* f (f64vector-ref b c)))))))))
+        (do ((i 3 (- i 1))) ((< i 0) u)
+          (let loop ((j (+ i 1)) (s (f64vector-ref b i)))
+            (if (= j 4)
+                (f64vector-set! u i (/ s (f64vector-ref a (+ (* 4 i) i))))
+                (loop (+ j 1) (- s (* (f64vector-ref a (+ (* 4 i) j)) (f64vector-ref u j)))))))))
+
+    ;; g^ab P_b at X, into out (an f64vector of 4); returns out.
+    (define (geodesic-raise gi X P out)
+      (geodesic-metric-at gi X)
+      (let ((u (solve! gi P)))
+        (do ((i 0 (+ i 1))) ((= i 4) out) (f64vector-set! out i (f64vector-ref u i)))))
+
+    ;; ½ g^ab P_a P_b: 0 for light, -½ for a massive particle.
+    (define (geodesic-hamiltonian gi X P)
+      (geodesic-metric-at gi X)
+      (let ((u (solve! gi P)))
+        (let loop ((i 0) (s 0.0))
+          (if (= i 4) (* 0.5 s) (loop (+ i 1) (+ s (* (f64vector-ref P i) (f64vector-ref u i))))))))
+
+    ;; dX into (gi-dx gi), dP into (gi-dp gi).
+    (define (rhs! gi X P)
+      (let* ((m (geodesic-metric-at gi X)) (u (solve! gi P)) (dx (gi-dx gi)) (dp (gi-dp gi)))
+        (do ((i 0 (+ i 1))) ((= i 4)) (f64vector-set! dx i (f64vector-ref u i)))
+        (do ((c 0 (+ c 1))) ((= c 4))
+          (let ((base (* 16 (+ c 1))))
+            (let loop ((a 0) (s 0.0))
+              (if (= a 4)
+                  (f64vector-set! dp c (* 0.5 s))
+                  (let ((ua (f64vector-ref u a)))
+                    (loop (+ a 1)
+                          (let inner ((b 0) (s s))
+                            (if (= b 4) s
+                                (inner (+ b 1) (+ s (* ua (f64vector-ref u b)
+                                                       (f64vector-ref m (+ base (* 4 a) b)))))))))))))))
+
+    ;; One classical Runge-Kutta step of size h; X and P are updated.
+    (define (geodesic-rk4! gi X P h)
+      (let ((k (gi-k gi)) (xt (gi-xt gi)) (pt (gi-pt gi)) (dx (gi-dx gi)) (dp (gi-dp gi)))
+        ;; k holds k1..k4 for X at 8s+i and for P at 8s+4+i, s = 0..3
+        (define (stage! s scale)
+          (do ((i 0 (+ i 1))) ((= i 4))
+            (f64vector-set! xt i (+ (f64vector-ref X i) (* scale (f64vector-ref k (+ (* 8 (- s 1)) i)))))
+            (f64vector-set! pt i (+ (f64vector-ref P i) (* scale (f64vector-ref k (+ (* 8 (- s 1)) 4 i))))))
+          (rhs! gi xt pt)
+          (do ((i 0 (+ i 1))) ((= i 4))
+            (f64vector-set! k (+ (* 8 s) i) (f64vector-ref dx i))
+            (f64vector-set! k (+ (* 8 s) 4 i) (f64vector-ref dp i))))
+        (rhs! gi X P)
+        (do ((i 0 (+ i 1))) ((= i 4))
+          (f64vector-set! k i (f64vector-ref dx i))
+          (f64vector-set! k (+ 4 i) (f64vector-ref dp i)))
+        (stage! 1 (* 0.5 h))
+        (stage! 2 (* 0.5 h))
+        (stage! 3 h)
+        (let ((w (/ h 6.0)))
+          (do ((i 0 (+ i 1))) ((= i 4))
+            (f64vector-set! X i (+ (f64vector-ref X i)
+                                   (* w (+ (f64vector-ref k i) (* 2.0 (f64vector-ref k (+ 8 i)))
+                                           (* 2.0 (f64vector-ref k (+ 16 i))) (f64vector-ref k (+ 24 i))))))
+            (f64vector-set! P i (+ (f64vector-ref P i)
+                                   (* w (+ (f64vector-ref k (+ 4 i)) (* 2.0 (f64vector-ref k (+ 12 i)))
+                                           (* 2.0 (f64vector-ref k (+ 20 i))) (f64vector-ref k (+ 28 i))))))))))
 
     ;; GLSL mat4 is indexed [column][row]; the metric is symmetric, so the
     ;; upper triangle is assigned and mirrored.

@@ -14,8 +14,13 @@
 ;;;       more than once (common subexpressions, computed once); results has
 ;;;       one Scheme expression per input, using those names.
 ;;;
-;;;   (sym->procedure vars expr [env])
+;;;   (sym->procedure vars expr)
 ;;;       (lambda vars expr) compiled.  vars is a list of sym-vars.
+;;;
+;;;   (sym-compile datum library-name ...)
+;;;       evaluate datum (code built from sym->scheme or sym-bindings) in
+;;;       (scheme base), (scheme inexact) and the libraries named, with
+;;;       %sign bound for the CAS's sign.
 ;;;
 ;;; var-map is an alist from a sym-var or sym-fn NAME (a symbol) to the
 ;;; Scheme symbol that holds its value, e.g. '((r . r) (M . mass)).  A name
@@ -35,7 +40,7 @@
 
 (define-library (curry sym-scheme)
   (import (scheme base) (scheme inexact) (scheme eval))
-  (export sym->scheme sym-bindings sym->procedure sym-scheme-environment)
+  (export sym->scheme sym-bindings sym->procedure sym-compile)
   (begin
 
     ;; curry's map may run in parallel above a threshold; the walks below
@@ -179,19 +184,17 @@
 
     ;; ---- compiling ----
 
-    ;; The environment generated code is compiled in: the core set, and
-    ;; %sign for the CAS's sign.
-    (define (sym-scheme-environment) (environment '(scheme base) '(scheme inexact)))
-
     (define sign-definition
       '(%sign (lambda (v) (cond ((> v 0) 1.0) ((< v 0) -1.0) (else 0.0)))))
 
-    (define (sym->procedure vars expr . opts)
+    (define (sym-compile datum . libraries)
+      (eval `(let (,sign-definition) ,datum)
+            (apply environment '(scheme base) '(scheme inexact) libraries)))
+
+    (define (sym->procedure vars expr)
       (let* ((names (smap (lambda (v)
                             (unless (sym-var? v) (error "sym->procedure: not a sym-var" v))
                             (sym-var-name v))
                           vars))
              (var-map (smap (lambda (n) (cons n n)) names)))
-        (eval `(let (,sign-definition)
-                 (lambda ,names ,(sym->scheme expr var-map)))
-              (if (pair? opts) (car opts) (sym-scheme-environment)))))))
+        (sym-compile `(lambda ,names ,(sym->scheme expr var-map)))))))
