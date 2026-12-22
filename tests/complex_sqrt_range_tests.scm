@@ -1,5 +1,7 @@
 ;;; sqrt of a complex number or quaternion with parts far from 1, and exp of an infinite real
-;;; part with a zero imaginary part (#702, #707).
+;;; part with a zero imaginary part (#702, #707). sqrt and log of quaternions and octonions
+;;; whose parts are finite but whose norm is over DBL_MAX or whose squares overflow or
+;;; underflow (#755).
 
 (define pass 0)
 (define fail 0)
@@ -94,5 +96,28 @@
        #t)
 (check "exp(-inf + 1i) is 0" (real-part (exp (make-rectangular -inf.0 1.0))) 0.0)
 
+;; #755: the norm of the vector part is over DBL_MAX; every part of the root is near 1e154
+(let ((r (sqrt (make-quaternion 0.0 1.5e308 1.5e308 0.0))))
+  (check-rel "quaternion, norm over DBL_MAX, scalar" (quaternion-w r) 1.029883571953558878e154)
+  (check-rel "quaternion, norm over DBL_MAX, i" (quaternion-x r) 7.282376575609851304e153)
+  (check-rel "quaternion, norm over DBL_MAX, j" (quaternion-y r) 7.282376575609851304e153))
+(let ((r (sqrt (make-octonion 0.0 1.5e308 1.5e308 0.0 0.0 0.0 0.0 0.0))))
+  (check-rel "octonion, norm over DBL_MAX, e0" (octonion-ref r 0) 1.029883571953558878e154)
+  (check-rel "octonion, norm over DBL_MAX, e1" (octonion-ref r 1) 7.282376575609851304e153)
+  (check-rel "octonion, norm over DBL_MAX, e2" (octonion-ref r 2) 7.282376575609851304e153))
+;; log: the quaternion norm was sqrt(a*a + ...), whose squares overflow above 1e154
+;; (the angle came out as pi/2) and underflow below 1e-154 (log was -inf)
+(let ((r (log (make-quaternion 1e200 1e200 0.0 0.0))))
+  (check-rel "log quaternion 1e200, scalar" (quaternion-w r) 460.8635921890891095)
+  (check-rel "log quaternion 1e200, angle pi/4" (quaternion-x r) 0.7853981633974483096))
+(let ((r (log (make-quaternion 1e-200 1e-200 0.0 0.0))))
+  (check-rel "log quaternion 1e-200, scalar" (quaternion-w r) -460.1704450085291641)
+  (check-rel "log quaternion 1e-200, angle pi/4" (quaternion-x r) 0.7853981633974483096))
+(let ((r (log (make-quaternion 0.0 1.5e308 1.5e308 0.0))))
+  (check-rel "log quaternion, norm over DBL_MAX, scalar" (quaternion-w r) 709.9482473405542077)
+  (check-rel "log quaternion, norm over DBL_MAX, i" (quaternion-x r) 1.110720734539591518))
+(let ((r (log (make-octonion 0.0 1.5e308 1.5e308 0.0 0.0 0.0 0.0 0.0))))
+  (check-rel "log octonion, norm over DBL_MAX, e0" (octonion-ref r 0) 709.9482473405542077)
+  (check-rel "log octonion, norm over DBL_MAX, e1" (octonion-ref r 1) 1.110720734539591518))
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))

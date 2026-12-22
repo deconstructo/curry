@@ -1678,13 +1678,36 @@ val_t num_expt(val_t base, val_t exp) {
     return num_make_float(r);
 }
 
+/* The even power of two 2^e that brings the largest of n finite parts near 1, or 0
+ * when no part is at or above 2^510 or one is not finite. A hypot of up to eight
+ * parts of 2^510 or less cannot overflow; parts scaled by 2^-e cannot either. A
+ * norm, square root or logarithm is then taken of the scaled parts and corrected:
+ * |2^e q| = 2^e |q|, sqrt(2^e q) = 2^(e/2) sqrt(q), log(2^e q) = log q + e ln 2
+ * (#755). */
+static int big_parts_scale(const double *p, int n) {
+    double m = 0.0;
+    for (int i = 0; i < n; i++) {
+        if (!isfinite(p[i])) return 0;
+        m = fmax(m, fabs(p[i]));
+    }
+    if (m < 0x1p510) return 0;
+    int e;
+    (void)frexp(m, &e);
+    return e & ~1;
+}
+
 /* Rebuild a quaternion with the same unit-pure direction as q, but with the given
    scalar part and pure-part magnitude.  When q has no pure part (pure real), the
    pure result lands on the canonical +i axis so the principal root is well-defined. */
 static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
     double b = q->b, c = q->c, d = q->d;
     double vnorm = hypot(hypot(b, c), d);   /* the squares overflow above 1e154 and underflow below 1e-154 (#702) */
-    if (isinf(vnorm)) {
+    if (isinf(vnorm) && isfinite(b) && isfinite(c) && isfinite(d)) {
+        /* finite parts whose norm is over DBL_MAX: the direction does not change
+         * with the scale, and a quarter of each part has a finite norm (#755) */
+        b *= 0.25; c *= 0.25; d *= 0.25;
+        vnorm = hypot(hypot(b, c), d);
+    } else if (isinf(vnorm)) {
         /* infinite parts: the direction is that of the infinite ones (inf / inf is NaN) */
         b = isinf(b) ? copysign(1.0, b) : copysign(0.0, b);
         c = isinf(c) ? copysign(1.0, c) : copysign(0.0, c);
@@ -1706,14 +1729,25 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
  * imaginary part on e1, as quat_assemble does (#684). */
 static val_t oct_apply(val_t v, val_t (*cf)(val_t)) {
     const double *e = as_oct(v)->e;
-    double n = 0.0;
-    for (int i = 1; i < 8; i++) n = hypot(n, e[i]);   /* no underflow of the squares */
-    val_t w = cf(num_make_complex(num_make_float(e[0]), num_make_float(n)));
+    /* Parts at or above 2^510 are scaled first, so that the vector part's length
+     * does not overflow when every part is finite: its direction is the same,
+     * and sqrt and log are corrected for the scale (#755). The other functions
+     * are given the unscaled length, which may be infinite. */
+    int k = big_parts_scale(e, 8);
+    double es[8];
+    for (int i = 0; i < 8; i++) es[i] = ldexp(e[i], -k);
+    double ns = 0.0;
+    for (int i = 1; i < 8; i++) ns = hypot(ns, es[i]);   /* no underflow of the squares */
+    bool scaled = k != 0 && (cf == num_sqrt || cf == num_log);
+    double a = scaled ? es[0] : e[0], n = scaled ? ns : ldexp(ns, k);
+    val_t w = cf(num_make_complex(num_make_float(a), num_make_float(n)));
     double re = num_to_double(num_real_part(w)), im = num_to_double(num_imag_part(w));
+    if (scaled && cf == num_sqrt) { re = ldexp(re, k / 2); im = ldexp(im, k / 2); }
+    if (scaled && cf == num_log)  re += k * M_LN2;
     double r[8] = {0};
     r[0] = re;
-    if (n == 0.0) r[1] = im;
-    else for (int i = 1; i < 8; i++) r[i] = e[i] == 0.0 ? 0.0 : e[i] / n * im;   /* a zero part stays +0.0 */
+    if (ns == 0.0) r[1] = im;
+    else for (int i = 1; i < 8; i++) r[i] = es[i] == 0.0 ? 0.0 : es[i] / ns * im;   /* a zero part stays +0.0 */
     return num_make_oct(r);
 }
 
@@ -1764,9 +1798,14 @@ val_t num_sqrt(val_t v) {
         /* the complex square root of a + |v| i, with the imaginary part along v / |v|:
          * principal_csqrt has no overflow, underflow or cancellation (#702, #707) */
         Quaternion *q = as_quat(v);
-        double a = q->a, n = hypot(hypot(q->b, q->c), q->d);
+        /* parts near DBL_MAX: the norm of the vector part overflows; sqrt of the
+         * scaled quaternion, times 2^(k/2) (#755) */
+        double p[4] = { q->a, q->b, q->c, q->d };
+        int k = big_parts_scale(p, 4);
+        double a = ldexp(q->a, -k);
+        double n = hypot(hypot(ldexp(q->b, -k), ldexp(q->c, -k)), ldexp(q->d, -k));
         double _Complex r = principal_csqrt(a, n);
-        return quat_assemble(q, creal(r), cimag(r));
+        return quat_assemble(q, ldexp(creal(r), k / 2), ldexp(cimag(r), k / 2));
     }
     if (vis_complex(v)) {
         /* Not sqrt|z| and cos/sin of arg z / 2: the squares of the parts overflow above
@@ -2219,11 +2258,15 @@ val_t num_log(val_t v) {
     if (vis_quat(v)) {
         /* log(q) = ln‖q‖ + v̂·arccos(a/‖q‖)  (principal branch) */
         Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double qnorm = sqrt(a*a + b*b + c*c + d*d);
+        /* hypot, not sqrt(a*a + ...): the squares overflow above 1e154 and underflow
+         * below 1e-154; parts near DBL_MAX are scaled by 2^-k first (#755) */
+        double p[4] = { q->a, q->b, q->c, q->d };
+        int k = big_parts_scale(p, 4);
+        double a = ldexp(q->a, -k);
+        double qnorm = hypot(hypot(a, ldexp(q->b, -k)), hypot(ldexp(q->c, -k), ldexp(q->d, -k)));
         /* log 0 is -inf with a zero vector part, as the complex log 0; acos(0/0) was NaN (#686) */
         if (qnorm == 0.0) return num_make_quat(-INFINITY, 0.0, 0.0, 0.0);
-        return quat_assemble(q, log(qnorm), acos(a / qnorm));
+        return quat_assemble(q, log(qnorm) + k * M_LN2, acos(a / qnorm));
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
