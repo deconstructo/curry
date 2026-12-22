@@ -346,7 +346,7 @@
       (let loop ((rs (reverse results)) (first #t))
         (unless (null? rs)
           (unless first (display ",\n " p))
-          (display "{\"name\": \"blackhole-" p) (display size) (display "/threads-" p)
+          (display "{\"name\": \"blackhole-" p) (display size p) (display "/threads-" p)
           (display (car (car rs)) p) (display "\", \"unit\": \"ms\", \"value\": " p)
           (display (fmt (cadr (car rs)) 1) p) (display "}" p)
           (loop (cdr rs) #f)))
