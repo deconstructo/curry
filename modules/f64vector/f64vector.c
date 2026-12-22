@@ -180,8 +180,12 @@ static val_t fn_list_to_f64vector(int ac, val_t *av, void *ud) {
     uint32_t n = (uint32_t)len;
     val_t r = alloc_f64v(n);
     double *d = as_f64v(r)->data;
-    for (uint32_t i = 0; i < n && vis_pair(lst); lst = vcdr(lst), i++)
+    uint32_t i = 0;
+    for (; i < n && vis_pair(lst); lst = vcdr(lst), i++)
         d[i] = to_dbl(vcar(lst), "list->f64vector");
+    /* A list another thread shortened meanwhile: the allocation is not
+     * zeroed, so the rest must be. */
+    if (i < n) memset(d + i, 0, (size_t)(n - i) * sizeof *d);
     return r;
 }
 

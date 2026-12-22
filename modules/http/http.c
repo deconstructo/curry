@@ -15,7 +15,7 @@
  *   headers: alist of ("Name" . "value") string pairs, or '()
  *   body:    optional string or bytevector (request body) — a bytevector
  *            is sent byte-for-byte; a string goes through
- *            curry_string_length (not strlen), so embedded NUL bytes
+ *            curry_string_view (not strlen), so embedded NUL bytes
  *            don't truncate it either
  *
  *   http-request returns: pair (fixnum-status . body-string)
@@ -158,7 +158,7 @@ static size_t hdr_cb(char *buf, size_t sz, size_t n, void *ud) {
 
 /* Resolves an optional string-or-bytevector body argument into a byte
  * pointer + length. A string body points directly into the GC heap (via
- * curry_string_length, not strlen, so embedded NULs don't truncate it) —
+ * curry_string_view, not strlen, so embedded NULs don't truncate it) —
  * *owned_out stays NULL and the caller must not free it. A bytevector
  * body is copied byte-by-byte into a malloc'd buffer (curry.h has no
  * bulk bytevector-pointer accessor) and *owned_out is set to that

@@ -146,11 +146,14 @@ static val_t prim_sampler_write_collapsed(int argc, val_t *argv, void *ud) {
         curry_error("sampler-write-collapsed: path must be a string");
     }
     /* A path with an embedded NUL would be cut short by fopen. */
+    /* The call comes first: path_len is set by it, and the operands of !=
+     * are not sequenced. */
     uint32_t path_len;
-    if (strlen(curry_string_view(argv[0], &path_len)) != path_len) {
+    const char *path = curry_string_view(argv[0], &path_len);
+    if (strlen(path) != path_len) {
         curry_error("sampler-write-collapsed: path contains a NUL");
     }
-    return sampler_write_collapsed(curry_string(argv[0])) ? V_TRUE : V_FALSE;
+    return sampler_write_collapsed(path) ? V_TRUE : V_FALSE;
 }
 
 void curry_module_init(CurryVM *vm) {
