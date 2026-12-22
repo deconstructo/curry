@@ -29,7 +29,8 @@ Looking for the [Jupyter kernel](jupyter-kernel.md)? It isn't a `(curry X)` modu
 | [qt6 gpu-*](module-qt6-gpu.md) | `(curry qt6)` | GPU rendering and compute via QRhi (Metal/Vulkan/D3D/GL) | Qt6 ≥ 6.7 + Shader Tools |
 | [gpu-math](module-qt6-gpu.md#curry-gpu-math) | `(curry gpu-math)` | 3-vectors and column-major 4x4 matrices | — |
 | [glsl](module-spacetime.md#curry-glsl) | `(curry glsl)` | CAS expressions → GLSL, with common-subexpression elimination | — |
-| [spacetime](module-spacetime.md) | `(curry spacetime)` | Symbolic metrics (Kerr–Schild family) → GLSL metric + geodesic integrator | — |
+| [sym-scheme](module-spacetime.md#on-the-cpu-curry-sym-scheme-and-metric-procedure) | `(curry sym-scheme)` | CAS expressions → compiled Scheme procedures, with common-subexpression elimination | — |
+| [spacetime](module-spacetime.md) | `(curry spacetime)` | Symbolic metrics (Kerr–Schild family) → GLSL or a Scheme procedure; geodesic integrator for GPU and CPU | — |
 | [plplot](module-plplot.md) | `(curry plplot)` | Scientific 2D/3D plotting | `libplplot-dev` |
 | [vecdb](module-vecdb.md) | `(curry vecdb)` | Vector nearest-neighbour search | — |
 | [regex](module-regex.md) | `(curry regex)` | POSIX extended regular expressions | — |

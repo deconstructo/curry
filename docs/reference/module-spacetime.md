@@ -1,4 +1,4 @@
-# Modules: `(curry glsl)` and `(curry spacetime)`
+# Modules: `(curry glsl)`, `(curry sym-scheme)` and `(curry spacetime)`
 
 Write a formula once with curry's symbolic CAS, and run it on the GPU.
 
@@ -149,6 +149,48 @@ time-independent metric, P_t (minus the energy at infinity) is conserved
 exactly by this form. With 32-bit floats, keep the step `h` proportional
 to the distance from the singularity.
 
+### On the CPU: `(curry sym-scheme)` and `metric->procedure`
+
+The same metric and integrator also run on the CPU, in float64, so a
+simulation can use them without a GPU.
+
+`(curry sym-scheme)` does for Scheme what `(curry glsl)` does for GLSL:
+
+```scheme
+(import (curry sym-scheme))
+(sym->scheme expr var-map)        ; one expression -> a Scheme datum
+(sym-bindings exprs var-map)      ; -> (values bindings results), shared terms once
+(sym->procedure vars expr)        ; (lambda vars expr), compiled
+(sym-compile datum library ...)   ; evaluate generated code
+```
+
+`var-map` maps each sym-var name to the Scheme symbol that holds its
+value, e.g. `'((r . r) (M . mass))`. Numbers become flonum literals and
+the arithmetic is the generic tower's. Note that `sqrt` of a negative
+flonum is a complex number in Scheme, where GLSL gives NaN.
+
+`(metric->procedure m param-values)` compiles metric `m` with numbers for
+its parameters, e.g. `'((M . 1.0) (a . 0.9))`, into `(proc X out)`. `X` is
+an f64vector `(t x y z)`; `out` an f64vector of 80, filled with g_ij at
+`4i + j` and ∂_k g_ij at `16(k+1) + 4i + j`. Shared terms are computed
+once, as in `metric->glsl`.
+
+The integrator is the one `geodesic-glsl` emits:
+
+```scheme
+(define gi (make-geodesic-integrator proc))   ; one per thread: it has scratch vectors
+(geodesic-metric-at gi X)        ; the 80 values at X (valid until the next call on gi)
+(geodesic-raise gi X P out)      ; g^ab P_b into out
+(geodesic-hamiltonian gi X P)    ; ½ g^ab P_a P_b
+(geodesic-rk4! gi X P h)         ; one RK4 step; X and P are updated
+```
+
+`X` and `P` are f64vectors of 4. The 4×4 solve uses Gaussian elimination
+with partial pivoting.
+
+`tests/bench_blackhole.scm` uses all of this: it traces the image of
+`examples/blackhole.scm` on the CPU, across cores.
+
 ### How it is tested
 
 `tests/spacetime_tests.scm` compares the CAS's Kerr derivatives with
@@ -158,6 +200,10 @@ angle a ray sweeps agrees with the exact integral to about 1e-7, and the
 capture limit is 3√3 M; for Kerr with a = 0.9 M, the capture limits for
 light moving with the spin (2.844 M) and against it (6.834 M) come out
 right; energy and the Hamiltonian are conserved along every ray.
+`tests/spacetime_cpu_tests.scm` checks `(curry sym-scheme)`, compares
+`metric->procedure` for Kerr with the CAS evaluated by substitution (to
+1e-12), and traces the same rays as the GPU test with the CPU integrator,
+with tighter conservation limits (float64).
 
 ## Demo: falling into a Kerr black hole
 
