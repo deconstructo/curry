@@ -879,18 +879,25 @@ void ir_emit(Compiler *c, IRNode *n) {
              * created self-reference. */
             Compiler *outer = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
             init_compiler(outer, c, as_sym(loop_name0)->data);
-            outer->no_box = true;   /* its params are forwarded raw, see below */
+            /* Its params are forwarded raw (OP_LOAD_LOCAL below), so they
+             * get no box; they are shadowed by the loop lambda's own params,
+             * so nothing captures or assigns them. The loop name is boxable
+             * like any local: the body may set! it (gap G2/G3 in
+             * docs/thoughts/flat-closures-2026-12-21.md). */
+            outer->no_box = true;
             outer->chunk->arity = compile_params(outer, fwd0);
+            outer->no_box = false;
             add_local(outer, loop_name0);
             mark_initialised(outer);
             emit(outer, OP_VOID, n->line);
+            box_bind(outer, argc0);
             g_compile_self_tail_name    = loop_name0;
             g_compile_self_tail_mutated = body_mentions_set_target(c, body0, loop_name0);
             IRNode *loop_lambda0 = ir_lower_lambda(outer, fwd0, body0,
                                                     as_sym(loop_name0)->data, n->line);
             ir_emit(outer, loop_lambda0);
-            emit_ab(outer, OP_STORE_LOCAL, (uint8_t)argc0, n->line);
-            emit_ab(outer, OP_LOAD_LOCAL,  (uint8_t)argc0, n->line);
+            emit_slot_store(outer, argc0, n->line);
+            emit_slot_load(outer, argc0, n->line);
             for (int i = 0; i < argc0; i++)
                 emit_ab(outer, OP_LOAD_LOCAL, (uint8_t)i, n->line);
             emit_ab(outer, OP_TAIL_CALL, (uint8_t)argc0, n->line);
@@ -983,6 +990,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         int loop_slot = add_local(c, loop_name);
         mark_initialised(c);
         emit(c, OP_VOID, n->line);
+        box_bind(c, loop_slot);   /* the body may set! it (gap G3, flat closures) */
 
         /* Arm the self-tail-call thread-local, consumed by init_compiler
          * inside ir_lower_lambda+ir_emit's own IR_LAMBDA case below --
@@ -993,8 +1001,8 @@ void ir_emit(Compiler *c, IRNode *n) {
         IRNode *loop_lambda = ir_lower_lambda(c, fwd, body,
                                                as_sym(loop_name)->data, n->line);
         ir_emit(c, loop_lambda);
-        emit_ab(c, OP_STORE_LOCAL, (uint8_t)loop_slot, n->line);  /* store closure */
-        emit_ab(c, OP_LOAD_LOCAL,  (uint8_t)loop_slot, n->line);  /* callee */
+        emit_slot_store(c, loop_slot, n->line);  /* store closure */
+        emit_slot_load(c, loop_slot, n->line);   /* callee */
         reserve_pending_slot(c);  /* the callee just loaded, a pending value too */
         /* Re-push a fresh copy of each already-computed init value from
          * its arg_base+i position -- these have no discoverable NAME

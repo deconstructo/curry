@@ -60,6 +60,7 @@
 #include <stdbool.h>
 #include <pthread.h>
 
+#include "port.h"
 #include "compiler.h"
 #include "compiler_internal.h"
 #include "chunk.h"
@@ -882,6 +883,20 @@ void emit_store(Compiler *c, val_t name, int line) {
     emit_constop(c, OP_STORE_GLOBAL, chunk_add_const(c->chunk, name), line);
 }
 
+void emit_slot_store(Compiler *c, int slot, int line) {
+    if (c->locals[slot].boxed) {   /* [value] -> [value, box] -> [] */
+        emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
+        emit(c, OP_BOX_SET, line);
+    } else {
+        emit_ab(c, OP_STORE_LOCAL, (uint8_t)slot, line);
+    }
+}
+
+void emit_slot_load(Compiler *c, int slot, int line) {
+    emit_ab(c, OP_LOAD_LOCAL, (uint8_t)slot, line);
+    if (c->locals[slot].boxed) emit(c, OP_UNBOX, line);
+}
+
 /* ── Parameter list helpers ───────────────────────────────────────────── */
 
 /* Returns arity; -1 if rest param (improper list).
@@ -1650,14 +1665,35 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
  * is compiled twice: the first pass records, per boxable local (numbered in
  * the order they are bound), whether it was captured and whether it was
  * assigned; if any is both, the second pass compiles the same form with
- * those locals boxed. A compile whose second pass binds a different number
- * of locals than the first keeps the first result (unboxed, as before). */
+ * those locals boxed.
+ *
+ * The plan is indexed by bind order, so it fits pass 2 only if pass 2
+ * compiles the same program. It may not: a define-syntax that pass 1
+ * registers is visible to pass 2, including at uses before it in the same
+ * top-level begin (#862), and then pass 2 binds other locals. So pass 2's
+ * code is kept only if every local that pass 2 itself finds captured and
+ * assigned got a box from the plan (an extra box is slower but never
+ * wrong). If not, the form is compiled again with pass 2's own plan: pass 1
+ * has already made its compile-time definitions, so pass 3 compiles the
+ * same program as pass 2 and agrees with it. A form that never agrees is a
+ * compile error that names it (gap G1 in
+ * docs/thoughts/flat-closures-2026-12-21.md). Until 2026-12-22 a pass 2
+ * that bound a different number of locals kept pass 1's unboxed code, and
+ * one that bound the same number of other locals boxed the wrong ones;
+ * with flat closures either would lose a set!. */
 enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 
-/* The results of the compile-time evaluations (macro transformers) a
- * compile makes, in order. Pass 1 records them and pass 2 replays them, so
- * a transformer with a side effect runs once. */
-typedef struct { val_t *v; int n, cap; } CteLog;
+/* The compile-time evaluations (macro transformers) a compile makes, in
+ * order: each expression and its result. Pass 1 records them and later
+ * passes replay them, so a transformer with a side effect runs once. A
+ * result is replayed only to the same expression object (a later pass
+ * compiles the same source pairs): replaying by position gave a macro
+ * another macro's transformer when a pass compiled a different program
+ * (#862, #864). The log is read in order and each entry at most once; an
+ * expression not found ahead of the cursor is evaluated for real. An
+ * expression made by a macro expansion is a new object in each pass, so it
+ * is evaluated again in each later pass. */
+typedef struct { val_t *e, *v; int n, cap; } CteLog;
 
 typedef struct BoxSession {
     int      next_id;      /* ids handed out so far in this pass            */
@@ -1720,23 +1756,35 @@ void box_mark_assigned(Compiler *c, val_t name) {
 }
 
 /* The compile-time evaluations (compile_time_eval in compiler_classic.c):
- * pass 2 replays pass 1's results. Returns true and sets *out when it did. */
-bool box_cte_replay(val_t *out) {
+ * a later pass replays pass 1's results (see CteLog). Returns true and sets
+ * *out when it did. */
+bool box_cte_replay(val_t expr, val_t *out) {
     BoxSession *s = g_box_session;
-    if (!s || !s->plan || !s->log || s->cte_next >= s->log->n) return false;
-    *out = s->log->v[s->cte_next++];
-    return true;
+    if (!s || !s->plan || !s->log) return false;
+    for (int i = s->cte_next; i < s->log->n; i++) {
+        if (s->log->e[i] == expr) {   /* entries skipped over stay unused */
+            *out = s->log->v[i];
+            s->cte_next = i + 1;
+            return true;
+        }
+    }
+    return false;   /* not in the log ahead: evaluate it; the cursor stays */
 }
 
-void box_cte_record(val_t v) {
+void box_cte_record(val_t expr, val_t v) {
     BoxSession *s = g_box_session;
     if (!s || s->plan || !s->log) return;
     if (s->log->n == s->log->cap) {
         int ncap = s->log->cap ? s->log->cap * 2 : 8;
+        val_t *ne = (val_t *)gc_alloc_raw_pinned((size_t)ncap * sizeof(val_t));
         val_t *nv = (val_t *)gc_alloc_raw_pinned((size_t)ncap * sizeof(val_t));
-        if (s->log->v) memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));
-        s->log->v = nv; s->log->cap = ncap;
+        if (s->log->n) {
+            memcpy(ne, s->log->e, (size_t)s->log->n * sizeof(val_t));
+            memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));
+        }
+        s->log->e = ne; s->log->v = nv; s->log->cap = ncap;
     }
+    s->log->e[s->log->n] = expr;
     s->log->v[s->log->n++] = v;
 }
 
@@ -1778,30 +1826,71 @@ static val_t compile_pass(CompilePass body, void *arg, const uint8_t *plan, int 
     return result;
 }
 
-/* Compile with boxes: pass 1, and a pass 2 when a captured, assigned local
- * was found. */
-static val_t compile_boxed(CompilePass body, void *arg) {
-    uint8_t *plan; int ids1;
-    CteLog log = { NULL, 0, 0 };
-    val_t r1 = compile_pass(body, arg, NULL, 0, &log, &plan, &ids1);
-    if (!plan) return r1;
-    uint8_t *plan2; int ids2;
-    val_t r2 = V_VOID;
-    ExnHandler h;
-    bool raised = false;
-    SCM_PROTECT(h, { r2 = compile_pass(body, arg, plan, ids1, &log, &plan2, &ids2); },
-                   { raised = true; });
-    if (raised) {   /* a raise can leave the self-tail state armed for a Compiler that never ran */
-        g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
-    }
-    if (raised || ids2 != ids1) {
+/* No pass agreed with its plan (see above). `form` is what was compiled:
+ * one form, or a script's list of forms. The message shows the start of it
+ * as written. */
+static void box_pass_mismatch(val_t form) __attribute__((noreturn));
+static void box_pass_mismatch(val_t form) {
+    enum { SHOWN = 160 };
+    char shown[SHOWN + 4] = "";
+    val_t port = port_open_output_string();
+    scm_write(form, port);
+    String *str = as_str(port_get_output_string(port));
+    uint32_t n;
+    const char *bytes = str_view(str, &n);
+    uint32_t keep = n <= SHOWN ? n : SHOWN;
+    while (keep < n && keep > 0 && ((unsigned char)bytes[keep] & 0xC0) == 0x80)
+        keep--;                                   /* do not cut a UTF-8 character */
+    if (keep > 0) memcpy(shown, bytes, keep);
+    if (keep < n) memcpy(shown + keep, "...", 4); else shown[keep] = '\0';
+    scm_raise(V_FALSE,
+              "compile: internal error: the compiler could not decide which "
+              "variables of this form need a box, so its code cannot be "
+              "trusted; please report it: %s",
+              shown);
+}
+
+/* Does `plan` (plan_n entries) box every local that `need` (need_n entries,
+ * or NULL for none) says needs a box? */
+static bool plan_covers(const uint8_t *plan, int plan_n, const uint8_t *need, int need_n) {
+    if (!need) return true;
+    for (int i = 0; i < need_n; i++)
+        if (need[i] && !(i < plan_n && plan[i])) return false;
+    return true;
+}
+
+/* Compile with boxes: pass 1, then passes with a plan until one agrees with
+ * its plan (see above). `form` is only for the error message. */
+static val_t compile_boxed(CompilePass body, void *arg, val_t form) {
+    enum { MAX_PASSES = 4 };   /* pass 3 already agrees when pass 2 does not */
+    uint8_t *plan; int plan_n;
+    CteLog log = { NULL, NULL, 0, 0 };
+    val_t result = compile_pass(body, arg, NULL, 0, &log, &plan, &plan_n);
+    if (!plan) return result;
 #ifndef NDEBUG
-        fprintf(stderr, "[compile] box pass %s (ids %d -> %d); keeping the unboxed code\n",
-                raised ? "raised" : "bound a different number of locals", ids1, ids2);
+    /* Test hook (tests/test_box_pass_mismatch.sh): no pass agrees, to reach
+     * the error below. Debug builds only. */
+    static int force = -1;
+    if (force < 0) force = getenv("CURRY_DEBUG_BOX_MISMATCH") != NULL;
 #endif
-        return r1;
+    for (int pass = 2; pass <= MAX_PASSES; pass++) {
+        uint8_t *need; int need_n;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, { result = compile_pass(body, arg, plan, plan_n, &log, &need, &need_n); },
+                       { raised = true; });
+        if (raised) {   /* a raise can leave the self-tail state armed for a Compiler that never ran */
+            g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
+            scm_raise_val(h.exn);   /* this pass's own error, whatever it is */
+        }
+        bool agrees = plan_covers(plan, plan_n, need, need_n);
+#ifndef NDEBUG
+        if (force) agrees = false;
+#endif
+        if (agrees) return result;
+        plan = need; plan_n = need_n;
     }
-    return r2;
+    box_pass_mismatch(form);
 }
 
 typedef struct { val_t expr; } CompileOne;
@@ -1988,7 +2077,7 @@ val_t compiler_compile(val_t expr) {
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
     CompileOne a = { expr };
-    return compile_boxed(compile_one_pass, &a);
+    return compile_boxed(compile_one_pass, &a, expr);
 }
 
 typedef struct { val_t list; } CompileScript;
@@ -2024,5 +2113,5 @@ static val_t compile_script_pass(void *arg) {
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
     CompileScript a = { expr_list };
-    return compile_boxed(compile_script_pass, &a);
+    return compile_boxed(compile_script_pass, &a, expr_list);
 }
