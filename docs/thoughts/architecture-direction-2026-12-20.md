@@ -275,8 +275,8 @@ The estimates are my judgement. After each step, this suite is run again to chec
 
 1. Step 1: should a redefinition of an imported name be an error, or take effect only for code compiled afterwards (the Chez way)? **Decided 2026-12-22: the Chez way.**
 2. Step 4: an allocator of our own under Boehm first, or straight to a collector of our own? **Decided 2026-12-22: an allocator under Boehm first.**
-3. Is the order 1, 2, 3, 4 right, or should step 4 come earlier because simulations on many cores are the goal?
-4. Which programs count as "the simulations"? Two or three real ones would be better benchmarks for the later steps than this suite.
+3. Is the order 1, 2, 3, 4 right, or should step 4 come earlier because simulations on many cores are the goal? **Decided 2026-12-22 (Scáth): step 4 comes earlier.**
+4. Which programs count as "the simulations"? Two or three real ones would be better benchmarks for the later steps than this suite. **Proposed 2026-12-22 (Scáth): the black hole simulation (`examples/blackhole.scm`).** As written it traces its rays on the GPU, and its CPU part (the CAS deriving the Kerr metric) takes 226 ms once; a CPU version of the same ray tracer would be needed to measure curry.
 
 ## 6. How to reproduce
 
