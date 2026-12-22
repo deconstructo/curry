@@ -380,6 +380,11 @@ add_test(NAME scc_hardening
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_hardening.sh
             $<TARGET_FILE:curry>)
 set_tests_properties(scc_hardening PROPERTIES TIMEOUT 300)
+# #859: a script's cache misses when a library it imports, or a file it
+# loads, has changed, or when the library's name resolves to another file.
+add_test(NAME scc_dependencies
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_dependencies.sh
+            $<TARGET_FILE:curry>)
 # Gap G1 (flat closures): the box pass keeps only code whose captured,
 # assigned locals are all boxed (#862's programs included). Its second part
 # uses a hook that exists only in Debug builds and is skipped in others.

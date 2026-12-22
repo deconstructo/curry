@@ -9,7 +9,23 @@
  * The cache is valid when a hash of the source file's contents matches the one
  * recorded at write time, and the Curry version string, the format version,
  * the build ID (a hash of the compiler's sources) and the opcode count are
- * the same as this binary's.
+ * the same as this binary's, and every file the script's code depends on
+ * (below) is unchanged.
+ *
+ * Dependencies (#859): a macro that a script imports from a library, or that
+ * a file it loads defines, is expanded into the script's own cached code. So
+ * each Scheme library file and each file that load reads is recorded, with a
+ * hash taken when it was read, and so is each library name that was looked
+ * for and not found. A cache is refused when one of those files has changed,
+ * when a library name now resolves to a different file (another
+ * CURRY_MODULE_PATH, say) or to a file where there was none, or when a loaded
+ * file's path now leads to another file (a symbolic link). Only the automatic
+ * cache checks them: a .scc named on the command line runs as it is.
+ *
+ * Not recorded: C modules (.so, .dylib), and files whose existence the script
+ * tests for itself (file-exists?). Every file loaded during the run counts,
+ * not only those loaded while compiling, so a script that loads a file it
+ * generates afresh on each run is never served from the cache.
  *
  * Cache location: ~/.cache/curry/<abs-path-mirrored>.scc, and nowhere else.
  * A .scc beside a source file is never picked up automatically (#518); it
@@ -23,6 +39,12 @@
  *   8 bytes    build ID, CURRY_SCC_BUILD_ID (uint64_t, little-endian; v17+)
  *   4 bytes    opcode count, OP_COUNT (uint32_t; v17+)
  *   8 bytes    FNV-1a 64 hash of the source (uint64_t, little-endian)
+ *   4 bytes    number of dependencies (uint32_t; v19+), then for each,
+ *              three strings (u32 length + bytes) and a uint64_t:
+ *                library name ("mylib/m"; empty for a file that load read)
+ *                path the file was opened by (only for a file load read)
+ *                the file's real path (empty: the library was not found)
+ *                FNV-1a 64 hash of the file's contents
  *   4 bytes    number of chunks (uint32_t)
  *   ...        repeated Chunk records
  *   4 bytes    sentinel 0xCAFEBEEF
@@ -38,6 +60,18 @@
    hash.  ok is false when there is no cache to use (no HOME, a pipe, ...). */
 typedef struct { char *path; uint64_t hash; bool ok; } SccKey;
 SccKey scc_key(const char *src_path);
+
+/* #859: record that the code compiled in this process depends on file_path:
+   a Scheme library file found for the library lib_path ("mylib/m"), or, with
+   lib_path NULL, a file that load read.  fd is the descriptor it was opened
+   on; call this before any of it is read.  The hash is read through fd, so it
+   is of the file that is read, and a change made while it is read only costs
+   a cache miss later. */
+void scc_note_dep(const char *lib_path, const char *file_path, int fd);
+
+/* #859: record that no file was found for the library lib_path.  The cache
+   misses once one is. */
+void scc_note_absent(const char *lib_path);
 
 /* Write chunks to the cache named by key.  Silent on any error. */
 void scc_write_key(SccKey *key, Chunk **chunks, int n_chunks);
