@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797897344197,
+  "lastUpdate": 1797903144036,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -36429,6 +36429,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 49.571,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dfa48daa1ff314a6d92a89219ef9a6d0a40febd0",
+          "message": "Merge pull request #865 from deconstructo/feat/flat-closure-gaps\n\nFlat closures: close gaps G1 to G4; fix the box pass's replay (#864)",
+          "timestamp": "2026-12-22T12:31:36+11:00",
+          "tree_id": "f4cddeb73c3a695fc6c462e51b2a0cccce8c7446",
+          "url": "https://github.com/deconstructo/curry/commit/dfa48daa1ff314a6d92a89219ef9a6d0a40febd0"
+        },
+        "date": 1797903142028,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 19.857,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 7.082,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 195.767,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 186.417,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 62.676,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 100.459,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 91.054,
             "unit": "ms"
           }
         ]
