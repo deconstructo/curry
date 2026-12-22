@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797972253104,
+  "lastUpdate": 1797972876051,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37078,6 +37078,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 69.233,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4b4614b1a6b2e30b30db62a2d9b578762c3d5b05",
+          "message": "Merge pull request #894 from deconstructo/fix/754-size-races\n\nSize and race fixes: string ports, rpi, list->Xvector, string views",
+          "timestamp": "2026-12-23T07:53:48+11:00",
+          "tree_id": "3e24d22525b9b3331e5b55cb45cedebe8fced3f5",
+          "url": "https://github.com/deconstructo/curry/commit/4b4614b1a6b2e30b30db62a2d9b578762c3d5b05"
+        },
+        "date": 1797972873718,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.834,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.828,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 142.334,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 152.863,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 63.158,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 80.941,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 68.005,
             "unit": "ms"
           }
         ]
