@@ -297,6 +297,18 @@ if(BUILD_FFI)
   add_test(NAME mariadb      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/mariadb_tests.scm)
   add_test(NAME postgres     COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/postgres_tests.scm)
 endif()
+# #762: the C module API accessors check types and indexes. A small C module
+# calls each accessor on whatever it is given, with no checks of its own.
+add_library(apitest MODULE ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/api_accessors/apitest.c)
+target_include_directories(apitest PRIVATE ${CMAKE_SOURCE_DIR}/include)
+set_target_properties(apitest PROPERTIES PREFIX "" SUFFIX ".so"
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fixture-mods)
+if(APPLE)
+  target_link_options(apitest PRIVATE -undefined dynamic_lookup)
+endif()
+add_test(NAME api_accessors COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/api_accessor_tests.scm)
+set_tests_properties(api_accessors PROPERTIES
+  ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_CURRENT_BINARY_DIR}/fixture-mods")
 add_test(NAME hash_tables_srfi COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/hash_tables_srfi_tests.scm)
 add_test(NAME timespec COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/timespec_tests.scm)
 add_test(NAME srfi_receive_assume_optional COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_receive_assume_optional_tests.scm)

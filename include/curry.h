@@ -88,12 +88,25 @@ bool       curry_is_number(curry_val v);
  * rationals/etc a module has no other way to introspect through this
  * API. Lossy where the exact value doesn't fit a double exactly (same
  * tradeoff as Scheme's own exact->inexact). Returns NAN (not a raised
- * error) if v isn't a number — matching every other accessor in this
- * header, which assume the caller already checked the type. Check
- * curry_is_number(v) first if you need to distinguish "wasn't a number"
- * from a legitimate NaN input. */
+ * error) if v isn't a number. Check curry_is_number(v) first if you need
+ * to distinguish "wasn't a number" from a legitimate NaN input. */
 double     curry_number_to_double(curry_val v);
 
+/* ---- Accessors ----
+ *
+ * Each accessor below checks the value's type (and an index, where it takes
+ * one) and raises a Scheme error that names it when the value is wrong
+ * (#762): a wrong argument that a module did not check is an error, not a
+ * crash. curry_float accepts a fixnum or a flonum; use curry_number_to_double
+ * for other numbers. curry_bool accepts any value.
+ *
+ * The error is raised like curry_error: fine inside a CurryFn or a
+ * curry_apply, but in an embedding program with no Scheme handler around
+ * the call it ends the process with the message.
+ *
+ * The _unchecked forms do no checking, as these accessors did before: use
+ * them only where the type (and index) is already known, in a loop that has
+ * checked, for example. A wrong value there is undefined behaviour. */
 intptr_t   curry_fixnum(curry_val v);
 double     curry_float(curry_val v);
 bool       curry_bool(curry_val v);
@@ -110,6 +123,15 @@ uint32_t   curry_string_length(curry_val v);
 const char *curry_symbol(curry_val v);
 curry_val  curry_car(curry_val v);
 curry_val  curry_cdr(curry_val v);
+
+intptr_t    curry_fixnum_unchecked(curry_val v);
+double      curry_float_unchecked(curry_val v);
+uint32_t    curry_char_unchecked(curry_val v);
+const char *curry_string_unchecked(curry_val v);
+uint32_t    curry_string_length_unchecked(curry_val v);
+const char *curry_symbol_unchecked(curry_val v);
+curry_val   curry_car_unchecked(curry_val v);
+curry_val   curry_cdr_unchecked(curry_val v);
 
 /* ---- Calling Scheme from C ---- */
 curry_val  curry_apply(curry_val proc, int argc, curry_val *argv);
@@ -143,6 +165,9 @@ curry_val  curry_make_vector(uint32_t len, curry_val fill);
 uint32_t   curry_vector_length(curry_val v);
 curry_val  curry_vector_ref(curry_val v, uint32_t i);
 void       curry_vector_set(curry_val v, uint32_t i, curry_val val);
+uint32_t   curry_vector_length_unchecked(curry_val v);
+curry_val  curry_vector_ref_unchecked(curry_val v, uint32_t i);
+void       curry_vector_set_unchecked(curry_val v, uint32_t i, curry_val val);
 
 curry_val  curry_make_bytevector(uint32_t len, uint8_t fill);
 uint32_t   curry_bytevector_length(curry_val v);
@@ -156,6 +181,10 @@ void       curry_bytevector_set(curry_val v, uint32_t i, uint8_t b);
  * mutate through curry_bytevector_set, not this pointer, so GC write
  * barriers (if any are ever added) aren't bypassed. */
 const uint8_t *curry_bytevector_data(curry_val v);
+uint32_t   curry_bytevector_length_unchecked(curry_val v);
+uint8_t    curry_bytevector_ref_unchecked(curry_val v, uint32_t i);
+void       curry_bytevector_set_unchecked(curry_val v, uint32_t i, uint8_t b);
+const uint8_t *curry_bytevector_data_unchecked(curry_val v);
 
 /* ---- Handles to C objects ----
  *
