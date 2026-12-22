@@ -165,8 +165,9 @@ static curry_val fn_bind(int ac, curry_val *av, void *ud) {
     else if (curry_is_string(val)) {
         /* Explicit length, not -1 (strlen): a bound string can itself
          * contain embedded NUL bytes, which -1 would silently truncate at. */
-        sqlite3_bind_text(w->stmt, idx, curry_string(val),
-                           (int)curry_string_length(val), SQLITE_TRANSIENT);
+        uint32_t n;
+        const char *s = curry_string_view(val, &n);
+        sqlite3_bind_text64(w->stmt, idx, s, n, SQLITE_TRANSIENT, SQLITE_UTF8);
     }
     /* No catch-all case existed here before: #t, a symbol, a pair, a
      * vector, a bytevector -- anything not matched by one of the

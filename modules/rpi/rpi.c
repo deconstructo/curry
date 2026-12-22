@@ -320,7 +320,11 @@ static curry_val fn_i2c_read(int ac, curry_val *av, void *ud) {
     int fd   = get_i2c(av[0], "i2c-read");
     int addr = (int)checked_fixnum(av[1], 2, "i2c-read");
     int reg  = (int)checked_fixnum(av[2], 3, "i2c-read");
-    int n    = (int)checked_fixnum(av[3], 4, "i2c-read");
+    /* Checked before any cast or allocation: a negative count passed the
+     * old "> 256" check and read up to SIZE_MAX bytes into buf (#754). */
+    intptr_t nn = checked_fixnum(av[3], 4, "i2c-read");
+    if (nn < 0 || nn > 256) curry_error("i2c-read: nbytes must be 0 to 256");
+    int n = (int)nn;
 
     if (ioctl(fd, I2C_SLAVE, addr) < 0)
         curry_error("i2c-read: cannot select addr 0x%02x: %s", addr, strerror(errno));
@@ -329,9 +333,8 @@ static curry_val fn_i2c_read(int ac, curry_val *av, void *ud) {
     if (write(fd, &reg_byte, 1) != 1)
         curry_error("i2c-read: register write failed: %s", strerror(errno));
 
-    curry_val bv = curry_make_bytevector(n, 0);
+    curry_val bv = curry_make_bytevector((uint32_t)n, 0);
     uint8_t buf[256];
-    if (n > 256) curry_error("i2c-read: nbytes too large (max 256)");
     if (read(fd, buf, (size_t)n) != n)
         curry_error("i2c-read: read failed: %s", strerror(errno));
     for (int i = 0; i < n; i++)
@@ -347,14 +350,18 @@ static curry_val fn_i2c_write(int ac, curry_val *av, void *ud) {
     int reg  = (int)checked_fixnum(av[2], 3, "i2c-write");
 
     if (!curry_is_bytevector(av[3])) curry_error("i2c-write: data must be bytevector");
-    int dlen = (int)curry_bytevector_length(av[3]);
+    /* Refused: the copy below stopped at 256 bytes, but the write sent
+     * dlen + 1, reading past buf (#754). */
+    uint32_t blen = curry_bytevector_length(av[3]);
+    if (blen > 256) curry_error("i2c-write: data too large (max 256 bytes)");
+    int dlen = (int)blen;
 
     if (ioctl(fd, I2C_SLAVE, addr) < 0)
         curry_error("i2c-write: cannot select addr 0x%02x: %s", addr, strerror(errno));
 
     uint8_t buf[257];
     buf[0] = (uint8_t)reg;
-    for (int i = 0; i < dlen && i < 256; i++)
+    for (int i = 0; i < dlen; i++)
         buf[i + 1] = curry_bytevector_ref(av[3], (uint32_t)i);
 
     if (write(fd, buf, (size_t)(dlen + 1)) != dlen + 1)
@@ -425,18 +432,20 @@ static curry_val fn_spi_transfer(int ac, curry_val *av, void *ud) {
     int fd = get_spi(av[0], "spi-transfer");
     if (!curry_is_bytevector(av[1])) curry_error("spi-transfer: tx must be bytevector");
 
-    int len = (int)curry_bytevector_length(av[1]);
+    /* Unsigned: (int) of a length of 2^31 or more went negative, passed
+     * the check and reached memset (#754). */
+    uint32_t len = curry_bytevector_length(av[1]);
     uint8_t tx[4096], rx[4096];
-    if (len > 4096) curry_error("spi-transfer: bytevector too large (max 4096)");
+    if (len > sizeof tx) curry_error("spi-transfer: bytevector too large (max 4096)");
 
-    for (int i = 0; i < len; i++)
+    for (uint32_t i = 0; i < len; i++)
         tx[i] = curry_bytevector_ref(av[1], (uint32_t)i);
     memset(rx, 0, (size_t)len);
 
     struct spi_ioc_transfer xfer = {
         .tx_buf        = (unsigned long)tx,
         .rx_buf        = (unsigned long)rx,
-        .len           = (uint32_t)len,
+        .len           = len,
         .speed_hz      = 0,   /* use device default */
         .delay_usecs   = 0,
         .bits_per_word = 8,
@@ -446,8 +455,8 @@ static curry_val fn_spi_transfer(int ac, curry_val *av, void *ud) {
         curry_error("spi-transfer: ioctl failed: %s", strerror(errno));
 
     curry_val bv = curry_make_bytevector(len, 0);
-    for (int i = 0; i < len; i++)
-        curry_bytevector_set(bv, (uint32_t)i, rx[i]);
+    for (uint32_t i = 0; i < len; i++)
+        curry_bytevector_set(bv, i, rx[i]);
     return bv;
 }
 

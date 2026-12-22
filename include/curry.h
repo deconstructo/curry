@@ -120,6 +120,12 @@ const char *curry_string(curry_val v);    /* pointer into GC heap */
  * this length explicitly with a length-aware API instead wherever a
  * module can't rule that out. */
 uint32_t   curry_string_length(curry_val v);
+/* A string's bytes and their length, read together (#754). Use it wherever
+ * both are needed: another thread's string-set! can give a string a new
+ * buffer, and separate curry_string and curry_string_length calls may then
+ * return the old pointer with the new, longer length. The bytes are
+ * followed by a NUL. */
+const char *curry_string_view(curry_val v, uint32_t *len_out);
 const char *curry_symbol(curry_val v);
 curry_val  curry_car(curry_val v);
 curry_val  curry_cdr(curry_val v);

@@ -13,6 +13,7 @@
 #include "object.h"
 #include "gc.h"
 #include "numeric.h"
+#include "builtins.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -170,13 +171,21 @@ static val_t fn_f64vector_to_list(int ac, val_t *av, void *ud) {
 
 static val_t fn_list_to_f64vector(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    uint32_t n = 0;
+    /* #754: a circular list hung the count, and the second walk had no
+     * bound, so a list that another thread extended in between wrote past
+     * the vector. */
     val_t lst = av[0];
-    for (val_t p = lst; vis_pair(p); p = vcdr(p)) n++;
+    int len = scm_list_length(lst);
+    if (len < 0) curry_error("list->f64vector: not a proper list");
+    uint32_t n = (uint32_t)len;
     val_t r = alloc_f64v(n);
     double *d = as_f64v(r)->data;
-    for (uint32_t i = 0; vis_pair(lst); lst = vcdr(lst), i++)
+    uint32_t i = 0;
+    for (; i < n && vis_pair(lst); lst = vcdr(lst), i++)
         d[i] = to_dbl(vcar(lst), "list->f64vector");
+    /* A list another thread shortened meanwhile: the allocation is not
+     * zeroed, so the rest must be. */
+    if (i < n) memset(d + i, 0, (size_t)(n - i) * sizeof *d);
     return r;
 }
 

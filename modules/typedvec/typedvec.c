@@ -17,6 +17,7 @@
 #include "object.h"
 #include "gc.h"
 #include "numeric.h"
+#include "builtins.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -266,12 +267,13 @@ static val_t fn_typedvector_to_list(int ac, val_t *av, void *ud) {
 static val_t fn_list_to_typedvector(int ac, val_t *av, void *ud) {
     (void)ac; TVKind kind = ud_kind(ud);
     char ctx[28]; snprintf(ctx, sizeof(ctx), "list->%svector", TV_INFO[kind].prefix);
-    int n = 0;
-    for (val_t p = av[0]; curry_is_pair(p); p = curry_cdr(p)) n++;
+    /* #754: as list->f64vector: a proper list, and a bounded second walk. */
+    int n = scm_list_length(av[0]);
+    if (n < 0) curry_error("%s: not a proper list", ctx);
     val_t r = alloc_typedvec(kind, (uint32_t)n);
     TypedVec *tv = as_typedvec(r);
     uint32_t i = 0;
-    for (val_t p = av[0]; curry_is_pair(p); p = curry_cdr(p), i++)
+    for (val_t p = av[0]; i < (uint32_t)n && curry_is_pair(p); p = curry_cdr(p), i++)
         tv_set(tv, i, curry_car(p), ctx);
     return r;
 }

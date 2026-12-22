@@ -220,6 +220,7 @@ add_test(NAME bitwise       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME eval_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_environment_tests.scm)
 add_test(NAME syntax_circular COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_circular_tests.scm)
 add_test(NAME include COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/include_tests.scm)
+add_test(NAME port_direction COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/port_direction_tests.scm)   # #890
 add_test(NAME port_parameters COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/port_parameters_tests.scm)
 add_test(NAME reader_lists COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_lists_tests.scm)
 add_test(NAME member_assoc_compare COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/member_assoc_compare_tests.scm)
@@ -744,7 +745,8 @@ add_test(NAME index_range COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR
 if(BUILD_MODULE_TYPEDVEC AND TARGET curry_typedvec AND BUILD_MODULE_F64VECTOR AND TARGET curry_f64vector)
     # (srfi 4) imports both (curry typedvec) and (curry f64vector).
     add_test(NAME typedvec COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/typedvec_tests.scm)
-    set_tests_properties(typedvec PROPERTIES
+    # TIMEOUT: list->Xvector of a circular list hung before #754.
+    set_tests_properties(typedvec PROPERTIES TIMEOUT 60
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
     add_test(NAME index_range_typedvec COMMAND curry --clear-cache
              ${CMAKE_CURRENT_SOURCE_DIR}/index_range_typedvec_tests.scm)

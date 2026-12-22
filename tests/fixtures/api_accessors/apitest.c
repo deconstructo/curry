@@ -10,6 +10,13 @@ static curry_val f_fixnum(int ac, curry_val *av, void *ud) { (void)ac; (void)ud;
 static curry_val f_float(int ac, curry_val *av, void *ud) { (void)ac; (void)ud; return curry_make_float(curry_float(av[0])); }
 static curry_val f_char(int ac, curry_val *av, void *ud) { (void)ac; (void)ud; return curry_make_fixnum(curry_char(av[0])); }
 static curry_val f_string(int ac, curry_val *av, void *ud) { (void)ac; (void)ud; return curry_make_string(curry_string(av[0])); }
+/* #754: the bytes and the length from one call, returned as (length . first-byte). */
+static curry_val f_string_view(int ac, curry_val *av, void *ud) {
+    (void)ac; (void)ud;
+    uint32_t n;
+    const char *s = curry_string_view(av[0], &n);
+    return curry_make_pair(curry_make_fixnum(n), curry_make_fixnum(n ? (unsigned char)s[0] : -1));
+}
 static curry_val f_string_length(int ac, curry_val *av, void *ud) { (void)ac; (void)ud; return curry_make_fixnum(curry_string_length(av[0])); }
 static curry_val f_symbol(int ac, curry_val *av, void *ud) { (void)ac; (void)ud; return curry_make_string(curry_symbol(av[0])); }
 static curry_val f_vector_ref(int ac, curry_val *av, void *ud) {
@@ -43,6 +50,7 @@ void curry_module_init(CurryVM *vm) {
     curry_define_fn(vm, "api-char", f_char, 1, 1, NULL);
     curry_define_fn(vm, "api-string", f_string, 1, 1, NULL);
     curry_define_fn(vm, "api-string-length", f_string_length, 1, 1, NULL);
+    curry_define_fn(vm, "api-string-view", f_string_view, 1, 1, NULL);
     curry_define_fn(vm, "api-symbol", f_symbol, 1, 1, NULL);
     curry_define_fn(vm, "api-vector-ref", f_vector_ref, 2, 2, NULL);
     curry_define_fn(vm, "api-vector-set", f_vector_set, 3, 3, NULL);

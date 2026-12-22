@@ -175,7 +175,9 @@ static void resp_arg_cstr(RedisConn *c, const char *s) {
  * still correct (and fine) for our OWN literal ASCII command names like
  * "SET"/"GET", which can never contain one. */
 static void resp_arg_val(RedisConn *c, curry_val v) {
-    resp_arg(c, curry_string(v), curry_string_length(v));
+    uint32_t n;
+    const char *s = curry_string_view(v, &n);   /* one consistent pair (#754) */
+    resp_arg(c, s, n);
 }
 
 static void resp_arg_int(RedisConn *c, long long n) {
