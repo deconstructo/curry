@@ -40,6 +40,7 @@
 #include "symbolic.h"
 #include "surreal.h"
 #include "profiling.h"
+#include "builtins.h"
 #include "scc.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1471,12 +1472,15 @@ val_t make_values_from_arr(int argc, val_t *arr) {
 }
 
 val_t make_values_from_list(val_t lst) {
-    int n = 0;
-    for (val_t p = lst; vis_pair(p); p = vcdr(p)) n++;
+    /* #892: a proper list, and the second walk bounded by the count: a
+     * list that grew in between was written past the object. */
+    int n = scm_list_length(lst);
+    if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "values: not a proper list");
     Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)n * sizeof(val_t));
-    mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = (uint32_t)n;
+    mv->hdr.type = T_VALUES; mv->hdr.flags = 0;
     int i = 0;
-    for (val_t p = lst; vis_pair(p); p = vcdr(p)) mv->vals[i++] = vcar(p);
+    for (val_t p = lst; vis_pair(p) && i < n; p = vcdr(p)) mv->vals[i++] = vcar(p);
+    mv->count = (uint32_t)i;   /* fewer if it shrank */
     return vptr(mv);
 }
 

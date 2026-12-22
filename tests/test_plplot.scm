@@ -591,6 +591,13 @@
        (raises? (lambda () (plot-3d-surface '(1 2) '(1 2) '((1 2) (3 4 5 6 7 8))))) #t)
 (check "z rows: a shorter later row raises too"
        (raises? (lambda () (plot-3d-mesh '(1 2) '(1 2) '((1 2) (3))))) #t)
+;; #892: a circular list hung the count.
+(define circ-pl (list 1 2))
+(set-cdr! (cdr circ-pl) circ-pl)
+(check "a circular data list raises"
+       (raises? (lambda () (plot-line circ-pl '(1 2)))) #t)
+(check "a circular z row raises"
+       (raises? (lambda () (plot-3d-mesh '(1 2) '(1 2) (list '(1 2) circ-pl)))) #t)
 (plot-end)
 
 (unless (get-environment-variable "CURRY_KEEP_TEST_OUTPUT")

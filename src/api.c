@@ -446,6 +446,7 @@ void curry_gc_thread_unpark(void) { gc_thread_unpark(); }
 
 /* ---- List helpers ---- */
 
+int curry_list_length(curry_val v) { return scm_list_length(v); }
 curry_val curry_list(int n, ...) {
     va_list ap;
     va_start(ap, n);

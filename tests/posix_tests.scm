@@ -283,6 +283,22 @@
          (process-kill (cons 'process (vector "not-a-pid" #f #f #f #f #f))))
        'raised)
 
+;;; #892: the argument list and #:env are proper lists. A circular one hung
+;;; the count, and the second walk wrote past the array if the list grew.
+(define (posix-raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(define circ-args (list "a" "b"))
+(set-cdr! (cdr circ-args) circ-args)
+(check "process-start: a circular argument list raises"
+       (posix-raises? (lambda () (process-start "/bin/echo" circ-args))) #t)
+(define circ-env (list (cons "A" "1")))
+(set-cdr! circ-env circ-env)
+(check "process-start: a circular #:env raises"
+       (posix-raises? (lambda () (process-start "/bin/echo" '() #:env circ-env))) #t)
+(let ((h (process-start "/bin/echo" '("x" "y"))))
+  (check "process-start: a proper argument list still works"
+         (read-line (process-stdout h)) "x y")
+  (process-wait h))
+
 ;;; Summary
 
 (newline)

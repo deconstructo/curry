@@ -212,9 +212,12 @@ static void ps_struct_hdr(PSBuf *b, uint8_t tag, size_t fields) {
 
 static void ps_from_scheme(PSBuf *b, curry_val v);
 
+/* #892: the count goes into the message header before the elements, so a
+ * circular list (which hung the plain loop) is refused, and every walk that
+ * writes elements stops at the count. */
 static int scheme_list_len(curry_val lst) {
-    int n = 0;
-    while (curry_is_pair(lst)) { n++; lst = curry_cdr(lst); }
+    int n = curry_list_length(lst);
+    if (n < 0) curry_error("neo4j: expected a proper list");
     return n;
 }
 
@@ -227,16 +230,16 @@ static void ps_from_scheme(PSBuf *b, curry_val v) {
     if (curry_is_symbol(v)) { ps_cstr(b, curry_symbol(v)); return; }
     if (curry_is_pair(v)) {
         /* alist detection: non-nil list where every car is a pair */
+        int n = scheme_list_len(v);
         curry_val probe = v; bool is_alist = true;
-        while (curry_is_pair(probe)) {
+        for (int i = 0; i < n && curry_is_pair(probe); i++) {
             if (!curry_is_pair(curry_car(probe))) { is_alist = false; break; }
             probe = curry_cdr(probe);
         }
         if (is_alist) {
-            int n = scheme_list_len(v);
             ps_map_hdr(b, (size_t)n);
             curry_val p = v;
-            while (curry_is_pair(p)) {
+            for (int i = 0; i < n && curry_is_pair(p); i++) {
                 curry_val kv = curry_car(p);
                 curry_val k = curry_car(kv), val2 = curry_cdr(kv);
                 if (curry_is_symbol(k)) ps_cstr(b, curry_symbol(k));
@@ -245,9 +248,8 @@ static void ps_from_scheme(PSBuf *b, curry_val v) {
                 p = curry_cdr(p);
             }
         } else {
-            int n = scheme_list_len(v);
             ps_list_hdr(b, (size_t)n);
-            while (curry_is_pair(v)) {
+            for (int i = 0; i < n && curry_is_pair(v); i++) {
                 ps_from_scheme(b, curry_car(v));
                 v = curry_cdr(v);
             }
@@ -738,7 +740,7 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     /* params */
     ps_map_hdr(&run, (size_t)nparams);
     curry_val p = params_alist;
-    while (curry_is_pair(p)) {
+    for (int i = 0; i < nparams && curry_is_pair(p); i++) {
         curry_val kv = curry_car(p);
         curry_val k = curry_car(kv), v = curry_cdr(kv);
         if (curry_is_symbol(k))      ps_cstr(&run, curry_symbol(k));

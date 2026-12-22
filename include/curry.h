@@ -234,6 +234,12 @@ curry_val  curry_make_octonion(const double e[8]);
 
 /* ---- List building helpers ---- */
 curry_val  curry_list(int n, ...);  /* curry_list(3, a, b, c) -> (a b c) */
+/* The number of elements of a proper list; -1 for an improper or circular
+ * list or any other value (#892). Count with this, not a loop over
+ * curry_cdr, which never ends on a circular list; and when walking the list
+ * again afterwards, stop after that many elements: another thread may have
+ * lengthened it meanwhile. */
+int        curry_list_length(curry_val v);
 
 /* Package argc values as an R7RS multiple-values object, the same
  * representation (values a b c) produces -- a caller using
