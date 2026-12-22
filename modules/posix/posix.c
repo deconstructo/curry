@@ -524,15 +524,16 @@ static void do_spawn(const char *fn, const char *program, curry_val arg_list,
 
     extern char **environ;
     if (curry_is_true(env)) {
-        if (!curry_is_pair(env) && !curry_is_nil(env))
-            curry_error("posix: %s: #:env must be an alist of (string . string) pairs", fn);
-        int n = curry_list_length(env);   /* #892, as for argv */
+        /* #892, as for argv. A value that is not a list at all (#:env 5) is
+         * refused here too, after the clean-up; the check that stood before
+         * this one leaked argv and the six pipe descriptors. */
+        int n = curry_list_length(env);
         if (n < 0) {
             free(argv); argv = NULL;
             close(in_pipe[0]); close(in_pipe[1]);
             close(out_pipe[0]); close(out_pipe[1]);
             close(err_pipe[0]); close(err_pipe[1]);
-            curry_error("posix: %s: #:env must be a proper list", fn);
+            curry_error("posix: %s: #:env must be an alist of (string . string) pairs", fn);
         }
         envp = (char **)malloc((size_t)(n + 1) * sizeof(char *));
         if (!envp) goto fail_oom;

@@ -171,6 +171,11 @@ proper lists as arrays, booleans, fixnums, flonums, strings, and symbols
 are each encoded to their PackStream equivalents. Symbols are encoded as
 strings. `'()` encodes as Null.
 
+A parameter list or alist that is not a proper list (a dotted pair such as
+`(1 . 2)` as a value, or a circular list) raises an error, as does a value
+nested more than 256 lists deep. Before #892 a dotted pair was encoded as
+the elements before the dot, and a circular list hung.
+
 ## Examples
 
 ### Populate and query a social graph

@@ -221,7 +221,26 @@ static int scheme_list_len(curry_val lst) {
     return n;
 }
 
-static void ps_from_scheme(PSBuf *b, curry_val v) {
+/* Nested lists and alists deeper than this are refused: a list that holds
+ * itself through its car ((set-car! l l)) recursed until the C stack
+ * overflowed (#892). */
+#define PS_MAX_DEPTH 256
+
+/* The elements of the proper list v, copied into a vector before anything is
+ * written: the map or list header carries the count, so the elements written
+ * after it must be exactly those (another thread may change the list while
+ * it is encoded) (#892). */
+static curry_val ps_snapshot(curry_val v) {
+    int n = scheme_list_len(v);
+    curry_val vec = curry_make_vector((uint32_t)n, curry_nil());
+    uint32_t i = 0;
+    for (curry_val p = v; i < (uint32_t)n && curry_is_pair(p); p = curry_cdr(p), i++)
+        curry_vector_set(vec, i, curry_car(p));
+    if (i < (uint32_t)n) curry_error("neo4j: a list changed while it was encoded");
+    return vec;
+}
+
+static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
     if (curry_is_nil(v))    { ps_null(b); return; }
     if (curry_is_bool(v))   { ps_bool(b, curry_bool(v)); return; }
     if (curry_is_fixnum(v)) { ps_int(b, (int64_t)curry_fixnum(v)); return; }
@@ -229,35 +248,34 @@ static void ps_from_scheme(PSBuf *b, curry_val v) {
     if (curry_is_string(v)) { ps_cstr(b, curry_string(v)); return; }
     if (curry_is_symbol(v)) { ps_cstr(b, curry_symbol(v)); return; }
     if (curry_is_pair(v)) {
+        if (depth >= PS_MAX_DEPTH)
+            curry_error("neo4j: a parameter is nested more than %d deep", PS_MAX_DEPTH);
+        curry_val vec = ps_snapshot(v);
+        uint32_t n = curry_vector_length(vec);
         /* alist detection: non-nil list where every car is a pair */
-        int n = scheme_list_len(v);
-        curry_val probe = v; bool is_alist = true;
-        for (int i = 0; i < n && curry_is_pair(probe); i++) {
-            if (!curry_is_pair(curry_car(probe))) { is_alist = false; break; }
-            probe = curry_cdr(probe);
-        }
+        bool is_alist = true;
+        for (uint32_t i = 0; i < n; i++)
+            if (!curry_is_pair(curry_vector_ref(vec, i))) { is_alist = false; break; }
         if (is_alist) {
             ps_map_hdr(b, (size_t)n);
-            curry_val p = v;
-            for (int i = 0; i < n && curry_is_pair(p); i++) {
-                curry_val kv = curry_car(p);
+            for (uint32_t i = 0; i < n; i++) {
+                curry_val kv = curry_vector_ref(vec, i);
                 curry_val k = curry_car(kv), val2 = curry_cdr(kv);
                 if (curry_is_symbol(k)) ps_cstr(b, curry_symbol(k));
-                else ps_from_scheme(b, k);
-                ps_from_scheme(b, val2);
-                p = curry_cdr(p);
+                else ps_from_scheme_d(b, k, depth + 1);
+                ps_from_scheme_d(b, val2, depth + 1);
             }
         } else {
             ps_list_hdr(b, (size_t)n);
-            for (int i = 0; i < n && curry_is_pair(v); i++) {
-                ps_from_scheme(b, curry_car(v));
-                v = curry_cdr(v);
-            }
+            for (uint32_t i = 0; i < n; i++)
+                ps_from_scheme_d(b, curry_vector_ref(vec, i), depth + 1);
         }
         return;
     }
     curry_error("neo4j: cannot encode Scheme value as PackStream parameter");
 }
+
+static void ps_from_scheme(PSBuf *b, curry_val v) { ps_from_scheme_d(b, v, 0); }
 
 /* ---- Bolt chunked framing -----------------------------------------------*/
 
@@ -731,7 +749,8 @@ static NeoConn *bolt_connect(const char *host, int port,
  */
 static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_alist) {
     /* Count params */
-    int nparams = scheme_list_len(params_alist);
+    curry_val params = ps_snapshot(params_alist);   /* #892: the header's count */
+    int nparams = (int)curry_vector_length(params);
 
     /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map} */
     PSBuf run = {0};
@@ -739,15 +758,13 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     ps_cstr(&run, cypher);
     /* params */
     ps_map_hdr(&run, (size_t)nparams);
-    curry_val p = params_alist;
-    for (int i = 0; i < nparams && curry_is_pair(p); i++) {
-        curry_val kv = curry_car(p);
+    for (int i = 0; i < nparams; i++) {
+        curry_val kv = curry_vector_ref(params, (uint32_t)i);
         curry_val k = curry_car(kv), v = curry_cdr(kv);
         if (curry_is_symbol(k))      ps_cstr(&run, curry_symbol(k));
         else if (curry_is_string(k)) ps_cstr(&run, curry_string(k));
         else curry_error("neo4j-run: param key must be symbol or string");
         ps_from_scheme(&run, v);
-        p = curry_cdr(p);
     }
     /* metadata (empty) */
     ps_map_hdr(&run, 0);

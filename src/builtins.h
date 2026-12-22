@@ -76,6 +76,10 @@ void builtins_srfi_register(val_t env);
 val_t scm_cons(val_t car, val_t cdr);
 val_t scm_list(int n, ...);         /* (list a b c ...) */
 int   scm_list_length(val_t lst);   /* -1 if improper */
+/* The car of p, the next pair of a list whose length was taken earlier; raises
+ * if p is not a pair: another thread shortened the list meanwhile, and vcar
+ * of a non-pair reads through an immediate value (#892). */
+val_t list_next_car(val_t p, const char *who);
 val_t scm_call_cc(val_t proc);
 /* The list arguments of map, for-each and the like (builtins.c). */
 void  scm_check_list_args(const char *who, int nlists, val_t *lists);

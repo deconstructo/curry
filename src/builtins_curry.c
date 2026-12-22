@@ -194,7 +194,7 @@ static val_t prim_sym_expr_list(int ac, val_t *av, void *ud) {
     val_t *items = (val_t *)gc_alloc_obj(sizeof(val_t) * (size_t)(n + 1));
     items[0] = av[0];
     val_t p = av[1];
-    for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = vcar(p);
+    for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = list_next_car(p, "sym-expr-list");
     return prim_sym_expr(n + 1, items, ud);
 }
 static val_t prim_sym_expr_nargs(int ac, val_t *av, void *ud) {
@@ -1554,7 +1554,7 @@ static bool under_exception_handler(void) {
 static val_t map_pool(const char *who, val_t proc, val_t lst, int n) {
     val_t *elems   = gc_alloc_raw_pinned(n * sizeof(val_t));
     val_t *results = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, who); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1682,7 +1682,7 @@ static val_t prim_reduce(int ac, val_t *av, void *ud) {
     if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_reduce_seq(ac, av, ud);
 
     val_t *elems = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "reduce"); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1739,7 +1739,7 @@ static val_t prim_for_each_par(int ac, val_t *av, void *ud) {
         return V_VOID;
     }
     val_t *elems = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "for-each"); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);

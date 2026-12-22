@@ -57,6 +57,11 @@ val_t scm_cons(val_t car, val_t cdr) {
     return vptr(p);
 }
 
+val_t list_next_car(val_t p, const char *who) {
+    if (!vis_pair(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the list changed while it was read", who);
+    return vcar(p);
+}
+
 int scm_list_length(val_t lst) {
     /* -1 for anything that is not a proper list: an improper list, a non-list
      * value, or a circular list (found by advancing a second pointer at half
@@ -1703,7 +1708,7 @@ static val_t prim_list_to_vector(int ac, val_t *av, void *ud) {
     if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list->vector: not a proper list");
     Vector *v=CURRY_NEW_FLEX(Vector,(uint32_t)n);
     v->hdr.type=T_VECTOR; v->hdr.flags=0; v->len=(uint32_t)n;
-    val_t lst=av[0]; for(int i=0;i<n;i++){v->data[i]=vcar(lst);lst=vcdr(lst);}
+    val_t lst=av[0]; for(int i=0;i<n;i++){v->data[i]=list_next_car(lst, "list->vector");lst=vcdr(lst);}
     return vptr(v);
 }
 static val_t prim_vector_fill(int ac, val_t *av, void *ud) {
@@ -3130,7 +3135,7 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
     for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
     val_t f = av[1];
-    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = vcar(f); f = vcdr(f); }
+    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = list_next_car(f, "make-record-type"); f = vcdr(f); }
     return vptr(rtd);
 }
 
