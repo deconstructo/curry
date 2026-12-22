@@ -1,6 +1,6 @@
 # Flat closures (2026-12-21)
 
-Status: design note, 2026-12-21. **No code has changed.** The questions in section 9 were answered on 2026-12-22 (see there). Facts were checked against `main` at c54b7933.
+Status: design note, 2026-12-21. **No code has changed.** The questions in section 9 were answered on 2026-12-22 (see there), and step 3 of section 8, the measurement, is done (section 7.1). Facts were checked against `main` at c54b7933.
 
 This is a first piece of weak points W4 and W5 in `architecture-direction-2026-12-20.md`: large objects and too much allocation. It can be done before the big steps in that note, and it does not depend on them.
 
@@ -30,14 +30,14 @@ The relevant code:
 
 **Threads.** A closure given to another thread (`spawn`, futures) may still have open upvalues into its creator's stack, which the creator goes on reusing. `actors.c` and `modules/future/future.c` therefore copy the closure with closed snapshots (`vm_snapshot_closure_for_escape`), and `env.c` describes the same problem.
 
-**Sizes on a 64-bit machine** (Boehm rounds small objects up to a multiple of 16 bytes):
+**Sizes on a 64-bit machine.** Boehm adds one byte to each object (so that a pointer just past its end still points into it) and rounds up to a multiple of 16 bytes. Corrected 2026-12-22 from `GC_size`; the first version of this table left out the extra byte.
 
 | Object | Fields | Bytes | Boehm size |
 |---|---|---|---|
-| `BcClosure` with n captures | header 16, chunk 8, count 4 + 4 padding, `jit_val` 8, 8n | 40 + 8n | 48 for n = 1, 64 for n = 2 or 3 |
+| `BcClosure` with n captures | header 16, chunk 8, count 4 + 4 padding, `jit_val` 8, 8n | 40 + 8n | 48 for n = 0, 64 for n = 1 or 2, 80 for n = 3 |
 | `Upvalue` | header 16, location 8, closed 8, next 8 | 40 | 48 |
 
-A closure over two locals of the running frame that no other closure has captured yet costs 64 + 2 × 48 = **160 bytes in three objects**. As a flat closure it would cost **64 bytes in one object**. Sibling closures over the same variables share their `Upvalue` objects, so the saving per closure is smaller when many closures capture the same frame. Section 7 says how to measure it.
+A closure over two locals of the running frame that no other closure has captured yet costs 64 + 2 × 48 = **160 bytes in three objects**. A closure over one such local costs 64 + 48 = 112 bytes in two objects, against 64 as a flat closure. As a flat closure it would cost **64 bytes in one object**. Sibling closures over the same variables share their `Upvalue` objects, so the saving per closure is smaller when many closures capture the same frame. Section 7.1 has the measurement: on r7rs-benchmarks, sharing is rare.
 
 **What `graphs` showed** (profile of 2026-12-20, r7rs-benchmarks, 83× Chez):
 - closure creation (`bcjit_closure`) was 45% of the main thread's samples, nearly all of it in allocation and the collections it caused;
@@ -177,15 +177,99 @@ The chunk format does not change, but the code means something different: there 
 
 ## 7. Measuring before and after
 
-**Before writing the change**, add a temporary counter of bytes allocated as `BcClosure` and as `Upvalue`, and run it over r7rs-benchmarks. If `Upvalue` is a small share, most of the gain has to come from the single load in `OP_LOAD_UP` and from the simplification, and the case for the change is weaker. I expect a large share on `graphs`, `cpstak`, `lattice`, `conform` and `peval`, but I have not measured it.
+### 7.1 Before: the allocation split (measured 2026-12-22)
 
-**After**, run the whole suite and the five benchmarks above, best of several runs, with identical CMake options. Also run `bench_ci`.
+**Result: `Upvalue` objects are the largest single share of allocation on the benchmarks this change is for.** On all 57 benchmarks together, closures are 19.7% of the bytes allocated and `Upvalue` objects 24.1%. On the five benchmarks named before the measurement (`graphs`, `cpstak`, `lattice`, `conform`, `peval`), `Upvalue` objects are 35–62% of all allocation. They are 20% or more in 15 benchmarks and 10% or more in 21. A flat closure is the same size as today's closure (`free[]` holds 8-byte values where `upvals[]` holds 8-byte pointers), so the `Upvalue` bytes are what the change removes.
+
+The case for the change is therefore strong. It does not reach every slow benchmark:
+- `fib`, `tak`, `ack`, `takl` and `divrec` allocate almost nothing; they are slow for the reasons W1–W3 in `architecture-direction-2026-12-20.md` give.
+- `deriv`, `sboyer`, `nboyer` and `gcbench` allocate mostly pairs and vectors (W4).
+- `ctak` and `fibc` are slow in `call/cc` (W6).
+
+**How it was measured.**
+- Counters in `src/vm.c` (`docs/archive/closure-alloc-counters-2026-12-22.patch`, applied to `main` at b4243cc8 and not committed): each `BcClosure` and `Upvalue` is counted with its real Boehm size (`GC_size`), and each capture is classified as a new `Upvalue`, an `Upvalue` already open for the same slot (reused), or one copied from the enclosing closure (no allocation). The total is `GC_get_total_bytes()` at exit, start-up included. Set `CURRY_ALLOC_STATS=1` to print the counts.
+- Release build with `-DBUILD_LLVM=ON -DBUILD_FFI=ON`, default JIT, Apple M1 Max.
+- r7rs-benchmarks at 8568a69 in its normal setup: each benchmark is the Curry prelude, the benchmark, `common.scm` and the postlude, run once with its `.input` file. All 57 gave the expected result.
+- The counts do not depend on timing, so the benchmarks ran six at a time.
+
+**What the columns mean.**
+- *× Chez*: curry's time as a multiple of Chez's, from `architecture-direction-2026-12-20.md`.
+- *Allocated*: all bytes Boehm handed out. For a benchmark that allocates about 2 MB the percentages are mostly start-up.
+- *Closures %*, *Upvalues %*: their share of those bytes; *Both %* is the sum.
+- *Reused %*: captures that found an open `Upvalue` for the same slot and shared it. It is near 0 almost everywhere, so sharing between sibling closures (section 2) does not reduce the saving on this suite; `quicksort` (47%) is the exception.
+- *From enclosing %*: captures copied from the enclosing closure. They allocate nothing today; with flat closures each one becomes a copy of the value inside a closure that is allocated anyway.
+
+| Benchmark | × Chez | Allocated (MB) | Closures % | Upvalues % | Both % | Closures made | Captures per closure | Reused % | From enclosing % |
+|---|---|---|---|---|---|---|---|---|---|
+| graphs | 83.1 | 88,206 | 32.8 | **61.7** | 94.5 | 344,697,427 | 4.52 | 9.0 | 14.6 |
+| lattice | 28.0 | 38,201 | 43.9 | **53.0** | 96.8 | 226,970,319 | 2.85 | 0.9 | 30.8 |
+| cpstak | 47.1 | 108,833 | 48.6 | **51.4** | 100.0 | 611,343,077 | 5.00 | 0.0 | 60.0 |
+| earley | 19.8 | 18,731 | 28.2 | **46.9** | 75.2 | 43,525,582 | 6.05 | 0.0 | 53.6 |
+| puzzle | 15.3 | 6,327 | 29.3 | **46.4** | 75.7 | 25,481,084 | 2.69 | 0.0 | 6.2 |
+| quicksort | 12.2 | 13,195 | 34.8 | **46.4** | 81.1 | 50,120,079 | 5.00 | 46.7 | 0.0 |
+| conform | 32.9 | 18,562 | 34.7 | **45.2** | 79.9 | 106,338,692 | 1.84 | 0.1 | 6.4 |
+| maze | 19.8 | 4,559 | 29.7 | **41.7** | 71.4 | 21,760,181 | 2.06 | 0.6 | 6.9 |
+| matrix | 25.5 | 27,815 | 36.6 | **39.6** | 76.2 | 121,095,110 | 4.50 | 4.0 | 51.9 |
+| compiler | 17.1 | 8,562 | 27.7 | **37.5** | 65.2 | 33,884,171 | 2.68 | 8.1 | 15.4 |
+| peval | 25.4 | 19,061 | 28.6 | **35.1** | 63.7 | 88,178,137 | 2.02 | 0.5 | 17.6 |
+| sum | 6.5 | 112 | 41.0 | **24.6** | 65.6 | 800,054 | 0.75 | 0.0 | 0.0 |
+| pnpoly | 7.8 | 12,468 | 11.5 | **23.5** | 35.0 | 18,000,057 | 3.56 | 0.0 | 0.0 |
+| parsing | 10.0 | 2,249 | 37.2 | **22.3** | 59.5 | 10,950,068 | 4.00 | 1.2 | 73.7 |
+| scheme | 20.4 | 7,419 | 25.1 | **21.6** | 46.7 | 28,500,424 | 1.99 | 0.0 | 38.4 |
+| simplex | 18.0 | 16,283 | 29.3 | **19.1** | 48.4 | 51,000,067 | 5.02 | 14.5 | 60.9 |
+| slatex | 1.8 | 2,377 | 12.2 | **17.1** | 29.3 | 4,539,380 | 2.05 | 0.3 | 4.3 |
+| mazefun | 12.2 | 9,322 | 10.5 | **15.2** | 25.6 | 15,910,101 | 1.95 | 0.0 | 0.4 |
+| browse | 16.4 | 14,561 | 8.9 | **13.1** | 22.0 | 21,214,583 | 1.96 | 0.0 | 0.0 |
+| mperm | 5.7 | 19,820 | 21.9 | **12.6** | 34.5 | 58,365,527 | 2.81 | 0.0 | 66.7 |
+| deriv | 31.6 | 39,827 | 13.8 | **11.5** | 25.3 | 100,000,054 | 1.00 | 0.0 | 0.0 |
+| fft | 7.9 | 9,903 | 6.6 | **9.1** | 15.7 | 6,555,557 | 5.50 | 0.0 | 53.8 |
+| dynamic | 11.1 | 6,138 | 6.6 | **8.6** | 15.3 | 6,689,020 | 1.84 | 2.2 | 3.6 |
+| equal | 20.7 | 78 | 10.9 | **8.2** | 19.0 | 138,700 | 1.00 | 0.0 | 0.0 |
+| fibc | 121.8 | 22,061 | 7.4 | **5.6** | 13.0 | 26,925,490 | 1.00 | 0.0 | 0.0 |
+| destruc | 12.2 | 11,270 | 24.9 | **5.0** | 29.9 | 45,980,056 | 1.07 | 0.0 | 74.9 |
+| ctak | 116.6 | 41,147 | 9.4 | **4.2** | 13.6 | 50,510,586 | 3.00 | 0.0 | 75.0 |
+| bv2string | 8.4 | 247 | 3.1 | **3.7** | 6.9 | 101,558 | 2.98 | 0.1 | 33.1 |
+| pi | 0.6 | 49 | 7.1 | **3.7** | 10.7 | 63,964 | 0.62 | 0.0 | 0.0 |
+| mbrot | 4.9 | 43,911 | 1.2 | **2.9** | 4.1 | 5,705,058 | 5.02 | 0.0 | 1.3 |
+| mbrotZ | 10.8 | 75,009 | 0.6 | **1.4** | 2.0 | 5,705,058 | 4.02 | 0.0 | 1.3 |
+| nucleic | 13.2 | 12,196 | 0.6 | **1.0** | 1.6 | 954,699 | 2.98 | 0.0 | 1.7 |
+| primes | 13.7 | 7,491 | 1.4 | **1.0** | 2.4 | 1,720,058 | 0.99 | 0.0 | 0.0 |
+| cat | 13.2 | 2 | 1.4 | **0.8** | 2.1 | 456 | 0.68 | 0.0 | 0.0 |
+| wc | 17.4 | 2 | 0.8 | **0.5** | 1.3 | 256 | 0.82 | 0.0 | 0.0 |
+| ray | 11.8 | 15,559 | 0.2 | **0.4** | 0.7 | 505,806 | 3.01 | 0.0 | 1.0 |
+| chudnovsky | 3.2 | 202 | 0.8 | **0.4** | 1.1 | 29,065 | 0.55 | 0.0 | 0.0 |
+| paraffins | 2.1 | 7,039 | 0.2 | **0.3** | 0.5 | 224,940 | 4.08 | 0.0 | 50.6 |
+| fib | 15.1 | 2 | 0.2 | **0.1** | 0.3 | 69 | 0.30 | 0.0 | 0.0 |
+| ack | 48.0 | 2 | 0.2 | **0.1** | 0.2 | 66 | 0.30 | 0.0 | 0.0 |
+| tak | 14.9 | 2 | 0.2 | **0.1** | 0.2 | 63 | 0.30 | 0.0 | 0.0 |
+| takl | 29.4 | 2 | 0.2 | **0.1** | 0.2 | 70 | 0.27 | 0.0 | 0.0 |
+| ntakl | 13.9 | 2 | 0.2 | **0.1** | 0.2 | 70 | 0.27 | 0.0 | 0.0 |
+| read1 | 5.4 | 739 | 0.1 | **0.0** | 0.1 | 12,554 | 0.60 | 0.0 | 0.0 |
+| triangl | 9.8 | 399 | 92.9 | **0.0** | 92.9 | 8,097,162 | 0.00 | 0.0 | 0.0 |
+| string | 0.4 | 3,006 | 0.0 | **0.0** | 0.0 | 1,459 | 0.90 | 0.0 | 0.0 |
+| tail | 5.1 | 1,171 | 0.0 | **0.0** | 0.0 | 558 | 0.83 | 0.0 | 0.0 |
+| array1 | 5.3 | 7,631 | 0.0 | **0.0** | 0.0 | 1,067 | 1.89 | 0.0 | 0.0 |
+| sum1 | 2.2 | 345 | 0.0 | **0.0** | 0.0 | 133 | 0.46 | 0.0 | 0.0 |
+| sboyer | 23.9 | 826 | 0.0 | **0.0** | 0.0 | 100 | 0.90 | 41.8 | 0.0 |
+| sumfp | 9.4 | 30,520 | 0.0 | **0.0** | 0.0 | 2,054 | 0.74 | 0.0 | 0.0 |
+| gcbench | 15.2 | 4,338 | 0.0 | **0.0** | 0.0 | 114 | 1.50 | 19.5 | 52.9 |
+| nboyer | 10.8 | 5,410 | 0.0 | **0.0** | 0.0 | 99 | 0.89 | 41.6 | 0.0 |
+| nqueens | 11.1 | 13,163 | 0.0 | **0.0** | 0.0 | 125 | 0.57 | 13.9 | 0.0 |
+| fibfp | 9.9 | 13,671 | 0.0 | **0.0** | 0.0 | 84 | 0.37 | 0.0 | 0.0 |
+| divrec | 20.6 | 22,890 | 0.0 | **0.0** | 0.0 | 60 | 0.20 | 0.0 | 0.0 |
+| diviter | 12.1 | 22,936 | 0.2 | **0.0** | 0.2 | 1,000,060 | 0.00 | 0.0 | 0.0 |
+
+Closures with no captures are 0.5% of all allocation; only `triangl` (93%, 8 million closures) and `sum` (8%) make many. Such a closure could be made once and shared, which is a separate, small change.
+
+### 7.2 After
+
+Run the whole suite and the five benchmarks above, best of several runs, with identical CMake options. Also run `bench_ci`, and the counters of 7.1 again: the `Upvalue` column should be 0 and the closure column unchanged.
 
 ## 8. Order of work (separate PRs, each with the matrix)
 
 1. **The cache format number** (6.3). It already exists; this step is only to raise it in the switch PR (step 4), and, if Scáth wants it, to make a forgotten raise impossible.
-2. **Close gaps G1 to G4**, still with `Upvalue`. Tests first. Turn the G1 fallback into an abort in Debug builds and run everything. Done 2026-12-22: section 5.1.
-3. **Measure** (section 7).
+2. **Close gaps G1 to G4**, still with `Upvalue`. Tests first. Turn the G1 fallback into an abort in Debug builds and run everything.
+3. **Measure** (section 7). Done 2026-12-22: section 7.1.
 4. **The switch:**
    - flat layout;
    - `OP_CLOSURE` copies values;
