@@ -1,21 +1,23 @@
 #!/bin/bash
-# Gap G1 of docs/thoughts/flat-closures-2026-12-21.md: when the second compile
-# pass (the one with boxes, #448) binds a different number of boxable locals
-# than the first, compiling is an error that names the form. It used to keep
-# the first, unboxed code without a word.
+# Gap G1 of docs/thoughts/flat-closures-2026-12-21.md. The box pass (#448)
+# compiles a form again with a plan of which locals to box, indexed by bind
+# order. Its code is kept only if every local that it finds captured and
+# assigned got a box; otherwise the form is compiled again with that pass's
+# own plan, and a form that never agrees is a compile error that names it.
+# Before, a second pass that bound other locals kept unboxed code or boxed
+# the wrong locals without a word.
 #
-# No real program reaches that error (a survey of the test suite, lib/ and
-# r7rs-benchmarks found none on 2026-12-22), so a Debug build has a hook:
-# CURRY_DEBUG_BOX_MISMATCH makes the second pass report one local more. The
-# hook does not exist in other builds, where this test is skipped.
+# Part 1 runs in every build: a macro used before its define-syntax in the
+# same top-level begin makes the second pass compile a different program
+# (#862, still open: which meaning is right is that issue's question). The
+# boxes must still land on the captured, assigned variable.
+# Part 2 needs a hook that exists only in Debug builds,
+# CURRY_DEBUG_BOX_MISMATCH, which makes no pass agree, to reach the error;
+# it is skipped in other builds.
 #
 # Usage: test_box_pass_mismatch.sh <curry> <build type>
 
 CURRY="${1:?usage: test_box_pass_mismatch.sh <curry> <build type>}"
-if [ "$2" != "Debug" ]; then
-    echo "SKIP: the test hook exists only in Debug builds (this is '$2')"
-    exit 77
-fi
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not found"; exit 77; }
 
 dir="$(mktemp -d)"
@@ -24,7 +26,54 @@ pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
-MSG="compile: internal error: the second pass (with boxes) bound"
+MSG="compile: internal error: the compiler could not decide which variables of this form need a box"
+
+# -- Part 1: #862, in every build ------------------------------------------
+# Pass 1 registers m; pass 2 then expands the uses of m that come before it.
+# (a) pass 2 binds more boxable locals than pass 1
+cat > "$dir/count.scm" <<'EOF'
+(begin
+  (define (f) (let ((n 0)) (lambda () (set! n 1) (m n))))
+  (define-syntax m (syntax-rules () ((_ x) (let ((y x)) (list y y))))))
+(display ((f)))
+EOF
+out="$("$CURRY" --clear-cache "$dir/count.scm" 2>&1)"
+[ "$out" = "(1 1)" ] && ok "#862 (a): more locals in pass 2: compiles, set! seen" \
+                     || bad "#862 (a): more locals in pass 2: compiles, set! seen (got: $out)"
+# (b) the same number of other locals: pass 1's plan would box y, not n
+cat > "$dir/order.scm" <<'EOF'
+(begin
+  (define (f)
+    (list (m (let ((z 0)) z))
+          (let ((n 0)) (lambda () (set! n (+ n 1)) n))
+          (m 5)))
+  (define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y)))))
+(define c (cadr (f)))
+(c)
+(display (list (c) (c)))
+(newline)
+(display (disassemble c))
+EOF
+out="$("$CURRY" --clear-cache "$dir/order.scm" 2>&1)"
+case "$out" in
+    "(2 3)"*) ok "#862 (b): other locals in pass 2: the counter counts" ;;
+    *) bad "#862 (b): other locals in pass 2: the counter counts (got: $out)" ;;
+esac
+case "$out" in
+    *BOX_SET*) case "$out" in
+                   *STORE_UP*) bad "#862 (b): n is boxed (STORE_UP found)" ;;
+                   *) ok "#862 (b): n, captured and assigned, is boxed" ;;
+               esac ;;
+    *) bad "#862 (b): n, captured and assigned, is boxed (no BOX_SET: $out)" ;;
+esac
+
+# -- Part 2: the Debug hook ------------------------------------------------
+if [ "$2" != "Debug" ]; then
+    echo "SKIP (part 2): the test hook exists only in Debug builds (this is '$2')"
+    echo "$pass passed, $fail failed"
+    [ $fail -eq 0 ]
+    exit
+fi
 
 # A captured, assigned variable, so the second pass runs.
 cat > "$dir/box.scm" <<'EOF'

@@ -362,9 +362,9 @@ add_test(NAME scc_hardening
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_hardening.sh
             $<TARGET_FILE:curry>)
 set_tests_properties(scc_hardening PROPERTIES TIMEOUT 300)
-# Gap G1 (flat closures): a box pass that binds different locals is an error
-# naming the form. Uses a hook that exists only in Debug builds; skipped (77)
-# in others.
+# Gap G1 (flat closures): the box pass keeps only code whose captured,
+# assigned locals are all boxed (#862's programs included). Its second part
+# uses a hook that exists only in Debug builds and is skipped in others.
 add_test(NAME box_pass_mismatch
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_box_pass_mismatch.sh
             $<TARGET_FILE:curry> "${CMAKE_BUILD_TYPE}")

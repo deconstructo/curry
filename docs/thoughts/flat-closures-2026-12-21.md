@@ -137,16 +137,18 @@ These are places where code today relies on shared upvalues without saying so. E
 
 Tests: `tests/test_box_pass_mismatch.sh` (G1) and `tests/flat_closure_gaps_tests.scm` (G2 to G4).
 
-- **G1.** With the fallback turned into an abort, it fired 0 times: in the 290 tests, and in 718 files compiled with `-c` (every `.scm` and `.sld` file in the repository, `lib/` included, and the 57 r7rs-benchmarks). It is now:
-  - a raise in pass 2: raised as it is;
-  - a different number of boxable locals: a compile error that names the form (Scáth's decision).
-  A Debug build has a hook, `CURRY_DEBUG_BOX_MISMATCH`, so the test can reach the error.
+- **G1.** With the fallback turned into an abort, it fired 0 times: in the 290 tests, and in 718 files compiled with `-c` (every `.scm` and `.sld` file in the repository, `lib/` included, and the 57 r7rs-benchmarks).
+  - An independent review then found programs where pass 2 compiles a different program from pass 1: a `define-syntax` that pass 1 registers is visible to pass 2, also at uses before it in the same top-level `begin` (#862). With the same number of boxable locals, the old check passed, and pass 1's plan boxed the wrong local. So counting locals is not enough, and comparing their names does not work either, because macros make fresh names in each pass (`%guard-sel.1`, `%guard-sel.2`).
+  - The rule is now the property flat closures need: a pass's code is kept only if every local that the pass itself finds captured and assigned got a box from the plan (an extra box is slower but never wrong). If not, the form is compiled again with that pass's own plan. Pass 3 compiles the same program as pass 2, so it agrees; at most 4 passes.
+  - A form for which no pass agrees is a compile error that names the form (Scáth's decision); none is known. A raise in a later pass is raised as it is. A Debug build has a hook, `CURRY_DEBUG_BOX_MISMATCH`, so the test can reach the error.
+  - The 718-file survey, repeated with this rule: no errors, the same results as before.
+  - Which meaning #862's programs should have is that issue's question.
 - **G2 and G3, the named-let loop name.** It was not boxable in either way a named `let` compiles, spliced or in the wrapper. A body that `set!`s the loop name was therefore relying on a shared `Upvalue`. It now gets `box_bind`, with box-aware store and load (`emit_slot_store`, `emit_slot_load`); the wrapper's `no_box` now covers only its parameters. An ordinary loop gets no box and the same bytecode. It was not a bug before the switch: a full-continuation capture closes open `Upvalue`s first (3.4), so re-entry did not undo the `set!`.
 - **G3, the other sites.**
   - The `define-record-type` slot: its value is stored before any accessor captures it.
   - The `letrec` placeholders without `box_bind` are in `compiler_classic.c`, which only the IR self-checks run. `letrec` on the IR path lowers to internal defines, which call `box_bind`.
   - The other `add_local` calls all have their `box_bind`.
-- **G4.** All bytecode is compiled through `compiler_compile` or `compiler_compile_script`. Their callers: `compile_time_eval` (macro transformers), `vm_eval` (`eval`, library bodies), `main.c` (scripts, `-e`, the REPL) and the Jupyter kernel. `compiler_ir_lower_for_jit` and `compiler_ir_session_new_root` make root compilers outside a session, but they have no callers (left over from the source JIT removed in #816) and emit no bytecode.
+- **G4.** All bytecode is compiled through `compiler_compile` or `compiler_compile_script`. Their callers: `compile_time_eval` (macro transformers), `vm_eval` (`eval`, library bodies), `main.c` (scripts, `-e`, the REPL) and the Jupyter kernel. `compiler_ir_lower_for_jit` and `compiler_ir_session_new_root` make root compilers outside a session, but they have no callers outside `tests/test_core.c` (they are left over from the source JIT removed in #816) and emit no bytecode.
 
 ## 6. Behaviour, compatibility and the cache
 
