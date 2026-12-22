@@ -3271,6 +3271,10 @@ static val_t prim_no_ffi(int ac, val_t *av, void *ud) {
     scm_raise(V_FALSE, "(curry ffi): this curry was built without the FFI; "
                        "build it with -DBUILD_FFI=ON");
 }
+static val_t prim_no_ffi_pred(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    return V_FALSE;
+}
 #endif
 
 void builtins_register(val_t env) {
@@ -3545,6 +3549,15 @@ void builtins_register(val_t env) {
     };
     for (size_t i = 0; i < sizeof no_ffi_names / sizeof no_ffi_names[0]; i++)
         DEF(no_ffi_names[i], prim_no_ffi, 0, -1);
+    /* The predicates are core names that libraries call on any value
+     * ((curry zeromq)'s zmq-context? calls c-ptr?): no value is a C pointer,
+     * library or the like here, so #f. */
+    static const char *const no_ffi_preds[] = {
+        "c-ptr?", "foreign-lib?", "foreign-fn?", "foreign-callback?", "ffi-struct-type?",
+    };
+    for (size_t i = 0; i < sizeof no_ffi_preds / sizeof no_ffi_preds[0]; i++)
+        DEF(no_ffi_preds[i], prim_no_ffi_pred, 1, 1);
+    DEF("foreign-lib-path", prim_no_ffi, 1, 1);
 #endif
 
     /* Matrices, tensors, and spinors */

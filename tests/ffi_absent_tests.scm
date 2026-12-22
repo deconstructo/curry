@@ -2,7 +2,8 @@
 ;;; The library imports, so the parts of libraries built on it that need no C
 ;;; library still work; each foreign call says the FFI is missing. The
 ;;; pinning macros used to fail with "unbound variable: %ffi-tensor-ptr3"
-;;; (#786). The feature identifier ffi is absent.
+;;; (#786). The predicates such as c-ptr? are #f. The feature identifier ffi
+;;; is absent.
 
 (import (scheme base) (scheme write) (curry ffi))
 
@@ -35,6 +36,15 @@
        (says-no-ffi? (lambda () (foreign-load-library "libm.so"))) #t)
 (check "make-cptr says the FFI is missing"
        (says-no-ffi? (lambda () (make-cptr 0))) #t)
+
+;; the predicates are core names libraries call on any value: #f, not unbound
+(check "c-ptr? is #f" (c-ptr? 1) #f)
+(check "foreign-lib? is #f" (foreign-lib? "x") #f)
+(check "foreign-fn? is #f" (foreign-fn? car) #f)
+(check "foreign-callback? is #f" (foreign-callback? car) #f)
+(check "ffi-struct-type? is #f" (ffi-struct-type? 'x) #f)
+(check "foreign-lib-path says the FFI is missing"
+       (says-no-ffi? (lambda () (foreign-lib-path 1))) #t)
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
