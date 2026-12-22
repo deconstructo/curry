@@ -57,7 +57,6 @@ const char *opcode_name[OP_COUNT] = {
     [OP_DEF_GLOBAL]     = "DEF_GLOBAL",
     [OP_DEFINED_GLOBAL] = "DEFINED_GLOBAL",
     [OP_LOAD_UP]        = "LOAD_UP",
-    [OP_STORE_UP]       = "STORE_UP",
     [OP_POP]            = "POP",
     [OP_DUP]            = "DUP",
     [OP_SWAP]           = "SWAP",
@@ -111,7 +110,6 @@ const char *opcode_name[OP_COUNT] = {
     [OP_TAIL_CALL_GLOBAL] = "TAIL_CALL_GLOBAL",
     [OP_MODULE_FORM] = "MODULE_FORM",
     [OP_CLOSURE]        = "CLOSURE",
-    [OP_CLOSE_UP]       = "CLOSE_UP",
     [OP_APPLY]          = "APPLY",
     [OP_TAIL_APPLY]     = "TAIL_APPLY",
     [OP_VALUES]         = "VALUES",
@@ -351,9 +349,8 @@ static int disasm_one(const Chunk *c, int off, FILE *out) {
     case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
     case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
     case OP_DEFINED_GLOBAL:
-    case OP_LOAD_UP: case OP_STORE_UP:
+    case OP_LOAD_UP:
     case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
-    case OP_CLOSE_UP:
     case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC: case OP_APPLY: case OP_TAIL_APPLY:
     case OP_SLIDE: case OP_MODULE_FORM: case OP_BOX_LOCAL:
     case OP_CAR: case OP_CDR: case OP_CONS: case OP_NULLP: case OP_PAIRP:
@@ -435,9 +432,9 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
     if (op >= OP_COUNT) return -1;
     const int opn = opcode_narrow(op), wide = opn != op, iw = wide ? 2 : 1;
     switch ((OpCode)opn) {
-    case OP_CONST: case OP_APPLY: case OP_TAIL_APPLY: case OP_LOAD_UP: case OP_STORE_UP:
+    case OP_CONST: case OP_APPLY: case OP_TAIL_APPLY: case OP_LOAD_UP:
     case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE: case OP_CALL: case OP_TAIL_CALL:
-    case OP_SELF_TAIL_CALL: case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF:
+    case OP_SELF_TAIL_CALL: case OP_VALUES: case OP_VALUES_REF:
     case OP_MAKEVEC: case OP_BOX_LOCAL:
         return 1;
     case OP_VECREF: case OP_VECSET: case OP_VECLEN: case OP_SETCAR: case OP_SETCDR:

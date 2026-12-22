@@ -100,7 +100,7 @@ typedef enum {
     T_MPFR          = 51,  /* GC:PIN  — MPFR mpfr_t internal pointer */
     T_INTERVAL      = 52,  /* GC:MOVE — lo/hi are val_t (the MPFR values they point to are pinned) */
     T_CHUNK         = 53,  /* GC:PIN val_t: constants[], src_lambda — BcClosure.chunk is raw ptr */
-    T_UPVALUE       = 54,  /* GC:PIN  — vm->open_upvalues raw linked list; location is interior ptr */
+    T_UPVALUE       = 54,  /* no longer made (flat closures, 2026-12); the number stays reserved */
     T_TYPEDVEC      = 55,  /* GC:MOVE — SRFI-4 typed vector (u8/s8/u16/s16/u32/s32/u64/s64/f32/f64);
                                one shared struct for all 9 kinds, not 9 separate types -- see
                                TV_KIND_* in object.h and modules/typedvec/typedvec.c. Distinct

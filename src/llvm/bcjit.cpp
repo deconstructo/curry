@@ -147,8 +147,8 @@ std::vector<Insn> decode(const Chunk *ch) {
             break;
 
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_BOX_LOCAL:
-        case OP_LOAD_UP: case OP_STORE_UP:
-        case OP_SLIDE: case OP_CLOSE_UP:
+        case OP_LOAD_UP:
+        case OP_SLIDE:
         case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
             operands = 1; need(pc + 1, 1);
             in.a = code[pc + 1];
@@ -204,11 +204,11 @@ Effect effect_of(const Insn &in) {
     case OP_CLOSURE:
         return {0, 1, true, false};
     case OP_STORE_LOCAL: case OP_STORE_GLOBAL: case OP_DEF_GLOBAL:
-    case OP_STORE_UP: case OP_POP:
+    case OP_POP:
         return {1, 0, true, false};
     case OP_DUP:   return {1, 2, true, false};
     case OP_SWAP:  return {2, 2, true, false};
-    case OP_NOP: case OP_CLOSE_UP: case OP_BOX_LOCAL: case OP_FIX_FREE:
+    case OP_NOP: case OP_BOX_LOCAL: case OP_FIX_FREE:
         return {0, 0, true, false};
     case OP_UNBOX: return {1, 1, true, false};
     case OP_BOX_SET: return {2, 0, true, false};
@@ -278,13 +278,13 @@ Layout analyse(const Chunk *ch) {
         Effect e = effect_of(in);
         if (h < e.pops) refuse("stack underflow at offset " + std::to_string(in.pc));
         /* A local is a stack position below the operands being used. */
-        if ((in.op == OP_LOAD_LOCAL || in.op == OP_STORE_LOCAL || in.op == OP_CLOSE_UP ||
+        if ((in.op == OP_LOAD_LOCAL || in.op == OP_STORE_LOCAL ||
              in.op == OP_BOX_LOCAL || in.op == OP_FIX_FREE) &&
             in.a >= h)
             refuse("local slot out of range at offset " + std::to_string(in.pc));
         if (in.op == OP_FIX_FREE && (in.b >> 8) >= h)
             refuse("local slot out of range at offset " + std::to_string(in.pc));
-        if (in.op == OP_LOAD_UP || in.op == OP_STORE_UP) {
+        if (in.op == OP_LOAD_UP) {
             if (in.a >= ch->upval_count)
                 refuse("upvalue index out of range at offset " + std::to_string(in.pc));
         }
@@ -360,7 +360,7 @@ struct Emitter {
         case OP_VOID: case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_LOAD_UP:
         case OP_POP: case OP_DUP: case OP_SWAP: case OP_NOP: case OP_SLIDE:
         case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
-        case OP_STORE_UP: case OP_CLOSE_UP: case OP_RETURN:
+        case OP_RETURN:
             return true;
         default:
             return false;
@@ -588,19 +588,10 @@ struct Emitter {
                  {chunk_ptr(), c32(in.a), get(h - 1)});
             break;
 
-        case OP_LOAD_UP: {
-            /* *self->upvals[a]->location */
-            Value *up_addr = B.CreateConstInBoundsGEP1_64(
+        case OP_LOAD_UP:   /* self->free_vals[a]: a flat closure */
+            put(h, B.CreateLoad(i64, B.CreateConstInBoundsGEP1_64(
                 Type::getInt8Ty(ctx), self,
-                offsetof(BcClosure, upvals) + (uint64_t)in.a * sizeof(Upvalue *));
-            Value *up  = B.CreateLoad(ptr, up_addr);
-            Value *loc = B.CreateLoad(ptr, B.CreateConstInBoundsGEP1_64(
-                Type::getInt8Ty(ctx), up, offsetof(Upvalue, location)));
-            put(h, B.CreateLoad(i64, loc));
-            break;
-        }
-        case OP_STORE_UP:
-            call("bcjit_store_up", voidt, {ptr, i32, i64}, {self, c32(in.a), get(h - 1)});
+                offsetof(BcClosure, free_vals) + (uint64_t)in.a * sizeof(val_t))));
             break;
 
         case OP_POP: case OP_NOP: break;
@@ -727,9 +718,6 @@ struct Emitter {
             set_sp(h);
             call("bcjit_fix_free", voidt, {ptr, i32, i32, i32},
                  {slots, c32(in.a), c32(in.b & 0xff), c32(in.b >> 8)});
-            break;
-        case OP_CLOSE_UP:
-            call("bcjit_close_up", voidt, {ptr}, {slot(in.a)});
             break;
 
         default:

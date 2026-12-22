@@ -2906,7 +2906,7 @@ static val_t prim_procedure_closure(int ac, val_t *av, void *ud) {
         for (int i = bc->upval_count; i > 0; i--) {
             val_t name = names[i-1];
             if (vis_false(name)) continue; /* unrecorded upvalue name */
-            out = scm_cons(scm_cons(name, *bc->upvals[i-1]->location), out);
+            out = scm_cons(scm_cons(name, bc->free_vals[i-1]), out);
         }
         return out;
     }

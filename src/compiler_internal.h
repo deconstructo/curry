@@ -264,7 +264,9 @@ val_t compile_time_eval(val_t expr);    /* compiler_classic.c */
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
-void box_mark_uninit(int box_id, val_t name);   /* a placeholder capture that cannot be fixed up */
+void box_mark_uninit(int box_id, val_t name);
+val_t compiler_compile_boxed(val_t (*body)(void *), void *arg, val_t form);
+int  box_id_of(Compiler *c, val_t name);   /* a placeholder capture that cannot be fixed up */
 void fixes_drop_from(Compiler *c, int from);
 bool box_cte_replay(val_t expr, val_t *out);   /* a later pass of a boxed compile: reuse pass 1's result for expr */
 void box_cte_record(val_t expr, val_t v);

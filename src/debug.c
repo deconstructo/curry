@@ -238,13 +238,11 @@ static void cmd_locals(const CallFrame *fr) {
     }
     /* captured variables (upvalues) */
     for (int i = 0; i < fr->closure->upval_count; i++) {
-        Upvalue *uv = fr->closure->upvals[i];
-        if (!uv) continue;
         if (ch->upval_names && ch->upval_names[i] != V_VOID)
             printf("  %s = ", sym_cstr(ch->upval_names[i]));
         else
             printf("  upval[%d] = ", i);
-        scm_write(*uv->location, PORT_STDOUT);
+        scm_write(fr->closure->free_vals[i], PORT_STDOUT);
         putchar('\n');
         shown++;
     }
@@ -268,10 +266,9 @@ static bool local_by_name(const CallFrame *fr, const char *name, val_t *out) {
     /* captured variables (upvalues) */
     if (ch->upval_names) {
         for (int i = 0; i < fr->closure->upval_count; i++) {
-            Upvalue *uv = fr->closure->upvals[i];
-            if (!uv || ch->upval_names[i] == V_VOID) continue;
+            if (ch->upval_names[i] == V_VOID) continue;
             if (strcmp(sym_cstr(ch->upval_names[i]), name) == 0) {
-                *out = *uv->location;
+                *out = fr->closure->free_vals[i];
                 return true;
             }
         }
@@ -323,7 +320,6 @@ static void cmd_print(const CallFrame *fr, const char *text) {
             putchar('\n');
         }
     }, {
-        vm_close_upvalues(saved_sp);   /* see vm_close_upvalues in vm.c */
         vm->sp            = saved_sp;
         vm->frame_count   = saved_fc;
         vm->cap_low       = 0;

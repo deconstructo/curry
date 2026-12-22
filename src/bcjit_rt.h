@@ -64,7 +64,6 @@ void bcjit_poll(void);
 val_t bcjit_load_global(Chunk *ch, int32_t ci);
 void  bcjit_store_global(Chunk *ch, int32_t ci, val_t v);
 void  bcjit_def_global(Chunk *ch, int32_t ci, val_t v);
-void  bcjit_store_up(BcClosure *self, int32_t i, val_t v);
 
 /* `op` is the opcode (OP_ADD, OP_LT, OP_CAR, ...): it selects the primitive
  * the call site was compiled for. */
@@ -80,7 +79,6 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args);
 
 /* OP_CLOSURE at code offset pc (the opcode byte). */
 val_t bcjit_closure(BcClosure *self, val_t *slots, int32_t pc);
-void  bcjit_close_up(val_t *slot);
 void  bcjit_fix_free(val_t *slots, int32_t t, int32_t i, int32_t s);
 
 #ifdef __cplusplus

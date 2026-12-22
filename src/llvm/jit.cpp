@@ -338,13 +338,11 @@ void JITSession::register_runtime_symbols() {
     add("bcjit_load_global",  (void *)bcjit_load_global);
     add("bcjit_store_global", (void *)bcjit_store_global);
     add("bcjit_def_global",   (void *)bcjit_def_global);
-    add("bcjit_store_up",     (void *)bcjit_store_up);
     add("bcjit_binary",       (void *)bcjit_binary);
     add("bcjit_unary",        (void *)bcjit_unary);
     add("bcjit_cons",         (void *)bcjit_cons);
     add("bcjit_call",         (void *)bcjit_call);
     add("bcjit_closure",      (void *)bcjit_closure);
-    add("bcjit_close_up",     (void *)bcjit_close_up);
     add("bcjit_fix_free",     (void *)bcjit_fix_free);
 
     /* Comparison wrappers (bool → val_t). */

@@ -143,11 +143,10 @@ curry_val curry_apply(curry_val proc, int argc, curry_val *argv) {
 void curry_vm_state_save(CurryVMState *s) {
     s->sp             = (void *)vm->sp;
     s->frame_count    = vm->frame_count;
-    s->open_upvalues  = (void *)vm->open_upvalues;
+    s->open_upvalues  = NULL;   /* no longer used: closures are flat */
 }
 
 void curry_vm_state_restore(const CurryVMState *s) {
-    vm_close_upvalues((val_t *)s->sp);   /* see vm_close_upvalues in vm.c */
     vm->sp            = (val_t *)s->sp;
     vm->frame_count   = s->frame_count;
     vm->cap_low       = 0;

@@ -87,9 +87,7 @@ static CURRY_THREAD_LOCAL int g_last_lambda_upval_count = -1;
  * for "new Compiler": begin_scope/end_scope (see end_scope's own comment)
  * already correctly (a) gives resolve_local's innermost-first walk
  * correct shadowing for the newly-spliced params/internal-defines against
- * c's own pre-existing locals, (b) emits OP_CLOSE_UP for a nested closure
- * inside the inlined body capturing one of the spliced-in locals, before
- * (c) OP_SLIDE compacts every spliced local away, leaving only the
+ * c's own pre-existing locals, before (b) OP_SLIDE compacts every spliced local away, leaving only the
  * inlined body's final value on the stack -- exactly where a real call's
  * return value would have ended up. No new opcode needed. */
 /* `known_params` (Tier 2.4, wrapper elision): NULL for the existing
@@ -1026,24 +1024,8 @@ void ir_emit(Compiler *c, IRNode *n) {
             emit_ab(c, OP_TAIL_CALL, (uint8_t)argc, n->line);
         } else {
             emit_ab(c, OP_CALL, (uint8_t)argc, n->line);
-            /* loop_slot (an open upvalue captured by the inner recursive
-             * lambda above) is one of the stale slots OP_SLIDE is about
-             * to discard from the runtime stack -- but discarding a
-             * stack slot is not the same as closing the upvalue that
-             * still points at it. Without this, an escaped closure
-             * holding the loop's own name as an upvalue keeps pointing
-             * at that now-stale, soon-to-be-reused stack address: a
-             * LATER local in this same enclosing frame ends up sharing
-             * storage with it, so reading/writing through the escaped
-             * closure's upvalue silently aliases an unrelated variable
-             * instead. Pre-existing gap (this fast path never closed
-             * loop_slot on this exit path), but widening OP_SLIDE's
-             * operand from a fixed 1 to argc+1 (above) turned it from
-             * "clobber the named-let's own about-to-be-discarded result"
-             * into "clobber whichever enclosing local happens to sit
-             * argc+1 slots up, chosen by how many loop variables the
-             * source declares" -- independent security review. */
-            emit_ab(c, OP_CLOSE_UP, (uint8_t)arg_base, n->line);
+            /* Discards loop_slot too: the loop closure holds its own copy
+             * (flat closures), so nothing points at the slot. */
             emit_ab(c, OP_SLIDE, (uint8_t)(argc + 1), n->line);
         }
         return;

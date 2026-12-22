@@ -46,109 +46,82 @@
 #include "curry_features.h"
 #include "set.h"
 
-bool compiler_ir_self_check(val_t expr) {
+/* One side of a check, compiled the way compiler_compile compiles: in a
+ * root Compiler of its own, through the box pass (compiler_compile_boxed),
+ * which may call this more than once. CHECK_CLASSIC is compile_classic; the
+ * others are ir_lower + ir_emit, with ir_optimize for CHECK_IR_OPT. Returns
+ * the chunk, ending in OP_RETURN. */
+enum { CHECK_CLASSIC, CHECK_IR, CHECK_IR_OPT };
+typedef struct { val_t expr; int mode; int line; const char *name; } CheckSide;
 
-    /* init_compiler allocates a fresh ir_arena for every root Compiler
-     * now (see its own comment) -- no need to set one up explicitly here
-     * anymore; doing so would leak the one init_compiler already made. */
-    Compiler old_c;
-    init_compiler(&old_c, NULL, "<ir-check-old>");
-
-    Compiler new_c;
-    init_compiler(&new_c, NULL, "<ir-check-new>");
-
-    int  line   = g_reader_last_line;
-    bool same   = false;
-    bool raised = false;
-
-    /* compile()/ir_lower/ir_emit can scm_raise on malformed input
-     * (unbound variable, bad special-form syntax, ...); without this,
-     * such a longjmp would skip both arena frees below (independent
-     * security review). */
+static val_t check_side_pass(void *arg) {
+    CheckSide *a = (CheckSide *)arg;
+    Compiler c;
+    init_compiler(&c, NULL, a->name);
+    bool  raised = false;
+    val_t exn    = V_FALSE;
+    /* compile()/ir_lower/ir_emit can scm_raise on malformed input; the
+     * arena is freed either way (independent security review). */
     ExnHandler h;
     SCM_PROTECT(h, {
-        compile_classic(&old_c, expr, false, line);
-        chunk_emit(old_c.chunk, OP_RETURN, line);
-
-        IRNode *ir = ir_lower(&new_c, expr, false, line);
-        ir_emit(&new_c, ir);
-        chunk_emit(new_c.chunk, OP_RETURN, line);
-
-        same = old_c.chunk->code_len == new_c.chunk->code_len &&
-               memcmp(old_c.chunk->code, new_c.chunk->code,
-                      (size_t)old_c.chunk->code_len) == 0;
-        /* Also compare per-byte source lines: code-identical but
-         * lines[]-divergent output is a real, silent bug class a
-         * code-only comparison would miss entirely (this is exactly how
-         * the IR_SEQ pop_lines bug -- see ir.h's field comment --
-         * initially got past this same self-check; found by independent
-         * code review). */
-        if (same)
-            same = memcmp(old_c.chunk->lines, new_c.chunk->lines,
-                           (size_t)old_c.chunk->code_len * sizeof(int)) == 0;
-
-        if (!same) {
-            fprintf(stderr, "ir self-check: MISMATCH\n--- old (direct compile) ---\n");
-            chunk_disasm(old_c.chunk, "old", stderr);
-            fprintf(stderr, "--- new (ir_lower + ir_emit) ---\n");
-            chunk_disasm(new_c.chunk, "new", stderr);
+        if (a->mode == CHECK_CLASSIC) {
+            compile_classic(&c, a->expr, false, a->line);
+        } else {
+            IRNode *ir = ir_lower(&c, a->expr, false, a->line);
+            if (a->mode == CHECK_IR_OPT) ir = ir_optimize(ir);
+            ir_emit(&c, ir);
         }
-    }, {
-        raised = true;
-    });
-
-    ir_arena_free(old_c.ir_arena);
-    ir_arena_free(new_c.ir_arena);
-
-    if (raised) scm_raise_val(h.exn);
-    return same;
-}
-
-bool compiler_ir_optimize_check(val_t expr) {
-
-    /* init_compiler allocates a fresh ir_arena for every root Compiler
-     * now (see its own comment) -- no need to set one up explicitly. */
-    Compiler old_c;
-    init_compiler(&old_c, NULL, "<ir-opt-check-old>");
-
-    Compiler new_c;
-    init_compiler(&new_c, NULL, "<ir-opt-check-new>");
-
-    int  line   = g_reader_last_line;
-    bool equal  = false;
-    bool raised = false;
-    val_t exn   = V_FALSE;
-
-    ExnHandler h;
-    SCM_PROTECT(h, {
-        compile_classic(&old_c, expr, false, line);
-        chunk_emit(old_c.chunk, OP_RETURN, line);
-        old_c.chunk->upval_count = 0;
-        BcClosure *old_cl = vm_make_closure(old_c.chunk, 0);
-
-        IRNode *ir = ir_lower(&new_c, expr, false, line);
-        ir = ir_optimize(ir);
-        ir_emit(&new_c, ir);
-        chunk_emit(new_c.chunk, OP_RETURN, line);
-        new_c.chunk->upval_count = 0;
-        BcClosure *new_cl = vm_make_closure(new_c.chunk, 0);
-
-        vm_push(vptr(old_cl));
-        val_t old_result = vm_run(old_cl, 0);
-        vm_push(vptr(new_cl));
-        val_t new_result = vm_run(new_cl, 0);
-
-        equal = scm_equal(old_result, new_result);
+        chunk_emit(c.chunk, OP_RETURN, a->line);
+        c.chunk->upval_count = 0;
     }, {
         raised = true;
         exn    = h.exn;
     });
-
-    ir_arena_free(old_c.ir_arena);
-    ir_arena_free(new_c.ir_arena);
-
+    ir_arena_free(c.ir_arena);
     if (raised) scm_raise_val(exn);
-    return equal;
+    return (val_t)(uintptr_t)c.chunk;
+}
+
+static Chunk *check_side(val_t expr, int mode, int line, const char *name) {
+    CheckSide a = { expr, mode, line, name };
+    return (Chunk *)(uintptr_t)compiler_compile_boxed(check_side_pass, &a, expr);
+}
+
+bool compiler_ir_self_check(val_t expr) {
+    int line = g_reader_last_line;
+    Chunk *old_ch = check_side(expr, CHECK_CLASSIC, line, "<ir-check-old>");
+    Chunk *new_ch = check_side(expr, CHECK_IR,      line, "<ir-check-new>");
+
+    bool same = old_ch->code_len == new_ch->code_len &&
+                memcmp(old_ch->code, new_ch->code, (size_t)old_ch->code_len) == 0;
+    /* Also compare per-byte source lines: code-identical but
+     * lines[]-divergent output is a real, silent bug class a code-only
+     * comparison would miss entirely (this is exactly how the IR_SEQ
+     * pop_lines bug -- see ir.h's field comment -- initially got past this
+     * same self-check; found by independent code review). */
+    if (same)
+        same = memcmp(old_ch->lines, new_ch->lines,
+                      (size_t)old_ch->code_len * sizeof(int)) == 0;
+    if (!same) {
+        fprintf(stderr, "ir self-check: MISMATCH\n--- old (direct compile) ---\n");
+        chunk_disasm(old_ch, "old", stderr);
+        fprintf(stderr, "--- new (ir_lower + ir_emit) ---\n");
+        chunk_disasm(new_ch, "new", stderr);
+    }
+    return same;
+}
+
+bool compiler_ir_optimize_check(val_t expr) {
+    int line = g_reader_last_line;
+    Chunk *old_ch = check_side(expr, CHECK_CLASSIC, line, "<ir-opt-check-old>");
+    Chunk *new_ch = check_side(expr, CHECK_IR_OPT,  line, "<ir-opt-check-new>");
+    BcClosure *old_cl = vm_make_closure(old_ch, 0);
+    BcClosure *new_cl = vm_make_closure(new_ch, 0);
+    vm_push(vptr(old_cl));
+    val_t old_result = vm_run(old_cl, 0);
+    vm_push(vptr(new_cl));
+    val_t new_result = vm_run(new_cl, 0);
+    return scm_equal(old_result, new_result);
 }
 
 /* Tier 2.3 local-inliner positive-firing check: compiler_ir_optimize_check
@@ -194,35 +167,13 @@ static int chunk_total_code_len(Chunk *c) {
 }
 
 bool compiler_ir_inline_fired_check(val_t expr) {
-
-    Compiler old_c;
-    init_compiler(&old_c, NULL, "<inline-fired-check-old>");
-    Compiler new_c;
-    init_compiler(&new_c, NULL, "<inline-fired-check-new>");
-
-    int  line = g_reader_last_line;
-    bool grew = false;
-
-    ExnHandler h;
-    SCM_PROTECT(h, {
-        compile_classic(&old_c, expr, false, line);
-        IRNode *ir = ir_lower(&new_c, expr, false, line);
-        ir_emit(&new_c, ir_optimize(ir));
-        /* Tier 2.4: compare TOTAL compiled bytecode size across the whole
-         * unit on each side (see chunk_total_code_len's own comment) --
-         * robust to wrapper elision relocating a let/letrec wrapper's own
-         * body bytecode up into its parent chunk, which a single fixed-
-         * nesting-depth chunk comparison is not. */
-        int old_len = chunk_total_code_len(old_c.chunk);
-        int new_len = chunk_total_code_len(new_c.chunk);
-        grew = new_len > old_len;
-    }, {
-        ir_arena_free(old_c.ir_arena);
-        ir_arena_free(new_c.ir_arena);
-        scm_raise_val(h.exn);
-    });
-
-    ir_arena_free(old_c.ir_arena);
-    ir_arena_free(new_c.ir_arena);
-    return grew;
+    int line = g_reader_last_line;
+    Chunk *old_ch = check_side(expr, CHECK_CLASSIC, line, "<inline-fired-check-old>");
+    Chunk *new_ch = check_side(expr, CHECK_IR_OPT,  line, "<inline-fired-check-new>");
+    /* Tier 2.4: compare TOTAL compiled bytecode size across the whole
+     * unit on each side (see chunk_total_code_len's own comment) --
+     * robust to wrapper elision relocating a let/letrec wrapper's own
+     * body bytecode up into its parent chunk, which a single fixed-
+     * nesting-depth chunk comparison is not. */
+    return chunk_total_code_len(new_ch) > chunk_total_code_len(old_ch);
 }

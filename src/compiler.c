@@ -27,14 +27,15 @@
  *   Each lambda creates a nested Compiler struct linked to its enclosing
  *   Compiler via `enclosing`.  Variables are resolved at compile time:
  *     1. Local    — found in c->locals[]         → OP_LOAD/STORE_LOCAL
- *     2. Upvalue  — found in an enclosing frame   → OP_LOAD/STORE_UP
+ *     2. Upvalue  — found in an enclosing frame   → OP_LOAD_UP (a set! goes
+ *                   through its box)
  *     3. Global   — falls through to GLOBAL_ENV   → OP_LOAD/STORE_GLOBAL
  *
  * UPVALUE CAPTURE
  *   When an inner lambda references a variable in an outer lambda, the
  *   outer local is marked `captured = true`.  OP_CLOSURE emits [is_local,
- *   index] pairs for each captured variable; the VM uses them to build
- *   Upvalue chains (open while on the stack, closed to heap on scope exit).
+ *   index] pairs for each captured variable; the VM copies each value into
+ *   the closure (flat closures: see BcClosure in vm.h, FreeFix below).
  *
  * SPECIAL FORMS
  *   quote, if, begin, define, set!, lambda, let (including named let),
@@ -335,9 +336,6 @@ void end_scope(Compiler *c, int line) {
     int n = 0;
     while (c->local_count > 0 &&
            c->locals[c->local_count - 1].depth > c->scope_depth) {
-        if (c->locals[c->local_count - 1].captured)
-            /* Close the upvalue for this specific slot without popping. */
-            emit_ab(c, OP_CLOSE_UP, (uint8_t)(c->local_count - 1), line);
         chunk_local_debug_end(c->chunk,
                               c->locals[c->local_count - 1].dbg_idx,
                               chunk_pos(c->chunk));
@@ -879,12 +877,22 @@ void emit_store(Compiler *c, val_t name, int line) {
     }
     int up = resolve_upvalue(c, name);
     if (up >= 0) {
-        if (c->upvals[up].boxed) {
-            emit_ab(c, OP_LOAD_UP, (uint8_t)up, line);
-            emit(c, OP_BOX_SET, line);
-        } else {
-            emit_ab(c, OP_STORE_UP, (uint8_t)up, line);
+        if (!c->upvals[up].boxed) {
+            /* A closure holds a copy of what it captured, so a set! of a
+             * captured variable needs its box. This pass did not give it one
+             * (box_mark_assigned above has asked for it), so compile_boxed
+             * throws this pass's code away and compiles the form again with
+             * the box: the store below is never run. A local that can have no
+             * box would be miscompiled. */
+            if (box_id_of(c, name) < 0)
+                scm_raise(V_FALSE,
+                          "compile: internal error: set! of the captured variable %s, "
+                          "which cannot be given a box; please report it", sym_cstr(name));
+            emit(c, OP_POP, line);
+            return;
         }
+        emit_ab(c, OP_LOAD_UP, (uint8_t)up, line);
+        emit(c, OP_BOX_SET, line);
         return;
     }
     emit_constop(c, OP_STORE_GLOBAL, chunk_add_const(c->chunk, name), line);
@@ -1862,6 +1870,17 @@ void box_mark_captured(Compiler *c, int slot) {
     if (s && id >= 0 && id < s->cap) s->flags[id] |= BOX_CAPTURED;
 }
 
+/* The box id of the local that `name` resolves to from c, wherever up the
+ * chain it is; -1 if it has none, or if no box pass is running. */
+int box_id_of(Compiler *c, val_t name) {
+    if (!g_box_session || !name_may_be_local(name)) return -1;
+    for (Compiler *cc = c; cc; cc = cc->enclosing) {
+        int slot = resolve_local(cc, name);
+        if (slot >= 0) return cc->locals[slot].box_id;
+    }
+    return -1;
+}
+
 /* The local that `name` resolves to from c, wherever up the chain it is. */
 void box_mark_assigned(Compiler *c, val_t name) {
     BoxSession *s = g_box_session;
@@ -2016,6 +2035,14 @@ static val_t compile_boxed(CompilePass body, void *arg, val_t form) {
         plan = need; plan_n = need_n;
     }
     box_pass_mismatch(form);
+}
+
+/* compile_boxed for the IR self-checks (compiler_ir_checks.c), whose
+ * compiles must run the box pass like any other: closures are flat, so a
+ * captured variable that is assigned, or captured before it has a value,
+ * needs its box. */
+val_t compiler_compile_boxed(val_t (*body)(void *), void *arg, val_t form) {
+    return compile_boxed(body, arg, form);
 }
 
 typedef struct { val_t expr; } CompileOne;

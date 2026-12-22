@@ -82,8 +82,13 @@
  * refuses a file whose ID or count differs from its own, so a binary built
  * from changed sources never loads code another build compiled, whether or
  * not this number was raised. The number still has to be raised for a
- * change to the file layout. */
-#define SCC_FMT_VER     '\x11'   /* v8: persist Chunk.uses_local_macro (issue
+ * change to the file layout.
+ * v18: no change to the layout. Flat closures
+ * (docs/thoughts/flat-closures-2026-12-21.md): OP_STORE_UP and OP_CLOSE_UP
+ * are gone, which renumbers the opcodes after them, and OP_FIX_FREE is new.
+ * The build ID and opcode count already refuse an older file; the number is
+ * raised to record the change. */
+#define SCC_FMT_VER     '\x12'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -848,14 +853,9 @@ static bool read_chunk(FILE *f, Chunk *c) {
  * Popping below a live handler's saved stack pointer is not refused here:
  * the VM makes the slots a catch exposes void instead (OP_PUSH_HANDLER).
  *
- * A closure over a local slot holds an open upvalue pointing at that slot,
- * and the compiler closes it (OP_CLOSE_UP) before the slot is popped or
- * slid over. Code that pops a captured slot without that leaves an upvalue
- * pointing at stack the collector does not scan, or at a later frame's
- * slots. So the set of slots that may still have an open upvalue is
- * followed too (a union where paths meet), and an instruction that consumes
- * one of them is refused. A return closes them all, and so does a catch, for
- * slots at or above the stack height it restores. */
+ * A closure copies what it captures (flat closures), so popping a captured
+ * slot leaves nothing pointing at it; until v18 the open upvalues were
+ * followed here too. */
 static bool verify_stack(const Chunk *c, const int *next) {
     /* The compiler allows 256 locals, parameters included. */
     if (c->arity > 256 || c->arity < -257) return false;
@@ -866,32 +866,24 @@ static bool verify_stack(const Chunk *c, const int *next) {
     int *work   = (int *)malloc((size_t)len * sizeof(int));
     uint8_t *queued = (uint8_t *)calloc((size_t)len, 1);
     int *handlers = (int *)malloc((size_t)len * sizeof(int));
-    /* 32 bytes per instruction: one bit per local slot (the compiler allows 256) */
-    uint8_t *captured = (uint8_t *)calloc((size_t)len, 32);
     bool ok = false;
     int n_work = 0;
-    if (!height || !work || !queued || !handlers || !captured) goto done;
+    if (!height || !work || !queued || !handlers) goto done;
     for (int i = 0; i < len; i++) height[i] = INT_MAX;
 
-    /* `cap_` is the 32-byte set of captured slots on the way in. The target is
-     * queued again when its height goes down or its set grows. */
-#define REACH(target, h_, n_, cap_) do {                            \
+    /* The target is queued again when its height goes down. */
+#define REACH(target, h_, n_) do {                                  \
         int t_ = (target), v_ = (h_), d_ = (n_);                    \
         if (t_ >= len) goto done;                                   \
         if (height[t_] == INT_MAX) handlers[t_] = d_;               \
         else if (handlers[t_] != d_) goto done;                     \
-        bool changed_ = false;                                      \
-        if (v_ < height[t_]) { height[t_] = v_; changed_ = true; }  \
-        uint8_t *dst_ = captured + (size_t)t_ * 32;                 \
-        for (int k_ = 0; k_ < 32; k_++) {                           \
-            uint8_t o_ = dst_[k_] | (cap_)[k_];                     \
-            if (o_ != dst_[k_]) { dst_[k_] = o_; changed_ = true; } \
+        if (v_ < height[t_]) {                                      \
+            height[t_] = v_;                                        \
+            if (!queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
         }                                                           \
-        if (changed_ && !queued[t_]) { queued[t_] = 1; work[n_work++] = t_; } \
     } while (0)
 
-    uint8_t none[32] = {0};
-    REACH(0, entry, 0, none);
+    REACH(0, entry, 0);
     while (n_work > 0) {
         int pc = work[--n_work];
         queued[pc] = 0;
@@ -901,8 +893,6 @@ static bool verify_stack(const Chunk *c, const int *next) {
         if (wide) a |= code[pc + 2] << 8;
         int pops = 0, pushes = 0;
         bool falls = true;
-        uint8_t out[32];
-        memcpy(out, captured + (size_t)pc * 32, 32);
         switch ((OpCode)opn) {
         case OP_CONST: case OP_CONST_W: case OP_TRUE: case OP_FALSE:
         case OP_NIL: case OP_VOID: case OP_LOAD_GLOBAL: case OP_DEFINED_GLOBAL:
@@ -920,24 +910,14 @@ static bool verify_stack(const Chunk *c, const int *next) {
         case OP_FIX_FREE:
             if (a >= h || code[pc + 3] >= h) goto done;
             break;
-        case OP_CLOSE_UP:
-            if (a >= h) goto done;
-            /* closes every open upvalue at or above this slot */
-            for (int i = a; i < 256; i++) out[i >> 3] &= (uint8_t)~(1u << (i & 7));
-            break;
         case OP_CLOSURE: {
             int n = vunptr(Chunk, c->constants[a])->upval_count;
             const uint8_t *caps = code + pc + 2 + wide;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < n; i++)
                 if (caps[2 * i] && caps[2 * i + 1] >= h) goto done;
-                if (caps[2 * i]) {
-                    int slot = caps[2 * i + 1];
-                    out[slot >> 3] |= (uint8_t)(1u << (slot & 7));
-                }
-            }
             pushes = 1; break;
         }
-        case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_STORE_UP: case OP_POP:
+        case OP_STORE_GLOBAL: case OP_DEF_GLOBAL: case OP_POP:
             pops = 1; break;
         case OP_DUP:      pops = 1; pushes = 2; break;
         case OP_SWAP:     pops = 2; pushes = 2; break;
@@ -983,19 +963,6 @@ static bool verify_stack(const Chunk *c, const int *next) {
             goto done;
         }
         if (h < pops) goto done;
-        /* The slots from h - pops up are consumed (and, with a push, the
-         * first of them is overwritten): none may still be captured. A
-         * return or tail call closes the frame's upvalues itself. */
-        switch ((OpCode)opn) {
-        case OP_RETURN: case OP_HANDLER_RETURNED: case OP_TAIL_CALL:
-        case OP_TAIL_CALL_GLOBAL: case OP_SELF_TAIL_CALL: case OP_TAIL_APPLY:
-        case OP_TAIL_CALL_WITH_VALUES:
-            break;
-        default:
-            for (int i = h - pops; i < 256; i++)
-                if (out[i >> 3] & (1u << (i & 7))) goto done;
-            break;
-        }
         int after = h - pops + pushes;
         int depth = handlers[pc], depth_after = depth;
         switch ((OpCode)opn) {
@@ -1010,19 +977,14 @@ static bool verify_stack(const Chunk *c, const int *next) {
             break;
         default: break;
         }
-        if (falls) REACH(next[pc], after, depth_after, out);
+        if (falls) REACH(next[pc], after, depth_after);
         switch ((OpCode)opn) {
         case OP_JUMP: case OP_JUMP_FALSE: case OP_JUMP_TRUE:
-            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after, out);
+            REACH(code[pc + 1] | (code[pc + 2] << 8), after, depth_after);
             break;
-        case OP_PUSH_HANDLER: {  /* entered with the saved stack plus the exception */
-            /* a catch closes the upvalues at or above the saved height */
-            uint8_t landing[32];
-            memcpy(landing, out, 32);
-            for (int i = h; i < 256; i++) landing[i >> 3] &= (uint8_t)~(1u << (i & 7));
-            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth, landing);
+        case OP_PUSH_HANDLER:   /* entered with the saved stack plus the exception */
+            REACH(code[pc + 1] | (code[pc + 2] << 8), h + 1, depth);
             break;
-        }
         default: break;
         }
     }
@@ -1033,7 +995,6 @@ done:
     free(work);
     free(queued);
     free(handlers);
-    free(captured);
     return ok;
 }
 
@@ -1095,14 +1056,14 @@ static bool verify_chunk(const Chunk *c) {
             if (pc + iw + 1 >= len) goto out;
             if (ci >= c->const_len || !vis_symbol(c->constants[ci])) goto out;
             break;
-        case OP_LOAD_UP: case OP_STORE_UP:
+        case OP_LOAD_UP:
             operands = 1;
             if (pc + 1 >= len) goto out;
             if (code[pc + 1] >= c->upval_count) goto out;
             break;
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL: case OP_SLIDE:
         case OP_CALL: case OP_TAIL_CALL: case OP_SELF_TAIL_CALL:
-        case OP_CLOSE_UP: case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
+        case OP_VALUES: case OP_VALUES_REF: case OP_MAKEVEC:
         case OP_BOX_LOCAL:
             operands = 1;
             if (pc + 1 >= len) goto out;

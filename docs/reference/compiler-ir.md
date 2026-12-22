@@ -55,8 +55,10 @@ A name resolves, at compile time, to one of three things:
 1. **Local**: found in `c->locals[]`. A slot of the current frame:
    `OP_LOAD_LOCAL`, `OP_STORE_LOCAL`.
 2. **Upvalue**: found in an enclosing `Compiler`. The inner lambda's chunk
-   records `[is_local, index]` pairs; `OP_CLOSURE` builds the closure's
-   upvalue array from them. `OP_LOAD_UP`, `OP_STORE_UP`.
+   records `[is_local, index]` pairs; `OP_CLOSURE` copies the captured
+   values into the closure from them (flat closures). `OP_LOAD_UP`; a
+   captured variable that is assigned is boxed, and a `set!` stores into
+   the box.
 3. **Global**: everything else. `OP_LOAD_GLOBAL`, `OP_STORE_GLOBAL`,
    `OP_CALL_GLOBAL`, looked up by name in the chunk's target environment
    (`Chunk::target_env`; `GLOBAL_ENV` unless the chunk was compiled for a

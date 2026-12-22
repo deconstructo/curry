@@ -95,12 +95,12 @@ the VM calls `apply_arr()` from `runtime.c`, pushes the result, and continues.
 
 `OP_TAIL_CALL N` reuses the *current* frame instead of pushing a new one:
 
-1. `vm_close_upvalues` is called for the current slots (closes any captured
-   locals before they are overwritten).
-2. The N arguments are `memmove`'d over `frame->slots[0..N-1]`.
-3. `frame->closure` and `frame->ip` are updated to the new closure and its
+1. The N arguments are `memmove`'d over `frame->slots[0..N-1]`.
+2. `frame->closure` and `frame->ip` are updated to the new closure and its
    code start; `sp` is reset to `slots + N`.
-4. Execution continues in the same `CallFrame`.
+3. Execution continues in the same `CallFrame`.
+
+Nothing points into the old slots: closures hold copies (below).
 
 For non-BcClosure callees, `apply_arr()` is invoked and the frame is
 immediately popped (making it equivalent to a non-tail call followed by
@@ -108,20 +108,27 @@ immediately popped (making it equivalent to a non-tail call followed by
 
 ---
 
-## Upvalues
+## Captured variables (flat closures)
 
-The upvalue protocol is identical to Lua 5's:
+Closures are flat (`docs/thoughts/flat-closures-2026-12-21.md`, done
+2026-12-22): `OP_CLOSURE` copies the value of each captured variable into
+the new closure's `free_vals[]`, and `OP_LOAD_UP A` reads `free_vals[A]`.
+Until then curry used Lua 5's open and closed `Upvalue` objects.
 
-- **Open**: `Upvalue.location` points into the live stack.  Any number of
-  closures can share the same `Upvalue` object for the same slot.
-- **Closed**: when a scope exits, `vm_close_upvalues(addr)` copies the
-  stack value into `Upvalue.closed` and redirects `location` to
-  `&upvalue->closed`.  The heap-allocated value outlives the frame.
+Copying is correct because of two compiler rules:
 
-`OP_CLOSE_UP A` closes the upvalue for `frame->slots[A]` without popping
-the slot.  Scope cleanup emits one `OP_CLOSE_UP` per captured local (in
-reverse order), then one `OP_SLIDE N` to drop the N locals while keeping
-the scope's result on top.
+- A variable that is captured and assigned lives in a box (#448). The
+  closure copies the box pointer, and `set!` writes into the box.
+- A variable captured before it has a value (a body `define`, a `letrec`
+  binding, a named let's loop name) is either fixed up or boxed. If the
+  closure is itself the value of a variable of the same group and nothing
+  can call it before the store, `OP_FIX_FREE A B C` right after the store
+  sets the closure's `free_vals[B]` (the closure is in `slots[A]`, or in the
+  box there) to `slots[C]`. Otherwise the variable gets a box.
+
+Nothing points into the stack, so a scope exit is just `OP_SLIDE N`, which
+drops the N locals and keeps the scope's result on top, and no return,
+unwind or continuation has to close anything.
 
 ---
 
@@ -163,7 +170,8 @@ At compile time, every name reference is resolved through three levels:
 2. **Upvalue** — recursive walk up the `->enclosing` chain.  The
    first enclosing level where the name is a local contributes
    `is_local=1`; each further level re-captures with `is_local=0`.
-   Emits `OP_LOAD_UP A` / `OP_STORE_UP A`.
+   Emits `OP_LOAD_UP A`; a `set!` loads the box (`OP_LOAD_UP A`) and
+   stores into it (`OP_BOX_SET`).
 3. **Global** — falls through to `GLOBAL_ENV` (the same environment
    every compiled chunk uses, keeping one shared namespace).
    Emits `OP_LOAD_GLOBAL A` / `OP_STORE_GLOBAL A` where `A` indexes a
@@ -278,12 +286,12 @@ the stack as their result.
 | `OP_STORE_GLOBAL` | A | v → | `set!` on existing binding; error if unbound |
 | `OP_DEF_GLOBAL` | A | v → | `define`; creates binding |
 
-### Upvalues
+### Captured values
 
 | Opcode | Operand | Stack effect | Notes |
 |--------|---------|--------------|-------|
-| `OP_LOAD_UP` | A | → v | dereference `closure->upvals[A]->location` |
-| `OP_STORE_UP` | A | v → | `*upvals[A]->location = pop()` |
+| `OP_LOAD_UP` | A | → v | push `closure->free_vals[A]` |
+| `OP_FIX_FREE` | A B C | — | the closure in `slots[A]` (or in its box) gets `free_vals[B] = slots[C]` |
 
 ### Stack manipulation
 
@@ -388,11 +396,10 @@ conditional jump must not emit a separate `OP_POP` for the test value.
 | Opcode | Operand | Notes |
 |--------|---------|-------|
 | `OP_CLOSURE` | A | create `BcClosure` from `constants[A]` (a `Chunk*`); followed by `2 × upval_count` capture bytes |
-| `OP_CLOSE_UP` | A | close open upvalue for `frame->slots[A]`; does not pop |
 
 `OP_CLOSURE` capture bytes: pairs of `[is_local : u8, index : u8]`.
-`is_local=1` captures `frame->slots[index]` of the current frame.
-`is_local=0` re-captures `closure->upvals[index]` of the current closure.
+`is_local=1` copies `frame->slots[index]` of the current frame.
+`is_local=0` copies `closure->free_vals[index]` of the current closure.
 
 ### Apply and multiple values
 
@@ -431,8 +438,7 @@ that is not in the heap:
 |-------|---------|
 | `stack`, `sp`, `stack_max` | The value stack and its top |
 | `frames`, `frame_count`, `frames_max` | The `CallFrame` stack |
-| `open_upvalues` | Upvalues still pointing into the stack, newest first |
-| `handler_stack`, `handler_count` | One `VmHandlerInfo` per active `OP_PUSH_HANDLER`: the frame count, `sp` and open upvalues to restore, and the catch offset |
+| `handler_stack`, `handler_count` | One `VmHandlerInfo` per active `OP_PUSH_HANDLER`: the frame count and `sp` to restore, and the catch offset |
 | `param_bindings` | The bindings `parameterize` has made on this thread, innermost first |
 | `sr_local_macros`, `sr_local_vars` | What the syntax-rules expander reads while a transformer runs |
 | `overflowed`, `relaxed`, ... | Stack-overflow bookkeeping (below) |
@@ -609,7 +615,7 @@ after later captures shared with them. See
   threads) must call `vm_init()` before invoking `vm_run()`.  This ensures
   actors don't race on a shared VM state.
 - **Exception safety**: `prim_call_cc` and `prim_with_exception_handler` save
-  and restore `vm->frame_count`, `vm->sp`, and `vm->open_upvalues` around
+  and restore `vm->frame_count` and `vm->sp` around
   `setjmp`/`longjmp` so that a `longjmp` that skips nested `vm_run` frames
   leaves the VM in a consistent state.
 

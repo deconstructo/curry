@@ -26,31 +26,21 @@
 #define VM_RELAX_SLOTS  (1 << 16)
 
 /*
- * Upvalue — a captured variable that may be open (still on the stack)
- * or closed (moved to the heap when the enclosing scope exits).
- *
- * Open:  location points into the stack
- * Closed: location points to the closed field within this struct
- */
-typedef struct Upvalue {
-    Hdr            hdr;      /* type = T_UPVALUE; must be first           */
-    val_t        *location; /* points to the live value                  */
-    val_t         closed;   /* storage once closed off the stack         */
-    struct Upvalue *next;   /* intrusive list of open upvalues           */
-} Upvalue;
-
-/*
- * BcClosure — a compiled chunk + captured upvalues (bytecode VM closure).
+ * BcClosure — a compiled chunk and the values it captured (a flat closure,
+ * docs/thoughts/flat-closures-2026-12-21.md). OP_CLOSURE copies each
+ * captured variable's value into free_vals[]: a variable that is assigned
+ * after a closure captures it lives in a box (#448), and the closure holds
+ * the box; one captured before it had a value is set by OP_FIX_FREE or is
+ * boxed too (compiler.c, FreeFix). So nothing points into the VM stack,
+ * and a closure never changes after OP_CLOSURE (and OP_FIX_FREE) made it.
  * Distinct from the tree-walker's Closure (object.h T_CLOSURE=13).
- * Every lambda compiles to a Chunk; when evaluated it becomes a BcClosure
- * (which may capture zero upvalues for top-level functions).
  */
 typedef struct {
     Hdr      hdr;         /* T_BCCLOSURE                                 */
     Chunk   *chunk;
-    int      upval_count;
+    int      upval_count; /* the number of captured values               */
     val_t    jit_val;     /* V_VOID until compiled; T_JITCLOSURE after   */
-    Upvalue *upvals[];    /* flexible array                               */
+    val_t    free_vals[]; /* the captured values                         */
 } BcClosure;
 
 #define vis_bcclosure(v)  vis_type(v, T_BCCLOSURE)
@@ -112,7 +102,6 @@ enum { FRAME_CALLEE_SLOT = 1, FRAME_FROM_C = 2, FRAME_FIXUP = 4 };
 typedef struct {
     int      frame_count;    /* vm->frame_count at push time             */
     val_t   *sp;             /* vm->sp at push time (before pushing thunk) */
-    Upvalue *open_upvalues;  /* vm->open_upvalues at push time           */
     uint16_t catch_offset;   /* bytecode byte offset for the catch block */
     int      frame_idx;      /* which vm->frames[] entry is catching     */
     uint32_t run_id;         /* which vm_run activation pushed it (VM.run_serial) */
@@ -138,8 +127,6 @@ typedef struct VM {
     int        frames_soft;      /* return to when the relaxation ends)          */
     bool       relaxed;          /* VM_RELAX_* extra room is in use              */
     int        relax_floor;      /* frame_count when the relaxation began        */
-
-    Upvalue   *open_upvalues;        /* linked list of open upvalues     */
 
     VmHandlerInfo handler_stack[VM_HANDLERS_MAX]; /* exception save state */
     int           handler_count;                  /* active handler depth */
@@ -264,8 +251,6 @@ static inline val_t  vm_peek(int dist) { return vm->sp[-1 - dist]; }
 /* Make a closure from a chunk (upvalues filled in by OP_CLOSURE) */
 BcClosure *vm_make_closure(Chunk *chunk, int nupvals);
 
-/* Close all open upvalues up to and including `last` stack slot */
-void vm_close_upvalues(val_t *last);
 void vm_fix_free(val_t *slots, int t, int i, int s);   /* OP_FIX_FREE */
 
 /* Room for an unwind action after an overflow (#466), see vm.c. */
@@ -273,20 +258,9 @@ bool vm_relax_enter(void);
 void vm_relax_leave(bool owner);
 void vm_relax_landing(void);
 
-/* Build a private copy of `bc` — same chunk, but every upvalue replaced
- * with an independent, already-closed snapshot of its current value —
- * safe to hand to a brand-new thread (actor_spawn). The original closure
- * is left completely untouched: this does NOT close `bc`'s own upvalues
- * in place, since an open Upvalue can be shared by other same-thread
- * closures (or the enclosing frame's own local-variable access) that must
- * keep observing the live, mutable variable normally. Without a snapshot
- * of some kind, an actor spawned from inside a tail-recursive loop can
- * race the spawning thread's next iteration reusing the same stack slot
- * and read a stale/wrong value with no error (see actors.c: actor_spawn,
- * and vm.c for the full reasoning and the in-place-close approach this
- * replaced after review found it corrupts same-thread sharers). Must be
- * called from the thread that owns the current `vm` (the one that opened
- * `bc`'s upvalues, if any are still open). */
+/* A closure safe to hand to another thread (actor_spawn, futures): `bc`
+ * itself, since a flat closure holds values and never changes. Removed
+ * with its callers in step 5 of docs/thoughts/flat-closures-2026-12-21.md. */
 BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc);
 
 /* JIT state of one closure (runtime.c; defined only when BUILD_LLVM is on).
