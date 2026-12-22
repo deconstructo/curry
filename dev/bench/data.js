@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797945061552,
+  "lastUpdate": 1797945179987,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -36783,6 +36783,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 50.354,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "86e4fa1443bb218f8e72e039c11cc17f17958060",
+          "message": "Merge pull request #881 from deconstructo/fix/surreal-expt-min-fixnum\n\nsurreal expt: negative powers down to the most negative fixnum; one preamble per message",
+          "timestamp": "2026-12-23T00:12:01+11:00",
+          "tree_id": "fcda240a2d5c8eb04455b89ec15d631ee44cb775",
+          "url": "https://github.com/deconstructo/curry/commit/86e4fa1443bb218f8e72e039c11cc17f17958060"
+        },
+        "date": 1797945178062,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 25.555,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 8.824,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 237.999,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 247.706,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 76.76,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 126.641,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 118.084,
             "unit": "ms"
           }
         ]
