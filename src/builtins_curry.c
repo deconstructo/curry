@@ -144,8 +144,17 @@ static val_t prim_poly_factor(int ac, val_t *av, void *ud)
     { WITH_UNKNOWN(1, sx_poly_factor(e[0], var)); }
 static val_t prim_partial_fractions(int ac, val_t *av, void *ud)
     { WITH_UNKNOWN(2, sx_partial_fractions(e[0], e[1], var)); }
-static val_t prim_solve(int ac, val_t *av, void *ud)
-    { WITH_UNKNOWN(1, sx_solve(e[0], var)); }
+static val_t prim_solve(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    val_t e[1] = { av[0] }, var = av[1];
+    /* an equation lhs = rhs, as solve-system takes: its roots are those of
+     * lhs - rhs (it returned #f, #795) */
+    if (sx_is_equation(e[0]))
+        e[0] = sx_sub(as_symexpr(e[0])->args[0], as_symexpr(e[0])->args[1]);
+    SxUnknowns u = { NULL, NULL, NULL, 0 };
+    sx_unknowns_hide(&u, e, 1, &var);
+    return sx_unknowns_restore(&u, sx_solve(e[0], var));
+}
 static val_t prim_solve_system(int ac, val_t *av, void *ud)
     { WITH_UNKNOWN(1, sx_solve_system(e[0], var)); }
 static val_t prim_equation(int ac, val_t *av, void *ud)

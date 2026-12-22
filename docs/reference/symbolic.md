@@ -546,14 +546,15 @@ An equation is a value made with `(equation lhs rhs)`. It is a symbolic node wit
 
 ### `solve`
 
-`(solve expr x)` returns the list of roots of `expr = 0` in `x`.
+`(solve expr x)` returns the list of roots of `expr = 0` in `x`. `expr` may also be an equation made with `equation`.
 
 ```scheme
 (solve (- (* x x) 4) x)                    ; (2 -2)
+(solve (equation (* 2 x) 4) x)             ; (2)
 (solve (- (+ (* a (expt x 2)) (* b x)) c) x)  ; the quadratic formula, as two expressions
 ```
 
-A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients such as `a`, `b` and `c`; the leading coefficient is taken to be nonzero. A polynomial of degree 3 or more is factored over the rationals and each factor solved. A factor of degree 3 or more that does not factor further has no closed form, and `solve` raises an error. An expression that is not a polynomial in `x`, such as `(sin x)`, returns `#f`.
+A polynomial of degree 1 or 2 uses the formula, including symbolic coefficients such as `a`, `b` and `c`; the leading coefficient is taken to be nonzero. A polynomial of degree 3 or more is factored over the rationals and each factor solved. A factor of degree 3 or more that does not factor further has no closed form, and `solve` raises an error. An expression that is not a polynomial in `x`, such as `(sin x)`, returns `#f`. So does one in which `x` does not occur, unless it is a nonzero number: `(solve 5 x)` is `()`, but `(solve 0 x)` and `(solve (- a 1) x)` are `#f`, since whether they have roots depends on the value.
 
 ### `solve-system`
 
@@ -571,7 +572,7 @@ Coefficients may be symbolic, as long as they do not contain a variable in `vars
 
 ### A function application as the unknown
 
-`solve`, `solve-system`, `groebner` and the `poly-` functions accept an application such as `(sin x)` or `(f x)` where they expect a variable. It is treated as independent of everything else: `(solve (- (sin x) x) (sin x))` gives `(x)`. A sum, product or power is refused as an unknown.
+`solve`, `solve-system`, `groebner` and the `poly-` functions accept an application such as `(sin x)` or `(f x)` where they expect a variable. It is treated as independent of everything else: `(solve (- (sin x) x) (sin x))` gives `(x)`. Other applications are not rewritten in terms of it, so `(solve (- (exp (* 2 x)) 1) (exp x))` sees no `(exp x)` and returns `#f`; write `(* (exp x) (exp x))` to get `(1 -1)`. A sum, product or power is refused as an unknown.
 
 ### `groebner`
 
