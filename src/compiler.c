@@ -1683,10 +1683,16 @@ IRNode *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int l
  * with flat closures either would lose a set!. */
 enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 
-/* The results of the compile-time evaluations (macro transformers) a
- * compile makes, in order. Pass 1 records them and pass 2 replays them, so
- * a transformer with a side effect runs once. */
-typedef struct { val_t *v; int n, cap; } CteLog;
+/* The compile-time evaluations (macro transformers) a compile makes, in
+ * order: each expression and its result. Pass 1 records them and later
+ * passes replay them, so a transformer with a side effect runs once. A
+ * result is replayed only to the same expression (the same object: a
+ * later pass compiles the same source pairs). A pass that compiles a
+ * different program (#862) meets another expression; from there on it
+ * evaluates for real, since replaying by position would give a macro some
+ * other macro's transformer. Expressions made by a macro expansion are new
+ * in each pass, so they are evaluated again in each pass. */
+typedef struct { val_t *e, *v; int n, cap; } CteLog;
 
 typedef struct BoxSession {
     int      next_id;      /* ids handed out so far in this pass            */
@@ -1749,23 +1755,33 @@ void box_mark_assigned(Compiler *c, val_t name) {
 }
 
 /* The compile-time evaluations (compile_time_eval in compiler_classic.c):
- * pass 2 replays pass 1's results. Returns true and sets *out when it did. */
-bool box_cte_replay(val_t *out) {
+ * a later pass replays pass 1's results (see CteLog). Returns true and sets
+ * *out when it did. */
+bool box_cte_replay(val_t expr, val_t *out) {
     BoxSession *s = g_box_session;
     if (!s || !s->plan || !s->log || s->cte_next >= s->log->n) return false;
+    if (s->log->e[s->cte_next] != expr) {   /* another program from here on */
+        s->cte_next = s->log->n;
+        return false;
+    }
     *out = s->log->v[s->cte_next++];
     return true;
 }
 
-void box_cte_record(val_t v) {
+void box_cte_record(val_t expr, val_t v) {
     BoxSession *s = g_box_session;
     if (!s || s->plan || !s->log) return;
     if (s->log->n == s->log->cap) {
         int ncap = s->log->cap ? s->log->cap * 2 : 8;
+        val_t *ne = (val_t *)gc_alloc_raw_pinned((size_t)ncap * sizeof(val_t));
         val_t *nv = (val_t *)gc_alloc_raw_pinned((size_t)ncap * sizeof(val_t));
-        if (s->log->v) memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));
-        s->log->v = nv; s->log->cap = ncap;
+        if (s->log->n) {
+            memcpy(ne, s->log->e, (size_t)s->log->n * sizeof(val_t));
+            memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));
+        }
+        s->log->e = ne; s->log->v = nv; s->log->cap = ncap;
     }
+    s->log->e[s->log->n] = expr;
     s->log->v[s->log->n++] = v;
 }
 
@@ -1845,7 +1861,7 @@ static bool plan_covers(const uint8_t *plan, int plan_n, const uint8_t *need, in
 static val_t compile_boxed(CompilePass body, void *arg, val_t form) {
     enum { MAX_PASSES = 4 };   /* pass 3 already agrees when pass 2 does not */
     uint8_t *plan; int plan_n;
-    CteLog log = { NULL, 0, 0 };
+    CteLog log = { NULL, NULL, 0, 0 };
     val_t result = compile_pass(body, arg, NULL, 0, &log, &plan, &plan_n);
     if (!plan) return result;
 #ifndef NDEBUG

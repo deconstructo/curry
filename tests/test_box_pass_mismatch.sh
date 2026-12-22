@@ -67,6 +67,24 @@ case "$out" in
     *) bad "#862 (b): n, captured and assigned, is boxed (no BOX_SET: $out)" ;;
 esac
 
+# (c) #864: a later pass replays pass 1's transformers only to the same
+# expression. Here pass 2's first compile-time evaluation is the let-syntax
+# for k, which by position would get m's transformer.
+cat > "$dir/replay.scm" <<'EOF'
+(begin
+  (define (f) (let ((n 0)) (lambda () (set! n (+ n 1)) (m n))))
+  (define-syntax m
+    (syntax-rules ()
+      ((_ x) (let-syntax ((k (syntax-rules () ((_ y z) (list 'k y z))))) (k x 'extra)))
+      ((_ a b) (list 'm a b)))))
+(display ((f)))
+EOF
+out="$("$CURRY" --clear-cache "$dir/replay.scm" 2>&1)"
+case "$out" in   # (k... and not (k ...: the quoted k may be renamed (#863)
+    "(k"*" 1 extra)") ok "#864: a later pass does not give k the transformer of m" ;;
+    *) bad "#864: a later pass does not give k the transformer of m (got: $out)" ;;
+esac
+
 # -- Part 2: the Debug hook ------------------------------------------------
 if [ "$2" != "Debug" ]; then
     echo "SKIP (part 2): the test hook exists only in Debug builds (this is '$2')"

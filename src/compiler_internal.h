@@ -242,8 +242,8 @@ val_t compile_time_eval(val_t expr);    /* compiler_classic.c */
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
-bool box_cte_replay(val_t *out);   /* pass 2 of a boxed compile: reuse pass 1's result */
-void box_cte_record(val_t v);
+bool box_cte_replay(val_t expr, val_t *out);   /* a later pass of a boxed compile: reuse pass 1's result for expr */
+void box_cte_record(val_t expr, val_t v);
 
 void begin_scope(Compiler *c);
 void end_scope(Compiler *c, int line);

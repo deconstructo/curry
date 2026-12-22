@@ -530,7 +530,7 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
  * reporting (REPL, guard, etc.) is unaffected. */
 val_t compile_time_eval(val_t expr) {
     val_t replayed;
-    if (box_cte_replay(&replayed)) return replayed;   /* second pass of a boxed compile */
+    if (box_cte_replay(expr, &replayed)) return replayed;   /* a later pass of a boxed compile */
     ExnHandler h;
     val_t result = V_VOID;
     bool  raised = false;
@@ -543,7 +543,7 @@ val_t compile_time_eval(val_t expr) {
         raised = true;
     });
     if (raised) scm_raise_val(h.exn);
-    box_cte_record(result);
+    box_cte_record(expr, result);
     return result;
 }
 
