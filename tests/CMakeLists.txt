@@ -296,6 +296,9 @@ if(BUILD_FFI)
   add_test(NAME sql          COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sql_tests.scm)
   add_test(NAME mariadb      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/mariadb_tests.scm)
   add_test(NAME postgres     COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/postgres_tests.scm)
+else()
+  # #786: without the FFI, (curry ffi) imports and each foreign call says so
+  add_test(NAME ffi_absent   COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/ffi_absent_tests.scm)
 endif()
 # #762: the C module API accessors check types and indexes. A small C module
 # calls each accessor on whatever it is given, with no checks of its own.

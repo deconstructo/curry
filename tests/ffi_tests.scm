@@ -113,6 +113,9 @@
 ;;; error-object-message includes curry's Akkadian preamble ahead of the
 ;;; actual FFI message, so check substring containment rather than exact
 ;;; equality.
+;; #786: the feature identifier for this build's FFI
+(check-pred "ffi is a feature" (memq 'ffi (features)))
+
 (check-pred "variadic fn called via %ffi-call-variadic with wrong fixed-arg count"
        (string-contains
          (guard (e (#t (error-object-message e)))

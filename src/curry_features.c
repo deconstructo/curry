@@ -17,6 +17,9 @@ static const char *const FEATURE_NAMES[] = {
     "exact-closed",  /* GMP rationals: exact/exact division of nonzero is always exact */
     "ratios",        /* exact rationals in the numeric tower */
     "full-unicode",  /* strings/chars are Unicode codepoints throughout */
+#ifdef BUILD_FFI
+    "ffi",           /* the C FFI primitives (BUILD_FFI=ON) that (curry ffi) needs (#786) */
+#endif
 #if defined(__APPLE__)
     "darwin",
 #elif defined(__linux__)
