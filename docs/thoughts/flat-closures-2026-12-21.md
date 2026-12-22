@@ -278,7 +278,23 @@ Run the whole suite and the five benchmarks above, best of several runs, with id
 
 The gain follows the share of allocation that was `Upvalue`; `graphs` gains most because it also spent 45% of its time making closures. Against Chez (section 2 of the architecture note), `graphs` goes from 83× to 49× slower, `cpstak` from 47× to 38×; the others move by a few points. The remaining gap is calls and global lookups (architecture note, steps 1 and 2).
 
-Not yet done: the whole suite, `bench_ci`, and the counters of 7.1 (the `Upvalue` column is 0 by construction: the type is gone).
+**`bench_ci`, measured 2026-12-22.** `main` before the merge (dfa48daa) against `main` after it (918f7d00), both Release with the same CMake options (the two `CMakeCache.txt` files have the same `BUILD_*`, `CURRY_*` and build type). Seven rounds; each round ran the old build and then the new one, each in a fresh process with `--clear-cache`, on the same `tests/bench_ci.scm` (the file is the same at both commits). Each value is already the median of the file's own runs; the table gives the median of the seven, in ms.
+
+The r7rs-benchmarks suite was running on another core at the same time, so the absolute times may be a little high. Both builds ran under the same load, one after the other, so the comparison between them holds.
+
+| Benchmark | Before | After | Change | Ranges of the seven runs |
+|---|---|---|---|---|
+| fib(25) | 5.93 | 5.91 | −0.3% | overlap |
+| tak(18,12,6) | 1.61 | 1.56 | −2.7% | 1.595–1.611 against 1.517–1.576: no overlap |
+| count-down(3M) | 19.23 | 18.31 | −4.8% | 19.22–19.45 against 18.26–18.68: no overlap |
+| flonum-loop(1M) | 59.41 | 58.65 | −1.3% | overlap |
+| cont-capture(200k) | 162.31 | 161.77 | −0.3% | overlap |
+| alloc-churn(1M) | 16.90 | 16.47 | −2.6% | 16.77–17.46 against 15.98–16.53: no overlap |
+| list-build-walk(500k) | 18.57 | 16.58 | −10.7% | 14.2–20.9 on both sides: too noisy to say |
+
+Nothing is slower. `count-down`, `tak` and `alloc-churn` are faster beyond the noise (no run of the new build was as slow as the fastest run of the old), although `count-down` and `tak` make no closures; a likely reason is that the `OP_CLOSE_UP` instructions and the open-upvalue list are gone from every frame, but that was not measured separately. `bench_ci` has no benchmark that makes closures over captured variables, so it cannot show the gain this change is for (`graphs` above).
+
+Not yet done: the whole suite, and the counters of 7.1 (the `Upvalue` column is 0 by construction: the type is gone).
 
 ## 8. Order of work (separate PRs, each with the matrix)
 
