@@ -237,6 +237,15 @@
        (best-rational-approx 2.718281828459045 17) 19/7)
 (check "best-rational-approx e 18: m = 2 of 4 (exactly half) is better here, 49/18"
        (best-rational-approx 2.718281828459045 18) 49/18)
+;;; The bound: 0 or a negative one returned 0; 2.5 raised from quotient.
+(check "best-rational-approx bound 0 raises"
+       (guard (e (#t 'raised)) (best-rational-approx 0.5 0)) 'raised)
+(check "best-rational-approx bound -3 raises"
+       (guard (e (#t 'raised)) (best-rational-approx 0.5 -3)) 'raised)
+(check "best-rational-approx bound 2.5 raises"
+       (guard (e (#t 'raised)) (best-rational-approx 0.5 2.5)) 'raised)
+(check "best-rational-approx bound 1: an integer"
+       (best-rational-approx 2.7 1) 3)
 
 ;;; ----------------------------------------------------------------------
 ;;; Number predicates

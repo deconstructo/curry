@@ -1072,6 +1072,9 @@ static val_t prim_best_rational_approx(int ac, val_t *av, void *ud) {
      * whose denominator is ≤ max_denom.  Then consider semi-convergents on the
      * final partial quotient. */
     val_t x = av[0], max_den = av[1];
+    /* 0 or a negative bound returned 0, and 2.5 raised from quotient */
+    if (!(vis_fixnum(max_den) || vis_bignum(max_den)) || num_lt(max_den, vfix(1)))
+        scm_raise(V_FALSE, "best-rational-approx: the bound must be an exact integer, 1 or more");
     val_t cf;
     if (vis_flonum(x))      cf = cf_flonum(vfloat(x), 100);
     else                    cf = cf_exact(x);
