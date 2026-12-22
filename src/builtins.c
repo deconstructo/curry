@@ -2935,6 +2935,8 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor-apply: not a record type");
     RecordType *rtd = vunptr(RecordType, av[0]);
     int given = scm_list_length(av[1]);
+    if (given < 0)   /* the message below would say "got -1" */
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor-apply: the arguments are not a proper list");
     if (given != (int)rtd->nfields)
         scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
                        "make-%s: expected %u arguments (the parent's fields, then its own), got %d",

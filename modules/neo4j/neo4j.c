@@ -141,8 +141,9 @@ static void ps_grow(PSBuf *b, size_t need) {
     if (b->len + need <= b->cap) return;
     size_t nc = b->cap ? b->cap * 2 : 256;
     while (nc < b->len + need) nc *= 2;
-    b->data = realloc(b->data, nc);
-    if (!b->data) curry_error("neo4j: out of memory");
+    uint8_t *nd = realloc(b->data, nc);
+    if (!nd) curry_error("neo4j: out of memory");   /* b->data is still b's */
+    b->data = nd;
     b->cap = nc;
 }
 
@@ -183,10 +184,19 @@ static void ps_string_hdr(PSBuf *b, size_t n) {
     else { ps_byte(b, 0xD2); ps_u32be(b, (uint32_t)n); }
 }
 
-static void ps_cstr(PSBuf *b, const char *s) {
-    size_t n = strlen(s);
+static void ps_bytes_str(PSBuf *b, const char *s, size_t n) {
     ps_string_hdr(b, n);
     ps_grow(b, n); memcpy(b->data + b->len, s, n); b->len += n;
+}
+
+static void ps_cstr(PSBuf *b, const char *s) { ps_bytes_str(b, s, strlen(s)); }
+
+/* A Scheme string with its length: strlen stopped at the first NUL, so
+ * "a\0b" was sent as "a". */
+static void ps_scm_str(PSBuf *b, curry_val v) {
+    uint32_t n;
+    const char *s = curry_string_view(v, &n);
+    ps_bytes_str(b, s, n);
 }
 
 static void ps_list_hdr(PSBuf *b, size_t n) {
@@ -245,7 +255,7 @@ static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
     if (curry_is_bool(v))   { ps_bool(b, curry_bool(v)); return; }
     if (curry_is_fixnum(v)) { ps_int(b, (int64_t)curry_fixnum(v)); return; }
     if (curry_is_float(v))  { ps_float(b, curry_float(v)); return; }
-    if (curry_is_string(v)) { ps_cstr(b, curry_string(v)); return; }
+    if (curry_is_string(v)) { ps_scm_str(b, v); return; }
     if (curry_is_symbol(v)) { ps_cstr(b, curry_symbol(v)); return; }
     if (curry_is_pair(v)) {
         if (depth >= PS_MAX_DEPTH)
@@ -268,7 +278,7 @@ static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
                 curry_val kv = curry_vector_ref(vec, i);
                 curry_val k = curry_car(kv), val2 = curry_cdr(kv);
                 if (curry_is_symbol(k)) ps_cstr(b, curry_symbol(k));
-                else ps_cstr(b, curry_string(k));
+                else ps_scm_str(b, k);
                 ps_from_scheme_d(b, val2, depth + 1);
             }
         } else {
@@ -766,24 +776,33 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     curry_val params = ps_snapshot(params_alist);   /* #892: the header's count */
     int nparams = (int)curry_vector_length(params);
 
-    /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map} */
-    PSBuf run = {0};
-    ps_struct_hdr(&run, 0x10, 3);
-    ps_cstr(&run, cypher);
+    /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map}.
+     * One buffer per thread, emptied and reused by each call: an error raised
+     * while the parameters are encoded or the message is sent jumps past any
+     * free, and a buffer made for the call would leak (#892). */
+    static _Thread_local PSBuf run_buf;
+    PSBuf *run = &run_buf;
+    run->len = 0;
+    ps_struct_hdr(run, 0x10, 3);
+    ps_cstr(run, cypher);
     /* params */
-    ps_map_hdr(&run, (size_t)nparams);
+    ps_map_hdr(run, (size_t)nparams);
     for (int i = 0; i < nparams; i++) {
         curry_val kv = curry_vector_ref(params, (uint32_t)i);
+        if (!curry_is_pair(kv)) curry_error("neo4j-run: params must be an alist of (name . value) pairs");
         curry_val k = curry_car(kv), v = curry_cdr(kv);
-        if (curry_is_symbol(k))      ps_cstr(&run, curry_symbol(k));
-        else if (curry_is_string(k)) ps_cstr(&run, curry_string(k));
+        if (curry_is_symbol(k))      ps_cstr(run, curry_symbol(k));
+        else if (curry_is_string(k)) ps_scm_str(run, k);
         else curry_error("neo4j-run: param key must be symbol or string");
-        ps_from_scheme(&run, v);
+        ps_from_scheme(run, v);
     }
     /* metadata (empty) */
-    ps_map_hdr(&run, 0);
-    bolt_send(c, &run);
-    free(run.data);
+    ps_map_hdr(run, 0);
+    bolt_send(c, run);
+    if (run->cap > ((size_t)1 << 20)) {   /* keep no large buffer between calls */
+        free(run->data);
+        run->data = NULL; run->cap = 0;
+    }
 
     /* Read SUCCESS from RUN to get field names */
     BoltMsg run_resp = bolt_recv_msg(c);

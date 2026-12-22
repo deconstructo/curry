@@ -11,7 +11,8 @@
 ;;; Covers: the Bolt 5.3+ HELLO (bolt_agent), parameter encoding of scalars,
 ;;; lists, maps and lists of lists, and the parameters that must raise before
 ;;; anything is sent: circular, self-containing, dotted and too deeply nested
-;;; lists (#892). The connection must still work after those errors.
+;;; lists (#892). The connection must still work after those errors. Strings
+;;; keep their length when they hold a NUL.
 
 (import (scheme base) (scheme write) (scheme process-context) (curry neo4j))
 
@@ -36,6 +37,12 @@
 (check "nested list" (neo4j-run db "RETURN $l[1][0] AS x" '((l . ((1 2) (3 4))))) '(((x . 3))))
 (define (nest k) (let loop ((i 0) (v 1)) (if (= i k) v (loop (+ i 1) (list v)))))
 (check "200 deep is accepted" (neo4j-run db "RETURN size($l) AS n" (list (cons 'l (nest 200)))) '(((n . 1))))
+(check "256 deep is accepted" (neo4j-run db "RETURN size($l) AS n" (list (cons 'l (nest 256)))) '(((n . 1))))
+(check "258 deep raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l (nest 258)))))) #t)
+(check "string key in a nested map" (neo4j-run db "RETURN $m.k AS x" '((m . (("k" . 5))))) '(((x . 5))))
+(check "a string with a NUL keeps its length"
+       (neo4j-run db "RETURN size($s) AS n" (list (cons 's (string #\a (integer->char 0) #\b)))) '(((n . 3))))
+(check "params that are not an alist raise" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" '(1 2)))) #t)
 (check "300 deep raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l (nest 300)))))) #t)
 (define circ (list 1 2 3)) (set-cdr! (cddr circ) circ)
 (check "circular list value raises" (raises? (lambda () (neo4j-run db "RETURN 1 AS n" (list (cons 'l circ))))) #t)
