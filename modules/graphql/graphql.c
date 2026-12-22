@@ -52,14 +52,19 @@ static void curl_init_once_fn(void) { curl_global_init(CURL_GLOBAL_ALL); }
 
 /* ---- Response buffer ---- */
 
-typedef struct { char *data; size_t len; size_t cap; } Buf;
+/* failed: an allocation failed; the buffer keeps what it had. Returning less
+ * than was given makes curl abort the transfer; request bodies check failed. */
+typedef struct { char *data; size_t len; size_t cap; bool failed; } Buf;
 
 static size_t buf_write(const void *ptr, size_t sz, size_t n, void *ud) {
     Buf *b = (Buf *)ud;
     size_t total = sz * n;
+    if (b->failed) return 0;
     if (b->len + total + 1 > b->cap) {
-        b->cap = (b->len + total + 1) * 2;
-        b->data = realloc(b->data, b->cap);
+        size_t cap = (b->len + total + 1) * 2;
+        char *d = realloc(b->data, cap);
+        if (!d) { b->failed = true; return 0; }
+        b->data = d; b->cap = cap;
     }
     memcpy(b->data + b->len, ptr, total);
     b->len += total;
@@ -67,7 +72,12 @@ static size_t buf_write(const void *ptr, size_t sz, size_t n, void *ud) {
     return total;
 }
 
-static Buf buf_new(void) { Buf b = {malloc(4096),0,4096}; b.data[0]='\0'; return b; }
+static Buf buf_new(void) {
+    Buf b = { malloc(4096), 0, 4096, false };
+    if (!b.data) curry_error("graphql: out of memory");
+    b.data[0] = '\0';
+    return b;
+}
 static void buf_free(Buf *b) { free(b->data); b->data=NULL; }
 
 /* ---- Client state ---- */
@@ -90,10 +100,10 @@ static GQLClient *val_to_gql(curry_val v) {
 /* A string as a JSON string: the quote, the backslash and every control
  * character below U+0020 escaped (RFC 8259 7). Control characters other than
  * \n, \r and \t used to be written as they were, which is not valid JSON (#806). */
-static void json_escape(const char *s, Buf *out) {
+static void json_escape_n(const char *s, size_t n, Buf *out) {
     static const char hex[] = "0123456789abcdef";
     buf_write("\"", 1, 1, out);
-    for (; *s; s++) {
+    for (const char *end = s + n; s < end; s++) {
         unsigned char c = (unsigned char)*s;
         switch (c) {
         case '"':  buf_write("\\\"", 1, 2, out); break;
@@ -113,6 +123,12 @@ static void json_escape(const char *s, Buf *out) {
         }
     }
     buf_write("\"", 1, 1, out);
+}
+
+/* A Scheme string by its length: one holding U+0000 used to be cut there,
+ * since the loop stopped at the first zero byte; now it is written \u0000. */
+static void json_escape(curry_val str, Buf *out) {
+    json_escape_n(curry_string(str), curry_string_length(str), out);
 }
 
 static void val_to_json(curry_val v, Buf *out);
@@ -160,7 +176,7 @@ static void alist_to_json(curry_val v, Buf *out) {
         if (!curry_is_pair(pair) || !curry_is_string(curry_car(pair)))
             curry_error("graphql: variables must be an alist of (string . value) pairs");
         if (!first) buf_write(",", 1, 1, out);
-        json_escape(curry_string(curry_car(pair)), out);
+        json_escape(curry_car(pair), out);
         buf_write(":", 1, 1, out);
         val_to_json(curry_cdr(pair), out);
         first = false;
@@ -185,7 +201,7 @@ static void val_to_json(curry_val v, Buf *out) {
         else             snprintf(tmp, sizeof(tmp), "null");
         buf_write(tmp, 1, strlen(tmp), out);
     } else if (curry_is_string(v)) {
-        json_escape(curry_string(v), out);
+        json_escape(v, out);
     } else if (curry_is_pair(v)) {
         /* Distinguish alist from list: if car is a pair with symbol car → object */
         curry_val head = curry_car(v);
@@ -227,12 +243,12 @@ static Buf gql_post(GQLClient *c, const char *body_json) {
     CURL *curl = curl_easy_init();
     if (!curl) curry_error("graphql: cannot init curl");
 
-    Buf resp = buf_new();
-    struct curl_slist *headers = c->headers;
-    headers = curl_slist_append(headers, "Content-Type: application/json");
+    Buf resp = { malloc(4096), 0, 4096, false };
+    if (!resp.data) { curl_easy_cleanup(curl); curry_error("graphql: out of memory"); }
+    resp.data[0] = '\0';
 
     curl_easy_setopt(curl, CURLOPT_URL, c->url);
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, c->headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body_json);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, buf_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
@@ -243,8 +259,14 @@ static Buf gql_post(GQLClient *c, const char *body_json) {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(curl);
 
-    if (rc != CURLE_OK) curry_error("graphql: %s", curl_easy_strerror(rc));
-    if (code < 200 || code >= 300) curry_error("graphql: HTTP %ld", code);
+    /* A raise does not return: free the response first (it leaked on every
+     * failed request). */
+    if (rc != CURLE_OK || resp.failed) {
+        buf_free(&resp);
+        if (rc == CURLE_OK || rc == CURLE_WRITE_ERROR) curry_error("graphql: out of memory reading the response");
+        curry_error("graphql: %s", curl_easy_strerror(rc));
+    }
+    if (code < 200 || code >= 300) { buf_free(&resp); curry_error("graphql: HTTP %ld", code); }
     return resp;
 }
 
@@ -267,20 +289,36 @@ static curry_val fn_graphql_client(int ac, curry_val *av, void *ud) {
             if (strchr(name, '\r') || strchr(name, '\n') ||
                 strchr(val,  '\r') || strchr(val,  '\n'))
                 curry_error("graphql: header name or value contains CR/LF — injection rejected");
-            char hdr[512];
-            snprintf(hdr, sizeof(hdr), "%s: %s", name, val);
-            headers = curl_slist_append(headers, hdr);
+            /* Built to its own length: a fixed 512-byte buffer cut longer
+             * headers (a long bearer token) without a word. */
+            size_t hl = strlen(name) + 2 + strlen(val) + 1;
+            char *hdr = malloc(hl);
+            if (!hdr) { curl_slist_free_all(headers); curry_error("graphql: out of memory"); }
+            snprintf(hdr, hl, "%s: %s", name, val);
+            struct curl_slist *nh = curl_slist_append(headers, hdr);
+            free(hdr);   /* curl_slist_append copies the string */
+            if (!nh) { curl_slist_free_all(headers); curry_error("graphql: out of memory"); }
+            headers = nh;
         }
     }
+    /* Added once here. gql_post used to append it to this list on every
+     * request: the list grew by a header per request, a client without
+     * headers leaked a new list each time, and two threads sharing a client
+     * appended to one list at once. gql_post now only reads the list. */
+    struct curl_slist *nh = curl_slist_append(headers, "Content-Type: application/json");
+    if (!nh) { curl_slist_free_all(headers); curry_error("graphql: out of memory"); }
+    headers = nh;
 
     GQLClient *c = calloc(1, sizeof(GQLClient));
-    c->url = strdup(url);
+    char *u = strdup(url);
+    if (!c || !u) { free(c); free(u); curl_slist_free_all(headers); curry_error("graphql: out of memory"); }
+    c->url = u;
     c->headers = headers;
     pthread_once(&g_curl_init_once, curl_init_once_fn);
     return gql_to_val(c);
 }
 
-static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars) {
+static curry_val gql_execute(GQLClient *c, curry_val operation, curry_val vars) {
     /* Build { "query": "...", "variables": {...} } */
     long budget = GQL_MAX_NODES;
     gql_check_value(vars, 0, &budget);
@@ -290,9 +328,15 @@ static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars
     buf_write(",\"variables\":", 1, 13, &body);
     val_to_json(vars, &body);
     buf_write("}", 1, 1, &body);
+    if (body.failed) { buf_free(&body); curry_error("graphql: out of memory"); }
+    if (body.len >= UINT32_MAX) { buf_free(&body); curry_error("graphql: the request is too large"); }
 
-    Buf resp = gql_post(c, body.data);
+    /* gql_post raises on a failed request, and a raise does not come back to
+     * free the body: move it into a string the collector owns first. */
+    volatile curry_val body_str = curry_make_string_n(body.data, (uint32_t)body.len);
     buf_free(&body);
+    Buf resp = gql_post(c, curry_string(body_str));
+    (void)body_str;   /* read after the request, so the string stays reachable during it */
 
     /* The parser raises on input that is not JSON, and a raise does not return
      * here to free anything. So the response is moved into a string the
@@ -326,9 +370,9 @@ static curry_val gql_execute(GQLClient *c, const char *operation, curry_val vars
 static curry_val fn_graphql_query(int ac, curry_val *av, void *ud) {
     (void)ud;
     GQLClient *c  = val_to_gql(av[0]);
-    const char *q = checked_string(av[1], 2, "graphql-query");
+    (void)checked_string(av[1], 2, "graphql-query");
     curry_val vars = (ac > 2) ? av[2] : curry_nil();
-    return gql_execute(c, q, vars);
+    return gql_execute(c, av[1], vars);
 }
 
 static curry_val fn_graphql_mutate(int ac, curry_val *av, void *ud) {
