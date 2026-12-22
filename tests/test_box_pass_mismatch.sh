@@ -85,6 +85,23 @@ case "$out" in   # (k... and not (k ...: the quoted k may be renamed (#863)
     *) bad "#864: a later pass does not give k the transformer of m (got: $out)" ;;
 esac
 
+# (d) A transformer written in the source still runs once in a form that
+# needs a second pass, also after one made by a macro expansion (a new
+# object in each pass, so evaluated again).
+cat > "$dir/once.scm" <<'EOF'
+(define cnt 0)
+(define-syntax bump (syntax-rules () ((_ e) (begin (set! cnt (+ cnt 1)) e))))
+(define-syntax def-id (syntax-rules () ((_ name) (define-syntax name (syntax-rules () ((_ x) x))))))
+(define (f)
+  (def-id a)
+  (define-syntax b (bump (syntax-rules () ((_ x) x))))
+  (let ((n 0)) (lambda () (set! n (+ n 1)) (b (a n)))))
+(display (list cnt ((f))))
+EOF
+out="$("$CURRY" --clear-cache "$dir/once.scm" 2>&1)"
+[ "$out" = "(1 1)" ] && ok "a source transformer runs once after a generated one" \
+                     || bad "a source transformer runs once after a generated one (got: $out)"
+
 # -- Part 2: the Debug hook ------------------------------------------------
 if [ "$2" != "Debug" ]; then
     echo "SKIP (part 2): the test hook exists only in Debug builds (this is '$2')"

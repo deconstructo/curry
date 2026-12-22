@@ -1686,12 +1686,13 @@ enum { BOX_CAPTURED = 1, BOX_ASSIGNED = 2 };
 /* The compile-time evaluations (macro transformers) a compile makes, in
  * order: each expression and its result. Pass 1 records them and later
  * passes replay them, so a transformer with a side effect runs once. A
- * result is replayed only to the same expression (the same object: a
- * later pass compiles the same source pairs). A pass that compiles a
- * different program (#862) meets another expression; from there on it
- * evaluates for real, since replaying by position would give a macro some
- * other macro's transformer. Expressions made by a macro expansion are new
- * in each pass, so they are evaluated again in each pass. */
+ * result is replayed only to the same expression object (a later pass
+ * compiles the same source pairs): replaying by position gave a macro
+ * another macro's transformer when a pass compiled a different program
+ * (#862, #864). The log is read in order and each entry at most once; an
+ * expression not found ahead of the cursor is evaluated for real. An
+ * expression made by a macro expansion is a new object in each pass, so it
+ * is evaluated again in each later pass. */
 typedef struct { val_t *e, *v; int n, cap; } CteLog;
 
 typedef struct BoxSession {
@@ -1759,13 +1760,15 @@ void box_mark_assigned(Compiler *c, val_t name) {
  * *out when it did. */
 bool box_cte_replay(val_t expr, val_t *out) {
     BoxSession *s = g_box_session;
-    if (!s || !s->plan || !s->log || s->cte_next >= s->log->n) return false;
-    if (s->log->e[s->cte_next] != expr) {   /* another program from here on */
-        s->cte_next = s->log->n;
-        return false;
+    if (!s || !s->plan || !s->log) return false;
+    for (int i = s->cte_next; i < s->log->n; i++) {
+        if (s->log->e[i] == expr) {   /* entries skipped over stay unused */
+            *out = s->log->v[i];
+            s->cte_next = i + 1;
+            return true;
+        }
     }
-    *out = s->log->v[s->cte_next++];
-    return true;
+    return false;   /* not in the log ahead: evaluate it; the cursor stays */
 }
 
 void box_cte_record(val_t expr, val_t v) {
