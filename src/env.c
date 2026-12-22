@@ -24,10 +24,9 @@ void *gc_env_frame_pin = NULL;
  * GLOBAL_ENV's root frame is the only EnvFrame ever touched by more than one
  * thread: actors run on independent OS threads but all share one namespace,
  * and every OTHER frame (function-call locals, let bodies, ...) is owned
- * exclusively by whichever single C call stack created it — an escaping
- * closure gets its own private upvalue snapshot instead of sharing the
- * frame it closed over (see vm_snapshot_closure_for_escape in vm.c), so
- * those never need what follows.
+ * exclusively by whichever single C call stack created it — a closure
+ * holds copies of what it captured (flat closures), so those never need
+ * what follows.
  *
  * frame_grow/frame_hash_rehash reallocate f->syms/f->vals/f->hidx and bump
  * f->cap/f->hcap/f->size — four-plus plain-C-struct-field writes with zero

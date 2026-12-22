@@ -270,18 +270,11 @@
              (rounds   100)
              (done-mtx (make-mutex))
              (done-cv  (make-condvar))
-             ;; `spawn` deep-copies every upvalue into the new actor's own
-             ;; closure (see vm_snapshot_closure_for_escape in src/vm.c) so
-             ;; that a same-thread sibling closure sharing a live loop
-             ;; variable never observes a spawned actor's later mutations.
-             ;; A plain `(set! finished #t)` inside actor-body would
-             ;; therefore only ever touch the actor's own private copy,
-             ;; never this let*'s binding -- the wait loop below would spin
-             ;; on cond-wait! forever after the one-and-only signal. A
-             ;; single-element vector is a heap object referenced by
-             ;; pointer, so the pointer (not its contents) is what gets
-             ;; copied into each actor's snapshot -- vector-set!/vector-ref
-             ;; through it stays genuinely shared across the boundary.
+             ;; The flag is a single-element vector, shared by pointer with
+             ;; the actor. It dates from when `spawn` gave an actor a private
+             ;; copy of each captured variable; since #448 a captured,
+             ;; assigned variable lives in a box that the threads share, so
+             ;; a plain `(set! finished #t)` would work too.
              (finished (vector #f)))
         (define (actor-body)
           (let lp ((next #f) (count rounds))

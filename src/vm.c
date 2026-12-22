@@ -600,10 +600,6 @@ void vm_fix_free(val_t *slots, int t, int i, int s) {
     gc_wb_slot(&as_bcclosure(v)->free_vals[i], slots[s]);
 }
 
-BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc) {
-    return bc;
-}
-
 /* ── Foreign call helper ─────────────────────────────────────────────── */
 
 #ifndef NDEBUG
@@ -2396,9 +2392,8 @@ retry_tailg:
              * instruction regardless of the surrounding call's tail
              * position, unlike an ordinary call.
              *
-             * The chunk this cache lives in is shared VERBATIM (not
-             * copied) across actor threads (vm_snapshot_closure_for_escape
-             * only snapshots upvalues), so two actors can race on the same
+             * The chunk this cache lives in is shared across actor
+             * threads, so two actors can race on the same
              * cache slot for the same chunk. A plain load/store of a
              * val_t across threads with no ordering is a data race under
              * the C11 memory model even though every write here happens

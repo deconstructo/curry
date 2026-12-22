@@ -258,10 +258,6 @@ bool vm_relax_enter(void);
 void vm_relax_leave(bool owner);
 void vm_relax_landing(void);
 
-/* A closure safe to hand to another thread (actor_spawn, futures): `bc`
- * itself, since a flat closure holds values and never changes. Removed
- * with its callers in step 5 of docs/thoughts/flat-closures-2026-12-21.md. */
-BcClosure *vm_snapshot_closure_for_escape(BcClosure *bc);
 
 /* JIT state of one closure (runtime.c; defined only when BUILD_LLVM is on).
  * jit_compile_closure_now compiles `cl` immediately if the JIT accepts it.
