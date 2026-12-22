@@ -1,6 +1,6 @@
 # Step 4: allocation that scales across cores (draft, 2026-12-22)
 
-Status: **draft for Scáth**. Measurements and a source reading are done; no code has changed. Section 7 lists the decisions that are needed.
+Status: **draft for Scáth**. Measurements and a source reading are done. Option A was measured further and dropped (section 2.6); step 4 goes on with option C.
 
 Step 4 of `architecture-direction-2026-12-20.md` is "small objects and a collector that scales". On 2026-12-22 Scáth decided that it comes first, before step 1, because the goal is simulations on many cores, and that it starts with an allocator of our own under Boehm. This note measures what stops allocation from scaling today, finds the cause in Boehm's source, and compares ways to remove it.
 
@@ -69,6 +69,14 @@ Two explanations fit 2.4. If the cost is the hand-overs, fewer acquisitions shou
 
 **The number of acquisitions is the cost.** With 16 KB blocks, 10 threads take 5.2 s instead of 11.1 s, and one thread is not slower. 16 KB is the largest value 8.2.12 accepts (`gc_priv.h`), and it is also the page size on Apple Silicon. The scaling still stops well short of 10×: at 3.2× from 10 cores, the lock still limits it.
 
+### 2.6 Linux: blocks larger than a page do not work
+
+Linked into curry, the 16 KB libgc passed all 354 tests on macOS. In Ubuntu 24.04 (arm64, Docker, 4 KB pages), 53 of 292 tests aborted, each with Boehm's `GC_unix_get_mem: Memory returned by mmap is not aligned to HBLKSIZE.`, and which ones failed changed from run to run.
+
+Boehm requires every heap section to start on a heap block boundary (`GET_MEM` "returns HBLKSIZE-aligned chunk", `gcconfig.h`). `mmap` only guarantees page alignment, so with 4 KB pages a 16 KB block is aligned only by chance, and Boehm aborts when it is not (`os_dep.c`, `GC_unix_mmap_get_mem`). Its `sbrk` path also aligns only to a page, with no check. The current development source of bdwgc has the same abort. So bdwgc supports a block size up to the page size: 16 KB on Apple Silicon (always), 4 KB on x86 and on most Linux arm64 kernels. The page size at build time does not settle it for a Linux package, since one arm64 binary can run under a 4 KB or a 16 KB kernel.
+
+**Decision (Scáth, 2026-12-22): do not ship the 16 KB libgc.** It stays an experiment that works on macOS only (branch `feat/bundled-gc-16k`, not merged). Step 4 goes on with option C, which does not depend on the page size. The measurements stay valid as evidence: the cost is the number of lock acquisitions, and an allocator that takes the lock less often scales better.
+
 ## 3. What follows
 
 - No setting of Boehm's that curry can change at run time helps. Curry's choice of one marker (#645) was right for this workload.
@@ -79,6 +87,8 @@ Two explanations fit 2.4. If the cost is the hand-overs, fewer acquisitions shou
 ## 4. Options
 
 ### A. Build Boehm with 16 KB heap blocks
+
+**Dropped 2026-12-22:** bdwgc aborts on Linux with 4 KB pages (section 2.6). The text below is kept as it was written.
 
 Ship curry with a libgc built with `-DHBLKSIZE=16384`.
 
@@ -115,6 +125,8 @@ Unboxed flonums in compiled code. Complementary to A, B or C, not a replacement:
 The header (`Hdr`, `src/object.h`) is 16 bytes: a 32-bit type, 32-bit flags, and `fwd`, a forwarding word unused since the generational collector was removed. Curry leaves Boehm's interior-pointer mode on, so Boehm adds one byte to every object: a pair (32 + 1 bytes) lands in the 48-byte size class and a flonum (24 + 1) in the 32-byte class. Removing `fwd` moves a pair to the 32-byte class (24 + 1). A flonum (16 + 1) stays in the 32-byte class under Boehm; it reaches 16 bytes only with an allocator of our own (B or C) that adds no byte. This is a breaking change for C modules that read `Hdr` or object fields directly (they must be rebuilt; any that hard-code offsets must be fixed). It is independent of A, B and C, and smaller objects mean fewer refills per object too.
 
 ## 6. Proposed order
+
+**Overtaken by 2026-12-22:** items 1 and 2 were done in part and A was dropped (section 2.6); the next step is item 4, the design of C.
 
 1. **Measure option A further**, with no commitment: memory use (peak RSS) at 4 and 16 KB on this benchmark and on the r7rs suite; the whole r7rs suite and `bench_ci` with 16 KB blocks to check nothing gets slower; a large live heap; Linux in the podman container. About a day.
 2. **If A holds up, ship it** as the first, cheap step: a keg-only formula on macOS, a source build on Linux. It gives about 2× on allocating parallel code now, and the numbers become the baseline the later work has to beat.
