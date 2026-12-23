@@ -145,6 +145,46 @@ val_t num_make_bignum_i(long n) {
     return vptr(b);
 }
 
+/* The next four do not go through long, which has 32 bits on a 32-bit system. */
+static val_t make_u64_signed(uint64_t magnitude, bool negative) {
+    mpz_t z;
+    mpz_init(z);
+    mpz_import(z, 1, -1, sizeof magnitude, 0, 0, &magnitude);
+    if (negative) mpz_neg(z, z);
+    val_t v = make_big_from_mpz(z);
+    mpz_clear(z);
+    return v;
+}
+val_t num_make_u64(uint64_t n) {
+    if (n <= (uint64_t)FIXNUM_MAX) return vfix((intptr_t)n);
+    return make_u64_signed(n, false);
+}
+val_t num_make_i64(int64_t n) {
+    if (n >= FIXNUM_MIN && n <= FIXNUM_MAX) return vfix((intptr_t)n);
+    return n < 0 ? make_u64_signed(-(uint64_t)n, true) : make_u64_signed((uint64_t)n, false);
+}
+
+/* The absolute value of a bignum; false if it does not fit. */
+static bool big_magnitude(val_t v, uint64_t *out) {
+    if (!vis_bignum(v) || mpz_sizeinbase(as_big(v)->z, 2) > 64) return false;
+    *out = 0;
+    mpz_export(out, NULL, -1, sizeof *out, 0, 0, as_big(v)->z);
+    return true;
+}
+bool num_to_i64(val_t v, int64_t *out) {
+    uint64_t m;
+    if (vis_fixnum(v)) { *out = vunfix(v); return true; }
+    if (!big_magnitude(v, &m)) return false;
+    bool negative = mpz_sgn(as_big(v)->z) < 0;
+    if (m > (uint64_t)INT64_MAX + negative) return false;
+    *out = negative ? -(int64_t)(m - 1) - 1 : (int64_t)m;
+    return true;
+}
+bool num_to_u64(val_t v, uint64_t *out) {
+    if (vis_fixnum(v)) { *out = (uint64_t)vunfix(v); return vunfix(v) >= 0; }
+    return big_magnitude(v, out) && mpz_sgn(as_big(v)->z) >= 0;
+}
+
 /* The integer written in `s` in `base`, or #f if GMP does not accept the text.
  * A leading '+' is dropped first: GMP takes '-' but not '+', and a signed
  * number too big for strtol arrives here. Failure used to leave the value 0,

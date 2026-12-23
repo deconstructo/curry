@@ -44,7 +44,11 @@ void curry_define_val(CurryVM *vm, const char *name, curry_val value);
 curry_val curry_vm_env(CurryVM *vm);
 
 /* ---- Value constructors ---- */
+/* n must be a fixnum: -2^61 to 2^61-1. A larger one becomes another number, so use the
+ * next two for a 64-bit value that comes from outside (#924). */
 curry_val curry_make_fixnum(intptr_t n);
+curry_val curry_make_int64(int64_t n);
+curry_val curry_make_uint64(uint64_t n);
 curry_val curry_make_float(double d);
 curry_val curry_make_bool(bool b);
 curry_val curry_make_char(uint32_t codepoint);
@@ -65,6 +69,10 @@ curry_val curry_eof(void);
 
 /* ---- Value accessors ---- */
 bool       curry_is_fixnum(curry_val v);
+/* The value of an exact integer of any size in *out; false if v is not one, or does not
+ * fit 64 bits. */
+bool       curry_get_int64(curry_val v, int64_t *out);
+bool       curry_get_uint64(curry_val v, uint64_t *out);
 bool       curry_is_float(curry_val v);
 bool       curry_is_bool(curry_val v);
 bool       curry_is_char(curry_val v);

@@ -72,6 +72,11 @@
        (neo4j-run db "RETURN $s AS s" (list (cons 's (string #\a (integer->char 0) #\b))))
        (list (list (cons 's (string #\a (integer->char 0) #\b)))))
 (check "connection still usable after errors" (neo4j-run db "RETURN $a AS n" '((a . 42))) '(((n . 42))))
+(check "64-bit integers, both ways (#924)"
+       (neo4j-run db "RETURN $a AS a, $b AS b" '((a . 9223372036854775807) (b . -9223372036854775808)))
+       '(((a . 9223372036854775807) (b . -9223372036854775808))))
+(check "an integer over 64 bits raises"
+       (raises? (lambda () (neo4j-run db "RETURN $a AS a" '((a . 9223372036854775808))))) #t)
 ;; Transactions: an error ends one, and nothing after it is done on its own (#902).
 (define (count-nodes) (cdr (assq 'n (car (neo4j-run db "MATCH (x:CurryTest902) RETURN count(x) AS n")))))
 (neo4j-run db "MATCH (x:CurryTest902) DELETE x")

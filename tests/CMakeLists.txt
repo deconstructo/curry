@@ -524,6 +524,11 @@ if(TARGET curry_plplot)
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
 
+if(BUILD_MODULE_REDIS AND TARGET curry_redis AND TARGET curry_network)
+    add_test(NAME redis_replies COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/redis_replies_tests.scm)
+    set_tests_properties(redis_replies PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}" TIMEOUT 60)
+endif()
 if(BUILD_MODULE_REDIS AND TARGET curry_redis)
     add_test(NAME redis
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_redis.sh

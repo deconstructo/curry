@@ -573,6 +573,41 @@
            'all-raised)
     (check "and a good call works afterwards" (ffi-struct-ref big (%ffi-call f (list s)) 0) 42)))
 
+;;; Integers outside the fixnum range (#924): results were cut to 62 bits, a bignum
+;;; argument was passed as 0, and unsigned results came back as signed.
+(let ((labs* (%ffi-make-fn libc "labs" 'int64 '(int64)))
+      (strtoull* (%ffi-make-fn libc "strtoull" 'uint64 '(string c-ptr int)))
+      (strtoll* (%ffi-make-fn libc "strtoll" 'int64 '(string c-ptr int)))
+      (atoi* (%ffi-make-fn libc "atoi" 'uint32 '(string)))
+      (st (%ffi-make-struct-type '(uint64 int64) '())))
+  (check "a large negative int64 argument" (%ffi-call labs* '(-9223372036854775807)) 9223372036854775807)
+  (check "int64 results" (map (lambda (s) (%ffi-call strtoll* (list s #f 10)))
+                              '("9223372036854775807" "-9223372036854775808" "2305843009213693951" "-1"))
+         '(9223372036854775807 -9223372036854775808 2305843009213693951 -1))
+  (check "uint64 results" (map (lambda (s) (%ffi-call strtoull* (list s #f 10)))
+                               '("18446744073709551615" "9223372036854775808" "2305843009213693952" "7"))
+         '(18446744073709551615 9223372036854775808 2305843009213693952 7))
+  (check "a uint32 result is not negative" (%ffi-call atoi* '("-1")) 4294967295)
+  (check-pred "an int argument that is a bignum is refused"
+    (string-contains
+      (guard (e (#t (error-object-message e))) (%ffi-call strtoll* '("1" #f 2305843009213693952)) "no error raised")
+      "cannot marshal arg 3"))
+  (check "an address over 64 bits is refused"
+         (guard (e (#t 'raised)) (make-cptr 18446744073709551616)) 'raised)
+  (check "an address of 64 bits as a pointer"
+         (cptr-address (make-cptr 18446744073709551615)) (cptr-address (make-cptr -1)))
+  (check-pred "an int64 argument over 64 bits is refused"
+    (string-contains
+      (guard (e (#t (error-object-message e))) (%ffi-call labs* '(9223372036854775808)) "no error raised")
+      "cannot marshal arg 1"))
+  (let ((s (ffi-struct-make st)))
+    (ffi-struct-set! st s 0 18446744073709551615)
+    (ffi-struct-set! st s 1 -9223372036854775808)
+    (check "struct fields" (list (ffi-struct-ref st s 0) (ffi-struct-ref st s 1))
+           '(18446744073709551615 -9223372036854775808))
+    (ffi-struct-set! st s 0 -1)
+    (check "a negative number in an unsigned field, as in C" (ffi-struct-ref st s 0) 18446744073709551615)))
+
 ;;; Type names were compared in one buffer shared by all threads (#923): with several
 ;;; threads in calls of different types, arguments and results were converted as the
 ;;; wrong type.

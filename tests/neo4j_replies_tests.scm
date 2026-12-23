@@ -130,6 +130,14 @@
 (with-server "bytes" (list (list fields-n) (list (record #xCC 3 1 2 3) ok)) (list RUN PULL BYE)
   (lambda (db) (check "bytes" (query db) (list (list (cons 'n (bytevector 1 2 3)))))))
 
+(with-server "large integers"
+  (list (list fields-n)
+        (list (record #xCB #x7F 255 255 255 255 255 255 255) (record #xCB #x80 0 0 0 0 0 0 0) ok))
+  (list RUN PULL BYE)
+  (lambda (db)
+    (check "integers outside the fixnum range (#924)" (query db)
+           '(((n . 9223372036854775807)) ((n . -9223372036854775808))))))
+
 ;;; ── Errors in the middle of an exchange ─────────────────────────────
 
 (with-server "FAILURE on RUN" (append (list (list failure) (list ok)) good)

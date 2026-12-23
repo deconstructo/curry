@@ -109,18 +109,7 @@ static val_t tv_get(TypedVec *tv, uint32_t i) {
         }
         case TV_U64: {
             uint64_t x; memcpy(&x,p,8);
-            if (x <= (uint64_t)FIXNUM_MAX) return vfix((intptr_t)x);
-            if (x <= (uint64_t)INT64_MAX) return num_make_bignum_i((long)x);
-            /* Top bit set: exceeds signed long's range entirely --
-             * num_make_bignum_i has no unsigned counterpart, so build
-             * the bignum via GMP directly rather than round-tripping
-             * through a decimal string (correct either way; this just
-             * avoids the snprintf+reparse for what's still a plausible,
-             * not exotic, value for a real u64vector). */
-            { mpz_t z; mpz_init(z); mpz_set_ui(z, (unsigned long)(x >> 32));
-              mpz_mul_2exp(z, z, 32); mpz_add_ui(z, z, (unsigned long)(x & 0xFFFFFFFFu));
-              char *s = mpz_get_str(NULL, 10, z); mpz_clear(z);
-              val_t r = num_make_bignum_str(s, 10); free(s); return r; }
+            return num_make_u64(x);
         }
     }
     return V_FALSE; /* unreachable */

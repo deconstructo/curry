@@ -4209,7 +4209,7 @@ static val_t sx_limit_inner(val_t expr, val_t var, val_t point, int dir, int dep
                     if (vis_flonum(res)) {
                         double d = num_to_double(res), fl = floor(d);
                         if (d == fl && d >= -9.0e18 && d <= 9.0e18)
-                            res = vfix((long long)d);
+                            res = num_make_i64((int64_t)d);
                     }
                     return res;
                 }
@@ -5028,8 +5028,8 @@ static val_t series_coerce_exact(val_t v) {
     if (!vis_flonum(v)) return v;
     double d = num_to_double(v);
     double fl = floor(d);
-    if (d == fl && d >= (double)INTPTR_MIN && d <= (double)INTPTR_MAX)
-        return vfix((intptr_t)fl);
+    if (d == fl && d >= -0x1p63 && d < 0x1p63)
+        return num_make_i64((int64_t)fl);
     return v;
 }
 

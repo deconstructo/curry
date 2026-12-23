@@ -338,16 +338,7 @@ static val_t prim_flonum_raw_bits(int ac, val_t *av, void *ud) {
     if (!vis_flonum(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%flonum-raw-bits: not a flonum");
     double d = vfloat(av[0]);
     uint64_t bits; memcpy(&bits, &d, sizeof(bits));
-    if (bits <= (uint64_t)FIXNUM_MAX) return vfix((intptr_t)bits);
-    if (bits <= (uint64_t)INT64_MAX) return num_make_bignum_i((long)bits);
-    /* Top bit set (a negative flonum, i.e. sign bit 63 on): exceeds
-     * signed long's range entirely -- build the bignum via GMP directly,
-     * same technique modules/typedvec.c's own TV_U64 reader uses. */
-    { mpz_t z; mpz_init_set_ui(z, (unsigned long)(bits >> 32));
-      mpz_mul_2exp(z, z, 32);
-      mpz_add_ui(z, z, (unsigned long)(bits & 0xFFFFFFFFu));
-      val_t r = make_big_from_mpz(z); mpz_clear(z);
-      return r; }
+    return num_make_u64(bits);
 }
 static val_t prim_raw_bits_flonum(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;

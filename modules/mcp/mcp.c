@@ -208,7 +208,7 @@ static void sb_grow(SB *b, size_t n) {
 }
 static void sb_c(SB *b, char c)        { sb_grow(b,1); b->buf[b->len++]=c; b->buf[b->len]='\0'; }
 static void sb_s(SB *b, const char *s) { while(*s) sb_c(b,*s++); }
-static void sb_n(SB *b, long n)        { char t[32]; snprintf(t,sizeof(t),"%ld",n); sb_s(b,t); }
+static void sb_n(SB *b, long long n)   { char t[32]; snprintf(t,sizeof(t),"%lld",n); sb_s(b,t); }
 /* JSON has no spelling for inf or nan; write null instead. */
 static void sb_f(SB *b, double d)      { if (!isfinite(d)) { sb_s(b,"null"); return; } char t[32]; num_flonum_to_shortest_cstr(d,t,sizeof(t)); sb_s(b,t); }
 
@@ -228,7 +228,8 @@ static void sb_quoted(SB *b, const char *s) {
 static void sb_val(SB *b, curry_val v) {
     if (curry_is_nil(v)||curry_is_void(v)) { sb_s(b,"null"); return; }
     if (curry_is_bool(v))   { sb_s(b,curry_bool(v)?"true":"false"); return; }
-    if (curry_is_fixnum(v)) { sb_n(b,curry_fixnum(v)); return; }
+    int64_t n64;
+    if (curry_get_int64(v,&n64)) { sb_n(b,n64); return; }
     if (curry_is_float(v))  { sb_f(b,curry_float(v));  return; }
     if (curry_is_string(v)) { sb_quoted(b,curry_string(v)); return; }
     if (curry_is_symbol(v)) { sb_quoted(b,curry_symbol(v)); return; }

@@ -104,6 +104,31 @@
 (sqlite-close d2)
 (delete-file close-file)
 
+;;; ── Integers of 64 bits: those outside the fixnum range came back as others (#924) ──
+(define big-db (sqlite-open ":memory:"))
+(define bigs (list 9223372036854775807 -9223372036854775808 2305843009213693952 2305843009213693951
+                   -2305843009213693952 -2305843009213693953 0 -1))
+(sqlite-exec big-db "CREATE TABLE b (i INTEGER PRIMARY KEY)")
+(define big-insert (sqlite-prepare big-db "INSERT INTO b VALUES (?)"))
+(sqlite-bind big-insert 1 9223372036854775806)
+(sqlite-step big-insert)
+(sqlite-finalize big-insert)
+(check "a large rowid" (sqlite-last-insert-rowid big-db) 9223372036854775806)
+(define big-select (sqlite-prepare big-db "SELECT ? AS x, 9223372036854775807 AS y"))
+(sqlite-bind big-select 1 -9223372036854775808)
+(check "64-bit integers, bound and selected" (sqlite-step big-select)
+       '((x . -9223372036854775808) (y . 9223372036854775807)))
+(check-error "an integer over 64 bits is refused" (lambda () (sqlite-bind big-select 1 9223372036854775808)))
+(sqlite-finalize big-select)
+(check "each comes back as it was sent"
+       (map (lambda (n)
+              (let ((s (sqlite-prepare big-db "SELECT ? AS x")))
+                (sqlite-bind s 1 n)
+                (let ((row (sqlite-step s))) (sqlite-finalize s) (cdar row))))
+            bigs)
+       bigs)
+(sqlite-close big-db)
+
 (newline)
 (display pass) (display " passed, ")
 (display fail) (display " failed")
