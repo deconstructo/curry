@@ -84,7 +84,7 @@
         (check "spi?  on gpio handle"  (spi?  h) #f)
         (check "pwm?  on gpio handle"  (pwm?  h) #f)
         (let ((v (catch-false (gpio-read h))))
-          (if (fixnum? v)
+          (if (exact-integer? v)
               (check "gpio-read returns 0 or 1" (or (= v 0) (= v 1)) #t)
               (skip! "gpio-read (line not exported or inaccessible)")))
         (gpio-close h))

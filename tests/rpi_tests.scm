@@ -108,6 +108,61 @@
     (check "rpi-memory-mb returns non-negative integer"
            (and (exact-integer? mem) (>= mem 0)) #t)))
 
+;;; § 1b  Argument ranges and handle lifetime (#891). The range errors are raised
+;;; before any device is opened; the UART checks use a pseudo-terminal.
+(define (error-has? text thunk)
+  (guard (exn (#t (let* ((msg (if (error-object? exn) (error-object-message exn) ""))
+                         (n (string-length text)))
+                    (let loop ((i 0))
+                      (cond ((> (+ i n) (string-length msg)) #f)
+                            ((string=? (substring msg i (+ i n)) text) #t)
+                            (else (loop (+ i 1))))))))
+    (thunk)
+    #f))
+
+(when on-linux?
+  (let ((big (+ (expt 2 32) 5)))   ; was taken as 5
+    (define-syntax check-range
+      (syntax-rules ()
+        ((_ label e) (check label (error-has? "must be an exact integer in" (lambda () e)) #t))))
+    (check-range "gpio-open chip range"      (gpio-open big 0 'input))
+    (check-range "gpio-open line range"      (gpio-open 0 big 'input))
+    (check-range "gpio-open negative line"   (gpio-open 0 -1 'input))
+    (check-range "i2c-open range"            (i2c-open big))
+    (check-range "spi-open bus range"        (spi-open big 0 1000000 0))
+    (check-range "spi-open device range"     (spi-open 0 big 1000000 0))
+    (check-range "spi-open speed range"      (spi-open 0 0 big 0))
+    (check-range "spi-open mode range"       (spi-open 0 0 1000000 256))
+    (check-range "pwm-open chip range"       (pwm-open big 0))
+    (check-range "pwm-open channel range"    (pwm-open 0 big))
+    (check-range "camera-open width range"   (camera-open "/nonexistent" big 480 'yuyv))
+    (check-range "camera-open height range"  (camera-open "/nonexistent" 640 -1 'yuyv))
+    (check-range "uart-open baud range"      (uart-open "/nonexistent" big))
+    ;; Refused before /dev/watchdog is opened, which would start the timer. -1 only:
+    ;; it is a fixnum on every platform.
+    (check-range "watchdog-open range"       (watchdog-open -1))
+    ;; Too large for a fixnum, or not an integer: these took the default.
+    (check-range "spi-open bignum speed"     (spi-open 2147483647 0 (expt 2 70) 0))
+    (check-range "spi-open flonum speed"     (spi-open 2147483647 0 1e6 0))
+    (check-range "spi-open flonum mode"      (spi-open 2147483647 0 1000000 1.0))
+    (let ((u (guard (exn (#t #f)) (uart-open "/dev/ptmx" 9600))))
+      (if (not u) (begin (display "SKIP: uart (no pseudo-terminal)") (newline)))
+      (when u
+        (check-range "uart-read count range"        (uart-read u big))
+        (check-range "uart-read zero count"         (uart-read u 0))
+        (check-range "uart-read-line timeout range" (uart-read-line u big))
+        (check-range "uart-read-line bignum timeout" (uart-read-line u (expt 2 70)))
+        (check "uart-write empty" (begin (uart-write u (bytevector)) 'ok) 'ok)
+        (check "uart-write bytes" (begin (uart-write u (bytevector 1 2 3)) 'ok) 'ok)
+        (check "uart-read-line times out" (uart-read-line u 20) #f)
+        (uart-close u)
+        (check "uart? after close" (uart? u) #f)
+        (check "uart-write after close"
+               (error-has? "not a live uart handle" (lambda () (uart-write u (bytevector 1)))) #t)))
+    ;; The reason for a failed export is reported (#908).
+    (check "pwm-open names the failed export"
+           (error-has? "cannot export channel 0" (lambda () (pwm-open 2147483647 0))) #t)))
+
 ;;; ════════════════════════════════════════════════════════════
 ;;; § 2  YUYV frame processing
 ;;; ════════════════════════════════════════════════════════════
