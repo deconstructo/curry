@@ -38,7 +38,8 @@ Uses the modern Linux GPIO character device (`/dev/gpiochipN`).
 ```scheme
 ; Open a GPIO line.  dir: 'input | 'output, or for edge events
 ; 'rising | 'falling | 'both
-(gpio-open chip-num pin-num dir)   ; → handle
+(gpio-open 'pin11 dir)             ; → handle, by connector pin (see Boards)
+(gpio-open chip-num pin-num dir)   ; → handle, by numbers
 
 (gpio-read  handle)                ; → 0 or 1
 (gpio-write handle value)
@@ -99,6 +100,7 @@ rebuild curry after an upgrade from one to the other.
 Direct `ioctl` on `/dev/i2c-N`.
 
 ```scheme
+(i2c-open  'pin3)                      ; → handle, by either pin of the bus (see Boards)
 (i2c-open  bus-num)                    ; → handle  (/dev/i2c-N)
 (i2c-read  handle addr reg nbytes)     ; → bytevector
 (i2c-write handle addr reg bvec)
@@ -129,6 +131,7 @@ Direct `ioctl` on `/dev/i2c-N`.
 Direct `ioctl` on `/dev/spidevN.M`.
 
 ```scheme
+(spi-open     'pin24 speed-hz mode)      ; → handle, by chip-select pin (see Boards)
 (spi-open     bus device speed-hz mode)  ; → handle  (mode 0–3)
 (spi-transfer handle tx-bvec)            ; → rx-bytevector (full-duplex)
 (spi-close    handle)
@@ -157,6 +160,7 @@ Direct `ioctl` on `/dev/spidevN.M`.
 ## PWM — sysfs `/sys/class/pwm`
 
 ```scheme
+(pwm-open    'pin32)                   ; → handle, by connector pin (see Boards)
 (pwm-open    chip channel)             ; → handle
 (pwm-set!    handle period-ns duty-ns)
 (pwm-enable! handle)
@@ -445,6 +449,31 @@ The chip numbers are read from the running system, because the kernel can number
 chips differently after an update or a restart. On a board without a board file,
 `rpi-pin-info` raises an error. All other procedures work there as before.
 
+### Opening a pin by name
+
+A pin name is the position on the 40-pin connector, so the same program runs on every
+board in the table:
+
+```scheme
+(import (curry rpi))
+(define led   (gpio-open 'pin11 'output))
+(define bus   (i2c-open 'pin3))               ; SDA or SCL
+(define adc   (spi-open 'pin24 1000000 0))    ; the chip-select pin
+(define servo (pwm-open 'pin32))
+```
+
+These raise an error, with what to do about it:
+
+- a power pin, or a pin without the function on this board,
+- a function that is not enabled on that pin,
+- `gpio-open` on a pin that I2C, SPI or PWM is connected to now, because that would
+  disconnect it. Only functions in the chip's file are noticed: not a serial console,
+  for example, nor I2C on pins 27 and 28 of a Raspberry Pi.
+
+Not every pin has the same functions on every board: `rpi-pin-info` shows them. The
+calls with numbers do none of these checks. They also work on a board without a board
+file, but the numbers differ from board to board.
+
 ### Adding a board
 
 Add one Scheme file, with no change to the C code:
@@ -535,19 +564,19 @@ requiring any hardware.
 
 | Procedure | Description |
 |---|---|
-| `gpio-open chip pin dir` | Open GPIO line |
+| `gpio-open pin dir`, `gpio-open chip line dir` | Open GPIO line |
 | `gpio-read h` | Read logic level (0/1) |
 | `gpio-write h v` | Write logic level |
 | `gpio-close h` | Release line |
 | `gpio-wait-edge h [ms]` | Synchronous edge wait |
 | `gpio-watch h proc` | Async edge callback |
 | `gpio-unwatch w` | Stop watcher |
-| `i2c-open bus` | Open I2C bus |
+| `i2c-open pin-or-bus` | Open I2C bus |
 | `i2c-read h addr reg n` | Read n bytes from register |
 | `i2c-write h addr reg bv` | Write to register |
-| `spi-open bus dev hz mode` | Open SPI device |
+| `spi-open pin hz mode`, `spi-open bus dev hz mode` | Open SPI device |
 | `spi-transfer h tx` | Full-duplex transfer |
-| `pwm-open chip ch` | Open PWM channel |
+| `pwm-open pin`, `pwm-open chip ch` | Open PWM channel |
 | `pwm-set! h period-ns duty-ns` | Set timing |
 | `pwm-enable! h` | Start output |
 | `pwm-disable! h` | Stop output |
