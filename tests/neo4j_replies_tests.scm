@@ -8,7 +8,7 @@
 ;;; to 2^n parts, are refused at 256 MB (#898).
 
 (import (scheme base) (scheme write) (scheme time) (scheme process-context)
-        (curry network) (curry neo4j)
+        (curry network) (curry neo4j) (curry conditions)
         (only (srfi s18 multithreading) make-thread thread-start! thread-join!))
 
 (define pass 0) (define fail 0)
@@ -171,6 +171,36 @@
   (lambda (db)
     (check-error "a closed connection raises" "neo4j" (lambda () (query db)))
     (check-error "and again" "connect again" (lambda () (query db)))))
+
+;;; handler-bind handlers run before the stack unwinds, inside the failed request
+
+(let ((server (thread-start! (make-thread (lambda () (serve (list (list failure))))))) (calls 0))
+  (let ((db (neo4j-connect "127.0.0.1" port)))
+    (check-error "disconnecting in a handler-bind handler" "no good"
+      (lambda ()
+        (handler-bind ((#f (lambda (e) (set! calls (+ calls 1)) (neo4j-disconnect db))))
+          (query db))))
+    (check "the handler ran once" calls 1)
+    (check "the connection is closed, with nothing more sent" (thread-join! server) (list RUN))
+    (check-error "and its handle is refused" "" (lambda () (query db)))))
+(with-server "query in a handler" (append (list (list failure) (list ok)) good good)
+  (list RUN RESET RUN PULL RUN PULL BYE)
+  (lambda (db)
+    (let ((inner #f))
+      (check-error "a query in a handler-bind handler: the first error is raised" "no good"
+        (lambda ()
+          (handler-bind ((#f (lambda (e) (set! inner (query db)))))
+            (query db))))
+      (check "and that query has its answer" inner answer)
+      (check "and so has the next one" (query db) answer))))
+(with-server "RESET fails, with a handler" (list (list failure) 'close) (list RUN)
+  (lambda (db)
+    (let ((seen '()))
+      (check-error "RESET fails under handler-bind" "no good"
+        (lambda ()
+          (handler-bind ((#f (lambda (e) (set! seen (cons (error-object-message e) seen)))))
+            (query db))))
+      (check "the handler is not shown the failed RESET" (length seen) 1))))
 
 ;;; ── Transactions ended by an error ──────────────────────────────────
 

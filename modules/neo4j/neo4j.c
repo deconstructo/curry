@@ -95,6 +95,8 @@ typedef struct {
     int     bolt_major, bolt_minor;
     bool    broken;   /* a message was cut off part-way: where the next one starts is unknown */
     bool    busy;     /* a request was sent and has not ended well: RESET is needed */
+    int     requests; /* requests now between request_begin and request_end */
+    bool    closed;   /* disconnected during a request: the last of them frees this */
     int     pending;  /* requests whose last reply (SUCCESS, FAILURE, IGNORED) is unread */
     enum { TX_NONE, TX_OPEN, TX_LOST } tx;  /* TX_LOST: an error ended it, not the program */
     intptr_t tx_serial;                     /* number of the newest transaction */
@@ -658,24 +660,53 @@ static void bolt_reset(NeoConn *c) {
     if (type != BOLT_SUCCESS) curry_error("neo4j: RESET failed");
 }
 
-/* Runs when a request is left, whether it returned or an error was raised. */
-static void request_cleanup(void *arg) {
-    NeoConn *c = arg;
+/* If an error left a request unfinished, put the connection right. */
+static void conn_recover(NeoConn *c) {
     if (!c->busy) return;
     if (c->tx == TX_OPEN) c->tx = TX_LOST;
     if (!c->broken) {
-        ExnHandler h;   /* the error being raised is the one to report */
+        /* The error being raised is the one to report: this one is not shown to
+         * handler-bind handlers either, which run before anything unwinds. */
+        CondHandler *outer = current_cond_handler;
+        current_cond_handler = NULL;
+        ExnHandler h;
         SCM_PROTECT(h, bolt_reset(c), c->broken = true);
+        current_cond_handler = outer;
     }
     c->busy = false;
 }
 
-/* Every request is between these two. */
+static void conn_close(NeoConn *c) {
+#ifdef HAVE_NEO4J_TLS
+    if (c->ssl) {
+        if (!c->broken) SSL_shutdown(c->ssl);
+        SSL_free(c->ssl);
+        SSL_CTX_free(c->ssl_ctx);
+    }
+#endif
+    sock_close(c->fd);
+    free(c);
+}
+
+/* Runs when a request is left, whether it returned or an error was raised. */
+static void request_cleanup(void *arg) {
+    NeoConn *c = arg;
+    if (!c->closed) conn_recover(c);
+    if (--c->requests == 0 && c->closed) { c->broken = true; conn_close(c); }
+}
+
+/* Every request is between these two. A handler-bind handler runs inside the request
+ * whose error it handles, and can make another request or disconnect. The caller keeps
+ * the frame in a volatile variable: only that keeps the GC from freeing it, and after
+ * a direct call of curry_error an ordinary variable is no longer needed. request_end
+ * can free c. */
 static WindFrame *request_begin(NeoConn *c) {
-    request_cleanup(c);   /* a handler that runs before the stack unwinds can come here first */
+    conn_recover(c);
     if (c->broken)
         curry_error("neo4j: an earlier error left this connection unusable; disconnect and connect again");
-    return wind_push_cleanup(request_cleanup, c);
+    WindFrame *wf = wind_push_cleanup(request_cleanup, c);
+    c->requests++;
+    return wf;
 }
 static void request_end(NeoConn *c, WindFrame *wf) {
     c->busy = false;
@@ -725,17 +756,6 @@ static curry_val alist_get(curry_val alist, const char *key) {
     return curry_make_bool(false);
 }
 
-static void conn_close(NeoConn *c) {
-#ifdef HAVE_NEO4J_TLS
-    if (c->ssl) {
-        if (!c->broken) SSL_shutdown(c->ssl);
-        SSL_free(c->ssl);
-        SSL_CTX_free(c->ssl_ctx);
-    }
-#endif
-    sock_close(c->fd);
-    free(c);
-}
 /* On leaving bolt_connect: arg points to the connection, or to NULL once it is good */
 static void connect_cleanup(void *arg) {
     NeoConn *c = *(NeoConn **)arg;
@@ -815,7 +835,7 @@ static NeoConn *bolt_connect(const char *host, int port,
     }
 
     NeoConn *unfinished = c;   /* an error from here on closes it */
-    WindFrame *wf = wind_push_cleanup(connect_cleanup, &unfinished);
+    WindFrame *volatile wf = wind_push_cleanup(connect_cleanup, &unfinished);
 
     /* Bolt handshake: magic + 4 version proposals */
     static const uint8_t handshake[20] = {
@@ -886,7 +906,7 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     }
     /* metadata (empty) */
     ps_map_hdr(run, 0);
-    WindFrame *wf = request_begin(c);
+    WindFrame *volatile wf = request_begin(c);
     if (is_tx(handle)) tx_check(c, handle, "neo4j-run");
     bolt_send(c, run);
 
@@ -976,6 +996,7 @@ static curry_val fn_connect_tls(int ac, curry_val *av, void *ud) {
 static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = (NeoConn *)curry_handle_release(av[0], "neo4j-conn", "neo4j-disconnect");   /* a transaction handle no longer ends the connection */
+    if (c->requests > 0) { c->closed = true; return curry_void(); }   /* request_cleanup closes it */
     /* GOODBYE, which has no reply. The server may have gone away: that is no error here,
      * and the socket must be closed all the same. */
     static const uint8_t bye[] = { 0, 2, 0xB0, 0x02, 0, 0 };
@@ -1004,21 +1025,22 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     PSBuf begin = {0};
     ps_struct_hdr(&begin, 0x11, 1);
     ps_map_hdr(&begin, 0);  /* empty metadata */
-    WindFrame *wf = request_begin(c);
+    WindFrame *volatile wf = request_begin(c);
     if (c->tx == TX_OPEN) curry_error("neo4j-begin-tx: a transaction is already open");
     bolt_send(c, &begin);
     bolt_expect_success(c);
     c->tx = TX_OPEN;
     c->tx_serial++;
+    curry_val tx = tx_box(c);
     request_end(c, wf);
-    return tx_box(c);
+    return tx;
 }
 
 static curry_val fn_commit(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-commit");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x12, 0);
-    WindFrame *wf = request_begin(c);
+    WindFrame *volatile wf = request_begin(c);
     tx_check(c, av[0], "neo4j-commit");
     bolt_send(c, &msg);
     bolt_expect_success(c);
@@ -1031,7 +1053,7 @@ static curry_val fn_rollback(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-rollback");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x13, 0);
-    WindFrame *wf = request_begin(c);
+    WindFrame *volatile wf = request_begin(c);
     if (c->tx == TX_LOST && !(is_tx(av[0]) && curry_fixnum(curry_cdr(av[0])) != c->tx_serial)) {
         c->tx = TX_NONE;   /* already undone */
         request_end(c, wf);
