@@ -415,7 +415,7 @@ static curry_val fn_set(int ac, curry_val *av, void *ud) {
     RedisConn *c = val_to_conn(av[0]);
     if (ac >= 4) {
         /* SET key value EX ttl */
-        long long ttl = (long long)checked_fixnum(av[3], 4, "redis-set!");
+        long long ttl = (long long)checked_int64(av[3], 4, "redis-set!");
         resp_start(c, 5);
         resp_arg_cstr(c, "SET");
         resp_arg_val(c, av[1]);
@@ -486,7 +486,7 @@ static curry_val fn_expire(int ac, curry_val *av, void *ud) {
     resp_start(c, 3);
     resp_arg_cstr(c, "EXPIRE");
     resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_fixnum(av[2], 3, "redis-expire!"));
+    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-expire!"));
     curry_val r = resp_read(c);
     return curry_make_bool(curry_fixnum(r) == 1);
 }
@@ -649,8 +649,8 @@ static curry_val fn_lrange(int ac, curry_val *av, void *ud) {
     resp_start(c, 4);
     resp_arg_cstr(c, "LRANGE");
     resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_fixnum(av[2], 3, "redis-lrange"));
-    resp_arg_int(c, (long long)checked_fixnum(av[3], 4, "redis-lrange"));
+    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-lrange"));
+    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-lrange"));
     return resp_read(c);
 }
 
@@ -725,8 +725,8 @@ static curry_val fn_zrange(int ac, curry_val *av, void *ud) {
     resp_start(c, 4);
     resp_arg_cstr(c, "ZRANGE");
     resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_fixnum(av[2], 3, "redis-zrange"));
-    resp_arg_int(c, (long long)checked_fixnum(av[3], 4, "redis-zrange"));
+    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-zrange"));
+    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-zrange"));
     return resp_read(c);
 }
 
@@ -737,8 +737,8 @@ static curry_val fn_zrange_withscores(int ac, curry_val *av, void *ud) {
     resp_start(c, 5);
     resp_arg_cstr(c, "ZRANGE");
     resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_fixnum(av[2], 3, "redis-zrange-withscores"));
-    resp_arg_int(c, (long long)checked_fixnum(av[3], 4, "redis-zrange-withscores"));
+    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-zrange-withscores"));
+    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-zrange-withscores"));
     resp_arg_cstr(c, "WITHSCORES");
     curry_val flat = resp_read(c);
 

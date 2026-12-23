@@ -588,6 +588,12 @@
                                '("18446744073709551615" "9223372036854775808" "2305843009213693952" "7"))
          '(18446744073709551615 9223372036854775808 2305843009213693952 7))
   (check "a uint32 result is not negative" (%ffi-call atoi* '("-1")) 4294967295)
+  (check-pred "an int argument that is a bignum is refused"
+    (string-contains
+      (guard (e (#t (error-object-message e))) (%ffi-call strtoll* '("1" #f 2305843009213693952)) "no error raised")
+      "cannot marshal arg 3"))
+  (check "an address of 64 bits as a pointer"
+         (cptr-address (make-cptr 18446744073709551615)) (cptr-address (make-cptr -1)))
   (check-pred "an int64 argument over 64 bits is refused"
     (string-contains
       (guard (e (#t (error-object-message e))) (%ffi-call labs* '(9223372036854775808)) "no error raised")

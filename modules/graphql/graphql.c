@@ -188,12 +188,13 @@ static void alist_to_json(curry_val v, Buf *out) {
 }
 
 static void val_to_json(curry_val v, Buf *out) {
+    int64_t n64;
     if (curry_is_bool(v)) {
         buf_write(curry_bool(v) ? "true" : "false", 1, curry_bool(v) ? 4 : 5, out);
     } else if (curry_is_nil(v)) {
         buf_write("null", 1, 4, out);
-    } else if (curry_is_fixnum(v)) {
-        char tmp[32]; snprintf(tmp, sizeof(tmp), "%ld", (long)curry_fixnum(v));
+    } else if (curry_get_int64(v, &n64)) {
+        char tmp[32]; snprintf(tmp, sizeof(tmp), "%lld", (long long)n64);
         buf_write(tmp, 1, strlen(tmp), out);
     } else if (curry_is_float(v)) {
         double d = curry_float(v);

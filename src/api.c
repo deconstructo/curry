@@ -28,9 +28,10 @@
 /* ---- Value constructors ---- */
 
 curry_val curry_make_fixnum(intptr_t n)  { return vfix(n); }
-curry_val curry_make_int64(int64_t n)     { return num_make_bignum_i((long)n); }
+curry_val curry_make_int64(int64_t n)     { return num_make_i64(n); }
 curry_val curry_make_uint64(uint64_t n)   { return num_make_u64(n); }
 bool curry_get_int64(curry_val v, int64_t *out)   { return num_to_i64(v, out); }
+bool curry_get_uint64(curry_val v, uint64_t *out) { return num_to_u64(v, out); }
 curry_val curry_make_float(double d)     { return num_make_float(d); }
 curry_val curry_make_bool(bool b)        { return b ? V_TRUE : V_FALSE; }
 curry_val curry_make_char(uint32_t cp)   { return vchr(cp); }

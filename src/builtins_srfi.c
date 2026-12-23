@@ -5,6 +5,7 @@
  * procedure names its SRFI. See the list of files in builtins.h.
  */
 #include "builtins_internal.h"
+#include "gc.h"
 
 /* xoshiro256+ PRNG state — global, seeded lazily. Curry has real OS-thread
    actors that can all call random-real/random-integer concurrently, so
@@ -168,13 +169,25 @@ static val_t prim_random_source_to_integer(int ac, val_t *av, void *ud) {
 
 static val_t prim_random_integer(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    intptr_t n = vunfix(av[0]);
-    if (n <= 0) return vfix(0);
+    if (!vis_fixnum(av[0]) && !vis_bignum(av[0]))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "random-integer: not an exact integer");
+    if (!num_is_positive(av[0])) return vfix(0);
+    /* A fixnum: one draw. A bignum: 64 bits more than it has, so that no result is
+     * noticeably more likely than another. */
+    size_t words = vis_fixnum(av[0]) ? 1 : mpz_sizeinbase(as_big(av[0])->z, 2) / 64 + 2;
+    uint64_t one, *r = words == 1 ? &one : gc_alloc_atomic(words * sizeof *r);
     pthread_mutex_lock(&rng_mutex);
     if (!rng_seeded) rng_seed_from_os_locked();
-    uint64_t r = rng_next_locked();
+    for (size_t i = 0; i < words; i++) r[i] = rng_next_locked();
     pthread_mutex_unlock(&rng_mutex);
-    return vfix((intptr_t)(r % (uint64_t)n));
+    if (words == 1) return vfix((intptr_t)(one % (uint64_t)vunfix(av[0])));
+    mpz_t z;
+    mpz_init(z);
+    mpz_import(z, words, -1, sizeof *r, 0, 0, r);
+    mpz_mod(z, z, as_big(av[0])->z);
+    val_t v = make_big_from_mpz(z);
+    mpz_clear(z);
+    return v;
 }
 
 void builtins_srfi_register(val_t env) {

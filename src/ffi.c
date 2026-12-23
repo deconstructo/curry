@@ -148,15 +148,25 @@ static bool int64_arg(val_t v, bool is_unsigned, int64_t *out) {
     return !vis_bignum(v);
 }
 
+/* A c-ptr, or its address as an integer; anything else is NULL */
+static void *ptr_arg(val_t v) {
+    int64_t n;
+    if (vis_cptr(v)) return as_cptr(v)->ptr;
+    (void)int64_arg(v, true, &n);
+    return (void *)(uintptr_t)n;
+}
+
 static bool marshal_arg(val_t v, val_t tag, void *buf) {
     if (vis_ffistructtype(tag)) return marshal_struct_arg(v, tag, buf);
     const char *t = norm_tag(tag_str(tag));
     if (!strcmp(t,"int") || !strcmp(t,"int32") || !strcmp(t,"int32_t") || !strcmp(t,"bool")) {
+        if (vis_bignum(v)) return false;   /* no 32-bit type holds one */
         int32_t n = (int32_t)(vis_fixnum(v) ? vunfix(v)
                             : vis_true(v)   ? 1 : 0);
         memcpy(buf, &n, sizeof(n)); return true;
     }
     if (!strcmp(t,"uint") || !strcmp(t,"uint32") || !strcmp(t,"uint32_t")) {
+        if (vis_bignum(v)) return false;
         uint32_t n = (uint32_t)(vis_fixnum(v) ? (uintptr_t)vunfix(v) : 0);
         memcpy(buf, &n, sizeof(n)); return true;
     }
@@ -181,10 +191,7 @@ static bool marshal_arg(val_t v, val_t tag, void *buf) {
         memcpy(buf, &f, sizeof(f)); return true;
     }
     if (!strcmp(t,"c_ptr") || !strcmp(t,"pointer") || !strcmp(t,"void*")) {
-        void *p = vis_cptr(v)   ? as_cptr(v)->ptr
-                : vis_false(v)  ? NULL
-                : vis_fixnum(v) ? (void *)(uintptr_t)vunfix(v)
-                : NULL;
+        void *p = ptr_arg(v);
         memcpy(buf, &p, sizeof(p)); return true;
     }
     if (!strcmp(t,"string") || !strcmp(t,"c_string")) {
@@ -211,7 +218,7 @@ static val_t unmarshal_ret(void *buf, val_t tag) {
     }
     if (!strcmp(t,"long") || !strcmp(t,"int64") || !strcmp(t,"int64_t") ||
         !strcmp(t,"intptr") || !strcmp(t,"ssize_t")) {
-        int64_t n; memcpy(&n, buf, sizeof(n)); return num_make_bignum_i((long)n);
+        int64_t n; memcpy(&n, buf, sizeof(n)); return num_make_i64(n);
     }
     if (!strcmp(t,"ulong") || !strcmp(t,"uint64") || !strcmp(t,"uint64_t") ||
         !strcmp(t,"size_t") || !strcmp(t,"uintptr")) {
@@ -628,10 +635,7 @@ static void marshal_callback_ret(val_t v, val_t tag, void *ret) {
         (void)int64_arg(v, true, &n);
         out = (ffi_arg)(uint64_t)n;
     } else if (!strcmp(t,"c_ptr") || !strcmp(t,"pointer") || !strcmp(t,"void*")) {
-        void *p = vis_cptr(v)   ? as_cptr(v)->ptr
-                : vis_false(v)  ? NULL
-                : vis_fixnum(v) ? (void *)(uintptr_t)vunfix(v)
-                : NULL;
+        void *p = ptr_arg(v);
         out = (ffi_arg)(uintptr_t)p;
     }
     /* Unknown/unsupported tag: out stays 0 -- unreachable in practice,
@@ -1091,13 +1095,12 @@ static val_t prim_ffistructtype_p(int ac, val_t *av, void *ud)
     { (void)ac; (void)ud; return vbool(vis_ffistructtype(av[0])); }
 static val_t prim_make_cptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    void *p = vis_fixnum(av[0]) ? (void *)(uintptr_t)vunfix(av[0]) : NULL;
-    return ffi_make_cptr(p);
+    return ffi_make_cptr(vis_cptr(av[0]) ? NULL : ptr_arg(av[0]));
 }
 static val_t prim_cptr_address(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_cptr(av[0])) scm_raise(V_FALSE, "%%ffi-cptr-address: not a c-ptr");
-    return vfix((intptr_t)(uintptr_t)as_cptr(av[0])->ptr);
+    return num_make_i64((intptr_t)as_cptr(av[0])->ptr);
 }
 static val_t prim_ffi_matrix_ptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -1148,9 +1151,7 @@ static val_t prim_ffi_bytevector_unpin(int ac, val_t *av, void *ud) {
  * address, matching marshal_arg's existing c-ptr acceptance of either. */
 static val_t prim_ffi_peek_bytes(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    void *src = vis_cptr(av[0])   ? as_cptr(av[0])->ptr
-              : vis_fixnum(av[0]) ? (void *)(uintptr_t)vunfix(av[0])
-              : NULL;
+    void *src = ptr_arg(av[0]);
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "%%ffi-peek-bytes: n must be exact integer");
     intptr_t n = vunfix(av[1]);
     if (n < 0) scm_raise(V_FALSE, "%%ffi-peek-bytes: n must be non-negative");

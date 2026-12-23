@@ -72,6 +72,7 @@ bool       curry_is_fixnum(curry_val v);
 /* The value of an exact integer of any size in *out; false if v is not one, or does not
  * fit 64 bits. */
 bool       curry_get_int64(curry_val v, int64_t *out);
+bool       curry_get_uint64(curry_val v, uint64_t *out);
 bool       curry_is_float(curry_val v);
 bool       curry_is_bool(curry_val v);
 bool       curry_is_char(curry_val v);
