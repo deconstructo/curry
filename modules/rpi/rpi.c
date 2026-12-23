@@ -42,7 +42,8 @@
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/select.h>
+#include <time.h>
+#include <limits.h>
 #include <linux/i2c-dev.h>
 #include <linux/spi/spidev.h>
 #include <linux/videodev2.h>
@@ -62,6 +63,37 @@ static int get_fd(curry_val v, const char *tag, const char *ctx) { return (int)(
 static int release_fd(curry_val v, const char *tag, const char *ctx) { return (int)(intptr_t)curry_handle_release(v, tag, ctx); }
 static int has_tag(curry_val v, const char *tag) { return curry_handle_is(v, tag); }
 
+/* An exact integer argument in [lo, hi]. The range is checked before the value is
+ * narrowed: 2^32+5 was taken as 5 (#891). int64_t, so that UINT32_MAX is a usable
+ * bound on a 32-bit board. */
+static int64_t arg_in(curry_val v, int argpos, const char *who, int64_t lo, int64_t hi) {
+    int64_t n = checked_fixnum(v, argpos, who);
+    if (n < lo || n > hi)
+        curry_error("%s: argument %d out of range [%lld, %lld]", who, argpos, (long long)lo, (long long)hi);
+    return n;
+}
+static int arg_index(curry_val v, int argpos, const char *who) {
+    return (int)arg_in(v, argpos, who, 0, INT_MAX);
+}
+
+/* poll() for input on fd: > 0 ready, 0 timeout, < 0 error. A negative timeout waits
+ * for ever. The collector's signals interrupt poll(), so EINTR resumes with the time
+ * that is left. poll(), not select(): FD_SET overflows for fd >= FD_SETSIZE. */
+static int wait_readable(int fd, int timeout_ms) {
+    struct timespec t0, t;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int left = timeout_ms;
+    for (;;) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int r = poll(&pfd, 1, left);
+        if (r >= 0 || errno != EINTR) return r;
+        if (timeout_ms < 0) continue;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        int64_t gone = (int64_t)(t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000;
+        left = gone >= timeout_ms ? 0 : (int)(timeout_ms - gone);
+    }
+}
+
 /* ---- GPIO (libgpiod) ---- */
 
 static curry_val wrap_gpio(struct gpiod_line *line) {
@@ -79,8 +111,8 @@ static curry_val fn_gpio_open(int ac, curry_val *av, void *ud) {
     if (!curry_is_fixnum(av[1])) curry_error("gpio-open: line must be fixnum");
     if (!curry_is_symbol(av[2])) curry_error("gpio-open: direction must be 'input or 'output");
 
-    int chip_num = (int)checked_fixnum(av[0], 1, "gpio-open");
-    int line_num = (int)checked_fixnum(av[1], 2, "gpio-open");
+    int chip_num = arg_index(av[0], 1, "gpio-open");
+    int line_num = arg_index(av[1], 2, "gpio-open");
     const char *dir = checked_symbol(av[2], 3, "gpio-open");
 
     char chip_path[32];
@@ -135,7 +167,7 @@ static curry_val fn_gpio_write(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     struct gpiod_line *line = get_gpio(av[0], "gpio-write");
     if (!curry_is_fixnum(av[1])) curry_error("gpio-write: value must be 0 or 1");
-    int val = (int)checked_fixnum(av[1], 2, "gpio-write");
+    int val = checked_fixnum(av[1], 2, "gpio-write") != 0;
     if (gpiod_line_set_value(line, val) < 0)
         curry_error("gpio-write: %s", strerror(errno));
     return curry_void();
@@ -163,14 +195,13 @@ static curry_val fn_gpio_p(int ac, curry_val *av, void *ud) {
 static curry_val fn_gpio_wait_edge(int ac, curry_val *av, void *ud) {
     (void)ud;
     struct gpiod_line *line = get_gpio(av[0], "gpio-wait-edge");
-    int timeout_ms = (ac >= 2 && curry_is_fixnum(av[1])) ? (int)checked_fixnum(av[1], 2, "gpio-wait-edge") : -1;
+    int timeout_ms = (ac >= 2 && curry_is_fixnum(av[1])) ? (int)arg_in(av[1], 2, "gpio-wait-edge", INT_MIN, INT_MAX) : -1;
 
     int fd = gpiod_line_event_get_fd(line);
     if (fd < 0)
         curry_error("gpio-wait-edge: line not configured for edge events — open with 'rising, 'falling, or 'both");
 
-    struct pollfd pfd = { .fd = fd, .events = POLLIN };
-    int r = poll(&pfd, 1, timeout_ms);
+    int r = wait_readable(fd, timeout_ms);
     if (r < 0)  curry_error("gpio-wait-edge: poll: %s", strerror(errno));
     if (r == 0) return curry_make_bool(false);   /* timeout */
 
@@ -306,7 +337,7 @@ static int get_i2c(curry_val v, const char *ctx) {
 static curry_val fn_i2c_open(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     if (!curry_is_fixnum(av[0])) curry_error("i2c-open: bus must be fixnum");
-    int bus = (int)checked_fixnum(av[0], 1, "i2c-open");
+    int bus = arg_index(av[0], 1, "i2c-open");
     char path[32];
     snprintf(path, sizeof(path), "/dev/i2c-%d", bus);
     int fd = open(path, O_RDWR);
@@ -318,8 +349,8 @@ static curry_val fn_i2c_open(int ac, curry_val *av, void *ud) {
 static curry_val fn_i2c_read(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int fd   = get_i2c(av[0], "i2c-read");
-    int addr = (int)checked_fixnum(av[1], 2, "i2c-read");
-    int reg  = (int)checked_fixnum(av[2], 3, "i2c-read");
+    int addr = (int)arg_in(av[1], 2, "i2c-read", 0, 0x7f);
+    int reg  = (int)arg_in(av[2], 3, "i2c-read", 0, 0xff);
     /* Checked before any cast or allocation: a negative count passed the
      * old "> 256" check and read up to SIZE_MAX bytes into buf (#754). */
     intptr_t nn = checked_fixnum(av[3], 4, "i2c-read");
@@ -346,8 +377,8 @@ static curry_val fn_i2c_read(int ac, curry_val *av, void *ud) {
 static curry_val fn_i2c_write(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int fd   = get_i2c(av[0], "i2c-write");
-    int addr = (int)checked_fixnum(av[1], 2, "i2c-write");
-    int reg  = (int)checked_fixnum(av[2], 3, "i2c-write");
+    int addr = (int)arg_in(av[1], 2, "i2c-write", 0, 0x7f);
+    int reg  = (int)arg_in(av[2], 3, "i2c-write", 0, 0xff);
 
     if (!curry_is_bytevector(av[3])) curry_error("i2c-write: data must be bytevector");
     /* Refused: the copy below stopped at 256 bytes, but the write sent
@@ -399,10 +430,10 @@ static curry_val fn_spi_open(int ac, curry_val *av, void *ud) {
     if (!curry_is_fixnum(av[0])) curry_error("spi-open: bus must be fixnum");
     if (!curry_is_fixnum(av[1])) curry_error("spi-open: device must be fixnum");
 
-    int bus    = (int)checked_fixnum(av[0], 1, "spi-open");
-    int device = (int)checked_fixnum(av[1], 2, "spi-open");
-    uint32_t speed = curry_is_fixnum(av[2]) ? (uint32_t)checked_fixnum(av[2], 3, "spi-open") : 1000000;
-    uint8_t  mode  = curry_is_fixnum(av[3]) ? (uint8_t)checked_fixnum(av[3], 4, "spi-open")  : 0;
+    int bus    = arg_index(av[0], 1, "spi-open");
+    int device = arg_index(av[1], 2, "spi-open");
+    uint32_t speed = curry_is_fixnum(av[2]) ? (uint32_t)arg_in(av[2], 3, "spi-open", 0, UINT32_MAX) : 1000000;
+    uint8_t  mode  = curry_is_fixnum(av[3]) ? (uint8_t)arg_in(av[3], 4, "spi-open", 0, 0xff)  : 0;
 
     char path[32];
     snprintf(path, sizeof(path), "/dev/spidev%d.%d", bus, device);
@@ -488,7 +519,9 @@ static int pwm_write(const char *path, const char *val) {
     int fd = open(path, O_WRONLY);
     if (fd < 0) return -1;
     ssize_t n = write(fd, val, strlen(val));
+    int e = errno;
     close(fd);
+    errno = e;   /* the caller reports why the write failed */
     return (n < 0) ? -1 : 0;
 }
 
@@ -498,8 +531,8 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
     if (!curry_is_fixnum(av[0])) curry_error("pwm-open: chip must be fixnum");
     if (!curry_is_fixnum(av[1])) curry_error("pwm-open: channel must be fixnum");
 
-    int chip    = (int)checked_fixnum(av[0], 1, "pwm-open");
-    int channel = (int)checked_fixnum(av[1], 2, "pwm-open");
+    int chip    = arg_index(av[0], 1, "pwm-open");
+    int channel = arg_index(av[1], 2, "pwm-open");
 
     /* Export the channel if not already exported */
     char export_path[64], base[64];
@@ -508,18 +541,29 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
     snprintf(base, sizeof(base),
              "/sys/class/pwm/pwmchip%d/pwm%d", chip, channel);
 
-    char chval[8];
-    snprintf(chval, sizeof(chval), "%d", channel);
-    /* ignore errors — already exported is fine */
-    pwm_write(export_path, chval);
+    /* EBUSY: another process exported it a moment ago (the node appears below), or a
+     * kernel driver, such as a fan or a backlight, owns the channel (it never does).
+     * Any other error is final (#908). */
+    int err = 0;
+    if (access(base, F_OK) != 0) {
+        char chval[12];
+        snprintf(chval, sizeof(chval), "%d", channel);
+        if (pwm_write(export_path, chval) < 0) err = errno;
+        if (err != 0 && err != EBUSY)
+            curry_error("pwm-open: cannot export channel %d through %s: %s", channel, export_path, strerror(err));
+    }
 
     /* brief wait for sysfs node to appear */
     for (int i = 0; i < 20; i++) {
         if (access(base, F_OK) == 0) break;
         nanosleep(&(struct timespec){0, 10000000}, NULL);
     }
-    if (access(base, F_OK) != 0)
+    if (access(base, F_OK) != 0) {
+        if (err == EBUSY)
+            curry_error("pwm-open: channel %d of pwmchip%d is in use by a kernel driver (a fan or backlight, for example)",
+                        channel, chip);
         curry_error("pwm-open: sysfs node %s did not appear", base);
+    }
 
     PwmHandle *h = malloc(sizeof(PwmHandle));
     if (!h) curry_error("pwm-open: out of memory");
@@ -615,9 +659,18 @@ typedef struct {
 typedef struct {
     int      fd;
     uint32_t width, height, pixfmt;
-    V4LBuf   bufs[CAM_N_BUFS];
-    int      n_bufs;
+    int      n_bufs;   /* the driver's count, which may exceed CAM_N_BUFS */
+    V4LBuf   bufs[];   /* start is NULL until the buffer is mapped */
 } Camera;
+
+/* malloc'd, not GC memory: a handle keeps the pointer as bytes, which the collector
+ * does not follow. */
+static void camera_free(Camera *cam) {
+    for (int i = 0; i < cam->n_bufs; i++)
+        if (cam->bufs[i].start) munmap(cam->bufs[i].start, cam->bufs[i].length);
+    close(cam->fd);
+    free(cam);
+}
 
 static curry_val wrap_camera(Camera *c) {
     return curry_handle_make("camera", c);
@@ -659,8 +712,8 @@ static curry_val fn_camera_open(int ac, curry_val *av, void *ud) {
     if (!curry_is_fixnum(av[2])) curry_error("camera-open: height must be fixnum");
 
     const char *path = checked_string(av[0], 1, "camera-open");
-    uint32_t width   = (uint32_t)checked_fixnum(av[1], 2, "camera-open");
-    uint32_t height  = (uint32_t)checked_fixnum(av[2], 3, "camera-open");
+    uint32_t width   = (uint32_t)arg_in(av[1], 2, "camera-open", 1, UINT32_MAX);
+    uint32_t height  = (uint32_t)arg_in(av[2], 3, "camera-open", 1, UINT32_MAX);
     uint32_t pixfmt  = (ac >= 4) ? parse_pixfmt(av[3]) : V4L2_PIX_FMT_YUYV;
 
     int fd = open(path, O_RDWR);
@@ -705,7 +758,10 @@ static curry_val fn_camera_open(int ac, curry_val *av, void *ud) {
         curry_error("camera-open: VIDIOC_REQBUFS failed: %s", strerror(errno));
     }
 
-    Camera *cam = GC_NEW(Camera);
+    /* Drivers raise the count to their own minimum, so it is not bounded by the
+     * CAM_N_BUFS asked for (#891). */
+    Camera *cam = calloc(1, sizeof(Camera) + req.count * sizeof(V4LBuf));
+    if (!cam) { close(fd); curry_error("camera-open: out of memory"); }
     cam->fd     = fd;
     cam->width  = fmt.fmt.pix.width;
     cam->height = fmt.fmt.pix.height;
@@ -719,17 +775,19 @@ static curry_val fn_camera_open(int ac, curry_val *av, void *ud) {
         buf.memory = V4L2_MEMORY_MMAP;
         buf.index  = (uint32_t)i;
         if (ioctl(fd, VIDIOC_QUERYBUF, &buf) < 0) {
-            close(fd);
-            curry_error("camera-open: VIDIOC_QUERYBUF[%d] failed: %s", i, strerror(errno));
+            int e = errno;
+            camera_free(cam);
+            curry_error("camera-open: VIDIOC_QUERYBUF[%d] failed: %s", i, strerror(e));
         }
         cam->bufs[i].length = buf.length;
-        cam->bufs[i].start  = mmap(NULL, buf.length,
-                                   PROT_READ | PROT_WRITE,
-                                   MAP_SHARED, fd, buf.m.offset);
-        if (cam->bufs[i].start == MAP_FAILED) {
-            close(fd);
-            curry_error("camera-open: mmap[%d] failed: %s", i, strerror(errno));
+        void *start = mmap(NULL, buf.length, PROT_READ | PROT_WRITE,
+                           MAP_SHARED, fd, buf.m.offset);
+        if (start == MAP_FAILED) {
+            int e = errno;
+            camera_free(cam);
+            curry_error("camera-open: mmap[%d] failed: %s", i, strerror(e));
         }
+        cam->bufs[i].start = start;
     }
 
     /* Queue all buffers. */
@@ -740,16 +798,18 @@ static curry_val fn_camera_open(int ac, curry_val *av, void *ud) {
         buf.memory = V4L2_MEMORY_MMAP;
         buf.index  = (uint32_t)i;
         if (ioctl(fd, VIDIOC_QBUF, &buf) < 0) {
-            close(fd);
-            curry_error("camera-open: VIDIOC_QBUF[%d] failed: %s", i, strerror(errno));
+            int e = errno;
+            camera_free(cam);
+            curry_error("camera-open: VIDIOC_QBUF[%d] failed: %s", i, strerror(e));
         }
     }
 
     /* Start streaming. */
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(fd, VIDIOC_STREAMON, &type) < 0) {
-        close(fd);
-        curry_error("camera-open: VIDIOC_STREAMON failed: %s", strerror(errno));
+        int e = errno;
+        camera_free(cam);
+        curry_error("camera-open: VIDIOC_STREAMON failed: %s", strerror(e));
     }
 
     return wrap_camera(cam);
@@ -761,12 +821,10 @@ static curry_val fn_camera_capture(int ac, curry_val *av, void *ud) {
     Camera *cam = get_camera(av[0], "camera-capture");
 
     /* Wait for a frame (1-second timeout). */
-    fd_set fds;
-    FD_ZERO(&fds);
-    FD_SET(cam->fd, &fds);
-    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
-    int r = select(cam->fd + 1, &fds, NULL, NULL, &tv);
-    if (r <= 0)
+    int r = wait_readable(cam->fd, 1000);
+    if (r < 0)
+        curry_error("camera-capture: poll: %s", strerror(errno));
+    if (r == 0)
         curry_error("camera-capture: timeout waiting for frame");
 
     struct v4l2_buffer buf;
@@ -776,9 +834,12 @@ static curry_val fn_camera_capture(int ac, curry_val *av, void *ud) {
     if (ioctl(cam->fd, VIDIOC_DQBUF, &buf) < 0)
         curry_error("camera-capture: VIDIOC_DQBUF failed: %s", strerror(errno));
 
+    if (buf.index >= (uint32_t)cam->n_bufs || buf.bytesused > cam->bufs[buf.index].length)
+        curry_error("camera-capture: the driver returned an invalid buffer");
+
     /* Copy to a bytevector. */
     uint32_t len = buf.bytesused;
-    curry_val bv  = curry_make_bytevector((int)len, 0);
+    curry_val bv  = curry_make_bytevector(len, 0);
     uint8_t  *src = (uint8_t *)cam->bufs[buf.index].start;
     for (uint32_t i = 0; i < len; i++)
         curry_bytevector_set(bv, i, src[i]);
@@ -793,13 +854,10 @@ static curry_val fn_camera_capture(int ac, curry_val *av, void *ud) {
 /* (camera-close handle) → void */
 static curry_val fn_camera_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    Camera *cam = get_camera(av[0], "camera-close");
+    Camera *cam = (Camera *)curry_handle_release(av[0], "camera", "camera-close");
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ioctl(cam->fd, VIDIOC_STREAMOFF, &type);
-    for (int i = 0; i < cam->n_bufs; i++)
-        munmap(cam->bufs[i].start, cam->bufs[i].length);
-    close(cam->fd);
-    cam->fd = -1;
+    camera_free(cam);
     return curry_void();
 }
 
@@ -855,7 +913,7 @@ static curry_val fn_uart_open(int ac, curry_val *av, void *ud) {
     if (!curry_is_fixnum(av[1])) curry_error("uart-open: baud must be fixnum");
 
     const char *path = checked_string(av[0], 1, "uart-open");
-    int         baud = (int)checked_fixnum(av[1], 2, "uart-open");
+    int         baud = arg_index(av[1], 2, "uart-open");
 
     int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) curry_error("uart-open: cannot open %s: %s", path, strerror(errno));
@@ -893,14 +951,19 @@ static curry_val fn_uart_read(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int fd = get_uart(av[0], "uart-read");
     if (!curry_is_fixnum(av[1])) curry_error("uart-read: n must be fixnum");
-    int n = (int)checked_fixnum(av[1], 2, "uart-read");
-    if (n <= 0 || n > 65536) curry_error("uart-read: n out of range [1,65536]");
+    int n = (int)arg_in(av[1], 2, "uart-read", 1, 65536);
 
     uint8_t *buf = malloc((size_t)n);
+    if (!buf) curry_error("uart-read: out of memory");
     int total = 0;
     while (total < n) {
         int r = (int)read(fd, buf + total, (size_t)(n - total));
-        if (r < 0) { free(buf); curry_error("uart-read: %s", strerror(errno)); }
+        if (r < 0) {
+            int e = errno;
+            if (e == EINTR) continue;
+            free(buf);
+            curry_error("uart-read: %s", strerror(e));
+        }
         if (r == 0) break;
         total += r;
     }
@@ -916,13 +979,16 @@ static curry_val fn_uart_write(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int fd = get_uart(av[0], "uart-write");
     if (!curry_is_bytevector(av[1])) curry_error("uart-write: must be bytevector");
-    int n = (int)curry_bytevector_length(av[1]);
-    uint8_t *buf = malloc((size_t)n);
-    for (int i = 0; i < n; i++)
-        buf[i] = curry_bytevector_ref(av[1], (uint32_t)i);
-    int r = (int)write(fd, buf, (size_t)n);
-    free(buf);
-    if (r < 0) curry_error("uart-write: %s", strerror(errno));
+    const uint8_t *p = curry_bytevector_data(av[1]);
+    size_t left = curry_bytevector_length(av[1]);
+    while (left > 0) {
+        ssize_t w = write(fd, p, left);
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0) curry_error("uart-write: %s", strerror(errno));
+        if (w == 0) curry_error("uart-write: the port accepted no data");
+        p += w;
+        left -= (size_t)w;
+    }
     return curry_void();
 }
 
@@ -932,16 +998,13 @@ static curry_val fn_uart_write(int ac, curry_val *av, void *ud) {
 static curry_val fn_uart_read_line(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
     int fd      = get_uart(av[0], "uart-read-line");
-    int timeout = (ac >= 2 && curry_is_fixnum(av[1])) ? (int)checked_fixnum(av[1], 2, "uart-read-line") : 1000;
+    int timeout = (ac >= 2 && curry_is_fixnum(av[1])) ? arg_index(av[1], 2, "uart-read-line") : 1000;
 
     char buf[4096];
     int  pos = 0;
 
     while (pos < (int)sizeof(buf) - 1) {
-        fd_set fds; FD_ZERO(&fds); FD_SET(fd, &fds);
-        struct timeval tv = { .tv_sec = timeout / 1000,
-                              .tv_usec = (timeout % 1000) * 1000 };
-        int r = select(fd + 1, &fds, NULL, NULL, &tv);
+        int r = wait_readable(fd, timeout);
         if (r <= 0) {
             /* timeout */
             if (pos == 0) return curry_make_bool(0);
@@ -1067,11 +1130,12 @@ static int get_watchdog(curry_val v, const char *ctx) {
  *   The watchdog starts immediately; call watchdog-kick periodically. */
 static curry_val fn_watchdog_open(int ac, curry_val *av, void *ud) {
     (void)ud;
+    /* Checked first: opening the device starts the timer. */
+    int timeout = (ac >= 1 && curry_is_fixnum(av[0])) ? arg_index(av[0], 1, "watchdog-open") : -1;
     int fd = open("/dev/watchdog", O_RDWR);
     if (fd < 0) curry_error("watchdog-open: cannot open /dev/watchdog: %s", strerror(errno));
 
-    if (ac >= 1 && curry_is_fixnum(av[0])) {
-        int timeout = (int)checked_fixnum(av[0], 1, "watchdog-open");
+    if (timeout >= 0) {
         if (ioctl(fd, WDIOC_SETTIMEOUT, &timeout) < 0) {
             /* Not all watchdog drivers support SETTIMEOUT — warn but continue. */
         }

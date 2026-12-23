@@ -252,7 +252,9 @@ chmod +x blink.scm
 | `cannot open /dev/gpiochip0` | Not in gpio group | `sudo usermod -aG gpio $USER`, re-login |
 | `cannot open /dev/i2c-1` | I2C not enabled or not in i2c group | `raspi-config` → enable I2C; `usermod -aG i2c` |
 | `cannot open /dev/spidev0.0` | SPI not enabled | `raspi-config` → enable SPI |
-| `sysfs node did not appear` | PWM overlay not loaded | Add `dtoverlay=pwm` to `/boot/firmware/config.txt`, reboot |
+| `cannot export channel ... Permission denied` | `/sys/class/pwm` is writable only by root | Run with `sudo`, or see the udev rule in section 3 |
+| `channel ... is in use by a kernel driver` | A fan or backlight uses this PWM output | Use another PWM chip |
+| `cannot export channel ... No such file or directory` | PWM overlay not loaded | Add `dtoverlay=pwm` to `/boot/firmware/config.txt`, reboot |
 | `line request failed: Device or resource busy` | Another process holds the GPIO line | Check `gpioinfo` for claimed lines |
 
 Inspect the GPIO chip and current line states:

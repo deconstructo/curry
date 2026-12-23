@@ -186,7 +186,7 @@ Every value is a 64-bit word. Booleans, the empty list, `#!void`, and `#!eof` ar
 | Type | Predicate | Literal / Constructor |
 |------|-----------|---------|
 | Boolean | `boolean?` | `#t` `#f` |
-| Fixnum | `fixnum?` | `42` `-7` |
+| Fixnum | `exact-integer?` (also true of a bignum) | `42` `-7` |
 | Bignum | `integer?` | `123456789012345678901234567890` |
 | Rational | `rational?` | `3/4` |
 | Flonum | `real?` | `3.14` `1e-9` |
