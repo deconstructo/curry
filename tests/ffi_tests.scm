@@ -11,6 +11,7 @@
 (import (curry ffi))
 (import (scheme base))
 (import (scheme write))
+(import (only (srfi s18 multithreading) make-thread thread-start! thread-join!))
 
 (define pass 0)
 (define fail 0)
@@ -504,6 +505,93 @@
       (%ffi-make-callback (lambda () 0) div-t (list))
       "no error raised")
     "ret-type must be a symbol"))
+
+;;; ----------------------------------------------------------------------
+;;; The caller's lists are copied (#897): changing one after the call that took it
+;;; changes nothing. Before, a shortened list was read past its end (a crash), and a
+;;; changed type name no longer agreed with the call that libffi had prepared.
+;;; ----------------------------------------------------------------------
+
+(let* ((tags (list 'string))
+       (f (%ffi-make-fn libc "strlen" 'uint tags)))
+  (set-car! tags 'double)
+  (check "a type changed after %ffi-make-fn has no effect" (%ffi-call f '("hello")) 5))
+(let* ((tags (list 'int 'int))
+       (f (%ffi-make-fn libc "div" div-t tags)))
+  (set-cdr! tags 5)
+  (check "a list cut short after %ffi-make-fn has no effect"
+         (ffi-struct-ref div-t (%ffi-call f '(17 5)) 'rem) 2))
+(let* ((tags (list 'c-ptr 'size-t 'string))
+       (f (%ffi-make-fn-variadic libc "snprintf" 'int tags))
+       (buf (make-bytevector 16 0)))
+  (set-cdr! tags '())
+  (check "a list cut short after %ffi-make-fn-variadic has no effect"
+         (with-pinned-bytevector buf base
+           (%ffi-call-variadic f (list base 16 "%d") (list (cons 'int 1234))))
+         4))
+(let* ((tags (list 'c-ptr 'c-ptr))
+       (cb (%ffi-make-callback
+             (lambda (a b) (- (decode-s32-le (%ffi-peek-bytes a 4) 0)
+                              (decode-s32-le (%ffi-peek-bytes b 4) 0)))
+             'int tags)))
+  (set-cdr! tags 5)
+  (check "a list cut short after %ffi-make-callback has no effect"
+         (sort-via-qsort-with-ptr! '(3 1 2) (foreign-callback-ptr cb)) '(1 2 3))
+  (foreign-callback-free! cb))
+(let* ((tags (list 'int 'int)) (names (list 'a 'b))
+       (st (%ffi-make-struct-type tags names))
+       (s (ffi-struct-make st)))
+  (set-cdr! tags 5) (set-cdr! names 5)
+  (ffi-struct-set! st s 'b 7)
+  (check "lists cut short after %ffi-make-struct-type have no effect"
+         (list (ffi-struct-ref st s 'b) (ffi-struct-ref st s 1)) '(7 7)))
+
+;; Descriptors are GC memory now: they must live as long as they are used, and an
+;; error on the way must leave the next call working (#905).
+(define (churn) (let loop ((i 0)) (when (< i 20000) (make-vector 20 i) (loop (+ i 1)))))
+(check "functions, struct types and callbacks still work after garbage collections"
+       (let ((f (%ffi-make-fn libc "div" (%ffi-make-struct-type (list 'int 'int) '()) (list 'int 'int)))
+             (cb (%ffi-make-callback
+                   (lambda (a b) (- (decode-s32-le (%ffi-peek-bytes a 4) 0)
+                                    (decode-s32-le (%ffi-peek-bytes b 4) 0)))
+                   'int (list 'c-ptr 'c-ptr))))
+         (churn) (gc) (churn) (gc)
+         (list (ffi-struct-ref div-t (%ffi-call f '(17 5)) 'quot)
+               (sort-via-qsort-with-ptr! '(3 1 2) (foreign-callback-ptr cb))))
+       '(3 (1 2 3)))
+(when ffi-struct-shim-path
+  (let* ((lib (foreign-load-library ffi-struct-shim-path))
+         (big (%ffi-make-struct-type (list 'int32 'double 'int32) '()))
+         (f (%ffi-make-fn lib "mixed_double_a_and_c" big (list big)))
+         (g (%ffi-make-fn lib "mixed_double_a_and_c" big (list big 'double)))
+         (s (ffi-struct-make big)))
+    (ffi-struct-set! big s 0 21)
+    (check "a wrong argument after a large struct raises, 1000 times"
+           (let loop ((i 0))
+             (if (= i 1000) 'all-raised
+                 (if (guard (e (#t #t)) (%ffi-call g (list s "x")) #f) (loop (+ i 1)) i)))
+           'all-raised)
+    (check "and a good call works afterwards" (ffi-struct-ref big (%ffi-call f (list s)) 0) 42)))
+
+;;; Type names were compared in one buffer shared by all threads (#923): with several
+;;; threads in calls of different types, arguments and results were converted as the
+;;; wrong type.
+(let* ((fabs* (%ffi-make-fn libc "strtod" 'double (list 'string 'c-ptr)))
+       (labs* (%ffi-make-fn libc "labs" 'long (list 'long)))
+       (len*  (%ffi-make-fn libc "strlen" 'size-t (list 'string)))
+       (count-wrong
+         (lambda (thunk expected)
+           (lambda ()
+             (let loop ((i 0) (wrong 0))
+               (if (= i 20000) wrong
+                   (loop (+ i 1)
+                         (if (equal? (guard (e (#t 'raised)) (thunk)) expected) wrong (+ wrong 1))))))))
+       (threads (map make-thread
+                     (list (count-wrong (lambda () (%ffi-call fabs* '("2.5" #f))) 2.5)
+                           (count-wrong (lambda () (%ffi-call labs* '(-5000000000))) 5000000000)
+                           (count-wrong (lambda () (%ffi-call len* '("four"))) 4)))))
+  (for-each thread-start! threads)
+  (check "threads in calls of different types get right results" (map thread-join! threads) '(0 0 0)))
 
 ;;; ----------------------------------------------------------------------
 ;;; Summary

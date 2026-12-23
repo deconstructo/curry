@@ -735,9 +735,8 @@ typedef struct { Hdr hdr; void *handle; val_t path; } ForeignLib;
 #define as_foreignlib(v)  vunptr(ForeignLib, v)
 
 /* Foreign function descriptor.
- * cif and cif_atypes are malloc'd (permanent, never freed).
- * arg_tags and ret_tag are Scheme values kept in this struct so the GC
- * can find them.
+ * cif, cif_atypes, arg_tags and name are GC memory. arg_tags is a copy of the
+ * caller's list, which the caller can change later (#897).
  *
  * variadic: when true, `nargs`/`arg_tags`/cif_atypes describe only the
  * FIXED leading parameters (e.g. printf's format string). `cif` is the
@@ -752,7 +751,7 @@ typedef struct {
     void   *fn;          /* resolved symbol address                 */
     void   *cif;         /* ffi_cif* — opaque to non-FFI code       */
     void   *cif_atypes;  /* ffi_type** array — kept for GC scanning */
-    val_t   arg_tags;    /* list of type symbols                    */
+    val_t  *arg_tags;    /* nargs type tags                         */
     val_t   ret_tag;     /* return type symbol                      */
     int     nargs;
     bool    variadic;    /* true: nargs/arg_tags cover the fixed prefix only */
@@ -770,9 +769,8 @@ typedef struct {
  * handle libffi itself needs to free it later. `cif`/`cif_atypes`
  * describe the CALLBACK'S OWN signature (what C calls it with), built
  * once via a plain ffi_prep_cif (fixed-arity only — no variadic
- * callbacks; see ffi_make_callback in ffi.c). `proc`/`arg_tags`/
- * `ret_tag` are val_t so GC can find them, matching ForeignFn's own
- * discipline.
+ * callbacks; see ffi_make_callback in ffi.c). `arg_tags` is a copy, as in
+ * ForeignFn.
  *
  * Lifetime is the caller's responsibility, not GC's: freed only via an
  * explicit %ffi-callback-free!, never a finalizer -- a C library that
@@ -805,7 +803,7 @@ typedef struct {
     void   *cif;         /* ffi_cif* — the callback's own signature */
     void   *cif_atypes;  /* ffi_type** array — kept for GC scanning */
     val_t   proc;        /* the Scheme procedure invoked on each call */
-    val_t   arg_tags;    /* list of type symbols — for unmarshaling C's args */
+    val_t  *arg_tags;    /* nargs type tags — for unmarshaling C's args */
     val_t   ret_tag;     /* return type symbol — for marshaling the return value */
     int     nargs;
     bool    freed;
@@ -823,12 +821,9 @@ typedef struct {
  * ->elements a NULL-terminated array of each field's scalar ffi_type*,
  * ->size/->alignment computed by libffi itself, not hand-rolled --
  * platform struct padding/alignment rules are exactly the kind of thing
- * worth never re-deriving by hand). `elements` is the malloc'd backing
- * array `ffi_type_ptr->elements` points into (kept here so it can be
- * freed alongside `ffi_type_ptr` -- never done in practice, since a
- * struct type, once used in any define-foreign signature, must outlive
- * every call through that binding for the process's remaining lifetime,
- * exactly like ForeignFn's own cif/cif_atypes). `offsets[i]` is field
+ * worth never re-deriving by hand). `elements` is the array
+ * that `ffi_type_ptr->elements` points to. All of it is GC memory, and a
+ * ForeignFn that uses this type keeps it alive through its own tags. `offsets[i]` is field
  * i's byte offset within an instance, from ffi_get_struct_offsets --
  * again libffi's own computation, not hand-rolled.
  *
@@ -842,9 +837,9 @@ typedef struct {
     void   *ffi_type_ptr;  /* ffi_type* — FFI_TYPE_STRUCT, ->elements below */
     void   *elements;      /* ffi_type** array — backs ffi_type_ptr->elements */
     void   *offsets;       /* size_t* array, one per field */
-    val_t   field_tags;    /* list of type-tag symbols, one per field, in order */
-    val_t   field_names;   /* list of field-name symbols, parallel to field_tags,
-                             * or V_NIL if this struct type wasn't given names --
+    val_t  *field_tags;    /* nfields type tags, in order (a copy, #897) */
+    val_t  *field_names;   /* nfields field-name symbols (a copy),
+                             * or NULL if this struct type wasn't given names --
                              * ffi-struct-ref/-set! then only accept an integer
                              * index, not a symbol. Lets a named field be looked
                              * up by name entirely at runtime (ffi_struct_ref/
