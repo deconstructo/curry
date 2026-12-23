@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797972876051,
+  "lastUpdate": 1797985375087,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37137,6 +37137,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 68.005,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "496a639a8dc5924be04ba49a7bfe61ff89bd493f",
+          "message": "Merge pull request #904 from deconstructo/fix/892-bounded-list-walks\n\nBound list walks that count first; neo4j Bolt 5.3+, parameters and GC memory",
+          "timestamp": "2026-12-23T11:21:51+11:00",
+          "tree_id": "b11af9b1a3f2333affc1d78b345a5f14162495d2",
+          "url": "https://github.com/deconstructo/curry/commit/496a639a8dc5924be04ba49a7bfe61ff89bd493f"
+        },
+        "date": 1797985372689,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.707,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.702,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 154.168,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 164.283,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 51.557,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 79.873,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 71.533,
             "unit": "ms"
           }
         ]
