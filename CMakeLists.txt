@@ -1055,7 +1055,7 @@ if(BUILD_MODULE_RPI)
   if(GPIOD_FOUND)
     curry_c_module(rpi)
     target_include_directories(curry_rpi PRIVATE ${GPIOD_INCLUDE_DIRS})
-    target_link_libraries(curry_rpi PRIVATE ${GPIOD_LIBRARIES})
+    target_link_libraries(curry_rpi PRIVATE ${GPIOD_LINK_LIBRARIES})   # full path: another prefix works
     message(STATUS "Building rpi module (GPIO/I2C/SPI/PWM/Camera/UART/1-Wire/Watchdog) with libgpiod ${GPIOD_VERSION}")
   else()
     find_library(GPIOD_LIB NAMES gpiod)

@@ -30,7 +30,8 @@ sudo apt install libgpiod-dev
 Uses the modern Linux GPIO character device (`/dev/gpiochipN`).
 
 ```scheme
-; Open a GPIO line.  dir: 'input | 'output
+; Open a GPIO line.  dir: 'input | 'output, or for edge events
+; 'rising | 'falling | 'both
 (gpio-open chip-num pin-num dir)   ; → handle
 
 (gpio-read  handle)                ; → 0 or 1
@@ -38,12 +39,15 @@ Uses the modern Linux GPIO character device (`/dev/gpiochipN`).
 (gpio-close handle)
 (gpio?      v)
 
-; Synchronous edge wait.  Returns 'rising, 'falling, or #f on timeout.
+; Synchronous edge wait, on a line opened with 'rising, 'falling or 'both.
+; Returns 'rising, 'falling, or #f on timeout.
 (gpio-wait-edge handle)
 (gpio-wait-edge handle timeout-ms)
 
-; Asynchronous edge watcher (background thread).
-(gpio-watch   handle proc)         ; proc receives 'rising or 'falling
+; Asynchronous edge watcher (background thread), on such a line.
+; proc is called as (proc edge timestamp): 'rising or 'falling, and the
+; kernel's monotonic clock in nanoseconds (not the date).
+(gpio-watch   handle proc)
 (gpio-unwatch watcher)
 (watcher?     v)
 ```
@@ -64,14 +68,23 @@ Uses the modern Linux GPIO character device (`/dev/gpiochipN`).
 (gpio-close led)
 
 ; Watch button on BCM17 for 30 s
-(define btn (gpio-open 0 17 'input))
+(define btn (gpio-open 0 17 'both))
 (define w   (gpio-watch btn
-               (lambda (edge)
+               (lambda (edge timestamp)
                  (display (symbol->string edge)) (newline))))
 (thread-sleep! 30)
 (gpio-unwatch w)
 (gpio-close btn)
 ```
+
+One line has one watcher or one waiting `gpio-wait-edge` at a time. While it has,
+`gpio-close`, `gpio-wait-edge` and `gpio-watch` on that line raise an error; for a
+watcher, call `gpio-unwatch` first, but not from a `gpio-watch` callback. An error
+raised in the callback is printed to the standard error output and the watcher goes on.
+The callback runs on its own thread and does not see `parameterize` bindings.
+
+libgpiod 1.x and 2.x both work. The version is chosen when curry is compiled, so
+rebuild curry after an upgrade from one to the other.
 
 ---
 

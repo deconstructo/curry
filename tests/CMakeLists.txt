@@ -1,3 +1,25 @@
+# -DCURRY_TEST_CRASH_LOG=FILE: every test is started through crash_log.sh, which writes
+# the test's name to FILE and forces it to the disk first. For finding the test that
+# crashes the whole computer; off by default. Must come before the first add_test.
+set(CURRY_TEST_CRASH_LOG "" CACHE FILEPATH "Record each test in this file, on disk, before it starts")
+if(CURRY_TEST_CRASH_LOG)
+    function(add_test)
+        set(args "${ARGV}")
+        list(GET args 1 name)
+        list(FIND args COMMAND at)
+        math(EXPR at "${at} + 1")
+        list(GET args ${at} program)
+        # CMake replaces a target's name by its path only in the first place.
+        if(TARGET ${program})
+            list(REMOVE_AT args ${at})
+            list(INSERT args ${at} "$<TARGET_FILE:${program}>")
+        endif()
+        list(INSERT args ${at} "${CMAKE_CURRENT_SOURCE_DIR}/crash_log.sh"
+             --log "${CURRY_TEST_CRASH_LOG}" run "${name}")
+        _add_test(${args})
+    endfunction()
+endif()
+
 add_executable(curry_test test_core.c)
 target_link_libraries(curry_test PRIVATE curry_core)
 
