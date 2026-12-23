@@ -104,27 +104,32 @@ enum {
     FI_LEN
 };
 
+/* dev_t is unsigned on Linux and signed on macOS */
+static curry_val make_dev(dev_t d) {
+    return (dev_t)-1 < (dev_t)1 ? curry_make_int64((int64_t)d) : curry_make_uint64((uint64_t)d);
+}
+
 static curry_val make_file_info(const struct stat *st) {
     curry_val v = curry_make_vector(FI_LEN, curry_void());
     curry_vector_set(v, FI_TAG,     curry_make_symbol("file-info"));
-    curry_vector_set(v, FI_DEVICE,  curry_make_fixnum((intptr_t)st->st_dev));
-    curry_vector_set(v, FI_INODE,   curry_make_fixnum((intptr_t)st->st_ino));
+    curry_vector_set(v, FI_DEVICE,  make_dev(st->st_dev));
+    curry_vector_set(v, FI_INODE,   curry_make_uint64((uint64_t)st->st_ino));
     curry_vector_set(v, FI_MODE,    curry_make_fixnum((intptr_t)st->st_mode));
     curry_vector_set(v, FI_NLINKS,  curry_make_fixnum((intptr_t)st->st_nlink));
     curry_vector_set(v, FI_UID,     curry_make_fixnum((intptr_t)st->st_uid));
     curry_vector_set(v, FI_GID,     curry_make_fixnum((intptr_t)st->st_gid));
-    curry_vector_set(v, FI_RDEV,    curry_make_fixnum((intptr_t)st->st_rdev));
-    curry_vector_set(v, FI_SIZE,    curry_make_fixnum((intptr_t)st->st_size));
+    curry_vector_set(v, FI_RDEV,    make_dev(st->st_rdev));
+    curry_vector_set(v, FI_SIZE,    curry_make_int64((int64_t)st->st_size));
     curry_vector_set(v, FI_BLKSIZE, curry_make_fixnum((intptr_t)st->st_blksize));
-    curry_vector_set(v, FI_BLOCKS,  curry_make_fixnum((intptr_t)st->st_blocks));
-    curry_vector_set(v, FI_ATIME,   curry_make_fixnum((intptr_t)st->st_atime));
-    curry_vector_set(v, FI_MTIME,   curry_make_fixnum((intptr_t)st->st_mtime));
-    curry_vector_set(v, FI_CTIME,   curry_make_fixnum((intptr_t)st->st_ctime));
+    curry_vector_set(v, FI_BLOCKS,  curry_make_int64((int64_t)st->st_blocks));
+    curry_vector_set(v, FI_ATIME,   curry_make_int64((int64_t)st->st_atime));
+    curry_vector_set(v, FI_MTIME,   curry_make_int64((int64_t)st->st_mtime));
+    curry_vector_set(v, FI_CTIME,   curry_make_int64((int64_t)st->st_ctime));
     return v;
 }
 
 /* Issue #192: this checked the tag and vector length, but never that
- * every other slot was actually a fixnum before fn_file_info_ref/
+ * every other slot was actually an integer before fn_file_info_ref/
  * fn_file_info_type_p's own unchecked curry_fixnum(curry_vector_ref(...))
  * casts touch it -- any Scheme code can forge
  * (vector 'file-info "x" "x" ...) and hit the same wild-cast class #189
@@ -134,8 +139,12 @@ static int is_file_info(curry_val v) {
     curry_val tag = curry_vector_ref(v, FI_TAG);
     if (!curry_is_symbol(tag) || strcmp(curry_symbol(tag), "file-info") != 0) return 0;
     for (int i = FI_DEVICE; i < FI_LEN; i++)
-        if (!curry_is_fixnum(curry_vector_ref(v, i))) return 0;
-    return 1;
+    {
+        int64_t n; uint64_t u;   /* an inode number can need all 64 bits (#924) */
+        curry_val e = curry_vector_ref(v, i);
+        if (!curry_get_int64(e, &n) && !curry_get_uint64(e, &u)) return 0;
+    }
+    return curry_is_fixnum(curry_vector_ref(v, FI_MODE));   /* read with curry_fixnum below */
 }
 
 static curry_val checked_file_info(curry_val v, const char *fn) {

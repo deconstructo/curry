@@ -613,6 +613,9 @@
 ;;; =========================================================================
 
 ;;; exp around 0 to order 4: 1 + x + x²/2 + x³/6 + x⁴/24
+;; A whole-number coefficient from 2^61 on was made a fixnum, and became another number (#929)
+(check "series coefficient beyond the fixnum range"
+       (let ((v (substitute (series (exp x) x 43 0) x 43))) (< 4.7e18 v 4.8e18)) #t)
 (define exp-s4 (series (exp x) x 0 4))
 (check "exp series is sym-expr"   (sym-expr? exp-s4) #t)
 (check-approx "exp series at x=0"   (substitute exp-s4 x 0.0) 1.0  1e-12)

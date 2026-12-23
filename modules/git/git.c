@@ -180,7 +180,7 @@ static curry_val commit_to_alist(git_commit *c) {
 
     curry_val alist = curry_nil();
     alist = curry_make_pair(curry_make_pair(curry_make_symbol("time"),
-                            curry_make_fixnum((intptr_t)(author ? author->when.time : 0))), alist);
+                            curry_make_int64((int64_t)(author ? author->when.time : 0))), alist);
     alist = curry_make_pair(curry_make_pair(curry_make_symbol("email"),
                             curry_make_string(author ? author->email : "")), alist);
     alist = curry_make_pair(curry_make_pair(curry_make_symbol("author"),

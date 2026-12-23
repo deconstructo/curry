@@ -43,7 +43,7 @@ Stat `path`. `follow?` defaults to `#t` (follow symlinks, i.e. `stat(2)`); pass 
 
 ### Accessors
 
-`file-info:device`, `file-info:inode`, `file-info:mode`, `file-info:nlinks`, `file-info:uid`, `file-info:gid`, `file-info:rdev`, `file-info:size`, `file-info:blksize`, `file-info:blocks` — all exact integers, straight from the underlying `struct stat` fields, packed into curry's 62-bit signed fixnum (no bignum promotion). Fine for any normal local filesystem; on NFS or certain overlay/network filesystems that synthesize inode numbers from a hash spanning the full 64-bit range, `file-info:inode`/`file-info:device` could in principle report an incorrect value if the real inode number doesn't fit 62 bits.
+`file-info:device`, `file-info:inode`, `file-info:mode`, `file-info:nlinks`, `file-info:uid`, `file-info:gid`, `file-info:rdev`, `file-info:size`, `file-info:blksize`, `file-info:blocks` — all exact integers, straight from the underlying `struct stat` fields. Some network and overlay filesystems have inode numbers that need all 64 bits; those are returned as they are too.
 
 `file-info:atime`, `file-info:mtime`, `file-info:ctime` — exact integer seconds since the Unix epoch (whole-second granularity; the underlying nanosecond fields aren't exposed).
 

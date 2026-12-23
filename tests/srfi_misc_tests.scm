@@ -34,6 +34,19 @@
 (define ig (make-random-integer-generator 0 10))
 (let ((v (ig))) (check "random-integer-generator stays in range" (and (>= v 0) (< v 10)) #t))
 
+;; A bound that is no fixnum was misread (#928): results stayed far below it
+(define (draws bound) (let loop ((i 0) (acc '())) (if (= i 200) acc (loop (+ i 1) (cons (random-integer bound) acc)))))
+(for-each
+  (lambda (bound)
+    (let ((ds (draws bound)))
+      (check "random-integer with a large bound"
+             (and (let loop ((d ds)) (or (null? d) (and (<= 0 (car d)) (< (car d) bound) (loop (cdr d)))))
+                  (> (apply max ds) (quotient bound 2)) (< (apply min ds) (quotient bound 2)))
+             #t)))
+  (list 1000000 9223372036854775807 (expt 10 60)))
+(check "random-integer refuses a string" (guard (e (#t 'raised)) (random-integer "10")) 'raised)
+(check "random-integer below 1" (random-integer 1) 0)
+
 (define rg (make-random-real-generator 0.0 1.0))
 (let ((v (rg))) (check "random-real-generator stays in range" (and (>= v 0.0) (< v 1.0)) #t))
 

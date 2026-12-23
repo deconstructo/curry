@@ -62,6 +62,17 @@
 
 (define fi (file-info file-a))
 (check "file-info?" (file-info? fi) #t)
+;; An inode number can need 64 bits (#924): no test system has one, so it is put in here
+(let ((big (vector-map (lambda (e) e) fi)))
+  (vector-set! big 2 18446744073709551615)
+  (check "file-info with a 64-bit inode number"
+         (list (file-info? big) (file-info:inode big) (file-info-regular? big))
+         (list #t 18446744073709551615 #t))
+  (vector-set! big 2 18446744073709551616)
+  (check "file-info refuses more than 64 bits" (file-info? big) #f)
+  (vector-set! big 2 1)
+  (vector-set! big 3 18446744073709551615)
+  (check "file-info refuses such a mode" (file-info? big) #f))
 (check "file-info-regular?" (file-info-regular? fi) #t)
 (check "file-info-directory? is false for a regular file"
        (file-info-directory? fi) #f)

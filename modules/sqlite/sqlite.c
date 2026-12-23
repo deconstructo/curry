@@ -39,7 +39,7 @@ static curry_val row_to_alist(sqlite3_stmt *stmt) {
         curry_val key = curry_make_symbol(col);
         curry_val val;
         switch (sqlite3_column_type(stmt, i)) {
-        case SQLITE_INTEGER: val = curry_make_fixnum(sqlite3_column_int64(stmt, i)); break;
+        case SQLITE_INTEGER: val = curry_make_int64(sqlite3_column_int64(stmt, i)); break;
         case SQLITE_FLOAT:   val = curry_make_float(sqlite3_column_double(stmt, i)); break;
         case SQLITE_TEXT: {
             /* curry_make_string_n + sqlite3_column_bytes, not curry_make_string
@@ -159,8 +159,9 @@ static curry_val fn_bind(int ac, curry_val *av, void *ud) {
     ScmStmt *w = (ScmStmt *)get_opaque(av[0], "sqlite-stmt", "sqlite-bind");
     int idx = (int)checked_fixnum(av[1], 2, "sqlite-bind");
     curry_val val = av[2];
+    int64_t n64;
     if (curry_is_bool(val) && !curry_bool(val)) sqlite3_bind_null(w->stmt, idx);
-    else if (curry_is_fixnum(val)) sqlite3_bind_int64(w->stmt, idx, curry_fixnum(val));
+    else if (curry_get_int64(val, &n64)) sqlite3_bind_int64(w->stmt, idx, n64);
     else if (curry_is_float(val))  sqlite3_bind_double(w->stmt, idx, curry_float(val));
     else if (curry_is_string(val)) {
         /* Explicit length, not -1 (strlen): a bound string can itself
@@ -176,7 +177,7 @@ static curry_val fn_bind(int ac, curry_val *av, void *ud) {
      * raising. A caller's mistake (passing a symbol where a string was
      * meant, say) would then silently corrupt the bound row instead of
      * failing loudly. */
-    else curry_error("sqlite-bind: unsupported value type (expected #f, an exact integer, a flonum, or a string)");
+    else curry_error("sqlite-bind: unsupported value type (expected #f, an exact 64-bit integer, a flonum, or a string)");
     return curry_void();
 }
 
@@ -199,7 +200,7 @@ static curry_val fn_finalize(int ac, curry_val *av, void *ud) {
 static curry_val fn_last_rowid(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     ScmDB *db = (ScmDB *)get_opaque(av[0], "sqlite-db", "sqlite-last-insert-rowid");
-    return curry_make_fixnum((intptr_t)sqlite3_last_insert_rowid(db->db));
+    return curry_make_int64(sqlite3_last_insert_rowid(db->db));
 }
 
 static curry_val fn_changes(int ac, curry_val *av, void *ud) {

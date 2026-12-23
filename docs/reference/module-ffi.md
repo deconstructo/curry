@@ -243,10 +243,10 @@ Both C-style (`size_t`) and Scheme-style (`size-t`) names are accepted.
 | `c-ptr` `pointer` | `void*` | `ffi_type_pointer` |
 | `string` `c-string` | `char*` | `ffi_type_pointer` |
 
-**Marshaling:** fixnum → int/long, flonum → double/float, string → `char*` (data pointer,
+**Marshaling:** exact integer → int/long (one that does not fit a 64-bit type raises an error), flonum → double/float, string → `char*` (data pointer,
 not copied), `c-ptr` → `void*`, `#f` → NULL pointer.
 
-**Unmarshaling:** int/long → fixnum, double/float → flonum, `void*` → `T_CPTR`,
+**Unmarshaling:** int/long → exact integer (never negative for an unsigned type), double/float → flonum, `void*` → `T_CPTR`,
 `char*` → Scheme string (copied from C), `void` → `#<void>`.
 
 ---
