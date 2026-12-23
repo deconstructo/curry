@@ -58,7 +58,7 @@
       #t)))
 
 ;;; Every procedure that the C half registers must be exported by the Scheme library,
-;;; and be the same procedure there. The names are read from the C source, whose path
+;;; and be the same procedure there, except those that also take pin names. The names are read from the C source, whose path
 ;;; CTest passes; without it this check is skipped.
 (define (c-module-names path)
   (call-with-input-file path
@@ -89,7 +89,7 @@
       (lambda (name)
         (check (string-append "rpi exports " (symbol->string name))
                (guard (e (#t 'not-exported)) (eq? (eval name api) (eval name core)))
-               #t))
+               (not (memq name '(gpio-open i2c-open spi-open pwm-open)))))
       names)))
 
 (when on-linux?
@@ -162,6 +162,14 @@
         ((_ label e) (check label (error-has? "must be an exact integer in" (lambda () e)) #t))))
     (check-range "gpio-open chip range"      (gpio-open big 0 'input))
     (check-range "gpio-open line range"      (gpio-open 0 big 'input))
+    (for-each   ; each takes a pin name: the error comes from (curry rpi-board)
+      (lambda (name thunk)
+        (check (string-append name " takes a pin name")
+               (guard (e (#t (error-object-message e))) (thunk))
+               (string-append name ": expected a pin from 'pin1 to 'pin40")))
+      '("gpio-open" "i2c-open" "spi-open" "pwm-open")
+      (list (lambda () (gpio-open 'pin99 'input)) (lambda () (i2c-open 'pin99))
+            (lambda () (spi-open 'pin99 1000000 0)) (lambda () (pwm-open 'pin99))))
     (check-range "gpio-open negative line"   (gpio-open 0 -1 'input))
     (check-range "i2c-open range"            (i2c-open big))
     (check-range "spi-open bus range"        (spi-open big 0 1000000 0))
