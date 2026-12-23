@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797989414978,
+  "lastUpdate": 1797991984490,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37255,6 +37255,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 47.602,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a88924b565413190f957cf028490b947c4d4dba1",
+          "message": "Merge pull request #915 from deconstructo/fix/pwm-open-permissions\n\nrpi: PWM without root (wait for udev permissions); Orange Pi 5 Plus guide",
+          "timestamp": "2026-12-23T13:12:13+11:00",
+          "tree_id": "823ee8f1d5f799e2ecca9261ad0efb676b7f24bc",
+          "url": "https://github.com/deconstructo/curry/commit/a88924b565413190f957cf028490b947c4d4dba1"
+        },
+        "date": 1797991981430,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 22.163,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 6.279,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 218.349,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 207.039,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 70.161,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 109.879,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 96.259,
             "unit": "ms"
           }
         ]
