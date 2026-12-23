@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797985375087,
+  "lastUpdate": 1797989414978,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37196,6 +37196,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 71.533,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c90aca800222f41c1eafa8510815829f7821bb1c",
+          "message": "Merge pull request #913 from deconstructo/fix/rpi-faults\n\nrpi: range checks, camera and handle lifetime, clearer pwm-open errors",
+          "timestamp": "2026-12-23T12:29:39+11:00",
+          "tree_id": "606f1581d12cc40e4817a0ca60ea9dd1ce49eba5",
+          "url": "https://github.com/deconstructo/curry/commit/c90aca800222f41c1eafa8510815829f7821bb1c"
+        },
+        "date": 1797989413276,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.231,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.17,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.901,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 96.684,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 48.914,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 55.581,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 47.602,
             "unit": "ms"
           }
         ]
