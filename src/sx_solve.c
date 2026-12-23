@@ -303,7 +303,7 @@ val_t sx_eliminate(val_t eqs, val_t var) {
     int k = -1;
     val_t p = eqs;
     for (int i = 0; i < n; i++, p = vcdr(p)) {
-        list[i] = vcar(p);
+        list[i] = list_next_car(p, "eliminate");
         if (!sx_is_equation(list[i]))
             scm_raise(V_FALSE, "eliminate: item %d is not an equation, made with (equation lhs rhs)", i + 1);
         if (k < 0 && count_occ(list[i], var) == 1) {

@@ -57,6 +57,11 @@ val_t scm_cons(val_t car, val_t cdr) {
     return vptr(p);
 }
 
+val_t list_next_car(val_t p, const char *who) {
+    if (!vis_pair(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the list changed while it was read", who);
+    return vcar(p);
+}
+
 int scm_list_length(val_t lst) {
     /* -1 for anything that is not a proper list: an improper list, a non-list
      * value, or a circular list (found by advancing a second pointer at half
@@ -66,6 +71,9 @@ int scm_list_length(val_t lst) {
     while (vis_pair(lst)) {
         n++; lst = vcdr(lst);
         if (!(n & 1)) {
+            /* The cells slow walks were pairs when lst passed them, but another
+             * thread may have changed a cdr since (#892). */
+            if (!vis_pair(slow)) return -1;
             slow = vcdr(slow);
             if (slow == lst && vis_pair(lst)) return -1;
         }
@@ -1703,7 +1711,7 @@ static val_t prim_list_to_vector(int ac, val_t *av, void *ud) {
     if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list->vector: not a proper list");
     Vector *v=CURRY_NEW_FLEX(Vector,(uint32_t)n);
     v->hdr.type=T_VECTOR; v->hdr.flags=0; v->len=(uint32_t)n;
-    val_t lst=av[0]; for(int i=0;i<n;i++){v->data[i]=vcar(lst);lst=vcdr(lst);}
+    val_t lst=av[0]; for(int i=0;i<n;i++){v->data[i]=list_next_car(lst, "list->vector");lst=vcdr(lst);}
     return vptr(v);
 }
 static val_t prim_vector_fill(int ac, val_t *av, void *ud) {
@@ -2927,6 +2935,8 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor-apply: not a record type");
     RecordType *rtd = vunptr(RecordType, av[0]);
     int given = scm_list_length(av[1]);
+    if (given < 0)   /* the message below would say "got -1" */
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor-apply: the arguments are not a proper list");
     if (given != (int)rtd->nfields)
         scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
                        "make-%s: expected %u arguments (the parent's fields, then its own), got %d",
@@ -2935,7 +2945,7 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
     r->hdr.type = T_RECORD; r->hdr.flags = 0;
     r->rtd = rtd;
     val_t l = av[1];
-    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = vcar(l); l = vcdr(l); }
+    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = list_next_car(l, "%record-ctor-apply"); l = vcdr(l); }
     return vptr(r);
 }
 static val_t prim_record_pred(int ac, val_t *av, void *ud) {
@@ -3130,7 +3140,7 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
     for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
     val_t f = av[1];
-    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = vcar(f); f = vcdr(f); }
+    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = list_next_car(f, "%make-record-type"); f = vcdr(f); }
     return vptr(rtd);
 }
 

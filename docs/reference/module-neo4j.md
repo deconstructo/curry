@@ -169,7 +169,14 @@ PackStream values returned by Neo4j are decoded to Scheme values as follows:
 For query parameters (Scheme → PackStream), alists are encoded as maps,
 proper lists as arrays, booleans, fixnums, flonums, strings, and symbols
 are each encoded to their PackStream equivalents. Symbols are encoded as
-strings. `'()` encodes as Null.
+strings. `'()` encodes as Null. A list counts as an alist, and so becomes a
+map, only when every element is a pair whose car is a symbol or a string, since
+those are the only keys a map can have: `((1 2) (3 4))` is a list of two lists.
+
+A parameter list or alist that is not a proper list (a dotted pair such as
+`(1 . 2)` as a value, or a circular list) raises an error, as does a value
+nested more than 256 lists deep. Before #892 a dotted pair was encoded as
+the elements before the dot, and a circular list hung.
 
 ## Examples
 

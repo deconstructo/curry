@@ -220,6 +220,8 @@ add_test(NAME bitwise       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME eval_environment COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/eval_environment_tests.scm)
 add_test(NAME syntax_circular COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_circular_tests.scm)
 add_test(NAME include COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/include_tests.scm)
+add_test(NAME list_walk COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/list_walk_tests.scm)   # #892
+set_tests_properties(list_walk PROPERTIES TIMEOUT 60)   # a circular list hung before #892
 add_test(NAME port_direction COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/port_direction_tests.scm)   # #890
 add_test(NAME port_parameters COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/port_parameters_tests.scm)
 add_test(NAME reader_lists COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_lists_tests.scm)
@@ -473,6 +475,10 @@ if(BUILD_MODULE_NEO4J AND TARGET curry_neo4j)
     add_test(NAME neo4j COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_tests.scm)
     set_tests_properties(neo4j PROPERTIES
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    # Needs a running server: skipped unless CURRY_NEO4J_PORT is set (see the file)
+    add_test(NAME neo4j_live COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_live_tests.scm)
+    set_tests_properties(neo4j_live PROPERTIES
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}" SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
 
 # No dedicated suite existed for (curry image) before issue #167's fix

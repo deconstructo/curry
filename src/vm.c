@@ -2509,7 +2509,12 @@ retry_tailg:
                                  "value stack overflow (max %d slots)", vm->stack_max); } \
             for (int k = 0; k < n_fixed; k++) base[k] = base[1 + k];                 \
             { val_t lp = last_list;                                                  \
-              for (int k = 0; k < n_tail; k++) { base[n_fixed + k] = vcar(lp); lp = vcdr(lp); } } \
+              for (int k = 0; k < n_tail; k++) {                                     \
+                  /* another thread may have shortened it since it was counted (#892) */ \
+                  if (!vis_pair(lp))                                                 \
+                      scm_raise_code(EC_WRONG_TYPE_ARGUMENT,                         \
+                                     "apply: the list changed while it was read");  \
+                  base[n_fixed + k] = vcar(lp); lp = vcdr(lp); } }                   \
             vm->sp = base + argc2
 
         CASE(OP_APPLY) {

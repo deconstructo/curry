@@ -5,6 +5,7 @@
 #include "numeric.h"
 #include "port.h"
 #include "symbol.h"
+#include "builtins.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,16 +45,17 @@ static double amp_prob(val_t amp) {
 
 val_t quantum_from_pairs(val_t pair_list) {
     /* Count pairs */
-    int n = 0;
-    val_t p = pair_list;
-    while (vis_pair(p)) { n++; p = vcdr(p); }
+    int n = scm_list_length(pair_list);   /* #892: a circular list hung */
+    if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "superpose: not a proper list");
     if (n == 0) scm_raise(V_FALSE, "superpose: empty state list");
+    val_t p;
 
     val_t *amps = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
     val_t *vals = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
 
     p = pair_list;
     for (int i = 0; i < n; i++) {
+        if (!vis_pair(p)) scm_raise(V_FALSE, "superpose: the list changed while it was read");
         val_t pair = vcar(p);
         if (!vis_pair(pair))
             scm_raise(V_FALSE, "superpose: each state must be (amplitude . value)");
@@ -83,16 +85,17 @@ val_t quantum_from_pairs(val_t pair_list) {
 }
 
 val_t quantum_uniform(val_t value_list) {
-    int n = 0;
-    val_t p = value_list;
-    while (vis_pair(p)) { n++; p = vcdr(p); }
+    int n = scm_list_length(value_list);   /* #892 */
+    if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "quantum-uniform: not a proper list");
     if (n == 0) scm_raise(V_FALSE, "quantum-uniform: empty list");
+    val_t p;
 
     double amp = 1.0 / sqrt((double)n);
     val_t *amps = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
     val_t *vals = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
     p = value_list;
     for (int i = 0; i < n; i++) {
+        if (!vis_pair(p)) scm_raise(V_FALSE, "quantum-uniform: the list changed while it was read");
         amps[i] = num_make_float(amp);
         vals[i] = vcar(p);
         p = vcdr(p);

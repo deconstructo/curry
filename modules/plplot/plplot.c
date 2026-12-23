@@ -29,15 +29,23 @@ static PLFLT plflt_of(curry_val v) {
     curry_error("plplot: expected a list of real numbers");
 }
 
+/* #892: every list is counted with curry_list_length (a circular list hung
+ * the plain loop), and each second walk stops at that count. */
+static int plot_list_length(curry_val lst) {
+    int n = curry_list_length(lst);
+    if (n < 0) curry_error("plplot: expected a proper list of real numbers");
+    return n;
+}
+
 static PLFLT *list_to_plflt(curry_val lst, int *out_n) {
-    int n = 0;
-    for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p)) n++;
+    int n = plot_list_length(lst);
     *out_n = n;
     if (n == 0) return NULL;
     PLFLT *arr = gc_alloc_atomic((size_t)n * sizeof(PLFLT));
     int i = 0;
-    for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p), i++)
+    for (curry_val p = lst; curry_is_pair(p) && i < n; p = curry_cdr(p), i++)
         arr[i] = plflt_of(curry_car(p));
+    if (i < n) curry_error("plplot: the list changed while it was read");
     return arr;
 }
 
@@ -45,22 +53,21 @@ static PLFLT *list_to_plflt(curry_val lst, int *out_n) {
  * sized from the first row's length, and a longer later row was written past
  * its end (a heap overflow); a shorter one left numbers unset. */
 static PLFLT **list_to_plflt2d(curry_val lst, int *out_nx, int *out_ny) {
-    int ny = 0;
-    for (curry_val p = lst; curry_is_pair(p); p = curry_cdr(p)) ny++;
+    int ny = plot_list_length(lst);
     if (ny == 0) { *out_nx = *out_ny = 0; return NULL; }
-    int nx = 0;
-    for (curry_val p = curry_car(lst); curry_is_pair(p); p = curry_cdr(p)) nx++;
+    int nx = plot_list_length(curry_car(lst));
     PLFLT **arr = gc_alloc((size_t)ny * sizeof(PLFLT *));
     int i = 0;
-    for (curry_val row = lst; curry_is_pair(row); row = curry_cdr(row), i++) {
-        int len = 0;
-        for (curry_val p = curry_car(row); curry_is_pair(p); p = curry_cdr(p)) len++;
+    for (curry_val row = lst; curry_is_pair(row) && i < ny; row = curry_cdr(row), i++) {
+        int len = plot_list_length(curry_car(row));
         if (len != nx) curry_error("plplot: every row of z must have the same length");
         arr[i] = gc_alloc_atomic((size_t)(nx > 0 ? nx : 1) * sizeof(PLFLT));
         int j = 0;
-        for (curry_val p = curry_car(row); curry_is_pair(p); p = curry_cdr(p), j++)
+        for (curry_val p = curry_car(row); curry_is_pair(p) && j < nx; p = curry_cdr(p), j++)
             arr[i][j] = plflt_of(curry_car(p));
+        if (j < nx) curry_error("plplot: the list changed while it was read");
     }
+    if (i < ny) curry_error("plplot: the list changed while it was read");
     *out_nx = nx; *out_ny = ny;
     return arr;
 }

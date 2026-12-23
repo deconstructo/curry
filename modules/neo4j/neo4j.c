@@ -40,6 +40,7 @@
 
 #include <curry.h>
 #include <curry_checked_args.h>
+#include "gc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -135,14 +136,19 @@ static uint8_t net_byte(NeoConn *c) {
 
 /* ---- PackStream writer --------------------------------------------------*/
 
+/* A message being built. Its bytes are GC memory (atomic: no pointers), not
+ * malloc'd: an error raised while a message is encoded or sent jumps past
+ * any free, and malloc'd buffers leaked, one per failed call (#892, #898). */
 typedef struct { uint8_t *data; size_t len, cap; } PSBuf;
 
 static void ps_grow(PSBuf *b, size_t need) {
     if (b->len + need <= b->cap) return;
     size_t nc = b->cap ? b->cap * 2 : 256;
     while (nc < b->len + need) nc *= 2;
-    b->data = realloc(b->data, nc);
-    if (!b->data) curry_error("neo4j: out of memory");
+    uint8_t *nd = gc_alloc_atomic(nc);
+    if (!nd) curry_error("neo4j: out of memory");
+    if (b->len) memcpy(nd, b->data, b->len);
+    b->data = nd;
     b->cap = nc;
 }
 
@@ -183,10 +189,19 @@ static void ps_string_hdr(PSBuf *b, size_t n) {
     else { ps_byte(b, 0xD2); ps_u32be(b, (uint32_t)n); }
 }
 
-static void ps_cstr(PSBuf *b, const char *s) {
-    size_t n = strlen(s);
+static void ps_bytes_str(PSBuf *b, const char *s, size_t n) {
     ps_string_hdr(b, n);
     ps_grow(b, n); memcpy(b->data + b->len, s, n); b->len += n;
+}
+
+static void ps_cstr(PSBuf *b, const char *s) { ps_bytes_str(b, s, strlen(s)); }
+
+/* A Scheme string with its length: strlen stopped at the first NUL, so
+ * "a\0b" was sent as "a". */
+static void ps_scm_str(PSBuf *b, curry_val v) {
+    uint32_t n;
+    const char *s = curry_string_view(v, &n);
+    ps_bytes_str(b, s, n);
 }
 
 static void ps_list_hdr(PSBuf *b, size_t n) {
@@ -212,50 +227,76 @@ static void ps_struct_hdr(PSBuf *b, uint8_t tag, size_t fields) {
 
 static void ps_from_scheme(PSBuf *b, curry_val v);
 
+/* #892: the count goes into the message header before the elements, so a
+ * circular list (which hung the plain loop) is refused, and every walk that
+ * writes elements stops at the count. */
 static int scheme_list_len(curry_val lst) {
-    int n = 0;
-    while (curry_is_pair(lst)) { n++; lst = curry_cdr(lst); }
+    int n = curry_list_length(lst);
+    if (n < 0) curry_error("neo4j: expected a proper list");
     return n;
 }
 
-static void ps_from_scheme(PSBuf *b, curry_val v) {
+/* Nested lists and alists deeper than this are refused: a list that holds
+ * itself through its car ((set-car! l l)) recursed until the C stack
+ * overflowed (#892). */
+#define PS_MAX_DEPTH 256
+
+/* The elements of the proper list v, copied into a vector before anything is
+ * written: the map or list header carries the count, so the elements written
+ * after it must be exactly those (another thread may change the list while
+ * it is encoded) (#892). */
+static curry_val ps_snapshot(curry_val v) {
+    int n = scheme_list_len(v);
+    curry_val vec = curry_make_vector((uint32_t)n, curry_nil());
+    uint32_t i = 0;
+    for (curry_val p = v; i < (uint32_t)n && curry_is_pair(p); p = curry_cdr(p), i++)
+        curry_vector_set(vec, i, curry_car(p));
+    if (i < (uint32_t)n) curry_error("neo4j: a list changed while it was encoded");
+    return vec;
+}
+
+static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
     if (curry_is_nil(v))    { ps_null(b); return; }
     if (curry_is_bool(v))   { ps_bool(b, curry_bool(v)); return; }
     if (curry_is_fixnum(v)) { ps_int(b, (int64_t)curry_fixnum(v)); return; }
     if (curry_is_float(v))  { ps_float(b, curry_float(v)); return; }
-    if (curry_is_string(v)) { ps_cstr(b, curry_string(v)); return; }
+    if (curry_is_string(v)) { ps_scm_str(b, v); return; }
     if (curry_is_symbol(v)) { ps_cstr(b, curry_symbol(v)); return; }
     if (curry_is_pair(v)) {
-        /* alist detection: non-nil list where every car is a pair */
-        curry_val probe = v; bool is_alist = true;
-        while (curry_is_pair(probe)) {
-            if (!curry_is_pair(curry_car(probe))) { is_alist = false; break; }
-            probe = curry_cdr(probe);
+        if (depth >= PS_MAX_DEPTH)
+            curry_error("neo4j: a parameter is nested more than %d deep", PS_MAX_DEPTH);
+        curry_val vec = ps_snapshot(v);
+        uint32_t n = curry_vector_length(vec);
+        /* alist detection: every element is a pair whose car is a symbol or a
+         * string, the only keys a PackStream map can have. A list of lists
+         * such as ((1 2) (3 4)) is a list: taken as an alist it was sent as
+         * a map with integer keys, which the server refuses. */
+        bool is_alist = true;
+        for (uint32_t i = 0; i < n; i++) {
+            curry_val e = curry_vector_ref(vec, i);
+            if (!curry_is_pair(e) || !(curry_is_symbol(curry_car(e)) || curry_is_string(curry_car(e))))
+                { is_alist = false; break; }
         }
         if (is_alist) {
-            int n = scheme_list_len(v);
             ps_map_hdr(b, (size_t)n);
-            curry_val p = v;
-            while (curry_is_pair(p)) {
-                curry_val kv = curry_car(p);
+            for (uint32_t i = 0; i < n; i++) {
+                curry_val kv = curry_vector_ref(vec, i);
                 curry_val k = curry_car(kv), val2 = curry_cdr(kv);
                 if (curry_is_symbol(k)) ps_cstr(b, curry_symbol(k));
-                else ps_from_scheme(b, k);
-                ps_from_scheme(b, val2);
-                p = curry_cdr(p);
+                else ps_scm_str(b, k);
+                ps_from_scheme_d(b, val2, depth + 1);
             }
         } else {
-            int n = scheme_list_len(v);
             ps_list_hdr(b, (size_t)n);
-            while (curry_is_pair(v)) {
-                ps_from_scheme(b, curry_car(v));
-                v = curry_cdr(v);
-            }
+            for (uint32_t i = 0; i < n; i++)
+                ps_from_scheme_d(b, curry_vector_ref(vec, i), depth + 1);
         }
         return;
     }
     curry_error("neo4j: cannot encode Scheme value as PackStream parameter");
 }
+
+static void ps_from_scheme(PSBuf *b, curry_val v) { ps_from_scheme_d(b, v, 0); }
 
 /* ---- Bolt chunked framing -----------------------------------------------*/
 
@@ -274,11 +315,12 @@ static void bolt_send(NeoConn *c, PSBuf *msg) {
     net_write(c, end, 2);
 }
 
-/* Read one complete message (all chunks until 0x0000) into a malloc buffer.
-   *out_len is set to the assembled length.  Caller must free(). */
+/* Read one complete message (all chunks until 0x0000) into a GC buffer
+   (atomic: an error while it is read or decoded leaves nothing to free).
+   *out_len is set to the assembled length. */
 static uint8_t *bolt_recv(NeoConn *c, size_t *out_len) {
     size_t cap = 4096, len = 0;
-    uint8_t *buf = malloc(cap);
+    uint8_t *buf = gc_alloc_atomic(cap);
     if (!buf) curry_error("neo4j: out of memory");
     for (;;) {
         uint8_t h0 = net_byte(c), h1 = net_byte(c);
@@ -286,8 +328,10 @@ static uint8_t *bolt_recv(NeoConn *c, size_t *out_len) {
         if (chunk == 0) break;  /* end-of-message */
         if (len + chunk > cap) {
             while (cap < len + chunk) cap *= 2;
-            buf = realloc(buf, cap);
-            if (!buf) curry_error("neo4j: out of memory");
+            uint8_t *nb = gc_alloc_atomic(cap);
+            if (!nb) curry_error("neo4j: out of memory");
+            memcpy(nb, buf, len);
+            buf = nb;
         }
         for (size_t i = 0; i < chunk; i++)
             buf[len++] = net_byte(c);
@@ -311,14 +355,10 @@ static uint64_t cur_u64(PSCur *c) { uint32_t a=cur_u32(c),b=cur_u32(c); return (
 static curry_val ps_decode(PSCur *c);
 
 static curry_val ps_read_string(PSCur *c, size_t n) {
-    if (c->pos + n > c->len) curry_error("neo4j: string overrun in message");
-    char *tmp = malloc(n + 1);
-    if (!tmp) curry_error("neo4j: out of memory");
-    memcpy(tmp, c->data + c->pos, n);
-    tmp[n] = '\0';
+    if (n > c->len - c->pos) curry_error("neo4j: string overrun in message");
+    /* with its length: a NUL in the string no longer ends it */
+    curry_val r = curry_make_string_n((const char *)c->data + c->pos, (uint32_t)n);
     c->pos += n;
-    curry_val r = curry_make_string(tmp);
-    free(tmp);
     return r;
 }
 
@@ -330,12 +370,14 @@ static curry_val ps_read_list(PSCur *c, size_t n) {
      * controlled n (up to ~4 billion for the 4-byte-length list marker)
      * force a huge premature malloc. */
     if (n > c->len - c->pos) curry_error("neo4j: list overrun in message");
-    curry_val *elems = malloc(n * sizeof(curry_val));
-    if (!elems && n > 0) curry_error("neo4j: out of memory");
+    /* GC memory, which Boehm scans: in malloc'd memory the elements decoded
+     * so far were invisible to it, and a collection during the rest of the
+     * list freed them and reused their memory (wrong elements, no error). */
+    curry_val *elems = gc_alloc((n ? n : 1) * sizeof(curry_val));
+    if (!elems) curry_error("neo4j: out of memory");
     for (size_t i = 0; i < n; i++) elems[i] = ps_decode(c);
     curry_val lst = curry_nil();
     for (size_t i = n; i-- > 0;) lst = curry_make_pair(elems[i], lst);
-    free(elems);
     return lst;
 }
 
@@ -506,10 +548,18 @@ static void build_hello(PSBuf *msg, const char *user, const char *password, int 
             ps_cstr(msg, "credentials"); ps_cstr(msg, password);
         }
     } else {
-        /* Bolt 5.1+: HELLO without auth */
+        /* Bolt 5.1+: HELLO without auth. From Bolt 5.3 the server requires
+         * bolt_agent, a map of strings with at least "product"; without it
+         * neo4j refuses the connection ("Illegal value for field bolt_agent"). */
+        bool agent = (bolt_major > 5) || (bolt_major == 5 && bolt_minor >= 3);
         ps_struct_hdr(msg, 0x01, 1);
-        ps_map_hdr(msg, 1);
+        ps_map_hdr(msg, agent ? 2 : 1);
         ps_cstr(msg, "user_agent"); ps_cstr(msg, "curry-neo4j/1.0");
+        if (agent) {
+            ps_cstr(msg, "bolt_agent");
+            ps_map_hdr(msg, 1);
+            ps_cstr(msg, "product"); ps_cstr(msg, "curry-neo4j/1.0");
+        }
     }
 }
 
@@ -541,10 +591,10 @@ static BoltMsg bolt_recv_msg(NeoConn *c) {
     size_t mlen;
     uint8_t *raw = bolt_recv(c, &mlen);
 
-    if (mlen < 2) { free(raw); curry_error("neo4j: empty/truncated Bolt message"); }
+    if (mlen < 2) curry_error("neo4j: empty/truncated Bolt message");
 
     uint8_t first = raw[0];
-    if (first < 0xB0 || first > 0xBF) { free(raw); curry_error("neo4j: unexpected PackStream marker 0x%02X in Bolt message", first); }
+    if (first < 0xB0 || first > 0xBF) { curry_error("neo4j: unexpected PackStream marker 0x%02X in Bolt message", first); }
 
     uint8_t msg_tag = raw[1];
     BoltMsg m;
@@ -557,7 +607,6 @@ static BoltMsg bolt_recv_msg(NeoConn *c) {
     } else {
         m.payload = curry_nil();
     }
-    free(raw);
     return m;
 }
 
@@ -696,7 +745,6 @@ static NeoConn *bolt_connect(const char *host, int port,
     PSBuf msg = {0};
     build_hello(&msg, user, password, major, minor);
     bolt_send(c, &msg);
-    free(msg.data);
     /* bolt_expect_success raises directly (curry_error/longjmp) on a
      * FAILURE reply (e.g. bad credentials) without returning to this
      * frame, so a failure here leaks c (and, for a TLS connection, the
@@ -713,7 +761,6 @@ static NeoConn *bolt_connect(const char *host, int port,
         PSBuf lmsg = {0};
         build_logon(&lmsg, user, password);
         bolt_send(c, &lmsg);
-        free(lmsg.data);
         bolt_expect_success(c);
     }
 
@@ -729,35 +776,35 @@ static NeoConn *bolt_connect(const char *host, int port,
  */
 static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_alist) {
     /* Count params */
-    int nparams = scheme_list_len(params_alist);
+    curry_val params = ps_snapshot(params_alist);   /* #892: the header's count */
+    int nparams = (int)curry_vector_length(params);
 
     /* Build RUN message: struct(3) tag=0x10 {cypher, params_map, metadata_map} */
-    PSBuf run = {0};
-    ps_struct_hdr(&run, 0x10, 3);
-    ps_cstr(&run, cypher);
+    PSBuf run_buf = {0};
+    PSBuf *run = &run_buf;
+    ps_struct_hdr(run, 0x10, 3);
+    ps_cstr(run, cypher);
     /* params */
-    ps_map_hdr(&run, (size_t)nparams);
-    curry_val p = params_alist;
-    while (curry_is_pair(p)) {
-        curry_val kv = curry_car(p);
+    ps_map_hdr(run, (size_t)nparams);
+    for (int i = 0; i < nparams; i++) {
+        curry_val kv = curry_vector_ref(params, (uint32_t)i);
+        if (!curry_is_pair(kv)) curry_error("neo4j-run: params must be an alist of (name . value) pairs");
         curry_val k = curry_car(kv), v = curry_cdr(kv);
-        if (curry_is_symbol(k))      ps_cstr(&run, curry_symbol(k));
-        else if (curry_is_string(k)) ps_cstr(&run, curry_string(k));
+        if (curry_is_symbol(k))      ps_cstr(run, curry_symbol(k));
+        else if (curry_is_string(k)) ps_scm_str(run, k);
         else curry_error("neo4j-run: param key must be symbol or string");
-        ps_from_scheme(&run, v);
-        p = curry_cdr(p);
+        ps_from_scheme(run, v);
     }
     /* metadata (empty) */
-    ps_map_hdr(&run, 0);
-    bolt_send(c, &run);
-    free(run.data);
+    ps_map_hdr(run, 0);
+    bolt_send(c, run);
 
     /* Read SUCCESS from RUN to get field names */
     BoltMsg run_resp = bolt_recv_msg(c);
     if (run_resp.type == BOLT_FAILURE) {
         /* Extract error and RESET */
         PSBuf reset = {0}; ps_struct_hdr(&reset, 0x0F, 0);
-        bolt_send(c, &reset); free(reset.data);
+        bolt_send(c, &reset);
         bolt_recv_msg(c);  /* consume RESET response */
         const char *msg = "query error";
         curry_val mv = alist_get(run_resp.payload, "message");
@@ -776,7 +823,6 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     ps_map_hdr(&pull, 1);
     ps_cstr(&pull, "n"); ps_int(&pull, -1);
     bolt_send(c, &pull);
-    free(pull.data);
 
     /* Collect RECORD messages until SUCCESS or FAILURE */
     curry_val rows = curry_nil();
@@ -843,7 +889,7 @@ static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = (NeoConn *)curry_handle_release(av[0], "neo4j-conn", "neo4j-disconnect");   /* a transaction handle no longer ends the connection */
     PSBuf bye = {0}; ps_struct_hdr(&bye, 0x02, 0);
-    bolt_send(c, &bye); free(bye.data);
+    bolt_send(c, &bye);
     /* Read (but ignore) the GOODBYE response if any */
 #ifdef HAVE_NEO4J_TLS
     if (c->ssl) {
@@ -871,7 +917,7 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     PSBuf begin = {0};
     ps_struct_hdr(&begin, 0x11, 1);
     ps_map_hdr(&begin, 0);  /* empty metadata */
-    bolt_send(c, &begin); free(begin.data);
+    bolt_send(c, &begin);
     bolt_expect_success(c);
     return conn_box(c, 1);
 }
@@ -880,7 +926,7 @@ static curry_val fn_commit(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-commit");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x12, 0);
-    bolt_send(c, &msg); free(msg.data);
+    bolt_send(c, &msg);
     bolt_expect_success(c);
     return curry_void();
 }
@@ -889,7 +935,7 @@ static curry_val fn_rollback(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-rollback");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x13, 0);
-    bolt_send(c, &msg); free(msg.data);
+    bolt_send(c, &msg);
     bolt_expect_success(c);
     return curry_void();
 }

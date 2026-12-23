@@ -493,14 +493,22 @@ static void do_spawn(const char *fn, const char *program, curry_val arg_list,
     if (pipe(out_pipe) < 0) goto fail_errno;
     if (pipe(err_pipe) < 0) goto fail_errno;
 
-    int argc = 1;
-    for (curry_val p = arg_list; curry_is_pair(p); p = curry_cdr(p)) argc++;
+    /* #892: a circular list hung, and the second walk below wrote past
+     * argv if the list grew in between. */
+    int nargs = curry_list_length(arg_list);
+    if (nargs < 0) {
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        curry_error("posix: %s: the argument list must be a proper list", fn);
+    }
+    int argc = 1 + nargs;
     argv = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
     if (!argv) goto fail_oom;
     argv[0] = (char *)program;
     {
         int i = 1;
-        for (curry_val p = arg_list; curry_is_pair(p); p = curry_cdr(p), i++) {
+        for (curry_val p = arg_list; curry_is_pair(p) && i < argc; p = curry_cdr(p), i++) {
             curry_val elt = curry_car(p);
             if (!curry_is_string(elt)) {
                 free(argv); argv = NULL;
@@ -511,19 +519,26 @@ static void do_spawn(const char *fn, const char *program, curry_val arg_list,
             }
             argv[i] = (char *)curry_string(elt);
         }
-        argv[argc] = NULL;
+        argv[i] = NULL;   /* i < argc if the list shrank */
     }
 
     extern char **environ;
     if (curry_is_true(env)) {
-        if (!curry_is_pair(env) && !curry_is_nil(env))
+        /* #892, as for argv. A value that is not a list at all (#:env 5) is
+         * refused here too, after the clean-up; the check that stood before
+         * this one leaked argv and the six pipe descriptors. */
+        int n = curry_list_length(env);
+        if (n < 0) {
+            free(argv); argv = NULL;
+            close(in_pipe[0]); close(in_pipe[1]);
+            close(out_pipe[0]); close(out_pipe[1]);
+            close(err_pipe[0]); close(err_pipe[1]);
             curry_error("posix: %s: #:env must be an alist of (string . string) pairs", fn);
-        int n = 0;
-        for (curry_val p = env; curry_is_pair(p); p = curry_cdr(p)) n++;
+        }
         envp = (char **)malloc((size_t)(n + 1) * sizeof(char *));
         if (!envp) goto fail_oom;
         int idx = 0;
-        for (curry_val p = env; curry_is_pair(p); p = curry_cdr(p), idx++) {
+        for (curry_val p = env; curry_is_pair(p) && idx < n; p = curry_cdr(p), idx++) {
             curry_val kv = curry_car(p);
             if (!curry_is_pair(kv) || !curry_is_string(curry_car(kv)) ||
                 !curry_is_string(curry_cdr(kv))) {

@@ -194,7 +194,7 @@ static val_t prim_sym_expr_list(int ac, val_t *av, void *ud) {
     val_t *items = (val_t *)gc_alloc_obj(sizeof(val_t) * (size_t)(n + 1));
     items[0] = av[0];
     val_t p = av[1];
-    for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = vcar(p);
+    for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = list_next_car(p, "%sym-expr-list");
     return prim_sym_expr(n + 1, items, ud);
 }
 static val_t prim_sym_expr_nargs(int ac, val_t *av, void *ud) {
@@ -781,15 +781,16 @@ static val_t prim_surreal_nterms(int ac, val_t *av, void *ud)
 static val_t prim_make_surreal(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t lst = av[0];
-    int n = 0;
-    val_t p = lst;
-    while (vis_pair(p)) { n++; p = vcdr(p); }
+    int n = scm_list_length(lst);   /* #892: a circular list hung */
+    if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "make-surreal: not a proper list");
     if (n == 0) return SUR_ZERO;
+    val_t p;
 
     val_t *exps   = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
     val_t *coeffs = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
     p = lst;
     for (int i = 0; i < n; i++) {
+        if (!vis_pair(p)) scm_raise(V_FALSE, "make-surreal: the list changed while it was read");
         val_t pair = vcar(p);
         if (!vis_pair(pair))
             scm_raise(V_FALSE, "make-surreal: each element must be (exponent . coefficient)");
@@ -1187,23 +1188,24 @@ static val_t prim_tuple_to_list(int argc, val_t *argv, void *ud) {
         lst = scm_cons(t->data[i], lst);
     return lst;
 }
+/* #892: a circular list hung the count, and a list of more than 256
+ * elements was cut to 256 without a word. */
+static val_t list_to_tuple(val_t lst, int type, const char *who) {
+    int n = scm_list_length(lst);
+    if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a proper list", who);
+    val_t small[256];
+    val_t *buf = n <= 256 ? small : (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    uint32_t k = 0;
+    for (val_t p = lst; vis_pair(p) && k < (uint32_t)n; p = vcdr(p)) buf[k++] = vcar(p);
+    return num_make_tuple(type, k, buf);
+}
 static val_t prim_list_to_up(int argc, val_t *argv, void *ud) {
     (void)argc; (void)ud;
-    val_t lst = argv[0]; uint32_t n = 0;
-    for (val_t p = lst; vis_pair(p); p = vcdr(p)) n++;
-    val_t buf[256]; if (n > 256) n = 256;
-    uint32_t k = 0;
-    for (val_t p = lst; vis_pair(p) && k < n; p = vcdr(p)) buf[k++] = vcar(p);
-    return num_make_tuple(T_UP, k, buf);
+    return list_to_tuple(argv[0], T_UP, "list->up");
 }
 static val_t prim_list_to_down(int argc, val_t *argv, void *ud) {
     (void)argc; (void)ud;
-    val_t lst = argv[0]; uint32_t n = 0;
-    for (val_t p = lst; vis_pair(p); p = vcdr(p)) n++;
-    val_t buf[256]; if (n > 256) n = 256;
-    uint32_t k = 0;
-    for (val_t p = lst; vis_pair(p) && k < n; p = vcdr(p)) buf[k++] = vcar(p);
-    return num_make_tuple(T_DOWN, k, buf);
+    return list_to_tuple(argv[0], T_DOWN, "list->down");
 }
 
 /* ---- partial operator (partial derivative by argument index) ----
@@ -1552,7 +1554,7 @@ static bool under_exception_handler(void) {
 static val_t map_pool(const char *who, val_t proc, val_t lst, int n) {
     val_t *elems   = gc_alloc_raw_pinned(n * sizeof(val_t));
     val_t *results = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, who); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1680,7 +1682,7 @@ static val_t prim_reduce(int ac, val_t *av, void *ud) {
     if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_reduce_seq(ac, av, ud);
 
     val_t *elems = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "reduce"); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1737,7 +1739,7 @@ static val_t prim_for_each_par(int ac, val_t *av, void *ud) {
         return V_VOID;
     }
     val_t *elems = gc_alloc_raw_pinned(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = vcar(p); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "for-each/par"); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
