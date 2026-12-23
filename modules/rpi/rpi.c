@@ -110,24 +110,30 @@ static GpioLine *get_gpio(curry_val v, const char *ctx) {
 }
 
 /* Looks the handle up and gives its line the state `want`, in one step for other
- * threads, or raises if the line is in use. Claiming GPIO_CLOSED also releases the
- * handle: the caller then owns the line and frees it. */
+ * threads, or raises if the line is in use, or has no edge events to wait for or watch.
+ * Claiming GPIO_CLOSED also releases the handle: the caller then owns the line and
+ * frees it. */
 static pthread_mutex_t gpio_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static GpioLine *gpio_claim(curry_val v, GpioState want, const char *ctx) {
     GpioLine *g = NULL;
     GpioState was = GPIO_IDLE;
+    bool no_edges = false;
     pthread_mutex_lock(&gpio_lock);
     if (curry_handle_is(v, "gpio")) {
-        g = get_gpio(v, ctx);   /* cannot raise: handles are released under this lock */
+        g = get_gpio(v, ctx);   /* does not raise: gpio handles are released only under
+                                   this lock (and nothing should set-cdr! a handle) */
         was = g->state;
-        if (was == GPIO_IDLE) {
+        no_edges = want != GPIO_CLOSED && !gpio_line_has_edges(g);
+        if (was == GPIO_IDLE && !no_edges) {
             g->state = want;
             if (want == GPIO_CLOSED) curry_handle_release(v, "gpio", ctx);
         }
     }
     pthread_mutex_unlock(&gpio_lock);
     if (!g) get_gpio(v, ctx);   /* raises the usual error */
+    if (no_edges)
+        curry_error("%s: line not configured for edge events — open with 'rising, 'falling, or 'both", ctx);
     if (was == GPIO_WATCHED) curry_error("%s: the line is being watched; call gpio-unwatch first", ctx);
     if (was == GPIO_WAITING) curry_error("%s: another thread is in gpio-wait-edge on this line", ctx);
     return g;
@@ -197,12 +203,9 @@ static curry_val fn_gpio_p(int ac, curry_val *av, void *ud) {
  * The line must have been opened with direction 'rising, 'falling, or 'both. */
 static curry_val fn_gpio_wait_edge(int ac, curry_val *av, void *ud) {
     (void)ud;
-    GpioLine *g = get_gpio(av[0], "gpio-wait-edge");
     int timeout_ms = ac >= 2 ? (int)arg_in(av[1], 2, "gpio-wait-edge", INT_MIN, INT_MAX) : -1;
 
-    if (!gpio_line_has_edges(g))
-        curry_error("gpio-wait-edge: line not configured for edge events — open with 'rising, 'falling, or 'both");
-    g = gpio_claim(av[0], GPIO_WAITING, "gpio-wait-edge");
+    GpioLine *g = gpio_claim(av[0], GPIO_WAITING, "gpio-wait-edge");
 
     int rising = 0;
     int64_t ts_ns;
@@ -300,13 +303,10 @@ static void *watcher_thread_fn(void *arg) {
  * The line must have been opened with direction 'rising, 'falling, or 'both. */
 static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    GpioLine *line = get_gpio(av[0], "gpio-watch");
     if (!curry_is_procedure(av[1])) curry_error("gpio-watch: second argument must be a procedure");
 
-    if (!gpio_line_has_edges(line))
-        curry_error("gpio-watch: line not configured for edge events — open with 'rising, 'falling, or 'both");
 
-    line = gpio_claim(av[0], GPIO_WATCHED, "gpio-watch");
+    GpioLine *line = gpio_claim(av[0], GPIO_WATCHED, "gpio-watch");
     int pipefds[2];
     if (pipe(pipefds) < 0) {
         int e = errno;
@@ -320,7 +320,6 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
         gpio_unclaim(line);
         curry_error("gpio-watch: out of memory");
     }
-
 
     w->line     = line;
     w->callback = av[1];
