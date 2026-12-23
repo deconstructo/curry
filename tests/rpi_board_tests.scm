@@ -33,14 +33,15 @@
     (20 . "GND") (25 . "GND") (30 . "GND") (34 . "GND") (39 . "GND")))
 
 (define (function-ok? f)
-  (and (= (length f) 4)
+  (and (= (length f) 5)
        (case (car f)
          ((i2c) (and (exact-integer? (cadr f)) (memq (list-ref f 2) '(sda scl)) #t))
          ((spi) (and (exact-integer? (cadr f))
                      (or (memq (list-ref f 2) '(sclk miso mosi)) (pair? (list-ref f 2))) #t))
          ((pwm) (and (string? (cadr f)) (exact-integer? (list-ref f 2))))
          (else #f))
-       (string? (list-ref f 3))))
+       (string? (list-ref f 3))
+       (procedure? (list-ref f 4))))
 
 (define (check-board id)
   (define b (get id))
@@ -114,6 +115,67 @@
   '("fe200000.gpio" "3f200000.gpio" "3f200000.gpio")
   '("fe20c000.pwm" "3f20c000.pwm" "3f20c000.pwm"))
 
+;;; which functions are connected now, with device trees made up here
+
+(define (tree . entries)   ; path, then a string or a list of numbers below 256
+  (lambda (path)
+    (let ((e (assoc path entries)))
+      (and e (if (string? (cadr e))
+                 (bytevector-append (string->utf8 (cadr e)) (bytevector 0))
+                 (apply bytevector-append (map (lambda (n) (bytevector 0 0 0 n)) (cadr e))))))))
+(define (pins-on id kind tree)   ; (pin role) of each connected function of a kind
+  (parameterize ((device-tree tree))
+    (apply append
+      (map (lambda (n)
+             (apply append
+               (map (lambda (f) (if (and (eq? (car f) kind) ((list-ref f 4)))
+                                    (list (list n (cadr f) (list-ref f 2))) '()))
+                    (board-functions (get id) n))))
+           all-pins))))
+
+(define opi-tree
+  (tree '("/pwm@fd8b0000/pinctrl-0" (9)) '("/pwm@fd8b0000/status" "okay")
+        '("/pinctrl/pwm0/pwm0m0-pins/phandle" (8)) '("/pinctrl/pwm0/pwm0m2-pins/phandle" (9))
+        '("/aliases/spi0" "/spi@feb00000") '("/spi@feb00000/pinctrl-0" (5 6))
+        '("/pinctrl/spi0/spi0m2-pins/phandle" (6)) '("/pinctrl/spi0/spi0m2-cs0/phandle" (5))
+        '("/pinctrl/spi0/spi0m2-cs1/phandle" (7))
+        '("/aliases/i2c2" "/i2c@feaa0000") '("/i2c@feaa0000/pinctrl-0" (3))
+        '("/i2c@feaa0000/status" "disabled") '("/pinctrl/i2c2/i2c2m0-xfer/phandle" (3))))
+(check "PWM0 is on pin 22, not on pin 5" (pins-on opi 'pwm opi-tree) '((22 "fd8b0000.pwm" 0)))
+(check "SPI0 with one CS" (pins-on opi 'spi opi-tree)
+       '((19 0 mosi) (21 0 miso) (23 0 sclk) (24 0 (cs 0))))
+(check "a disabled bus" (pins-on opi 'i2c opi-tree) '())
+(check "no device tree: nothing is connected" (pins-on opi 'pwm (tree)) '())
+(check "OPi 5 Plus pin29: not the infrared receiver's PWM15" (functions opi 29) '((i2c 8 sda)))
+
+(define pi4 "raspberrypi,4-model-b")
+(define pi-gpio "/soc/gpio@7e200000/")
+(define (pi-tree pwm-lines)
+  (tree '("/soc/pwm@7e20c000/pinctrl-0" (4)) '("/soc/pwm@7e20c000/status" "okay")
+        (list (string-append pi-gpio "pwm_pins/phandle") '(4))
+        (list (string-append pi-gpio "pwm_pins/brcm,pins") pwm-lines)
+        '("/soc/spi@7e204000/pinctrl-0" (1 2)) '("/soc/spi@7e204000/status" "okay")
+        (list (string-append pi-gpio "spi0_pins/phandle") '(1))
+        (list (string-append pi-gpio "spi0_pins/brcm,pins") '(9 10 11))
+        (list (string-append pi-gpio "spi0_cs_pins/phandle") '(2))
+        (list (string-append pi-gpio "spi0_cs_pins/brcm,pins") '(8 7))))
+(check "Pi: PWM on GPIO12 is pin 32 only" (pins-on pi4 'pwm (pi-tree '(12))) '((32 "fe20c000.pwm" 0)))
+(check "Pi: both PWM channels" (pins-on pi4 'pwm (pi-tree '(18 19)))
+       '((12 "fe20c000.pwm" 0) (35 "fe20c000.pwm" 1)))
+(check "Pi: SPI0" (pins-on pi4 'spi (pi-tree '(18)))
+       '((19 0 mosi) (21 0 miso) (23 0 sclk) (24 0 (cs 0)) (26 0 (cs 1))))
+(check "Pi: pins 27 and 28 are for an add-on board" (append (functions pi4 27) (functions pi4 28)) '())
+(check "compatible strings"
+       (parameterize ((device-tree (lambda (p) (and (equal? p "/compatible") (string->utf8 "a,b\x0;c,d\x0;")))))
+         (compatible-strings))
+       '("a,b" "c,d"))
+(check "malformed properties: a string without its NUL, an incomplete number"
+       (parameterize ((device-tree (lambda (p) (if (equal? p "/compatible")
+                                                   (string->utf8 "a,b\x0;c,d")
+                                                   (bytevector 0 0 0 1 0 0)))))
+         (list (compatible-strings) (cells "/x")))
+       '(("a,b" "c,d") (1)))
+
 ;;; finding the board
 
 (check "the first id with a file is used"
@@ -128,7 +190,11 @@
     (check "a board file with a missing import is an error, not an unknown board"
            (raises? (lambda () (find-board '("test,missing-import")))) #t)
     (check "a file that defines no board is an error"
-           (raises? (lambda () (find-board '("test,not-a-board")))) #t)))
+           (raises? (lambda () (find-board '("test,not-a-board")))) #t)
+    (check "a copied file with the old id in it is explained"
+           (guard (e (#t (contains? (error-object-message e) "define-library")))
+             (find-board '("test,old-id")))
+           #t)))
 
 (check "pin-number" (map pin-number '(pin1 pin40 pin0 pin41 pin01 11 "pin11")) '(1 40 #f #f #f #f #f))
 (check "rpi-pin-info refuses another name" (raises? (lambda () (rpi-pin-info 'gpio11))) #t)

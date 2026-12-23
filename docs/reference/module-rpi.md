@@ -424,16 +424,22 @@ curry knows the 40-pin connector of these boards:
 ;  (signal . "GPIO1_A2")
 ;  (gpio 1 2)
 ;  (functions (i2c 4 sda "add i2c4-m3 to the overlays= line of ...")
-;             (pwm 0 0 "add pwm0-m2 to the overlays= line of ...")
+;             (pwm 0 0 enabled)
 ;             (spi 4 sclk "add spi4-m2-cs0-spidev to the overlays= line of ...")))
 ```
 
 - `signal` is the board maker's name of the line, or `"3.3V"`, `"5V"` or `"GND"`.
 - `gpio` is the chip and line for `gpio-open`, or `#f` for a power pin.
 - `functions` lists what the pin can do besides GPIO: `(i2c BUS sda|scl HOW)`,
-  `(spi BUS sclk|miso|mosi|(cs N) HOW)` and `(pwm CHIP CHANNEL HOW)`. HOW says how to
-  enable the function; it is there also when the function is already enabled. CHIP is
-  `#f` while the PWM output is not enabled.
+  `(spi BUS sclk|miso|mosi|(cs N) HOW)` and `(pwm CHIP CHANNEL HOW)`. HOW is the symbol
+  `enabled` if the function is connected to this pin now, or else a string that says how
+  to enable it. CHIP is `#f` if the PWM output is not enabled on this pin.
+
+Each string is for one function alone. A pin can have only one function at a time, and a
+controller can be connected to only one set of pins. For two at once on one controller,
+use the combined overlay in place of the two single ones: `spi0-m2-cs0-cs1-spidev` or
+`spi4-m1-cs0-cs1-spidev` on the Orange Pi, `pwm-2chan` on a Raspberry Pi. The analogue
+audio output of a Raspberry Pi 3 uses both PWM channels too.
 
 The chip numbers are read from the running system, because the kernel can number the
 chips differently after an update or a restart. On a board without a board file,

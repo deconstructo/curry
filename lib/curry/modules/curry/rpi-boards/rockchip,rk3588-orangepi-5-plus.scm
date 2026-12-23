@@ -8,12 +8,12 @@
   (export board overlays)
   (begin
     ;; Left out, because the board itself uses the controller with other lines:
-    ;; pwm3-m3 (pin 13; the fan output) and i2c6-m4 (pins 12 and 31; the clock chip
-    ;; and others).
+    ;; pwm3-m3 (pin 13; the fan output), pwm15-m3 (pin 29; the infrared receiver) and
+    ;; i2c6-m4 (pins 12 and 31; the clock chip and the USB-C controller).
     (define overlays
       '(i2c2-m0 i2c2-m4 i2c4-m3 i2c5-m3 i2c8-m2
         pwm0-m0 pwm0-m2 pwm1-m0 pwm1-m2 pwm10-m0 pwm11-m0 pwm12-m0 pwm13-m0 pwm13-m2 pwm14-m0
-        pwm14-m2 pwm15-m3
+        pwm14-m2
         spi0-m2-cs0 spi0-m2-cs1 spi4-m1-cs0 spi4-m1-cs1 spi4-m2-cs0))
 
     (define (use-overlay name)

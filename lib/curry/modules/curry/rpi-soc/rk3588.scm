@@ -109,7 +109,21 @@
                                 role
                                 (if (pair? role)
                                     (tag kind n group "-cs" (number->string (cadr role)))
-                                    (tag kind n group))))))))))
+                                    (tag kind n group))
+                                (lambda () (on? kind n group role))))))))))
+
+    ;; The controller's node names its pin groups, such as /pinctrl/spi0/spi0m2-cs0.
+    (define (on? kind n group role)
+      (let ((name (string-append (symbol->string kind) (number->string n))))
+        (group-selected?
+          (if (eq? kind 'pwm)
+              (let ((device (pwm-device n)))     ; "fd8b0020.pwm": node /pwm@fd8b0020
+                (string-append "/pwm@" (string-copy device 0 8)))
+              name)
+          (string-append "/pinctrl/" name "/" name (symbol->string group)
+                         (cond ((eq? kind 'i2c) "-xfer")
+                               ((pair? role) (string-append "-cs" (number->string (cadr role))))
+                               (else "-pins"))))))
 
     (define (functions signal)
       (apply append (map (lambda (g) (group-functions g signal)) groups)))

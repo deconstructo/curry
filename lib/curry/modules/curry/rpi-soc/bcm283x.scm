@@ -1,9 +1,10 @@
 ;;; (curry rpi-soc bcm283x) -- the Broadcom chips of the Raspberry Pi 1 to 4 and Zero,
 ;;; with the 40-pin connector, which is the same on all of them.
 ;;;
-;;; Sources: gpio-line-names, the pwm and gpio nodes and the overlays README of the
-;;; Raspberry Pi kernel, branch rpi-6.12.y. Not here: the extra I2C and SPI buses of
-;;; the Pi 4 (i2c3 to i2c6, spi3 to spi6). The Raspberry Pi 5 has another GPIO chip.
+;;; Sources: the device tree files and overlays of the Raspberry Pi kernel, branch
+;;; rpi-6.12.y. Not here: the extra I2C and SPI buses of the Pi 4 (i2c3 to i2c6, spi3
+;;; to spi6), and I2C0 on pins 27 and 28, which is for the memory chip of an add-on
+;;; board. The Raspberry Pi 5 has another GPIO chip.
 
 (define-library (curry rpi-soc bcm283x)
   (import (scheme base) (curry rpi-board))
@@ -33,8 +34,7 @@
 
     ;; (line kind bus-or-channel role tag)
     (define table
-      '((0 i2c 0 sda i2c0)         (1 i2c 0 scl i2c0)
-        (2 i2c 1 sda i2c1)         (3 i2c 1 scl i2c1)
+      '((2 i2c 1 sda i2c1)         (3 i2c 1 scl i2c1)
         (7 spi 0 (cs 1) spi0)      (8 spi 0 (cs 0) spi0)
         (9 spi 0 miso spi0)        (10 spi 0 mosi spi0)      (11 spi 0 sclk spi0)
         (12 pwm 0 pwm-12)          (13 pwm 1 pwm-13)
@@ -45,7 +45,6 @@
     (define (setup tag)
       (let ((line
               (case tag
-                ((i2c0) "dtparam=i2c_vc=on")
                 ((i2c1) "dtparam=i2c_arm=on")
                 ((spi0) "dtparam=spi=on")
                 ((spi1-1cs) "dtoverlay=spi1-1cs")
@@ -66,6 +65,24 @@
              (let ((n (string->number (string-copy s 4))))
                (and (exact-integer? n) (<= 0 n 27) n)))))
 
+    ;; A controller's node and the pin groups that it can have. The groups are in the
+    ;; node of the GPIO controller. The PWM overlay has one group for either channel,
+    ;; so the group's own list of lines is read too. With other names, as in the
+    ;; kernel's own files, the function is reported as not enabled.
+    (define (on? kind bus line)
+      (define (any-group controller . groups)
+        (let loop ((gs groups))
+          (and (pair? gs)
+               (let ((group (string-append "/soc/gpio@7e200000/" (car gs))))
+                 (or (and (group-selected? controller group)
+                          (memv line (cells (string-append group "/brcm,pins")))
+                          #t)
+                     (loop (cdr gs)))))))
+      (cond ((eq? kind 'i2c) (any-group "/soc/i2c@7e804000" "i2c1"))
+            ((eq? kind 'pwm) (any-group "/soc/pwm@7e20c000" "pwm_pins"))
+            ((= bus 0) (any-group "/soc/spi@7e204000" "spi0_pins" "spi0_cs_pins"))
+            (else (any-group "/soc/spi@7e215080" "spi1_pins" "spi1_cs_pins"))))
+
     ;; The chips differ in the address of their devices.
     (define (make-bcm-soc gpio-device pwm-device)
       (make-soc
@@ -76,6 +93,9 @@
             (let loop ((t table) (acc '()))
               (cond ((null? t) (reverse acc))
                     ((not (eqv? (caar t) n)) (loop (cdr t) acc))
-                    ((eq? (cadar t) 'pwm)
-                     (loop (cdr t) (cons (cons 'pwm (cons pwm-device (cddar t))) acc)))
-                    (else (loop (cdr t) (cons (cdar t) acc)))))))))))
+                    (else
+                      (let* ((f (if (eq? (cadar t) 'pwm)
+                                    (cons 'pwm (cons pwm-device (cddar t)))
+                                    (cdar t)))
+                             (on (lambda () (on? (car f) (cadr f) n))))
+                        (loop (cdr t) (cons (append f (list on)) acc))))))))))))

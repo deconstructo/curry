@@ -15,16 +15,19 @@
   (import (scheme base) (scheme file) (scheme eval) (curry private lang-aliases))
   (export
     make-board board? board-name board-status board-pins board-signal board-gpio
-    board-functions make-soc soc? find-board compatible-strings gpio-chip-number
+    board-functions make-soc soc? device-tree group-selected? cells find-board
+    compatible-strings gpio-chip-number
     pwm-chip-number pin-number rpi-board-info rpi-pin-info
     ṭuppi-lē'im 𒁾𒇲𒉌 ṭēm-sikkatim 𒅆𒆕)
   (begin
     ;; gpio:      signal symbol -> (device line), or #f if it is not a GPIO line.
     ;;            device is the controller's name in /sys/bus/platform/devices.
-    ;; functions: signal symbol -> list of (kind bus-or-device role setup-tag):
-    ;;              (i2c BUS sda|scl TAG)
-    ;;              (spi BUS sclk|miso|mosi TAG)  (spi BUS (cs N) TAG)
-    ;;              (pwm DEVICE CHANNEL TAG)
+    ;; functions: signal symbol -> list of (kind bus-or-device role setup-tag on?):
+    ;;              (i2c BUS sda|scl TAG ON?)
+    ;;              (spi BUS sclk|miso|mosi TAG ON?)  (spi BUS (cs N) TAG ON?)
+    ;;              (pwm DEVICE CHANNEL TAG ON?)
+    ;;            on? is a thunk: is the function connected to this line now? That the
+    ;;            controller works is not enough: it can be connected to other lines.
     (define-record-type <soc>
       (make-soc gpio functions) soc?
       (gpio soc-gpio) (functions soc-functions))
@@ -53,7 +56,7 @@
              (or ((soc-gpio (board-soc b)) s)
                  (error "the chip has no such GPIO line" s)))))
 
-    ;; list of (kind bus-or-device role setup-text)
+    ;; list of (kind bus-or-device role setup-text on?)
     (define (board-functions b n)
       (let ((s (board-signal b n)))
         (if (symbol? s)
@@ -63,30 +66,59 @@
                   (let* ((f (car fs)) (text ((board-setup b) (list-ref f 3))))
                     (loop (cdr fs)
                           (if text
-                              (cons (list (car f) (cadr f) (list-ref f 2) text) acc)
+                              (cons (list (car f) (cadr f) (list-ref f 2) text (list-ref f 4)) acc)
                               acc)))))
             '())))
 
     ;;; ---- detection ----
 
-    ;; The NUL-terminated strings of a device tree property, most specific first;
-    ;; () if there is no such file.
-    (define (read-strings path)
-      (if (file-exists? path)
-          (let ((port (open-binary-input-file path)))
-            (let loop ((bytes '()) (acc '()))
-              (let ((c (read-u8 port)))
-                (cond ((and (not (eof-object? c)) (not (= c 0))) (loop (cons c bytes) acc))
-                      (else
-                        (let ((acc (if (null? bytes)
-                                       acc
-                                       (cons (utf8->string (apply bytevector (reverse bytes))) acc))))
-                          (if (eof-object? c)
-                              (begin (close-input-port port) (reverse acc))
-                              (loop '() acc))))))))
-          '()))
+    ;; The value of a property of the running system's device tree as a bytevector,
+    ;; or #f if there is none. A parameter, so that tests can supply another tree.
+    (define (read-property path)
+      (let ((file (string-append "/proc/device-tree" path)))
+        (and (file-exists? file)
+             (let* ((port (open-binary-input-file file)) (bytes (read-bytevector 65536 port)))
+               (close-input-port port)
+               (if (eof-object? bytes) (bytevector) bytes)))))
+    (define device-tree (make-parameter read-property))
 
-    (define (compatible-strings) (read-strings "/proc/device-tree/compatible"))
+    ;; A property that holds NUL-terminated strings; () if there is none.
+    (define (strings path)
+      (let ((bytes (or ((device-tree) path) (bytevector))))
+        (let loop ((i 0) (start 0) (acc '()))
+          (cond ((= i (bytevector-length bytes))
+                 (reverse (if (= i start) acc (cons (utf8->string bytes start i) acc))))
+                ((= 0 (bytevector-u8-ref bytes i))
+                 (loop (+ i 1) (+ i 1) (cons (utf8->string bytes start i) acc)))
+                (else (loop (+ i 1) start acc))))))
+
+    ;; A property that holds 32-bit numbers, high byte first; () if there is none.
+    (define (cells path)
+      (let ((bytes (or ((device-tree) path) (bytevector))))
+        (let loop ((i (* 4 (- (quotient (bytevector-length bytes) 4) 1))) (acc '()))
+          (if (< i 0)
+              acc
+              (loop (- i 4)
+                    (cons (+ (* 16777216 (bytevector-u8-ref bytes i))
+                             (* 65536 (bytevector-u8-ref bytes (+ i 1)))
+                             (* 256 (bytevector-u8-ref bytes (+ i 2)))
+                             (bytevector-u8-ref bytes (+ i 3)))
+                          acc))))))
+
+    ;; Is the controller enabled, and connected to the lines of this pin group? Both
+    ;; are paths in the device tree; controller can also be an alias, such as "i2c2".
+    (define (group-selected? controller group)
+      (let* ((alias (and (not (char=? (string-ref controller 0) #\/))
+                         (strings (string-append "/aliases/" controller))))
+             (node (cond ((not alias) controller) ((pair? alias) (car alias)) (else #f)))
+             (handle (cells (string-append group "/phandle"))))
+        (and node (pair? handle)
+             (memv (car handle) (cells (string-append node "/pinctrl-0")))
+             (member (strings (string-append node "/status")) '(() ("okay") ("ok")))
+             #t)))
+
+    ;; most specific first
+    (define (compatible-strings) (strings "/compatible"))
 
     ;; The id becomes part of a file name.
     (define (safe-id? id)
@@ -110,8 +142,10 @@
                             #f))
                    (environment (list 'curry 'rpi-boards (string->symbol id))))))
         (and env
-             (let ((b (eval 'board env)))
-               (if (board? b) b (error "the board file does not define a board" id))))))
+             (let ((b (guard (e (#t #f)) (eval 'board env))))
+               (if (board? b)
+                   b
+                   (error "the board file does not define `board`; compare the id in its define-library line with its file name" id))))))
 
     ;; (id . board) for the first id that has a board file, or #f
     (define (find-board ids)
@@ -166,7 +200,8 @@
     ;;   (signal . "GPIO1_A4")  the board maker's name of the line, or "3.3V", "GND"...
     ;;   (gpio 1 4)             arguments for gpio-open, or (gpio . #f)
     ;;   (functions (pwm CHIP CHANNEL HOW) (i2c BUS sda HOW) (spi BUS miso HOW) ...)
-    ;; HOW says how to enable the function. CHIP is #f while the PWM is not enabled.
+    ;; HOW is the symbol enabled if the function is connected to this pin now, or else
+    ;; a string that says how to enable it. CHIP is #f if it is not enabled.
     (define (rpi-pin-info pin)
       (let ((n (pin-number pin)) (b (this-board)))
         (unless n (error "rpi-pin-info: expected a pin from 'pin1 to 'pin40" pin))
@@ -180,9 +215,13 @@
                 (cons 'gpio (and chip (list chip (cadr gpio))))
                 (cons 'functions
                       (map (lambda (f)
-                             (if (eq? (car f) 'pwm)
-                                 (cons 'pwm (cons (pwm-chip-number (cadr f)) (cddr f)))
-                                 f))
+                             (let ((on ((list-ref f 4))))
+                               (list (car f)
+                                     (if (eq? (car f) 'pwm)
+                                         (and on (pwm-chip-number (cadr f)))
+                                         (cadr f))
+                                     (list-ref f 2)
+                                     (if on 'enabled (list-ref f 3)))))
                            (board-functions b n)))))))
 
     ;; lē'u "writing board" as for rpi-model: ṭuppi lē'im, "tablet of the board".
