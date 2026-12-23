@@ -126,3 +126,14 @@ The test suites registered in `ctest`:
 | `do_loop` | `do_loop_tests.scm` | `do` compiled as a closure that tail-calls itself (#644): fresh variables each iteration (also when captured and assigned), steps see old values, inits outside the loop (#495), steps and bodies that bind locals, nested and tail-position loops, escapes and errors out of a loop the JIT has taken over — 33 assertions; also run with `CURRY_JIT=force` |
 | `gc_defaults`, `gc_defaults_env` | `gc_defaults_tests.scm` | The collector's start-up settings (#645): a 32 MB initial heap and one marker thread, and that `GC_INITIAL_HEAP_SIZE` and `GC_MARKERS` still win (the `_env` run sets them to 48M and 3); allocation well past the initial heap keeps live data — 6 assertions |
 | `ode`, `pde_numerical`, `d_operator`, `tuples`, `partial`, `trig`, `sicm` | individual `.scm` files | Numeric/physics modules |
+
+## When a test run crashes the whole computer
+
+`tests/crash_log.sh` records what is running, on disk, before it starts (Linux). Turn it on for every `ctest` test, and record temperature, fan, clock speeds, load and memory each second in a second terminal:
+
+```bash
+cmake -B build -DCURRY_TEST_CRASH_LOG=$HOME/curry-crash.log
+tests/crash_log.sh --log ~/curry-crash.log monitor
+```
+
+`test_rpi.scm` also records each hardware operation. After the crash, `tests/crash_log.sh --log ~/curry-crash.log report` lists, for each boot, the tests that started and did not end, their last step, and the last five measurements. Then build again before testing: programs built shortly before a crash can be left as empty files. Turn it off with `-DCURRY_TEST_CRASH_LOG=`.

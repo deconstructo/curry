@@ -18,6 +18,14 @@
 
 ;;; ---- harness ----
 
+;;; step!: name the hardware operation that comes next. With a crash log
+;;; (tests/crash_log.sh) the line is on the disk before step! returns, so it is
+;;; still there if the operation crashes the computer.
+(define crash-logger (get-environment-variable "CURRY_TEST_CRASH_LOGGER"))
+(define (step! text)
+  (if crash-logger
+      (system (string-append "'" crash-logger "' step '" text "'"))))
+
 (define pass 0)
 (define fail 0)
 (define skip 0)
@@ -77,6 +85,7 @@
 
 ;;; ---- GPIO (/dev/gpiochip0) ----
 
+(step! "gpio-open chip 0 line 0 input")
 (let ((h (and (file-exists? "/dev/gpiochip0") (catch-false (gpio-open 0 0 'input)))))
   (if h
       (begin
@@ -84,10 +93,12 @@
         (check "i2c?  on gpio handle"  (i2c?  h) #f)
         (check "spi?  on gpio handle"  (spi?  h) #f)
         (check "pwm?  on gpio handle"  (pwm?  h) #f)
+        (step! "gpio-read chip 0 line 0")
         (let ((v (catch-false (gpio-read h))))
           (if (exact-integer? v)
               (check "gpio-read returns 0 or 1" (or (= v 0) (= v 1)) #t)
               (skip! "gpio-read (line not exported or inaccessible)")))
+        (step! "gpio-close chip 0 line 0")
         (gpio-close h))
       (skip! "GPIO section (/dev/gpiochip0 absent or permission denied)")))
 
@@ -97,9 +108,11 @@
   (guard (exn (#t (if (error-object? exn) (error-object-message exn) "?")))
     (thunk) #f))
 
+(step! "gpio-open chip 0 line 0 both edges")
 (let ((h (and (file-exists? "/dev/gpiochip0") (catch-false (gpio-open 0 0 'both)))))
   (if h
-      (let ((w (gpio-watch h (lambda (edge ts) #t))))
+      (let ((w (begin (step! "gpio-watch chip 0 line 0")
+                      (gpio-watch h (lambda (edge ts) #t)))))
         (check "watcher? on real watcher"       (watcher? w) #t)
         ;; Closing it freed a line that the watcher still used (#910).
         (check "gpio-close refused while watched" (string? (error-text (lambda () (gpio-close h)))) #t)
@@ -107,9 +120,12 @@
         (check "second gpio-watch refused"      (string? (error-text (lambda () (gpio-watch h (lambda (e t) #t))))) #t)
         (check "gpio-wait-edge refused while watched"
                (string? (error-text (lambda () (gpio-wait-edge h 1)))) #t)
+        (step! "gpio-unwatch chip 0 line 0")
         (gpio-unwatch w)
         (check "watcher? after gpio-unwatch"    (watcher? w) #f)
+        (step! "gpio-close chip 0 line 0 after watching")
         (check "gpio-close after gpio-unwatch"  (error-text (lambda () (gpio-close h))) #f)
+        (step! "gpio-open chip 0 line 0 input, watch refused, close")
         (let ((i (gpio-open 0 0 'input)))
           (check "gpio-watch refuses an 'input line"
                  (string? (error-text (lambda () (gpio-watch i (lambda (e t) #t))))) #t)
@@ -118,6 +134,7 @@
 
 ;;; ---- I2C (/dev/i2c-1) ----
 
+(step! "i2c-open bus 1")
 (let ((h (and (file-exists? "/dev/i2c-1") (catch-false (i2c-open 1)))))
   (if h
       (begin
@@ -126,11 +143,13 @@
         (check "spi?  on i2c handle"  (spi?  h) #f)
         (check "pwm?  on i2c handle"  (pwm?  h) #f)
         ;; Can't do a real read without a known device on the bus; just close.
+        (step! "i2c-close bus 1")
         (i2c-close h))
       (skip! "I2C section (/dev/i2c-1 absent or permission denied)")))
 
 ;;; ---- SPI (/dev/spidev0.0) ----
 
+(step! "spi-open 0.0")
 (let ((h (and (file-exists? "/dev/spidev0.0") (catch-false (spi-open 0 0 1000000 0)))))
   (if h
       (begin
@@ -140,15 +159,18 @@
         (check "pwm?  on spi handle"  (pwm?  h) #f)
         ;; Loopback transfer: 4 bytes out, 4 bytes back.
         ;; Only meaningful if MISO is wired to MOSI; check length either way.
+        (step! "spi-transfer 0.0, 4 bytes")
         (let ((rx (catch-false (spi-transfer h (make-bytevector 4 0)))))
           (if rx
               (check "spi-transfer returns same length" (bytevector-length rx) 4)
               (skip! "spi-transfer (ioctl failed)")))
+        (step! "spi-close 0.0")
         (spi-close h))
       (skip! "SPI section (/dev/spidev0.0 absent or permission denied)")))
 
 ;;; ---- PWM (/sys/class/pwm/pwmchip0) ----
 
+(step! "pwm-open chip 0 channel 0")
 (let ((h (and (file-exists? "/sys/class/pwm/pwmchip0") (catch-false (pwm-open 0 0)))))
   (if h
       (begin
@@ -157,12 +179,16 @@
         (check "i2c?  on pwm handle"  (i2c?  h) #f)
         (check "spi?  on pwm handle"  (spi?  h) #f)
         ;; 50 Hz servo signal: period=20ms duty=1.5ms (servo centre position)
+        (step! "pwm-set! chip 0 50 Hz")
         (check "pwm-set! 50 Hz"
           (catch-false (pwm-set! h 20000000 1500000) #t) #t)
+        (step! "pwm-enable! chip 0")
         (check "pwm-enable!"
           (catch-false (pwm-enable! h) #t) #t)
+        (step! "pwm-disable! chip 0")
         (check "pwm-disable!"
           (catch-false (pwm-disable! h) #t) #t)
+        (step! "pwm-close chip 0")
         (pwm-close h))
       (skip! "PWM section (/sys/class/pwm/pwmchip0 absent or permission denied)")))
 
