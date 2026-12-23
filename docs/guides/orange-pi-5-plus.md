@@ -107,12 +107,15 @@ rules also apply after each restart.
 
 | Interface | On this board | Example |
 |---|---|---|
-| GPIO | Bank N is `/dev/gpiochipN`. Line = 8 × group + number, with A = 0, B = 1, C = 2, D = 3 | GPIO1_D3 is `(gpio-open 1 27 'input)` |
+| GPIO | Bank N is `/dev/gpiochipN`. Line = 8 × group + number, with A = 0, B = 1, C = 2, D = 3 | GPIO1_A3 is `(gpio-open 1 3 'input)` |
 | I2C | `/dev/i2c-N` | `(i2c-open 1)` |
 | SPI | `/dev/spidev0.0` | `(spi-open 0 0 1000000 0)` |
 | PWM | The chip that points to `fd8b0000.pwm`, channel 0 | `(pwm-open 0 0)` |
 
 A pin that an overlay gives to SPI or PWM should not be used as GPIO at the same time.
+The board also uses some GPIO lines itself: GPIO1_D3, for example, detects the
+headphone plug. Opening such a line fails with `Device or resource busy`.
+`gpioinfo gpiochip1` (package `gpiod`) lists the lines of a chip and what uses them.
 
 ## 6. Test
 

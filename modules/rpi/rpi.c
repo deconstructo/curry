@@ -576,9 +576,10 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
 
     /* The kernel creates the channel's files writable by root only; a udev rule changes
      * that a moment later. Wait for it, up to a second, or the pwm-set! that follows
-     * fails with "Permission denied" (#914). */
+     * fails with "Permission denied" (#914). ENOENT: another process is exporting the
+     * channel, and the directory appears before its files. */
     int denied = pwm_write_error(base);
-    for (int i = 0; i < 100 && denied == EACCES; i++) {
+    for (int i = 0; i < 100 && (denied == EACCES || denied == ENOENT); i++) {
         nanosleep(&(struct timespec){0, 10000000}, NULL);
         denied = pwm_write_error(base);
     }
