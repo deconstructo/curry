@@ -404,6 +404,67 @@ Uses the Linux `w1-therm` kernel driver via sysfs.
 
 ---
 
+## Boards
+
+curry knows the 40-pin connector of these boards:
+
+| Board | Id | State |
+|---|---|---|
+| Orange Pi 5 Plus | `rockchip,rk3588-orangepi-5-plus` | tested |
+| Raspberry Pi 4 Model B | `raspberrypi,4-model-b` | not tested yet |
+| Raspberry Pi 3 Model B | `raspberrypi,3-model-b` | not tested yet |
+| Raspberry Pi 3 Model B+ | `raspberrypi,3-model-b-plus` | not tested yet |
+
+```scheme
+(rpi-board-info)        ; → alist, or #f on another board
+; ((name . "Orange Pi 5 Plus") (id . "rockchip,rk3588-orangepi-5-plus") (status . tested))
+
+(rpi-pin-info 'pin22)   ; → alist; 'pin1 to 'pin40
+; ((pin . pin22)
+;  (signal . "GPIO1_A2")
+;  (gpio 1 2)
+;  (functions (i2c 4 sda "add i2c4-m3 to the overlays= line of ...")
+;             (pwm 0 0 enabled)
+;             (spi 4 sclk "add spi4-m2-cs0-spidev to the overlays= line of ...")))
+```
+
+- `signal` is the board maker's name of the line, or `"3.3V"`, `"5V"` or `"GND"`.
+- `gpio` is the chip and line for `gpio-open`, or `#f` for a power pin.
+- `functions` lists what the pin can do besides GPIO: `(i2c BUS sda|scl HOW)`,
+  `(spi BUS sclk|miso|mosi|(cs N) HOW)` and `(pwm CHIP CHANNEL HOW)`. HOW is the symbol
+  `enabled` if the function is connected to this pin now, or else a string that says how
+  to enable it. CHIP is `#f` if the PWM output is not enabled on this pin.
+
+Each string is for one function alone. A pin can have only one function at a time, and a
+controller can be connected to only one set of pins. For two at once on one controller,
+use the combined overlay in place of the two single ones: `spi0-m2-cs0-cs1-spidev` or
+`spi4-m1-cs0-cs1-spidev` on the Orange Pi, `pwm-2chan` on a Raspberry Pi. The analogue
+audio output of a Raspberry Pi 3 uses both PWM channels too.
+
+The chip numbers are read from the running system, because the kernel can number the
+chips differently after an update or a restart. On a board without a board file,
+`rpi-pin-info` raises an error. All other procedures work there as before.
+
+### Adding a board
+
+Add one Scheme file, with no change to the C code:
+
+1. Find the board's id: `tr '\0' '\n' < /proc/device-tree/compatible`. Use the first
+   line, which names the board. The other lines name the chip.
+2. Copy the file of a similar board in `lib/curry/modules/curry/rpi-boards/` to
+   `<id>.scm`, and put the id in its `define-library` line.
+3. Write the 40 signals in the order of the connector, pin 1 first. Take them from the
+   maker's documents and name the source in a comment. Use `'untested` until the file
+   was tried on the board.
+4. For a chip that is not in `rpi-soc/` yet, add a file there. The comments in
+   `rpi-board.scm` describe both formats.
+
+To try a file without installing it, put it in `curry/rpi-boards/` under a directory
+named in `CURRY_MODULE_PATH`. The test `rpi_board` checks every file in the source tree
+and needs no hardware.
+
+---
+
 ## Hardware testing guide
 
 ### Prerequisites
@@ -509,3 +570,5 @@ requiring any hardware.
 | `rpi-serial` | Board serial string |
 | `rpi-memory-mb` | RAM in MiB |
 | `rpi-os-info` | Kernel/distro alist |
+| `rpi-board-info` | Name, id and state of the board, or `#f` |
+| `rpi-pin-info pin` | Signal, GPIO line and functions of a connector pin |
