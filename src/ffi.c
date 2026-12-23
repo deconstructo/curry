@@ -46,14 +46,44 @@ static inline const char *tag_str(val_t tag) {
 
 /* Normalise Scheme-style hyphenated type names to C-style underscored ones.
  * "size-t" → "size_t",  "int64-t" → "int64_t", etc.
- * Returns a pointer to a static buffer; not re-entrant. */
+ * Returns a pointer to a buffer of the thread's own; the next call overwrites it. */
 static const char *norm_tag(const char *s) {
-    static char buf[32];
+    static CURRY_THREAD_LOCAL char buf[32];
     size_t n = strlen(s);
     if (n >= sizeof(buf)) return s;
     for (size_t i = 0; i <= n; i++)
         buf[i] = (s[i] == '-') ? '_' : s[i];
     return buf;
+}
+
+/* The elements of a caller's list, copied into out[FFI_MAX_ARGS] in one walk. The caller
+ * can change the list afterwards, or another thread meanwhile, so it is never counted
+ * and then walked again, nor kept (#897). Returns the length; -1 if it is not a proper
+ * list; a length above FFI_MAX_ARGS (and an incomplete copy) if it is too long. */
+static int list_copy(val_t list, val_t *out) {
+    int n = 0;
+    val_t p = list;
+    for (; vis_pair(p); p = vcdr(p)) {
+        if (n == FFI_MAX_ARGS) {
+            int len = scm_list_length(list);
+            return len > FFI_MAX_ARGS ? len : -1;
+        }
+        out[n++] = vcar(p);
+    }
+    return vis_nil(p) ? n : -1;
+}
+
+/* Everything a descriptor needs for its whole life is GC memory, reachable from the
+ * descriptor: an error raised while it is built then leaks nothing, and running out of
+ * memory ends in gc.c's message and not in a NULL pointer (#905, #906). */
+static val_t *tags_keep(const val_t *tags, int n) {
+    val_t *copy = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    memcpy(copy, tags, (size_t)n * sizeof(val_t));
+    return copy;
+}
+static char *name_keep(const char *name) {
+    size_t size = strlen(name) + 1;
+    return memcpy(gc_alloc_atomic(size), name, size);
 }
 
 /* ---- Type mapping: Scheme symbol → libffi type ---- */
@@ -228,28 +258,25 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
     void *fn = dlsym(as_foreignlib(lib_val)->handle, c_name);
     if (!fn) scm_raise(V_FALSE, "ffi-make-fn: symbol not found: %s", c_name);
 
-    int nargs = scm_list_length(arg_tags);
+    val_t tags[FFI_MAX_ARGS];
+    int nargs = list_copy(arg_tags, tags);
     if (nargs < 0) scm_raise(V_FALSE, "ffi-make-fn: arg-types must be a proper list");
     if (nargs > FFI_MAX_ARGS)
         scm_raise(V_FALSE, "ffi-make-fn: %s: %d args exceeds max %d",
                   c_name, nargs, FFI_MAX_ARGS);
 
-    /* Build ffi_type** array — malloc'd, permanent */
-    ffi_type **atypes = malloc((nargs ? (size_t)nargs : 1) * sizeof(ffi_type *));
-    val_t tlist = arg_tags;
+    ffi_type **atypes = gc_alloc((nargs ? (size_t)nargs : 1) * sizeof(ffi_type *));
     for (int i = 0; i < nargs; i++) {
-        ffi_type *ft = ffi_type_for_tag(vcar(tlist));
-        if (!ft) scm_raise(V_FALSE, "ffi-make-fn: unknown arg type '%s' for %s",
-                           tag_str(vcar(tlist)), c_name);
-        atypes[i] = ft;
-        tlist = vcdr(tlist);
+        atypes[i] = ffi_type_for_tag(tags[i]);
+        if (!atypes[i]) scm_raise(V_FALSE, "ffi-make-fn: unknown arg type '%s' for %s",
+                                  tag_str(tags[i]), c_name);
     }
 
     ffi_type *rtype = ffi_type_for_tag(ret_tag);
     if (!rtype) scm_raise(V_FALSE, "ffi-make-fn: unknown return type '%s' for %s",
                           tag_str(ret_tag), c_name);
 
-    ffi_cif *cif = malloc(sizeof(ffi_cif));
+    ffi_cif *cif = gc_alloc(sizeof(ffi_cif));
     if (ffi_prep_cif(cif, FFI_DEFAULT_ABI, (unsigned)nargs, rtype,
                      nargs ? atypes : NULL) != FFI_OK)
         scm_raise(V_FALSE, "ffi-make-fn: ffi_prep_cif failed for %s", c_name);
@@ -260,11 +287,11 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
     ff->fn         = fn;
     ff->cif        = cif;
     ff->cif_atypes = atypes;
-    ff->arg_tags   = arg_tags;
+    ff->arg_tags   = tags_keep(tags, nargs);
     ff->ret_tag    = ret_tag;
     ff->nargs      = nargs;
     ff->variadic   = false;
-    ff->name       = strdup(c_name);
+    ff->name       = name_keep(c_name);
     return vptr(ff);
 }
 
@@ -284,7 +311,8 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
     void *fn = dlsym(as_foreignlib(lib_val)->handle, c_name);
     if (!fn) scm_raise(V_FALSE, "ffi-make-fn-variadic: symbol not found: %s", c_name);
 
-    int nfixed = scm_list_length(fixed_arg_tags);
+    val_t tags[FFI_MAX_ARGS];
+    int nfixed = list_copy(fixed_arg_tags, tags);
     if (nfixed < 0) scm_raise(V_FALSE, "ffi-make-fn-variadic: fixed-arg-types must be a proper list");
     if (nfixed > FFI_MAX_ARGS)
         scm_raise(V_FALSE, "ffi-make-fn-variadic: %s: %d fixed args exceeds max %d",
@@ -305,36 +333,27 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
         scm_raise(V_FALSE, "ffi-make-fn-variadic: struct-by-value return types are not "
                   "supported for variadic functions (use %%ffi-make-fn instead)");
 
-    ffi_type **atypes = malloc((nfixed ? (size_t)nfixed : 1) * sizeof(ffi_type *));
-    val_t tlist = fixed_arg_tags;
+    ffi_type **atypes = gc_alloc((nfixed ? (size_t)nfixed : 1) * sizeof(ffi_type *));
     for (int i = 0; i < nfixed; i++) {
-        if (vis_ffistructtype(vcar(tlist))) {
-            free(atypes);
+        if (vis_ffistructtype(tags[i]))
             scm_raise(V_FALSE, "ffi-make-fn-variadic: struct-by-value fixed arguments are not "
                       "supported for variadic functions (use %%ffi-make-fn instead)");
-        }
-        ffi_type *ft = ffi_type_for_tag(vcar(tlist));
-        if (!ft) {
-            free(atypes);
+        atypes[i] = ffi_type_for_tag(tags[i]);
+        if (!atypes[i])
             scm_raise(V_FALSE, "ffi-make-fn-variadic: unknown arg type '%s' for %s",
-                      tag_str(vcar(tlist)), c_name);
-        }
-        atypes[i] = ft;
-        tlist = vcdr(tlist);
+                      tag_str(tags[i]), c_name);
     }
 
     ffi_type *rtype = ffi_type_for_tag(ret_tag);
-    if (!rtype) {
-        free(atypes);
+    if (!rtype)
         scm_raise(V_FALSE, "ffi-make-fn-variadic: unknown return type '%s' for %s",
                   tag_str(ret_tag), c_name);
-    }
 
     /* A cif for the zero-variadic-args call shape (nfixed == ntotal) is
      * valid per ffi_prep_cif_var's own docs and lets a call with no
      * trailing arguments skip rebuilding one; a call that does supply
      * variadic arguments always builds its own instead (see below). */
-    ffi_cif *cif = malloc(sizeof(ffi_cif));
+    ffi_cif *cif = gc_alloc(sizeof(ffi_cif));
     if (ffi_prep_cif_var(cif, FFI_DEFAULT_ABI, (unsigned)nfixed, (unsigned)nfixed,
                          rtype, nfixed ? atypes : NULL) != FFI_OK)
         scm_raise(V_FALSE, "ffi-make-fn-variadic: ffi_prep_cif_var failed for %s", c_name);
@@ -345,11 +364,11 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
     ff->fn         = fn;
     ff->cif        = cif;
     ff->cif_atypes = atypes;
-    ff->arg_tags   = fixed_arg_tags;
+    ff->arg_tags   = tags_keep(tags, nfixed);
     ff->ret_tag    = ret_tag;
     ff->nargs      = nfixed;
     ff->variadic   = true;
-    ff->name       = strdup(c_name);
+    ff->name       = name_keep(c_name);
     return vptr(ff);
 }
 
@@ -388,7 +407,8 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
     ForeignFn *ff = as_foreignfn(ff_val);
 
     int nargs = ff->nargs;
-    int got   = scm_list_length(args);
+    val_t argv[FFI_MAX_ARGS];
+    int got   = list_copy(args, argv);
     if (got != nargs)
         scm_raise(V_FALSE, "ffi-call: %s expects %d arg%s, got %d",
                   ff->name, nargs, nargs == 1 ? "" : "s", got);
@@ -401,15 +421,13 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
     size_t arg_size[FFI_MAX_ARGS];
     size_t total = 0;
     bool any_oversized = false;
-    {
-        val_t tl = ff->arg_tags;
-        for (int i = 0; i < nargs; i++) {
-            bool is_struct = vis_ffistructtype(vcar(tl));
-            arg_size[i] = is_struct ? as_ffistructtype(vcar(tl))->size : FFI_ARG_BUF;
-            if (arg_size[i] > FFI_ARG_BUF) any_oversized = true;
-            total += arg_size[i];
-            tl = vcdr(tl);
-        }
+    for (int i = 0; i < nargs; i++) {
+        val_t tag = ff->arg_tags[i];
+        size_t size = vis_ffistructtype(tag) ? as_ffistructtype(tag)->size : 1;
+        /* whole slots, so that every argument is aligned */
+        arg_size[i] = (size + FFI_ARG_BUF - 1) / FFI_ARG_BUF * FFI_ARG_BUF;
+        if (arg_size[i] > FFI_ARG_BUF) any_oversized = true;
+        total += arg_size[i];
     }
     bool ret_is_struct = vis_ffistructtype(ff->ret_tag);
     size_t ret_size = ret_is_struct ? as_ffistructtype(ff->ret_tag)->size : FFI_ARG_BUF;
@@ -419,46 +437,27 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
      * behavior, unchanged, for the overwhelmingly common all-scalar
      * call (this module's own docs already flag per-call libffi
      * overhead as a real cost for a hot inner loop; adding an
-     * unconditional malloc/free to every ordinary call on top of that
+     * unconditional allocation to every ordinary call on top of that
      * would make it worse for no reason). Only a struct-by-value
      * argument or return value wider than FFI_ARG_BUF forces the
-     * dynamically-sized fallback below. */
+     * dynamically-sized fallback below. That is GC memory: marshal_arg
+     * can raise, which would skip a free() (#905). It is scanned, because
+     * an argument can be a pointer into a Scheme string. */
     uint8_t  fixed_storage[FFI_MAX_ARGS * FFI_ARG_BUF];
     uint8_t  fixed_ret[FFI_ARG_BUF] = {0};
     uint8_t *storage = fixed_storage;
     uint8_t *ret_buf = fixed_ret;
-    bool storage_heap = false, ret_heap = false;
-
-    if (any_oversized) {
-        storage = total ? malloc(total) : NULL;
-        if (total && !storage)
-            scm_raise(V_FALSE, "ffi-call: out of memory marshaling arguments for %s", ff->name);
-        storage_heap = true;
-    }
-    if (ret_size > FFI_ARG_BUF) {
-        ret_buf = calloc(1, ret_size);
-        if (!ret_buf) {
-            if (storage_heap) free(storage);
-            scm_raise(V_FALSE, "ffi-call: out of memory for return value of %s", ff->name);
-        }
-        ret_heap = true;
-    }
+    if (any_oversized)          storage = gc_alloc(total);
+    if (ret_size > FFI_ARG_BUF) ret_buf = gc_alloc(ret_size);   /* zeroed */
 
     void *ptrs[FFI_MAX_ARGS];
-    val_t tag_list = ff->arg_tags;
-    val_t arg_list = args;
     size_t off = 0;
     for (int i = 0; i < nargs; i++) {
-        ptrs[i] = storage_heap ? (storage + off) : (storage + i * FFI_ARG_BUF);
-        if (!marshal_arg(vcar(arg_list), vcar(tag_list), ptrs[i])) {
-            if (storage_heap) free(storage);
-            if (ret_heap) free(ret_buf);
+        ptrs[i] = storage + off;
+        if (!marshal_arg(argv[i], ff->arg_tags[i], ptrs[i]))
             scm_raise(V_FALSE, "ffi-call: cannot marshal arg %d (type '%s') for %s",
-                      i + 1, tag_str(vcar(tag_list)), ff->name);
-        }
+                      i + 1, tag_str(ff->arg_tags[i]), ff->name);
         off += arg_size[i];
-        arg_list = vcdr(arg_list);
-        tag_list = vcdr(tag_list);
     }
 
     /* POSIX guarantees dlsym void* → function pointer conversion.
@@ -466,11 +465,7 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
     void (*fn_ptr)(void);
     memcpy(&fn_ptr, &ff->fn, sizeof(fn_ptr));
     ffi_call((ffi_cif *)ff->cif, fn_ptr, ret_buf, nargs ? ptrs : NULL);
-    val_t result = unmarshal_ret(ret_buf, ff->ret_tag);
-
-    if (storage_heap) free(storage);
-    if (ret_heap) free(ret_buf);
-    return result;
+    return unmarshal_ret(ret_buf, ff->ret_tag);
 }
 
 /* fixed_args: a proper list matching ff's fixed prefix exactly, same as
@@ -491,12 +486,13 @@ val_t ffi_call_fn_variadic(val_t ff_val, val_t fixed_args, val_t variadic_typed_
                   "(define-foreign it with #:variadic)", ff->name);
 
     int nfixed = ff->nargs;
-    int got_fixed = scm_list_length(fixed_args);
+    val_t fixed[FFI_MAX_ARGS], var[FFI_MAX_ARGS];
+    int got_fixed = list_copy(fixed_args, fixed);
     if (got_fixed != nfixed)
         scm_raise(V_FALSE, "ffi-call-variadic: %s expects %d fixed arg%s, got %d",
                   ff->name, nfixed, nfixed == 1 ? "" : "s", got_fixed);
 
-    int nvar = scm_list_length(variadic_typed_args);
+    int nvar = list_copy(variadic_typed_args, var);
     if (nvar < 0)
         scm_raise(V_FALSE, "ffi-call-variadic: variadic-typed-args must be a proper list");
 
@@ -510,21 +506,16 @@ val_t ffi_call_fn_variadic(val_t ff_val, val_t fixed_args, val_t variadic_typed_
     ffi_type *atypes[FFI_MAX_ARGS];
 
     ffi_type **fixed_atypes = (ffi_type **)ff->cif_atypes;
-    val_t tag_list = ff->arg_tags;
-    val_t arg_list = fixed_args;
     for (int i = 0; i < nfixed; i++) {
         ptrs[i]   = storage + i * FFI_ARG_BUF;
         atypes[i] = fixed_atypes[i];
-        if (!marshal_arg(vcar(arg_list), vcar(tag_list), ptrs[i]))
+        if (!marshal_arg(fixed[i], ff->arg_tags[i], ptrs[i]))
             scm_raise(V_FALSE, "ffi-call-variadic: cannot marshal fixed arg %d (type '%s') for %s",
-                      i + 1, tag_str(vcar(tag_list)), ff->name);
-        arg_list = vcdr(arg_list);
-        tag_list = vcdr(tag_list);
+                      i + 1, tag_str(ff->arg_tags[i]), ff->name);
     }
 
-    val_t var_list = variadic_typed_args;
     for (int i = 0; i < nvar; i++) {
-        val_t pair = vcar(var_list);
+        val_t pair = var[i];
         if (!vis_pair(pair))
             scm_raise(V_FALSE, "ffi-call-variadic: variadic arg %d for %s must be a "
                       "(type . value) pair", i + 1, ff->name);
@@ -535,7 +526,6 @@ val_t ffi_call_fn_variadic(val_t ff_val, val_t fixed_args, val_t variadic_typed_
         if (!marshal_variadic_arg(val, tag, ptrs[idx], &atypes[idx]))
             scm_raise(V_FALSE, "ffi-call-variadic: cannot marshal variadic arg %d (type '%s') for %s",
                       i + 1, tag_str(tag), ff->name);
-        var_list = vcdr(var_list);
     }
 
     ffi_type *rtype = ffi_type_for_tag(ff->ret_tag);
@@ -682,11 +672,8 @@ static void closure_trampoline(ffi_cif *cif, void *ret, void **args, void *user_
 
     int nargs = fc->nargs;
     val_t argv[FFI_MAX_ARGS];
-    val_t tag_list = fc->arg_tags;
-    for (int i = 0; i < nargs; i++) {
-        argv[i] = unmarshal_ret(args[i], vcar(tag_list));
-        tag_list = vcdr(tag_list);
-    }
+    for (int i = 0; i < nargs; i++)
+        argv[i] = unmarshal_ret(args[i], fc->arg_tags[i]);
 
     /* A Scheme exception must never longjmp back into the C library that
      * invoked this trampoline -- it has no idea what curry's setjmp-based
@@ -727,13 +714,13 @@ static void closure_trampoline(ffi_cif *cif, void *ret, void **args, void *user_
 }
 
 val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
-    int nargs = scm_list_length(arg_tags);
+    val_t tags[FFI_MAX_ARGS];
+    int nargs = list_copy(arg_tags, tags);
     if (nargs < 0) scm_raise(V_FALSE, "ffi-make-callback: arg-types must be a proper list");
     if (nargs > FFI_MAX_ARGS)
         scm_raise(V_FALSE, "ffi-make-callback: %d args exceeds max %d", nargs, FFI_MAX_ARGS);
 
-    ffi_type **atypes = malloc((nargs ? (size_t)nargs : 1) * sizeof(ffi_type *));
-    val_t tlist = arg_tags;
+    ffi_type **atypes = gc_alloc((nargs ? (size_t)nargs : 1) * sizeof(ffi_type *));
     for (int i = 0; i < nargs; i++) {
         /* Struct-by-value is not supported for callback arguments (v1
          * scope): closure_trampoline unmarshals each incoming argument
@@ -747,18 +734,12 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
          * struct as an argument but not a return with no clear reason
          * why. Checked explicitly rather than left to an incidental
          * failure, matching ffi_make_fn_variadic's identical reasoning. */
-        if (vis_ffistructtype(vcar(tlist))) {
-            free(atypes);
+        if (vis_ffistructtype(tags[i]))
             scm_raise(V_FALSE, "ffi-make-callback: struct-by-value arguments are not "
                       "supported for callbacks");
-        }
-        ffi_type *ft = ffi_type_for_tag(vcar(tlist));
-        if (!ft) {
-            free(atypes);
-            scm_raise(V_FALSE, "ffi-make-callback: unknown arg type '%s'", tag_str(vcar(tlist)));
-        }
-        atypes[i] = ft;
-        tlist = vcdr(tlist);
+        atypes[i] = ffi_type_for_tag(tags[i]);
+        if (!atypes[i])
+            scm_raise(V_FALSE, "ffi-make-callback: unknown arg type '%s'", tag_str(tags[i]));
     }
 
     /* Struct-by-value return is also not supported for callbacks (see
@@ -771,34 +752,29 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
      * belongs here too rather than solely relying on a caller elsewhere
      * having already validated it. */
     if (vis_ffistructtype(ret_tag)) {
-        free(atypes);
         scm_raise(V_FALSE, "ffi-make-callback: struct-by-value return types are not "
                   "supported for callbacks");
     }
     const char *rt = norm_tag(tag_str(ret_tag));
     if (!strcmp(rt, "string") || !strcmp(rt, "c_string")) {
-        free(atypes);
         scm_raise(V_FALSE, "ffi-make-callback: 'string is not a supported callback return "
                   "type -- the returned pointer's lifetime can't be tracked once control "
                   "returns to C; write into a caller-supplied buffer argument instead");
     }
     ffi_type *rtype = ffi_type_for_tag(ret_tag);
     if (!rtype) {
-        free(atypes);
         scm_raise(V_FALSE, "ffi-make-callback: unknown return type '%s'", tag_str(ret_tag));
     }
 
-    ffi_cif *cif = malloc(sizeof(ffi_cif));
+    ffi_cif *cif = gc_alloc(sizeof(ffi_cif));
     if (ffi_prep_cif(cif, FFI_DEFAULT_ABI, (unsigned)nargs, rtype,
                      nargs ? atypes : NULL) != FFI_OK) {
-        free(atypes); free(cif);
         scm_raise(V_FALSE, "ffi-make-callback: ffi_prep_cif failed");
     }
 
     void *code = NULL;
     ffi_closure *closure = (ffi_closure *)ffi_closure_alloc(sizeof(ffi_closure), &code);
     if (!closure) {
-        free(atypes); free(cif);
         scm_raise(V_FALSE, "ffi-make-callback: ffi_closure_alloc failed");
     }
 
@@ -810,7 +786,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
     fc->cif       = cif;
     fc->cif_atypes = atypes;
     fc->proc      = proc;
-    fc->arg_tags  = arg_tags;
+    fc->arg_tags  = tags_keep(tags, nargs);
     fc->ret_tag   = ret_tag;
     fc->nargs     = nargs;
     fc->freed     = false;
@@ -821,13 +797,12 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
      * happens strictly AFTER this succeeds: `fc` is not yet reachable
      * from anywhere else at this point (CURRY_NEW_PINNED is an ordinary
      * collectible allocation, not an immortal one -- see the struct's own
-     * doc comment in object.h), so a failure path below can freely free
-     * `closure`/`cif`/`atypes` and let `fc` itself become ordinary
+     * doc comment in object.h), so a failure path below can free
+     * `closure` and let `fc` itself become ordinary
      * garbage with no dangling-pointer risk, exactly because nothing has
      * rooted it yet. */
     if (ffi_prep_closure_loc(closure, cif, closure_trampoline, fc, code) != FFI_OK) {
         ffi_closure_free(closure);
-        free(atypes); free(cif);
         scm_raise(V_FALSE, "ffi-make-callback: ffi_prep_closure_loc failed");
     }
 
@@ -869,8 +844,6 @@ val_t ffi_callback_free(val_t cb_val) {
      * callback's function pointer could invoke it at any time until told
      * otherwise, and nothing here can know whether that's still true. */
     ffi_closure_free(fc->closure);
-    free(fc->cif);
-    free(fc->cif_atypes);
     /* Undo ffi_make_callback's gc_register_root_val: past this point `fc`
      * is ordinary GC-reachability-governed memory again, same as any
      * other collectible object -- fine, since nothing should still be
@@ -902,7 +875,8 @@ val_t ffi_callback_free(val_t cb_val) {
  * ffi_call_fn above, which was deliberately made size-aware for this). */
 
 val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
-    int n = scm_list_length(field_tags);
+    val_t tags[FFI_MAX_ARGS], names[FFI_MAX_ARGS];
+    int n = list_copy(field_tags, tags);
     if (n < 0) scm_raise(V_FALSE, "ffi-make-struct-type: field-types must be a proper list");
     if (n < 1) scm_raise(V_FALSE, "ffi-make-struct-type: struct must have at least one field");
     if (n > FFI_MAX_ARGS)
@@ -913,36 +887,30 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
      * -set!'s name lookup either silently short or reading past the
      * real field count. */
     if (!vis_nil(field_names)) {
-        int nn = scm_list_length(field_names);
+        int nn = list_copy(field_names, names);
         if (nn != n)
             scm_raise(V_FALSE, "ffi-make-struct-type: field-names has %d names for %d fields",
                       nn < 0 ? -1 : nn, n);
-        for (val_t p = field_names; vis_pair(p); p = vcdr(p))
-            if (!vis_symbol(vcar(p)))
+        for (int i = 0; i < n; i++)
+            if (!vis_symbol(names[i]))
                 scm_raise(V_FALSE, "ffi-make-struct-type: every field name must be a symbol");
     }
 
     /* libffi requires a NULL-terminated elements array, hence n+1. */
-    ffi_type **elements = malloc((size_t)(n + 1) * sizeof(ffi_type *));
-    val_t tl = field_tags;
+    ffi_type **elements = gc_alloc((size_t)(n + 1) * sizeof(ffi_type *));
     for (int i = 0; i < n; i++) {
-        val_t tag = vcar(tl);
-        if (vis_ffistructtype(tag)) {
-            free(elements);
+        val_t tag = tags[i];
+        if (vis_ffistructtype(tag))
             scm_raise(V_FALSE, "ffi-make-struct-type: nested structs are not supported (field %d)", i + 1);
-        }
         ffi_type *ft = ffi_type_for_tag(tag);
-        if (!ft || ft == &ffi_type_void) {
-            free(elements);
+        if (!ft || ft == &ffi_type_void)
             scm_raise(V_FALSE, "ffi-make-struct-type: '%s' is not a valid struct field type (field %d)",
                       tag_str(tag), i + 1);
-        }
         elements[i] = ft;
-        tl = vcdr(tl);
     }
     elements[n] = NULL;
 
-    ffi_type *st_type = malloc(sizeof(ffi_type));
+    ffi_type *st_type = gc_alloc(sizeof(ffi_type));
     st_type->size = 0;       /* resolved below */
     st_type->alignment = 0;  /* resolved below */
     st_type->type = FFI_TYPE_STRUCT;
@@ -959,13 +927,11 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
     ffi_type *throwaway_args[1];
     throwaway_args[0] = st_type;
     if (ffi_prep_cif(&throwaway_cif, FFI_DEFAULT_ABI, 1, &ffi_type_void, throwaway_args) != FFI_OK) {
-        free(elements); free(st_type);
         scm_raise(V_FALSE, "ffi-make-struct-type: could not resolve struct layout");
     }
 
-    size_t *offsets = malloc((size_t)n * sizeof(size_t));
+    size_t *offsets = gc_alloc_atomic((size_t)n * sizeof(size_t));
     if (ffi_get_struct_offsets(FFI_DEFAULT_ABI, st_type, offsets) != FFI_OK) {
-        free(elements); free(st_type); free(offsets);
         scm_raise(V_FALSE, "ffi-make-struct-type: ffi_get_struct_offsets failed");
     }
 
@@ -975,8 +941,8 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
     st->ffi_type_ptr = st_type;
     st->elements    = elements;
     st->offsets     = offsets;
-    st->field_tags  = field_tags;
-    st->field_names = field_names;
+    st->field_tags  = tags_keep(tags, n);
+    st->field_names = vis_nil(field_names) ? NULL : tags_keep(names, n);
     st->nfields     = n;
     st->size        = st_type->size;
     return vptr(st);
@@ -995,9 +961,8 @@ static int resolve_field_index(FfiStructType *st, val_t field, const char *who) 
         return (int)idx;
     }
     if (vis_symbol(field)) {
-        int i = 0;
-        for (val_t p = st->field_names; vis_pair(p); p = vcdr(p), i++)
-            if (vcar(p) == field) return i;
+        for (int i = 0; st->field_names && i < st->nfields; i++)
+            if (st->field_names[i] == field) return i;
         scm_raise(V_FALSE, "%s: no field named '%s'", who, sym_cstr(field));
     }
     scm_raise(V_FALSE, "%s: field must be an exact integer index or a symbol name", who);
@@ -1027,7 +992,7 @@ val_t ffi_struct_ref(val_t struct_type, val_t bv_val, val_t field) {
         scm_raise(V_FALSE, "ffi-struct-ref: not a %zu-byte struct instance", st->size);
     int field_index = resolve_field_index(st, field, "ffi-struct-ref");
     size_t off = ((size_t *)st->offsets)[field_index];
-    val_t tag = scm_list_ref(st->field_tags, field_index);
+    val_t tag = st->field_tags[field_index];
     return unmarshal_ret(as_bytes(bv_val)->data + off, tag);
 }
 
@@ -1039,7 +1004,7 @@ val_t ffi_struct_set(val_t struct_type, val_t bv_val, val_t field, val_t value) 
         scm_raise(V_FALSE, "ffi-struct-set!: not a %zu-byte struct instance", st->size);
     int field_index = resolve_field_index(st, field, "ffi-struct-set!");
     size_t off = ((size_t *)st->offsets)[field_index];
-    val_t tag = scm_list_ref(st->field_tags, field_index);
+    val_t tag = st->field_tags[field_index];
     if (!marshal_arg(value, tag, as_bytes(bv_val)->data + off))
         scm_raise(V_FALSE, "ffi-struct-set!: cannot marshal value for field %d (type '%s')",
                   field_index, tag_str(tag));
