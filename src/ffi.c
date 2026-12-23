@@ -148,12 +148,14 @@ static bool int64_arg(val_t v, bool is_unsigned, int64_t *out) {
     return !vis_bignum(v);
 }
 
-/* A c-ptr, or its address as an integer; anything else is NULL */
-static void *ptr_arg(val_t v) {
+/* A c-ptr, or its address as an integer, in *out; anything else is NULL. False for an
+ * integer that is no address. */
+static bool ptr_arg(val_t v, void **out) {
     int64_t n;
-    if (vis_cptr(v)) return as_cptr(v)->ptr;
-    (void)int64_arg(v, true, &n);
-    return (void *)(uintptr_t)n;
+    if (vis_cptr(v)) { *out = as_cptr(v)->ptr; return true; }
+    bool ok = int64_arg(v, true, &n);
+    *out = (void *)(uintptr_t)n;
+    return ok;
 }
 
 static bool marshal_arg(val_t v, val_t tag, void *buf) {
@@ -191,7 +193,8 @@ static bool marshal_arg(val_t v, val_t tag, void *buf) {
         memcpy(buf, &f, sizeof(f)); return true;
     }
     if (!strcmp(t,"c_ptr") || !strcmp(t,"pointer") || !strcmp(t,"void*")) {
-        void *p = ptr_arg(v);
+        void *p;
+        if (!ptr_arg(v, &p)) return false;
         memcpy(buf, &p, sizeof(p)); return true;
     }
     if (!strcmp(t,"string") || !strcmp(t,"c_string")) {
@@ -635,7 +638,8 @@ static void marshal_callback_ret(val_t v, val_t tag, void *ret) {
         (void)int64_arg(v, true, &n);
         out = (ffi_arg)(uint64_t)n;
     } else if (!strcmp(t,"c_ptr") || !strcmp(t,"pointer") || !strcmp(t,"void*")) {
-        void *p = ptr_arg(v);
+        void *p;
+        (void)ptr_arg(v, &p);
         out = (ffi_arg)(uintptr_t)p;
     }
     /* Unknown/unsupported tag: out stays 0 -- unreachable in practice,
@@ -1095,7 +1099,9 @@ static val_t prim_ffistructtype_p(int ac, val_t *av, void *ud)
     { (void)ac; (void)ud; return vbool(vis_ffistructtype(av[0])); }
 static val_t prim_make_cptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    return ffi_make_cptr(vis_cptr(av[0]) ? NULL : ptr_arg(av[0]));
+    void *p;
+    if (!ptr_arg(av[0], &p)) scm_raise(V_FALSE, "%%ffi-make-cptr: the address does not fit 64 bits");
+    return ffi_make_cptr(vis_cptr(av[0]) ? NULL : p);
 }
 static val_t prim_cptr_address(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -1151,7 +1157,8 @@ static val_t prim_ffi_bytevector_unpin(int ac, val_t *av, void *ud) {
  * address, matching marshal_arg's existing c-ptr acceptance of either. */
 static val_t prim_ffi_peek_bytes(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    void *src = ptr_arg(av[0]);
+    void *src;
+    if (!ptr_arg(av[0], &src)) scm_raise(V_FALSE, "%%ffi-peek-bytes: the address does not fit 64 bits");
     if (!vis_fixnum(av[1])) scm_raise(V_FALSE, "%%ffi-peek-bytes: n must be exact integer");
     intptr_t n = vunfix(av[1]);
     if (n < 0) scm_raise(V_FALSE, "%%ffi-peek-bytes: n must be non-negative");

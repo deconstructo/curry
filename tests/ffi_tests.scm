@@ -592,6 +592,8 @@
     (string-contains
       (guard (e (#t (error-object-message e))) (%ffi-call strtoll* '("1" #f 2305843009213693952)) "no error raised")
       "cannot marshal arg 3"))
+  (check "an address over 64 bits is refused"
+         (guard (e (#t 'raised)) (make-cptr 18446744073709551616)) 'raised)
   (check "an address of 64 bits as a pointer"
          (cptr-address (make-cptr 18446744073709551615)) (cptr-address (make-cptr -1)))
   (check-pred "an int64 argument over 64 bits is refused"

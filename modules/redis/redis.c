@@ -121,6 +121,8 @@ typedef struct {
     size_t  rlen;   /* bytes in rbuf */
     size_t  rpos;   /* read cursor */
     char    line[RBUF_SIZE]; /* per-connection line buffer for rbuf_readline */
+    char   *wbuf;   /* the command being put together; see resp_start */
+    size_t  wlen, wcap;
 } RedisConn;
 
 /* The core makes and checks the handle (curry_handle_*): Scheme code can build a pair
@@ -148,18 +150,40 @@ static void write_all(RedisConn *c, const char *buf, size_t len) {
     }
 }
 
+static void put(RedisConn *c, const char *s, size_t len) {
+    if (len > c->wcap - c->wlen) {
+        size_t need = c->wlen + len, cap = need + need / 2 + 256;
+        char *p = need < len || cap < need ? NULL : realloc(c->wbuf, cap);
+        if (!p) curry_error("redis: out of memory");
+        c->wbuf = p; c->wcap = cap;
+    }
+    if (len) memcpy(c->wbuf + c->wlen, s, len);
+    c->wlen += len;
+}
+
+/* A command is put together in memory, and resp_read sends it. An argument that is refused
+ * halfway therefore leaves nothing on the connection: the start of the command used to be
+ * there already, and the server took the next command for the rest of it (#930). */
 static void resp_start(RedisConn *c, int argc) {
     char hdr[32];
     int n = snprintf(hdr, sizeof(hdr), "*%d\r\n", argc);
-    write_all(c, hdr, (size_t)n);
+    c->wlen = 0;
+    put(c, hdr, (size_t)n);
+}
+
+static void resp_send(RedisConn *c) {
+    size_t len = c->wlen;
+    c->wlen = 0;   /* first: write_all does not return if it fails */
+    if (len) write_all(c, c->wbuf, len);
+    if (c->wcap > RBUF_SIZE) { free(c->wbuf); c->wbuf = NULL; c->wcap = 0; }
 }
 
 static void resp_arg(RedisConn *c, const char *s, size_t len) {
     char hdr[32];
     int n = snprintf(hdr, sizeof(hdr), "$%zu\r\n", len);
-    write_all(c, hdr, (size_t)n);
-    write_all(c, s, len);
-    write_all(c, "\r\n", 2);
+    put(c, hdr, (size_t)n);
+    put(c, s, len);
+    put(c, "\r\n", 2);
 }
 
 static void resp_arg_cstr(RedisConn *c, const char *s) {
@@ -222,6 +246,7 @@ static const char *rbuf_readline(RedisConn *c) {
 static curry_val resp_read(RedisConn *c);
 
 static curry_val resp_read(RedisConn *c) {
+    resp_send(c);
     int type = rbuf_getc(c);
     const char *line;
 
@@ -288,8 +313,7 @@ static curry_val resp_read(RedisConn *c) {
 
 /* ---- Generic command sender ---- */
 
-/* Send a pre-formatted RESP command (caller must have already written it)
-   and return the parsed reply. */
+/* Send a command of C strings and return the parsed reply. */
 static curry_val redis_call(RedisConn *c, int argc, ...) {
     va_list ap;
     va_start(ap, argc);
@@ -374,6 +398,7 @@ static curry_val fn_close(int ac, curry_val *av, void *ud) {
     }
 #endif
     sock_close(c->fd);
+    free(c->wbuf);
     free(c);
     return curry_void();
 }
