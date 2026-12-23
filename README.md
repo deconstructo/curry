@@ -57,6 +57,7 @@ Documentation is split into two directories:
 - [Installation](docs/guides/INSTALL.md) — Homebrew (macOS), build from source, Qt6, test suite
 - [LLM integration](docs/guides/guide-llm.md) — talking to Claude, OpenAI, and Ollama; tool use, agentic loops, structured output, MCP servers, CAS-backed AI
 - [Raspberry Pi / embedded hardware](docs/guides/RPI.md) — setup guide for Pi; GPIO, I2C, SPI, PWM
+- [Orange Pi 5 Plus](docs/guides/orange-pi-5-plus.md) — enabling SPI and PWM (overlays, udev rules), pin numbering, hardware test
 - [MCP server](docs/guides/mcp-clients.md) — expose Curry procedures as Model Context Protocol tools callable from Claude Code and other AI clients
 - [macOS app bundler](docs/guides/make-macos-app.md) — bundle any Curry script as a `.app` with Qt frameworks embedded
 - [Monitoring guide](docs/guides/guide-monitoring.md) — using `(gc-stats)`, running the Grafana stack (Docker and Apple Containers), customizing dashboards, publishing custom metrics
