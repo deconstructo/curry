@@ -11,16 +11,16 @@
 #define CURRY_RPI_GPIO_LINE_H
 
 #include <errno.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <gpiod.h>
 
 typedef enum { GPIO_INPUT, GPIO_OUTPUT, GPIO_RISING, GPIO_FALLING, GPIO_BOTH } GpioMode;
 
-/* A line is idle until gpio-watch or gpio-close claims it; a watched line cannot be
- * closed or watched a second time (#910). */
-enum { GPIO_IDLE, GPIO_WATCHED, GPIO_CLOSED };
+/* Who uses a line's events: a waiting gpio-wait-edge or a watcher. Two readers would
+ * take each other's events and one would block in read(), and a line in use must not be
+ * freed (#910). Changed only by gpio_claim and gpio_unclaim in rpi.c, under a lock. */
+typedef enum { GPIO_IDLE, GPIO_WAITING, GPIO_WATCHED, GPIO_CLOSED } GpioState;
 
 #ifdef GPIOD_LINE_BULK_MAX_LINES   /* ---- libgpiod 1.x ---- */
 
@@ -28,7 +28,7 @@ typedef struct {
     struct gpiod_chip *chip;
     struct gpiod_line *line;
     GpioMode           mode;
-    atomic_int         state;
+    GpioState          state;
 } GpioLine;
 
 static void gpio_line_free(GpioLine *g) {
@@ -80,7 +80,7 @@ typedef struct {
     struct gpiod_edge_event_buffer *events;   /* room for one; edge modes only */
     unsigned                        offset;
     GpioMode                        mode;
-    atomic_int                      state;
+    GpioState                       state;
 } GpioLine;
 
 static void gpio_line_free(GpioLine *g) {

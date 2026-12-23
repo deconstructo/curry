@@ -54,6 +54,8 @@
 #include "gc.h"         /* gc_register_thread */
 #include "vm.h"         /* vm_init, vm_free: a watcher thread runs Scheme code */
 #include "numeric.h"    /* num_make_bignum_str */
+#include "object.h"     /* vis_error, vis_condition */
+#include "port.h"       /* scm_display_shared, PORT_STDERR */
 #include "gpio_line.h"
 
 /* ---- handles ----
@@ -107,6 +109,35 @@ static GpioLine *get_gpio(curry_val v, const char *ctx) {
     return (GpioLine *)curry_handle_get(v, "gpio", ctx);
 }
 
+/* Looks the handle up and gives its line the state `want`, in one step for other
+ * threads, or raises if the line is in use. Claiming GPIO_CLOSED also releases the
+ * handle: the caller then owns the line and frees it. */
+static pthread_mutex_t gpio_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static GpioLine *gpio_claim(curry_val v, GpioState want, const char *ctx) {
+    GpioLine *g = NULL;
+    GpioState was = GPIO_IDLE;
+    pthread_mutex_lock(&gpio_lock);
+    if (curry_handle_is(v, "gpio")) {
+        g = get_gpio(v, ctx);   /* cannot raise: handles are released under this lock */
+        was = g->state;
+        if (was == GPIO_IDLE) {
+            g->state = want;
+            if (want == GPIO_CLOSED) curry_handle_release(v, "gpio", ctx);
+        }
+    }
+    pthread_mutex_unlock(&gpio_lock);
+    if (!g) get_gpio(v, ctx);   /* raises the usual error */
+    if (was == GPIO_WATCHED) curry_error("%s: the line is being watched; call gpio-unwatch first", ctx);
+    if (was == GPIO_WAITING) curry_error("%s: another thread is in gpio-wait-edge on this line", ctx);
+    return g;
+}
+static void gpio_unclaim(GpioLine *g) {
+    pthread_mutex_lock(&gpio_lock);
+    g->state = GPIO_IDLE;
+    pthread_mutex_unlock(&gpio_lock);
+}
+
 /* (gpio-open chip-num line-num direction) → gpio-handle
  * direction: 'input, 'output, or for edge events 'rising, 'falling, 'both */
 static curry_val fn_gpio_open(int ac, curry_val *av, void *ud) {
@@ -148,15 +179,10 @@ static curry_val fn_gpio_write(int ac, curry_val *av, void *ud) {
     return curry_void();
 }
 
-/* (gpio-close handle) → void. Refused while a watcher uses the line (#910). */
+/* (gpio-close handle) → void. Refused while the line is watched or waited on (#910). */
 static curry_val fn_gpio_close(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    GpioLine *g = get_gpio(av[0], "gpio-close");
-    int idle = GPIO_IDLE;
-    if (!atomic_compare_exchange_strong(&g->state, &idle, GPIO_CLOSED))
-        curry_error("gpio-close: the line is being watched; call gpio-unwatch first");
-    curry_handle_release(av[0], "gpio", "gpio-close");
-    gpio_line_free(g);
+    gpio_line_free(gpio_claim(av[0], GPIO_CLOSED, "gpio-close"));
     return curry_void();
 }
 
@@ -176,17 +202,16 @@ static curry_val fn_gpio_wait_edge(int ac, curry_val *av, void *ud) {
 
     if (!gpio_line_has_edges(g))
         curry_error("gpio-wait-edge: line not configured for edge events — open with 'rising, 'falling, or 'both");
-    if (atomic_load(&g->state) == GPIO_WATCHED)
-        curry_error("gpio-wait-edge: the line is being watched; call gpio-unwatch first");
+    g = gpio_claim(av[0], GPIO_WAITING, "gpio-wait-edge");
 
-    int r = wait_readable(gpio_line_fd(g), timeout_ms);
-    if (r < 0)  curry_error("gpio-wait-edge: poll: %s", strerror(errno));
-    if (r == 0) return curry_make_bool(false);   /* timeout */
-
-    int rising;
+    int rising = 0;
     int64_t ts_ns;
-    if (gpio_line_read_edge(g, &rising, &ts_ns) < 0)
-        curry_error("gpio-wait-edge: read failed: %s", strerror(errno));
+    int r = wait_readable(gpio_line_fd(g), timeout_ms);
+    if (r > 0 && gpio_line_read_edge(g, &rising, &ts_ns) < 0) r = -1;
+    int err = errno;
+    gpio_unclaim(g);   /* before anything that can raise */
+    if (r < 0)  curry_error("gpio-wait-edge: %s", strerror(err));
+    if (r == 0) return curry_make_bool(false);   /* timeout */
     return curry_make_symbol(rising ? "rising" : "falling");
 }
 
@@ -204,9 +229,6 @@ typedef struct {
 static curry_val wrap_watcher(GpioWatcher *w) {
     return curry_handle_make("watcher", w);
 }
-static GpioWatcher *get_watcher(curry_val v, const char *ctx) {
-    return (GpioWatcher *)curry_handle_get(v, "watcher", ctx);
-}
 
 /* A nanosecond time does not fit in a fixnum on a 32-bit board. */
 static curry_val make_time_ns(int64_t ns) {
@@ -222,13 +244,22 @@ static void watcher_call(GpioWatcher *w, int rising, int64_t ts_ns) {
     ExnHandler h;
     curry_val args[2] = { curry_make_symbol(rising ? "rising" : "falling"), make_time_ns(ts_ns) };
     SCM_PROTECT(h, curry_apply(w->callback, 2, args), {
-        const char *msg = curry_is_error(h.exn) ? curry_error_message(h.exn) : NULL;
-        fprintf(stderr, "gpio-watch: uncaught error in the callback: %s\n", msg ? msg : "(not an error object)");
+        fputs("gpio-watch: uncaught error in the callback: ", stderr);
+        if (vis_error(h.exn))
+            scm_display_shared(as_err(h.exn)->message, PORT_STDERR);
+        else if (vis_condition(h.exn) && vis_string(as_condition(h.exn)->message))
+            scm_display_shared(as_condition(h.exn)->message, PORT_STDERR);
+        else
+            scm_write_shared(h.exn, PORT_STDERR);
+        fputc('\n', stderr);
     });
 }
 
+static _Thread_local bool on_watcher_thread = false;
+
 static void *watcher_thread_fn(void *arg) {
     GpioWatcher *w = (GpioWatcher *)arg;
+    on_watcher_thread = true;
 
     /* The callback is Scheme code, which needs a VM on this thread (#909). */
     gc_register_thread();
@@ -259,6 +290,7 @@ static void *watcher_thread_fn(void *arg) {
     }
 
     vm_free();
+    gc_unregister_thread();
     return NULL;
 }
 
@@ -274,19 +306,21 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
     if (!gpio_line_has_edges(line))
         curry_error("gpio-watch: line not configured for edge events — open with 'rising, 'falling, or 'both");
 
+    line = gpio_claim(av[0], GPIO_WATCHED, "gpio-watch");
     int pipefds[2];
-    if (pipe(pipefds) < 0)
-        curry_error("gpio-watch: pipe: %s", strerror(errno));
+    if (pipe(pipefds) < 0) {
+        int e = errno;
+        gpio_unclaim(line);
+        curry_error("gpio-watch: pipe: %s", strerror(e));
+    }
 
     GpioWatcher *w = malloc(sizeof(GpioWatcher));
-    if (!w) { close(pipefds[0]); close(pipefds[1]); curry_error("gpio-watch: out of memory"); }
-
-    /* Two readers would take each other's events, and one would block for ever. */
-    int idle = GPIO_IDLE;
-    if (!atomic_compare_exchange_strong(&line->state, &idle, GPIO_WATCHED)) {
-        close(pipefds[0]); close(pipefds[1]); free(w);
-        curry_error("gpio-watch: the line is already being watched");
+    if (!w) {
+        close(pipefds[0]); close(pipefds[1]);
+        gpio_unclaim(line);
+        curry_error("gpio-watch: out of memory");
     }
+
 
     w->line     = line;
     w->callback = av[1];
@@ -301,7 +335,7 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
     if (err != 0) {
         GC_remove_roots(w, (char *)w + sizeof(*w));
         close(pipefds[0]); close(pipefds[1]); free(w);
-        atomic_store(&line->state, GPIO_IDLE);
+        gpio_unclaim(line);
         curry_error("gpio-watch: pthread_create: %s", strerror(err));
     }
 
@@ -310,17 +344,19 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
 
 /* (gpio-unwatch watcher-handle) → void
  * Signals the watcher thread to stop and waits for it to exit.
- * An error from within the watcher's own callback, which cannot wait for itself. */
+ * An error from within a gpio-watch callback. */
 static curry_val fn_gpio_unwatch(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
-    GpioWatcher *w = get_watcher(av[0], "gpio-unwatch");
-    if (pthread_equal(pthread_self(), w->thread))
-        curry_error("gpio-unwatch: cannot be called from the watcher's own callback");
-    curry_handle_release(av[0], "watcher", "gpio-unwatch");
+    /* It waits for the watcher's thread: its own would never end, and two watchers
+     * could wait for each other. */
+    if (on_watcher_thread)
+        curry_error("gpio-unwatch: cannot be called from a gpio-watch callback");
+    /* Released first: of two threads, only one gets past this. */
+    GpioWatcher *w = (GpioWatcher *)curry_handle_release(av[0], "watcher", "gpio-unwatch");
     w->active = 0;
     (void)write(w->pipe_wr, "x", 1);   /* wake the poll */
     pthread_join(w->thread, NULL);
-    atomic_store(&w->line->state, GPIO_IDLE);
+    gpio_unclaim(w->line);
     GC_remove_roots(w, (char *)w + sizeof(*w));
     close(w->pipe_rd);
     close(w->pipe_wr);

@@ -77,10 +77,11 @@ Uses the modern Linux GPIO character device (`/dev/gpiochipN`).
 (gpio-close btn)
 ```
 
-One line has one watcher. While it is watched, `gpio-close`, `gpio-wait-edge` and a
-second `gpio-watch` raise an error; call `gpio-unwatch` first, but not from the
-callback. An error raised in the callback is printed to the standard error output and
-the watcher goes on.
+One line has one watcher or one waiting `gpio-wait-edge` at a time. While it has,
+`gpio-close`, `gpio-wait-edge` and `gpio-watch` on that line raise an error; for a
+watcher, call `gpio-unwatch` first, but not from a `gpio-watch` callback. An error
+raised in the callback is printed to the standard error output and the watcher goes on.
+The callback runs on its own thread and does not see `parameterize` bindings.
 
 libgpiod 1.x and 2.x both work. The version is chosen when curry is compiled, so
 rebuild curry after an upgrade from one to the other.

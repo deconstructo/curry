@@ -39,6 +39,12 @@ run)
     if [ -z "$program" ] || [ ! -s "$program" ]; then
         echo "crash_log: $1 is missing or empty; build it again" >&2; exit 98
     fi
+    # The program under test may be an argument of another script.
+    for a in "$@"; do
+        if [ -f "$a" ] && [ -x "$a" ] && [ ! -s "$a" ]; then
+            echo "crash_log: $a is empty; build it again" >&2; exit 98
+        fi
+    done
     # Without the record the run is worth nothing: do not start.
     line START $$ "$name :: $*" || { echo "crash_log: cannot write $log" >&2; exit 99; }
     "$@"
@@ -62,7 +68,7 @@ report)
     # Fields: date time boot kind id text...
     awk '
         { b = $3; if (!(b in seen)) { seen[b] = 1; order[++n] = b } last[b] = $1 " " $2 }
-        $4 == "START" { open[b, $5] = $0; ids[b] = ids[b] " " $5 }
+        $4 == "START" { delete step[b, $5]; open[b, $5] = $0; ids[b] = ids[b] " " $5 }
         $4 == "END"   { delete open[b, $5] }
         $4 == "STEP"  { step[b, $5] = $0 }
         $4 == "STAT"  { stat[b] = $0; k = ++ns[b]; ring[b, k] = $0 }

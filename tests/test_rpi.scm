@@ -9,7 +9,8 @@
 ;;;
 ;;; Sections that require a device node (skipped if absent):
 ;;;   GPIO:  /dev/gpiochip0   — opens line 0 as input, reads it, closes;
-;;;                             then watches it for edges and stops
+;;;                             then watches it for edges and stops. No edge
+;;;                             arrives, so the callback itself is not tested
 ;;;   I2C:   /dev/i2c-1       — opens bus, checks handle predicates, closes
 ;;;   SPI:   /dev/spidev0.0   — opens bus, checks handle predicates, closes
 ;;;   PWM:   /sys/class/pwm/pwmchip0  — export ch 0, set period+duty, close
