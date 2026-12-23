@@ -51,7 +51,7 @@ plumbing is required.
 | `stack-overflow` | The VM's value stack, call-frame stack, or exception-handler stack was exhausted, or the C stack was. If a `raise` has to leave out a `dynamic-wind` after thunk for lack of C stack, the handler gets this condition instead of the raised object | `vm.c`, `check_c_stack_depth` and `raise_unwind` (`runtime.c`) |
 | `handler-returned` | A `with-exception-handler` handler returned from a non-continuable raise (`raise`, `error`, a primitive's error); R7RS 6.11's secondary exception | `OP_HANDLER_RETURNED` (`vm.c`), `prim_with_exception_handler` (`builtins.c`) |
 | `continuation-expired` | A continuation was invoked after its `call/cc` returned and cannot be entered again (it was captured inside a `guard` body or under a C primitive that calls back; the message says which), or it was entered on another thread, under other handlers, or across a C cleanup (#443) | `cc_check_live` (`runtime.c`), called where `apply`/`eval` invoke a continuation |
-| `module-not-found` | An `import` named a library that is not in any search directory | `modules_load` (`modules.c`) |
+| `module-not-found` | An `import` or `environment` named a library that is not in any search directory, or whose C module could not be loaded | `modules_load` (`modules.c`) |
 | `interrupted` | A cross-thread interrupt request (e.g. the Jupyter kernel's `interrupt_request`) stopped a running computation | `vm.c`'s dispatch-loop safepoint, `src/interrupt.c` |
 
 Codes are pre-interned symbols (`EC_WRONG_TYPE_ARGUMENT`, etc.), declared
