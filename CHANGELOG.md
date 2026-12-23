@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Added: `(curry rpi)` opens connector pins by name.** `(gpio-open 'pin11 'output)`, `(i2c-open 'pin3)`, `(spi-open 'pin24 1000000 0)` and `(pwm-open 'pin32)` mean the same place on the connector of every supported board. A pin without the function, a function that is not enabled, and GPIO on a pin that a bus is using raise an error that says what to do. The calls with numbers are unchanged.
+
 **Added: `(curry rpi)` knows the 40-pin connector of a board.** `(rpi-board-info)` names the board, and `(rpi-pin-info 'pin11)` gives a pin's GPIO chip and line, its I2C, SPI and PWM functions, and how to enable them. There are files for the Orange Pi 5 Plus, and, not yet tested on the real boards, for the Raspberry Pi 4 Model B, 3 Model B and 3 Model B+. Another board needs one Scheme file and no C code: see "Adding a board" in `docs/reference/module-rpi.md`.
 
 **Fixed: `(cond-expand ((library (foo)) ...) (else ...))` raised when `(foo)` exists but a library it imports does not (#918).** It now chooses the next clause. This happens with a Scheme library over an optional C module that was not built, such as `(curry sync)`. Any other error in the library is still raised. "module not found" errors have the new code `module-not-found`, so an uncaught one now prints as `Error [module-not-found]: ...`.

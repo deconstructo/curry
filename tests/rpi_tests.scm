@@ -58,7 +58,7 @@
       #t)))
 
 ;;; Every procedure that the C half registers must be exported by the Scheme library,
-;;; and be the same procedure there. The names are read from the C source, whose path
+;;; and be the same procedure there, except those that also take pin names. The names are read from the C source, whose path
 ;;; CTest passes; without it this check is skipped.
 (define (c-module-names path)
   (call-with-input-file path
@@ -89,7 +89,7 @@
       (lambda (name)
         (check (string-append "rpi exports " (symbol->string name))
                (guard (e (#t 'not-exported)) (eq? (eval name api) (eval name core)))
-               #t))
+               (not (memq name '(gpio-open i2c-open spi-open pwm-open)))))
       names)))
 
 (when on-linux?

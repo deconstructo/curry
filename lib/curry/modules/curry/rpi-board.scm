@@ -17,7 +17,7 @@
     make-board board? board-name board-status board-pins board-signal board-gpio
     board-functions make-soc soc? device-tree group-selected? cells find-board
     compatible-strings gpio-chip-number
-    pwm-chip-number pin-number rpi-board-info rpi-pin-info
+    pwm-chip-number path-exists pin-number open-arguments rpi-board-info rpi-pin-info
     ṭuppi-lē'im 𒁾𒇲𒉌 ṭēm-sikkatim 𒅆𒆕)
   (begin
     ;; gpio:      signal symbol -> (device line), or #f if it is not a GPIO line.
@@ -163,10 +163,12 @@
     ;;; The kernel can number the chips differently after an update or a restart, so
     ;;; they are looked up by device name each time.
 
+    (define path-exists (make-parameter file-exists?))   ; tests supply another one
+
     (define (numbered-entry dir prefix)
       (let loop ((n 0))
         (cond ((= n 256) #f)
-              ((file-exists? (string-append dir prefix (number->string n))) n)
+              (((path-exists) (string-append dir prefix (number->string n))) n)
               (else (loop (+ n 1))))))
 
     (define (device-directory device)
@@ -196,6 +198,68 @@
                    (cons 'id (car b))
                    (cons 'status (board-status (cdr b)))))))
 
+    ;; The pin's number and the board, or an error that starts with the caller's name.
+    (define (checked-pin who pin)
+      (or (pin-number pin)
+          (error (string-append who ": expected a pin from 'pin1 to 'pin40") pin)))
+    (define (checked-board who)
+      (let ((b (this-board)))
+        (if b
+            (cdr b)
+            (error (string-append who ": there is no board file for this board; see \"Boards\" in docs/reference/module-rpi.md")
+                   (compatible-strings)))))
+
+    ;; What the open procedure of (curry rpi-core) needs to open a pin:
+    ;;   gpio -> (chip line)   i2c -> (bus)   spi -> (bus device)   pwm -> (chip channel)
+    ;; Raises if the pin has no such function or the function is not enabled now.
+    (define (open-arguments kind pin . maybe-board)
+      (define who (string-append (symbol->string kind) "-open"))
+      (define n (checked-pin who pin))
+      (define b (if (null? maybe-board) (checked-board who) (car maybe-board)))
+      (define (fail . parts)
+        (error (apply string-append who ": " (symbol->string pin) " " parts)))
+      (define (kind-name k) (cdr (assq k '((i2c . "I2C") (spi . "SPI") (pwm . "PWM")))))
+      (define (usable? f)       ; only a chip-select pin names an SPI device
+        (and (eq? (car f) kind) (or (not (eq? kind 'spi)) (pair? (list-ref f 2)))))
+      (define (on? f) ((list-ref f 4)))
+      (define (first-on fs)
+        (cond ((null? fs) #f) ((on? (car fs)) (car fs)) (else (first-on (cdr fs)))))
+      (define functions (board-functions b n))
+
+      (define (gpio)
+        (let ((line (board-gpio b n)) (used (first-on functions)))
+          (unless line (fail "is a power pin (" (board-signal b n) ")"))
+          ;; Opening it as GPIO would disconnect the function while it is in use.
+          (when used
+            (fail "is connected to " (kind-name (car used))
+                  " now; disable that first, or open the line by its numbers"))
+          (let ((chip (gpio-chip-number (car line))))
+            (unless chip (fail "belongs to " (car line) ", which this system does not have"))
+            (list chip (cadr line)))))
+
+      (define (bus)
+        (let* ((mine (let loop ((fs functions) (acc '()))
+                       (cond ((null? fs) (reverse acc))
+                             ((usable? (car fs)) (loop (cdr fs) (cons (car fs) acc)))
+                             (else (loop (cdr fs) acc)))))
+               (f (first-on mine)))
+          (cond ((null? mine)
+                 (if (and (eq? kind 'spi) (assq 'spi functions))
+                     (fail "is a clock or data line of SPI; name the chip-select pin")
+                     (fail "has no " (kind-name kind) " function on this board"
+                           (if (eq? kind 'spi) " that selects a device" ""))))
+                ((not f)
+                 (fail "has " (kind-name kind) ", but it is not enabled: " (list-ref (car mine) 3)))
+                ((eq? kind 'i2c) (list (cadr f)))
+                ((eq? kind 'spi) (list (cadr f) (cadr (list-ref f 2))))
+                (else
+                  (let ((chip (pwm-chip-number (cadr f))))
+                    (unless chip
+                      (fail "has PWM enabled, but the system shows no PWM chip for " (cadr f)))
+                    (list chip (list-ref f 2)))))))
+
+      (if (eq? kind 'gpio) (gpio) (bus)))
+
     ;; (rpi-pin-info 'pin11) -> alist:
     ;;   (signal . "GPIO1_A4")  the board maker's name of the line, or "3.3V", "GND"...
     ;;   (gpio 1 4)             arguments for gpio-open, or (gpio . #f)
@@ -203,12 +267,8 @@
     ;; HOW is the symbol enabled if the function is connected to this pin now, or else
     ;; a string that says how to enable it. CHIP is #f if it is not enabled.
     (define (rpi-pin-info pin)
-      (let ((n (pin-number pin)) (b (this-board)))
-        (unless n (error "rpi-pin-info: expected a pin from 'pin1 to 'pin40" pin))
-        (unless b
-          (error "rpi-pin-info: there is no board file for this board; see \"Boards\" in docs/reference/module-rpi.md"
-                 (compatible-strings)))
-        (let* ((b (cdr b)) (signal (board-signal b n)) (gpio (board-gpio b n))
+      (let ((n (checked-pin "rpi-pin-info" pin)) (b (checked-board "rpi-pin-info")))
+        (let* ((signal (board-signal b n)) (gpio (board-gpio b n))
                (chip (and gpio (gpio-chip-number (car gpio)))))
           (list (cons 'pin pin)
                 (cons 'signal (if (symbol? signal) (symbol->string signal) signal))
