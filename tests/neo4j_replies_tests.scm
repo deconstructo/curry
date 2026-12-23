@@ -142,11 +142,22 @@
   (lambda (db)
     (check-error "FAILURE on PULL" "no good" (lambda () (query db)))
     (check "after FAILURE on PULL" (query db) answer)))
-(with-server "IGNORED on PULL" (append (list (list fields-n) (list ignored)) good)
-  (list RUN PULL RUN PULL BYE)
+(with-server "IGNORED on PULL" (append (list (list fields-n) (list ignored) (list ok)) good)
+  (list RUN PULL RESET RUN PULL BYE)
   (lambda (db)
     (check-error "IGNORED on PULL raises" "ignored" (lambda () (query db)))
     (check "after IGNORED on PULL" (query db) answer)))
+;; The server is then waiting for PULL, and would refuse another RUN
+(with-server "bad reply to RUN" (append (list (list (message #xB1 #x70 #xC7)) (list ok)) good)
+  (list RUN RESET RUN PULL BYE)
+  (lambda (db)
+    (check-error "a reply to RUN that cannot be decoded" "unknown PackStream marker" (lambda () (query db)))
+    (check "after a bad reply to RUN" (query db) answer)))
+(with-server "RESET without an answer" (list (list failure) 'close)
+  (list RUN)
+  (lambda (db)
+    (check-error "the first error is the one reported" "no good" (lambda () (query db)))
+    (check-error "RESET failed, so the connection is refused" "connect again" (lambda () (query db)))))
 (with-server "keep-alive" (list (list (bytevector 0 0 0 0) fields-n) (list (record 42) (bytevector 0 0) ok))
   (list RUN PULL BYE)
   (lambda (db) (check "empty chunks between messages are passed over" (query db) answer)))
@@ -178,6 +189,25 @@
         (neo4j-commit tx2)
         (check-error "a query in a committed transaction" "no transaction is open" (lambda () (query tx2)))))))
 
+(with-server "bad reply to COMMIT"
+  (list (list ok) (list (message #xB1 #x70 #xC7)) (list ok))
+  (list BEGIN-TX COMMIT RESET BYE)
+  (lambda (db)
+    (let ((tx (neo4j-begin-tx db)))
+      (check-error "a reply to COMMIT that cannot be decoded" "unknown PackStream marker" (lambda () (neo4j-commit tx)))
+      (check-error "a query after it is not run on its own" "ended this transaction" (lambda () (query tx))))))
+(with-server "two transactions"
+  (append (list (list ok) (list failure) (list ok) (list ok)) good (list (list ok)))
+  (list BEGIN-TX RUN RESET BEGIN-TX RUN PULL COMMIT BYE)
+  (lambda (db)
+    (let* ((tx1 (neo4j-begin-tx db))
+           (failed (guard (e (#t 'raised)) (query tx1)))
+           (tx2 (neo4j-begin-tx db)))
+      (check-error "an old handle does not commit the next transaction" "later one" (lambda () (neo4j-commit tx1)))
+      (check-error "nor roll it back" "later one" (lambda () (neo4j-rollback tx1)))
+      (check-error "nor run a query in it" "later one" (lambda () (query tx1)))
+      (check "the new transaction works" (query tx2) answer)
+      (neo4j-commit tx2))))
 (with-server "undecodable reply in a transaction"
   (list (list ok) (list fields-n) (list (record #xC7) ok) (list ok))
   (list BEGIN-TX RUN PULL RESET BYE)
@@ -187,9 +217,22 @@
       (check-error "the transaction is over" "ended this transaction" (lambda () (neo4j-commit tx)))
       (neo4j-rollback tx))))
 
+;;; ── A connection that is refused ─────────────────────────────────────
+
+(let ((server (thread-start! (make-thread
+                (lambda ()
+                  (let* ((ports (tcp-accept listener)) (in (car ports)) (out (cdr ports)))
+                    (read-bytevector 20 in)
+                    (write-bytevector (bytevector 0 0 4 4) out) (flush-output-port out)
+                    (read-tag in)
+                    (write-bytevector failure out) (flush-output-port out)
+                    (let ((next (read-tag in))) (close-port out) (close-port in) next)))))))
+  (check-error "a refused login raises" "no good" (lambda () (neo4j-connect "127.0.0.1" port)))
+  (check "and closes the socket" (thread-join! server) 'eof))
+
 ;;; ── Sizes ───────────────────────────────────────────────────────────
 
-(define (shared k) (let loop ((i 0) (v 1)) (if (= i k) v (loop (+ i 1) (list v v)))))
+(define (shared k) (let loop ((i 0) (v (make-string 1000000 #\a))) (if (= i k) v (loop (+ i 1) (list v v)))))
 (with-server "shared parameter" good (list RUN PULL BYE)
   (lambda (db)
     (check-error "a parameter of 2^60 parts" "larger than 256 MB"

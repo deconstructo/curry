@@ -41,6 +41,7 @@
 #include <curry.h>
 #include <curry_checked_args.h>
 #include "gc.h"
+#include "eval.h"    /* wind_push_cleanup, SCM_PROTECT */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,9 +94,10 @@ typedef struct {
     size_t  nlen, npos;
     int     bolt_major, bolt_minor;
     bool    broken;   /* a message was cut off part-way: where the next one starts is unknown */
-    bool    failed;   /* the server answered FAILURE, and ignores requests until RESET */
+    bool    busy;     /* a request was sent and has not ended well: RESET is needed */
     int     pending;  /* requests whose last reply (SUCCESS, FAILURE, IGNORED) is unread */
     enum { TX_NONE, TX_OPEN, TX_LOST } tx;  /* TX_LOST: an error ended it, not the program */
+    intptr_t tx_serial;                     /* number of the newest transaction */
 } NeoConn;
 
 /* Largest message sent or accepted. A parameter whose parts are shared grows to 2^n
@@ -104,15 +106,16 @@ typedef struct {
 
 /* The core makes and checks the handle (curry_handle_*): the pointer is accepted only
  * if neo4j-connect made it and neo4j-disconnect has not released it (#165, #828). A
- * transaction handle is an alias of its connection's: it is good while the
- * connection is. */
-static curry_val conn_box(NeoConn *c, int is_tx) {
-    return is_tx ? curry_handle_alias("neo4j-tx", c) : curry_handle_make("neo4j-conn", c);
+ * transaction handle is an alias of its connection's with the transaction's number:
+ * it is good while the connection is, and tx_check compares the number. */
+static curry_val tx_box(NeoConn *c) {
+    return curry_make_pair(curry_handle_alias("neo4j-tx", c), curry_make_fixnum(c->tx_serial));
 }
+static bool is_tx(curry_val v) { return curry_is_pair(v) && curry_is_fixnum(curry_cdr(v)); }
 
 static NeoConn *conn_unbox(curry_val v, const char *ctx) {
     if (curry_handle_is(v, "neo4j-conn")) return (NeoConn *)curry_handle_get(v, "neo4j-conn", ctx);
-    return (NeoConn *)curry_handle_get_via(v, "neo4j-tx", "neo4j-conn", ctx);
+    return (NeoConn *)curry_handle_get_via(is_tx(v) ? curry_car(v) : curry_nil(), "neo4j-tx", "neo4j-conn", ctx);
 }
 
 /* ---- Network I/O --------------------------------------------------------*/
@@ -317,7 +320,7 @@ static void ps_from_scheme(PSBuf *b, curry_val v) { ps_from_scheme_d(b, v, 0); }
 /* Send a complete message wrapped in Bolt chunks. The connection counts as broken
  * until all of it is sent. */
 static void bolt_send(NeoConn *c, PSBuf *msg) {
-    c->broken = true;
+    c->busy = c->broken = true;
     size_t off = 0;
     while (off < msg->len) {
         size_t chunk = msg->len - off;
@@ -625,10 +628,6 @@ static uint8_t *bolt_recv_raw(NeoConn *c, size_t *mlen) {
         curry_error("neo4j: the server sent something that is not a Bolt reply");
     }
     if (type != BOLT_RECORD) c->pending--;
-    if (type == BOLT_FAILURE) {
-        c->failed = true;
-        if (c->tx == TX_OPEN) c->tx = TX_LOST;
-    }
     return raw;
 }
 
@@ -644,35 +643,53 @@ static BoltMsg bolt_recv_msg(NeoConn *c) {
     return m;
 }
 
-/* Called before each request. An earlier error can have left replies unread, or the
- * server waiting for RESET: send RESET and pass over what is left, up to its answer.
- * The next request would otherwise take those replies for its own (#902). RESET also
- * ends an open transaction. */
-static void bolt_ready(NeoConn *c) {
-    if (!c->broken && (c->failed || c->pending > 0)) {
-        PSBuf reset = {0};
-        ps_struct_hdr(&reset, 0x0F, 0);
-        if (c->tx == TX_OPEN) c->tx = TX_LOST;
-        bolt_send(c, &reset);
-        uint8_t type = 0;
-        while (c->pending > 0) {
-            size_t mlen;
-            type = bolt_recv_raw(c, &mlen)[1];
-        }
-        c->failed = false;
-        if (type != BOLT_SUCCESS) c->broken = true;
+/* RESET ends whatever the server was doing, an open transaction included. It answers
+ * the requests before it first: pass over those replies, or the next request would
+ * take them for its own (#902). */
+static void bolt_reset(NeoConn *c) {
+    PSBuf reset = {0};
+    ps_struct_hdr(&reset, 0x0F, 0);
+    bolt_send(c, &reset);
+    uint8_t type = 0;
+    while (c->pending > 0) {
+        size_t mlen;
+        type = bolt_recv_raw(c, &mlen)[1];
     }
-    if (c->broken)
-        curry_error("neo4j: an earlier error left this connection unusable; disconnect and connect again");
+    if (type != BOLT_SUCCESS) curry_error("neo4j: RESET failed");
 }
 
-/* RUN and COMMIT in a transaction that an error has ended must not reach the server:
- * RUN would be done, and committed, on its own. */
-static void tx_check_open(NeoConn *c, const char *ctx) {
-    if (c->tx == TX_LOST)
-        curry_error("%s: an earlier error ended this transaction, and its changes were undone", ctx);
-    if (c->tx == TX_NONE)
-        curry_error("%s: no transaction is open", ctx);
+/* Runs when a request is left, whether it returned or an error was raised. */
+static void request_cleanup(void *arg) {
+    NeoConn *c = arg;
+    if (!c->busy) return;
+    if (c->tx == TX_OPEN) c->tx = TX_LOST;
+    if (!c->broken) {
+        ExnHandler h;   /* the error being raised is the one to report */
+        SCM_PROTECT(h, bolt_reset(c), c->broken = true);
+    }
+    c->busy = false;
+}
+
+/* Every request is between these two. */
+static WindFrame *request_begin(NeoConn *c) {
+    request_cleanup(c);   /* a handler that runs before the stack unwinds can come here first */
+    if (c->broken)
+        curry_error("neo4j: an earlier error left this connection unusable; disconnect and connect again");
+    return wind_push_cleanup(request_cleanup, c);
+}
+static void request_end(NeoConn *c, WindFrame *wf) {
+    c->busy = false;
+    wind_pop_cleanup(wf);
+}
+
+/* v is what the caller gave: a transaction handle, or its connection's. A request for a
+ * transaction that is over must not reach the server: a query would be done, and
+ * committed, on its own, or be part of the next transaction. */
+static void tx_check(NeoConn *c, curry_val v, const char *ctx) {
+    if (is_tx(v) && curry_fixnum(curry_cdr(v)) != c->tx_serial)
+        curry_error("%s: this transaction has ended, and a later one was started", ctx);
+    if (c->tx == TX_LOST) curry_error("%s: an earlier error ended this transaction", ctx);
+    if (c->tx == TX_NONE) curry_error("%s: no transaction is open", ctx);
 }
 
 /* Raise the server's message, "neo4j: code: message". */
@@ -708,6 +725,23 @@ static curry_val alist_get(curry_val alist, const char *key) {
     return curry_make_bool(false);
 }
 
+static void conn_close(NeoConn *c) {
+#ifdef HAVE_NEO4J_TLS
+    if (c->ssl) {
+        if (!c->broken) SSL_shutdown(c->ssl);
+        SSL_free(c->ssl);
+        SSL_CTX_free(c->ssl_ctx);
+    }
+#endif
+    sock_close(c->fd);
+    free(c);
+}
+/* On leaving bolt_connect: arg points to the connection, or to NULL once it is good */
+static void connect_cleanup(void *arg) {
+    NeoConn *c = *(NeoConn **)arg;
+    if (c) { c->broken = true; conn_close(c); }
+}
+
 /* ---- Bolt handshake + connect -------------------------------------------*/
 
 static NeoConn *bolt_connect(const char *host, int port,
@@ -724,14 +758,14 @@ static NeoConn *bolt_connect(const char *host, int port,
 
     sock_t fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd == SOCK_INVALID) { freeaddrinfo(res); curry_error("neo4j-connect: socket()"); }
+#ifdef SO_NOSIGPIPE
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
+#endif
     if (connect(fd, res->ai_addr, (socklen_t)res->ai_addrlen) != 0) {
         sock_close(fd); freeaddrinfo(res);
         curry_error("neo4j-connect: connect to %s:%d: %s", host, port, strerror(errno));
     }
     freeaddrinfo(res);
-#ifdef SO_NOSIGPIPE
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
-#endif
 
     NeoConn *c = calloc(1, sizeof(NeoConn));
     if (!c) { sock_close(fd); curry_error("neo4j-connect: out of memory"); }
@@ -780,6 +814,9 @@ static NeoConn *bolt_connect(const char *host, int port,
 #endif
     }
 
+    NeoConn *unfinished = c;   /* an error from here on closes it */
+    WindFrame *wf = wind_push_cleanup(connect_cleanup, &unfinished);
+
     /* Bolt handshake: magic + 4 version proposals */
     static const uint8_t handshake[20] = {
         0x60, 0x60, 0xB0, 0x17,   /* magic preamble */
@@ -794,13 +831,7 @@ static NeoConn *bolt_connect(const char *host, int port,
     uint8_t ver[4];
     for (int i = 0; i < 4; i++) ver[i] = net_byte(c);
     int major = ver[3], minor = ver[2];
-    if (major == 0) {
-#ifdef HAVE_NEO4J_TLS
-        if (c->ssl) { SSL_free(c->ssl); SSL_CTX_free(c->ssl_ctx); }
-#endif
-        sock_close(fd); free(c);
-        curry_error("neo4j-connect: no compatible Bolt version");
-    }
+    if (major == 0) curry_error("neo4j-connect: no compatible Bolt version");
     c->bolt_major = major;
     c->bolt_minor = minor;
 
@@ -808,17 +839,9 @@ static NeoConn *bolt_connect(const char *host, int port,
     PSBuf msg = {0};
     build_hello(&msg, user, password, major, minor);
     bolt_send(c, &msg);
-    /* bolt_expect_success raises directly (curry_error/longjmp) on a
-     * FAILURE reply (e.g. bad credentials) without returning to this
-     * frame, so a failure here leaks c (and, for a TLS connection, the
-     * SSL session and context) rather than reaching fn_disconnect's
-     * cleanup — a real but low-severity gap (bounded per failed connect
-     * attempt, not attacker-amplifiable) that would need this file's
-     * error handling restructured around a C-level unwind-safe cleanup
-     * to close fully; not attempted here. */
     bolt_expect_success(c);
 
-    /* LOGON for Bolt 5.1+ (same leak-on-failure caveat as HELLO above) */
+    /* LOGON for Bolt 5.1+ */
     bool needs_logon = (major > 5) || (major == 5 && minor >= 1);
     if (needs_logon) {
         PSBuf lmsg = {0};
@@ -827,6 +850,9 @@ static NeoConn *bolt_connect(const char *host, int port,
         bolt_expect_success(c);
     }
 
+    c->busy = false;
+    unfinished = NULL;
+    wind_pop_cleanup(wf);
     return c;
 }
 
@@ -837,7 +863,7 @@ static NeoConn *bolt_connect(const char *host, int port,
  * Field names come from the SUCCESS response after RUN.
  * Each RECORD becomes an alist ((fieldname . value) ...).
  */
-static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_alist, bool in_tx) {
+static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_alist, curry_val handle) {
     /* Count params */
     curry_val params = ps_snapshot(params_alist);   /* #892: the header's count */
     int nparams = (int)curry_vector_length(params);
@@ -860,8 +886,8 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
     }
     /* metadata (empty) */
     ps_map_hdr(run, 0);
-    bolt_ready(c);
-    if (in_tx) tx_check_open(c, "neo4j-run");
+    WindFrame *wf = request_begin(c);
+    if (is_tx(handle)) tx_check(c, handle, "neo4j-run");
     bolt_send(c, run);
 
     /* Read SUCCESS from RUN to get field names */
@@ -914,6 +940,8 @@ static curry_val neo4j_exec(NeoConn *c, const char *cypher, curry_val params_ali
         rows = curry_make_pair(rrow, rows);
     }
 
+    request_end(c, wf);
+
     /* Reverse rows (we built them in reverse) */
     curry_val result = curry_nil();
     while (curry_is_pair(rows)) { result = curry_make_pair(curry_car(rows), result); rows = curry_cdr(rows); }
@@ -929,7 +957,7 @@ static curry_val fn_connect(int ac, curry_val *av, void *ud) {
     const char *user     = (ac >= 4 && curry_is_string(av[2])) ? checked_string(av[2], 3, "neo4j-connect") : "neo4j";
     const char *password = (ac >= 4 && curry_is_string(av[3])) ? checked_string(av[3], 4, "neo4j-connect") : "";
     NeoConn *c = bolt_connect(host, port, user, password, false, NULL);
-    return conn_box(c, 0);
+    return curry_handle_make("neo4j-conn", c);
 }
 
 #ifdef HAVE_NEO4J_TLS
@@ -941,7 +969,7 @@ static curry_val fn_connect_tls(int ac, curry_val *av, void *ud) {
     const char *password = (ac >= 4 && curry_is_string(av[3])) ? checked_string(av[3], 4, "neo4j-connect-tls") : "";
     const char *ca_cert  = (ac >= 5 && curry_is_string(av[4])) ? checked_string(av[4], 5, "neo4j-connect-tls") : NULL;
     NeoConn *c = bolt_connect(host, port, user, password, true, ca_cert);
-    return conn_box(c, 0);
+    return curry_handle_make("neo4j-conn", c);
 }
 #endif
 
@@ -958,15 +986,7 @@ static curry_val fn_disconnect(int ac, curry_val *av, void *ud) {
 #endif
         { ssize_t n = sock_write(c->fd, (const char *)bye, sizeof bye); (void)n; }
     }
-#ifdef HAVE_NEO4J_TLS
-    if (c->ssl) {
-        SSL_shutdown(c->ssl);
-        SSL_free(c->ssl);
-        SSL_CTX_free(c->ssl_ctx);
-    }
-#endif
-    sock_close(c->fd);
-    free(c);
+    conn_close(c);
     return curry_void();
 }
 
@@ -975,7 +995,7 @@ static curry_val fn_run(int ac, curry_val *av, void *ud) {
     NeoConn *c       = conn_unbox(av[0], "neo4j-run");
     const char *cyph = checked_string(av[1], 2, "neo4j-run");
     curry_val params = (ac >= 3) ? av[2] : curry_nil();
-    return neo4j_exec(c, cyph, params, !curry_handle_is(av[0], "neo4j-conn"));
+    return neo4j_exec(c, cyph, params, av[0]);
 }
 
 static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
@@ -984,23 +1004,26 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     PSBuf begin = {0};
     ps_struct_hdr(&begin, 0x11, 1);
     ps_map_hdr(&begin, 0);  /* empty metadata */
-    bolt_ready(c);
+    WindFrame *wf = request_begin(c);
     if (c->tx == TX_OPEN) curry_error("neo4j-begin-tx: a transaction is already open");
     bolt_send(c, &begin);
     bolt_expect_success(c);
     c->tx = TX_OPEN;
-    return conn_box(c, 1);
+    c->tx_serial++;
+    request_end(c, wf);
+    return tx_box(c);
 }
 
 static curry_val fn_commit(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-commit");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x12, 0);
-    bolt_ready(c);
-    tx_check_open(c, "neo4j-commit");
+    WindFrame *wf = request_begin(c);
+    tx_check(c, av[0], "neo4j-commit");
     bolt_send(c, &msg);
     bolt_expect_success(c);
     c->tx = TX_NONE;
+    request_end(c, wf);
     return curry_void();
 }
 
@@ -1008,12 +1031,17 @@ static curry_val fn_rollback(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     NeoConn *c = conn_unbox(av[0], "neo4j-rollback");
     PSBuf msg = {0}; ps_struct_hdr(&msg, 0x13, 0);
-    bolt_ready(c);
-    if (c->tx == TX_LOST) { c->tx = TX_NONE; return curry_void(); }  /* already undone */
-    tx_check_open(c, "neo4j-rollback");
+    WindFrame *wf = request_begin(c);
+    if (c->tx == TX_LOST && !(is_tx(av[0]) && curry_fixnum(curry_cdr(av[0])) != c->tx_serial)) {
+        c->tx = TX_NONE;   /* already undone */
+        request_end(c, wf);
+        return curry_void();
+    }
+    tx_check(c, av[0], "neo4j-rollback");
     bolt_send(c, &msg);
     bolt_expect_success(c);
     c->tx = TX_NONE;
+    request_end(c, wf);
     return curry_void();
 }
 
