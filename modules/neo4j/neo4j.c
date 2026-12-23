@@ -781,7 +781,7 @@ static NeoConn *bolt_connect(const char *host, int port,
     sock_t fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd == SOCK_INVALID) { freeaddrinfo(res); curry_error("neo4j-connect: socket()"); }
     /* A message is several small writes: without this TCP can hold back the last ones
-     * until the server confirms the first, about 40 ms for each query. */
+     * until the server confirms the first, about 40 ms for each message. */
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&(int){1}, sizeof(int));
 #ifdef SO_NOSIGPIPE
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
