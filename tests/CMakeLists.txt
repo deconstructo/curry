@@ -750,7 +750,7 @@ if(BUILD_MODULE_RPI AND TARGET curry_rpi)
     # rpi_tests.scm: hardware-free simulation tests + API surface check (Linux)
     add_test(NAME rpi COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/rpi_tests.scm)
     set_tests_properties(rpi PROPERTIES
-        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+        ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH};CURRY_RPI_SOURCE=${CMAKE_SOURCE_DIR}/modules/rpi/rpi.c")
     # test_rpi.scm: smoke tests that open real device nodes (skipped if absent)
     add_test(NAME rpi_hw COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/test_rpi.scm)
     set_tests_properties(rpi_hw PROPERTIES

@@ -1069,6 +1069,11 @@ if(BUILD_MODULE_RPI)
       message(FATAL_ERROR "BUILD_MODULE_RPI requires libgpiod: sudo apt install libgpiod-dev")
     endif()
   endif()
+  # As for sync above: the C half is (curry rpi-core), under the Scheme library
+  # lib/curry/modules/curry/rpi.scm, and an old rpi.so would hide that library.
+  set_target_properties(curry_rpi PROPERTIES OUTPUT_NAME "rpi-core")
+  add_custom_command(TARGET curry_rpi POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove -f "${CMAKE_BINARY_DIR}/mods/curry/rpi.so")
 endif()
 
 # ---- Tests ----
