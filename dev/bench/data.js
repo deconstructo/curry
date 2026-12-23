@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798008236694,
+  "lastUpdate": 1798008668526,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37550,6 +37550,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 103.564,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6120ec685c79ba88241b14a687036a16540d115d",
+          "message": "Merge pull request #926 from deconstructo/fix/ffi-897-905-906\n\nffi: copy the caller's type lists, no leaks on errors, and safe calls from several threads",
+          "timestamp": "2026-12-23T17:50:19+11:00",
+          "tree_id": "21f1b7a2f21f9ab7c99de420e6a38d691c163813",
+          "url": "https://github.com/deconstructo/curry/commit/6120ec685c79ba88241b14a687036a16540d115d"
+        },
+        "date": 1798008666534,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 14.077,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.353,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 126.736,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 126.305,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 48.602,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 69.193,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 57.366,
             "unit": "ms"
           }
         ]
