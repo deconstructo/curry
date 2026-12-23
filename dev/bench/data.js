@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797991984490,
+  "lastUpdate": 1797996492747,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37314,6 +37314,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 96.259,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cee09201b8e6401ba9cc78ce6173b1e3c0b08e8f",
+          "message": "Merge pull request #916 from deconstructo/feat/rpi-gpiod2\n\nrpi: libgpiod 2.x support; gpio-watch runs Scheme callbacks safely",
+          "timestamp": "2026-12-23T14:27:09+11:00",
+          "tree_id": "b56908133512a42d8e9336f81a0023110eb472d0",
+          "url": "https://github.com/deconstructo/curry/commit/cee09201b8e6401ba9cc78ce6173b1e3c0b08e8f"
+        },
+        "date": 1797996490740,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 22.438,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 8.456,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 182.878,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 232.646,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 71.907,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 114.774,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 106.17,
             "unit": "ms"
           }
         ]
