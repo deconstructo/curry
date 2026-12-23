@@ -852,3 +852,9 @@ if(HANDLE_MODS)
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/module_handles_test.sh $<TARGET_FILE:curry> ${HANDLE_MODS})
     set_tests_properties(module_handles PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
+
+# The installed program: see install_check.cmake
+add_test(NAME install COMMAND ${CMAKE_COMMAND}
+    -DBUILD=${CMAKE_BINARY_DIR} -DBINDIR=${CMAKE_INSTALL_BINDIR} -DCONFIG=$<CONFIG>
+    -DMODULE=$<$<TARGET_EXISTS:curry_json>:json>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
