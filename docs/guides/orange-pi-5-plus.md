@@ -12,7 +12,7 @@ libgpiod 1.6.3. Another image may use other file names or numbers.
 ## 1. Build
 
 ```bash
-sudo apt install build-essential cmake pkg-config libgc-dev libgmp-dev libmpfr-dev libreadline-dev libgpiod-dev
+sudo apt install build-essential cmake pkg-config libgc-dev libgmp-dev libmpfr-dev libreadline-dev libssl-dev libgpiod-dev i2c-tools
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_MODULE_RPI=ON
 cmake --build build -j$(nproc)
 ```
@@ -72,17 +72,21 @@ PWM0 was enabled and `pwmchip2` after. Look at the address, not the number.
 
 ## 4. Permissions
 
-GPIO and I2C belong to the groups `gpio` and `i2c`. Join them, then log out and in:
+Access goes through the groups `gpio` and `i2c`. The package `i2c-tools` sets up the
+second one. Create `gpio` if it does not exist, join both, then log out and in:
 
 ```bash
+sudo groupadd -f -r gpio
 sudo usermod -aG gpio,i2c $USER
 ```
 
-SPI and PWM are writable only by root until udev rules change that. These rules give
-them to the group `gpio`:
+GPIO, SPI and PWM are writable only by root until udev rules change that. These rules
+give them to the group `gpio`:
 
 ```bash
 sudo tee /etc/udev/rules.d/99-curry-spi-pwm.rules > /dev/null <<'EOF'
+SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
+
 # SPI0, chip select 0
 SUBSYSTEM=="spidev", KERNEL=="spidev0.0", GROUP="gpio", MODE="0660"
 
@@ -92,19 +96,18 @@ SUBSYSTEM=="spidev", KERNEL=="spidev0.0", GROUP="gpio", MODE="0660"
 SUBSYSTEM=="pwm", KERNEL=="pwmchip*", KERNELS=="fd8b0000.pwm", ACTION=="add|change", RUN+="/bin/sh -c 'cd /sys%p && chgrp gpio export unexport && chmod g+w export unexport; if [ -d pwm0 ]; then cd pwm0 && chgrp gpio period duty_cycle polarity enable && chmod g+w period duty_cycle polarity enable; fi'"
 EOF
 sudo udevadm control --reload
-sudo udevadm trigger --action=add /dev/spidev0.0
-sudo udevadm trigger --action=add --subsystem-match=pwm
-ls -l /dev/spidev0.0 /sys/class/pwm/pwmchip*/export
+sudo udevadm trigger --settle --action=add --subsystem-match=gpio --subsystem-match=spidev --subsystem-match=pwm
+ls -l /dev/gpiochip* /dev/spidev0.0 /sys/class/pwm/pwmchip*/export
 ```
 
-`/dev/spidev0.0` and one of the `export` files should now show the group `gpio`. The
+The `gpiochip` devices, `/dev/spidev0.0` and one of the `export` files should now show the group `gpio`. The
 rules also apply after each restart.
 
 ## 5. Numbering
 
 | Interface | On this board | Example |
 |---|---|---|
-| GPIO | Bank N is `/dev/gpiochipN`. Line = 8 × group + number, with A = 0, B = 1, C = 2, D = 3 | GPIO1_B2 is `(gpio-open 1 10 'input)` |
+| GPIO | Bank N is `/dev/gpiochipN`. Line = 8 × group + number, with A = 0, B = 1, C = 2, D = 3 | GPIO1_D3 is `(gpio-open 1 27 'input)` |
 | I2C | `/dev/i2c-N` | `(i2c-open 1)` |
 | SPI | `/dev/spidev0.0` | `(spi-open 0 0 1000000 0)` |
 | PWM | The chip that points to `fd8b0000.pwm`, channel 0 | `(pwm-open 0 0)` |
@@ -142,5 +145,5 @@ disk in another computer and restore the copy there.
 | `spi-open: cannot open /dev/spidev0.0: No such file or directory` | The SPI overlay is not enabled (step 3) |
 | `spi-open: ... Permission denied` | The udev rule is missing (step 4) |
 | `pwm-open: cannot export channel ... Permission denied` | The udev rule is missing (step 4), or this is not the chip `fd8b0000.pwm` |
-| `pwm-open: no permission to write the files in ...` | The rule covers `export` but not the channel's files |
+| `pwm-open: cannot write the files in ... Permission denied` | The rule covers `export` but not the channel's files |
 | `pwm-open: ... in use by a kernel driver` | This chip is the fan or the backlight; look at the addresses (step 3) |

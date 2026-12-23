@@ -521,15 +521,18 @@ static int pwm_write(const char *path, const char *val) {
     return (n < 0) ? -1 : 0;
 }
 
-/* Whether this process may write the files that pwm-set! and pwm-enable! use. */
-static int pwm_writable(const char *base) {
+/* 0 if the files that pwm-set! and pwm-enable! use can be opened for writing, or the
+ * errno. open(), not access(): access() ignores a capability of a non-root process. */
+static int pwm_write_error(const char *base) {
     static const char *const files[] = { "period", "duty_cycle", "enable" };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
         char path[128];
         snprintf(path, sizeof(path), "%s/%s", base, files[i]);
-        if (access(path, W_OK) != 0) return 0;
+        int fd = open(path, O_WRONLY | O_CLOEXEC);
+        if (fd < 0) return errno;
+        close(fd);
     }
-    return 1;
+    return 0;
 }
 
 /* (pwm-open chip-num channel-num) → pwm-handle */
@@ -574,18 +577,19 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
     /* The kernel creates the channel's files writable by root only; a udev rule changes
      * that a moment later. Wait for it, up to a second, or the pwm-set! that follows
      * fails with "Permission denied" (#914). */
-    int writable = pwm_writable(base);
-    for (int i = 0; i < 100 && !writable; i++) {
+    int denied = pwm_write_error(base);
+    for (int i = 0; i < 100 && denied == EACCES; i++) {
         nanosleep(&(struct timespec){0, 10000000}, NULL);
-        writable = pwm_writable(base);
+        denied = pwm_write_error(base);
     }
-    if (!writable) {
+    if (denied != 0) {
         if (exported) {   /* leave the chip as it was found */
             char unexport[64];
             snprintf(unexport, sizeof(unexport), "/sys/class/pwm/pwmchip%d/unexport", chip);
             pwm_write(unexport, chval);
         }
-        curry_error("pwm-open: no permission to write the files in %s (a udev rule can grant it)", base);
+        curry_error("pwm-open: cannot write the files in %s: %s%s", base, strerror(denied),
+                    denied == EACCES ? " (a udev rule can grant it)" : "");
     }
 
     PwmHandle *h = malloc(sizeof(PwmHandle));

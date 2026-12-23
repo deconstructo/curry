@@ -25,8 +25,8 @@ Any board running a 64-bit or 32-bit Linux kernel with the standard
 ```bash
 sudo apt update
 sudo apt install \
-    build-essential cmake \
-    libgc-dev libgmp-dev libmpfr-dev \
+    build-essential cmake pkg-config \
+    libgc-dev libgmp-dev libmpfr-dev libssl-dev \
     libgpiod-dev \
     libreadline-dev
 ```
@@ -35,7 +35,7 @@ Optional modules also available on Pi:
 
 ```bash
 sudo apt install \
-    libsqlite3-dev libssl-dev \
+    libsqlite3-dev \
     libcurl4-openssl-dev \
     libgit2-dev libpng-dev libjpeg-dev \
     libpaho-mqtt-dev
@@ -70,14 +70,14 @@ system does not have one, this rule gives PWM to the group `gpio`:
 
 ```bash
 # /etc/udev/rules.d/99-pwm.rules
-SUBSYSTEM=="pwm", KERNEL=="pwmchip*", ACTION=="add|change", RUN+="/bin/sh -c 'chgrp -R gpio /sys%p && chmod -R g=u /sys%p'"
+SUBSYSTEM=="pwm", KERNEL=="pwmchip*", ACTION=="add|change", RUN+="/bin/sh -c 'cd /sys%p && for f in export unexport pwm[0-9]*/period pwm[0-9]*/duty_cycle pwm[0-9]*/polarity pwm[0-9]*/enable; do if [ -e $$f ]; then chgrp gpio $$f && chmod g+w $$f; fi; done'"
 ```
 
 Then load it:
 
 ```bash
 sudo udevadm control --reload
-sudo udevadm trigger --action=add --subsystem-match=pwm
+sudo udevadm trigger --settle --action=add --subsystem-match=pwm
 ```
 
 ---
@@ -262,7 +262,7 @@ chmod +x blink.scm
 | `cannot open /dev/i2c-1` | I2C not enabled or not in i2c group | `raspi-config` → enable I2C; `usermod -aG i2c` |
 | `cannot open /dev/spidev0.0` | SPI not enabled | `raspi-config` → enable SPI |
 | `cannot export channel ... Permission denied` | `/sys/class/pwm` is writable only by root | Run with `sudo`, or see the udev rule in section 3 |
-| `pwm-open: no permission to write the files in ...` | The udev rule covers `export` but not the channel's files | Use the rule in section 3 |
+| `pwm-open: cannot write the files in ... Permission denied` | The udev rule covers `export` but not the channel's files | Use the rule in section 3 |
 | `channel ... is in use by a kernel driver` | A fan or backlight uses this PWM output | Use another PWM chip |
 | `cannot export channel ... No such file or directory` | PWM overlay not loaded | Add `dtoverlay=pwm` to `/boot/firmware/config.txt`, reboot |
 | `line request failed: Device or resource busy` | Another process holds the GPIO line | Check `gpioinfo` for claimed lines |
