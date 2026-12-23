@@ -10,16 +10,17 @@ file(REMOVE_RECURSE "${prefix}")
 unset(ENV{DESTDIR})
 unset(ENV{CURRY_MODULE_PATH})
 unset(ENV{LD_LIBRARY_PATH})
-# cmake replaces the list of files of a real install: keep it
+# cmake writes a list of the installed files. Move that of a real install away for the
+# moment; after "sudo cmake --install" it belongs to root and could not be written.
 set(list "${BUILD}/install_manifest.txt")
 if(EXISTS "${list}")
-  file(READ "${list}" old_list)
+  file(RENAME "${list}" "${list}.kept")
 endif()
 execute_process(COMMAND ${CMAKE_COMMAND} --install "${BUILD}" --prefix "${prefix}" --config "${CONFIG}"
   RESULT_VARIABLE status OUTPUT_QUIET)
 file(REMOVE "${list}")
-if(DEFINED old_list)
-  file(WRITE "${list}" "${old_list}")
+if(EXISTS "${list}.kept")
+  file(RENAME "${list}.kept" "${list}")
 endif()
 if(status)
   message(FATAL_ERROR "the install step failed")

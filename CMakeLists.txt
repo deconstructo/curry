@@ -1113,6 +1113,9 @@ install(FILES README.md LICENSE
         DESTINATION ${CMAKE_INSTALL_DOCDIR})
 
 # ---- Packaging (CPack / .deb) ----
+#
+# For packages that go to other computers, configure with
+# -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=OFF, or they carry this computer's library paths.
 
 set(CPACK_PACKAGE_NAME              "curry-scheme")
 set(CPACK_PACKAGE_VENDOR            "Chris Ó Luanaigh")

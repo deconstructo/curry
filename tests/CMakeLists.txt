@@ -853,8 +853,20 @@ if(HANDLE_MODS)
     set_tests_properties(module_handles PROPERTIES ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
 
-# The installed program: see install_check.cmake
-add_test(NAME install COMMAND ${CMAKE_COMMAND}
-    -DBUILD=${CMAKE_BINARY_DIR} -DBINDIR=${CMAKE_INSTALL_BINDIR} -DCONFIG=$<CONFIG>
-    -DMODULE=$<$<TARGET_EXISTS:curry_json>:json>
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
+# The installed program: see install_check.cmake. Not with absolute folders, where it
+# would replace a real install, nor when the installed curry gets no library path.
+set(install_testable ${CMAKE_INSTALL_RPATH_USE_LINK_PATH})
+if(CMAKE_SKIP_RPATH OR CMAKE_SKIP_INSTALL_RPATH)
+  set(install_testable FALSE)
+endif()
+foreach(dir "${CMAKE_INSTALL_BINDIR}" "${CMAKE_INSTALL_LIBDIR}" "${CMAKE_INSTALL_INCLUDEDIR}" "${CMAKE_INSTALL_DOCDIR}")
+  if(IS_ABSOLUTE "${dir}")
+    set(install_testable FALSE)
+  endif()
+endforeach()
+if(install_testable)
+  add_test(NAME install COMMAND ${CMAKE_COMMAND}
+      -DBUILD=${CMAKE_BINARY_DIR} -DBINDIR=${CMAKE_INSTALL_BINDIR} -DCONFIG=$<CONFIG>
+      -DMODULE=$<$<TARGET_EXISTS:curry_json>:json>
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
+endif()
