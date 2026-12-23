@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798011055807,
+  "lastUpdate": 1798020565156,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37668,6 +37668,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 107.754,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ebda7b96c54efb75d4361b90f685dc9b621fb679",
+          "message": "Merge pull request #931 from deconstructo/fix/int64-924\n\nReturn and accept 64-bit integers outside the fixnum range (#924, #928, #929, #930)",
+          "timestamp": "2026-12-23T21:08:36+11:00",
+          "tree_id": "25cae9e28104f7d3a23c627706183a03fb798c17",
+          "url": "https://github.com/deconstructo/curry/commit/ebda7b96c54efb75d4361b90f685dc9b621fb679"
+        },
+        "date": 1798020562672,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.813,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.641,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 154.317,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 160.837,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 50.662,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 76.67,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 70.867,
             "unit": "ms"
           }
         ]
