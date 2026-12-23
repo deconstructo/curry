@@ -287,6 +287,10 @@ cpack -G DEB             # Debian/Ubuntu
 cpack -G RPM             # Fedora/RHEL/openSUSE
 ```
 
+For packages that go to other computers, configure the build with
+`-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=OFF`. Without it the installed programs keep the
+paths of libraries that were found outside the system's folders on this computer.
+
 This produces files named after the project version and host architecture, e.g.:
 
 - `curry-scheme_1.3.0_amd64.deb`
