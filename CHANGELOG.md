@@ -2,9 +2,9 @@
 
 ### Unreleased
 
-**Changed: `(curry rpi)` is a Scheme library over the C module `(curry rpi-core)`.** The exported names and what they do are unchanged. This prepares for board descriptions written in Scheme. **Upgrading in place:** delete the old `lib/curry/modules/curry/rpi.so`, which the loader would still pick before the new `rpi.scm`.
-
 **Added: `(curry rpi)` builds with libgpiod 2.x as well as 1.x.** libgpiod 2 replaced the interface that the module used. The procedures are the same with both. Some `gpio-open` messages change: they now name the line and the chip.
+
+**Changed: `(curry rpi)` is a Scheme library over the C module `(curry rpi-core)`.** The exported names and what they do are unchanged. This prepares for board descriptions written in Scheme. **Upgrading in place:** delete the old `lib/curry/modules/curry/rpi.so`, which the loader would still pick before the new `rpi.scm`.
 
 **Fixed: `gpio-watch` with a Scheme procedure crashed at the first edge (#909).** The watcher's thread had no VM. An error in the callback is now printed and the watcher goes on. **Fixed: `gpio-close` freed a line that a watcher was using (#910).** While a line is watched, or another thread is in `gpio-wait-edge` on it, `gpio-close`, `gpio-wait-edge` and `gpio-watch` now raise an error, and so does `gpio-unwatch` called from a `gpio-watch` callback, which could wait for itself for ever. The example in `docs/reference/module-rpi.md` opened the line as `'input` and gave a callback of one argument; neither works. The timestamp is the kernel's monotonic clock, not the time since 1970.
 
