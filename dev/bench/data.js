@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798008668526,
+  "lastUpdate": 1798011055807,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37609,6 +37609,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 57.366,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1eaa270730ebf1713c0965bab70477586ad1acc4",
+          "message": "Merge pull request #927 from deconstructo/fix/neo4j-898-902\n\nneo4j: size limits, a connection that stays in step after errors, and safe transactions",
+          "timestamp": "2026-12-23T18:29:55+11:00",
+          "tree_id": "62930478d24af53c0caa9c6c4156d88f584f5ff3",
+          "url": "https://github.com/deconstructo/curry/commit/1eaa270730ebf1713c0965bab70477586ad1acc4"
+        },
+        "date": 1798011053713,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 23.114,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 8.733,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 185.104,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 233.795,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 72.32,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 115.895,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 107.754,
             "unit": "ms"
           }
         ]
