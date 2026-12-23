@@ -148,6 +148,22 @@ If an error occurs, roll back:
   (neo4j-commit tx))
 ```
 
+An error from the server ends the transaction, and undoes its changes, at once. After
+that `neo4j-run` and `neo4j-commit` with `tx` raise an error, and `neo4j-rollback`
+returns without doing anything. The same applies when a reply cannot be decoded. An
+error in the parameters, which is found before anything is sent, leaves the transaction
+open. Once a transaction is committed or rolled back, using `tx` again raises an error.
+Only one transaction can be open on a connection.
+
+## Errors and limits
+
+After an error from the server the connection can be used again. If the connection was
+cut off part-way through a message, every later call raises "an earlier error left this
+connection unusable": disconnect, and connect again.
+
+A query with its parameters, and each message from the server (one row of the result),
+can be at most 256 MB. Values in a reply can be nested at most 1000 deep.
+
 ## Type mapping
 
 PackStream values returned by Neo4j are decoded to Scheme values as follows:

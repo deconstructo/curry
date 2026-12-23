@@ -499,6 +499,11 @@ if(BUILD_MODULE_NEO4J AND TARGET curry_neo4j)
     add_test(NAME neo4j COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_tests.scm)
     set_tests_properties(neo4j PROPERTIES
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
+    if(TARGET curry_network)   # the stand-in server uses it
+        add_test(NAME neo4j_replies COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_replies_tests.scm)
+        set_tests_properties(neo4j_replies PROPERTIES
+            ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}" TIMEOUT 120)
+    endif()
     # Needs a running server: skipped unless CURRY_NEO4J_PORT is set (see the file)
     add_test(NAME neo4j_live COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/neo4j_live_tests.scm)
     set_tests_properties(neo4j_live PROPERTIES
