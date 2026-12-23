@@ -746,6 +746,15 @@ if(BUILD_MODULE_CODESETS AND TARGET curry_codesets)
         ENVIRONMENT "CURRY_MODULE_PATH=${MOD_PATH}")
 endif()
 
+# The board files of (curry rpi): Scheme only, so on every system.
+file(GLOB rpi_boards RELATIVE ${CMAKE_SOURCE_DIR}/lib/curry/modules/curry/rpi-boards CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/lib/curry/modules/curry/rpi-boards/*.scm)
+string(REPLACE ".scm" "" rpi_boards "${rpi_boards}")
+string(REPLACE ";" ":" rpi_boards "${rpi_boards}")
+add_test(NAME rpi_board COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/rpi_board_tests.scm)
+set_tests_properties(rpi_board PROPERTIES ENVIRONMENT
+    "CURRY_MODULE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/rpi_board_lib;CURRY_RPI_TEST_BOARDS=1;CURRY_RPI_BOARDS=${rpi_boards}")
+
 if(BUILD_MODULE_RPI AND TARGET curry_rpi)
     # rpi_tests.scm: hardware-free simulation tests + API surface check (Linux)
     add_test(NAME rpi COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/rpi_tests.scm)
