@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798020565156,
+  "lastUpdate": 1798047190617,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37727,6 +37727,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 70.867,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "006d2e0184b97f71664554829d3c2982f2d9dc25",
+          "message": "Merge pull request #932 from deconstructo/fix/install-917-919\n\nInstall: keep the library path, and put the Scheme libraries where curry looks (#917, #919)",
+          "timestamp": "2026-12-24T04:27:01+11:00",
+          "tree_id": "754df61afb0c81249f5de807c13704ab5035d7a1",
+          "url": "https://github.com/deconstructo/curry/commit/006d2e0184b97f71664554829d3c2982f2d9dc25"
+        },
+        "date": 1798047188283,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 16.384,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.792,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 148.107,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 149.551,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 62.106,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 82.368,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 68.483,
             "unit": "ms"
           }
         ]
