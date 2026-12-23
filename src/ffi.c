@@ -423,7 +423,9 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
     bool any_oversized = false;
     for (int i = 0; i < nargs; i++) {
         val_t tag = ff->arg_tags[i];
-        arg_size[i] = vis_ffistructtype(tag) ? as_ffistructtype(tag)->size : FFI_ARG_BUF;
+        size_t size = vis_ffistructtype(tag) ? as_ffistructtype(tag)->size : 1;
+        /* whole slots, so that every argument is aligned */
+        arg_size[i] = (size + FFI_ARG_BUF - 1) / FFI_ARG_BUF * FFI_ARG_BUF;
         if (arg_size[i] > FFI_ARG_BUF) any_oversized = true;
         total += arg_size[i];
     }
