@@ -515,7 +515,7 @@ val_t modules_load(val_t name_list) {
 
     char path_base[256];
     name_to_path(name_list, path_base, sizeof(path_base));
-    scm_raise(V_FALSE, "module not found: %s", path_base);
+    scm_raise_code(EC_MODULE_NOT_FOUND, "module not found: %s", path_base);
 }
 
 bool modules_find_file(const char *lib_path, char *out) {
@@ -536,9 +536,20 @@ bool modules_find_file(const char *lib_path, char *out) {
 }
 
 /* (library <name>) feature requirement inside cond-expand -- true iff
- * name_list would successfully modules_load() right now. */
+ * name_list would successfully modules_load() right now.
+ *
+ * A library whose file exists but which imports one that does not (a Scheme
+ * library over a C module that was not built) is not available either (#918).
+ * Any other error is a fault in the library: hiding it would only make the
+ * program choose the wrong clause, so it goes on to the caller. */
 bool modules_available(val_t name_list) {
-    return modules_try_load(name_list) != NULL;
+    Module *volatile mod = NULL;
+    ExnHandler h;
+    SCM_PROTECT(h, mod = modules_try_load(name_list), {
+        if (!vis_error(h.exn) || as_err(h.exn)->code != EC_MODULE_NOT_FOUND)
+            scm_raise_val(h.exn);
+    });
+    return mod != NULL;
 }
 
 /* Apply an importer's filter (only/except/rename/prefix) to one binding and,

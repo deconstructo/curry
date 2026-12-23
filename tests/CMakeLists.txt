@@ -31,6 +31,8 @@ add_test(NAME scheme_r7rs    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME cxxxr_accessors COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/cxxxr_accessor_tests.scm)
 add_test(NAME scheme_r6rs    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r6rs_tests.scm)
 add_test(NAME cond_expand    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/cond_expand_tests.scm)
+set_tests_properties(cond_expand PROPERTIES
+    ENVIRONMENT "CURRY_MODULE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/cond_expand_lib")
 add_test(NAME srfi_s279_inspect COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/srfi_s279_inspect_tests.scm)
 add_test(NAME include_relative COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/include_relative_tests.scm)
 add_test(NAME define_library_stack_guard COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/define_library_stack_guard_tests.scm)
