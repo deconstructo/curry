@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Fixed: four faults in `(curry ffi)`.** The type and name lists given to `%ffi-make-fn`, `%ffi-make-fn-variadic`, `%ffi-make-callback` and `%ffi-make-struct-type` are copied, so a program that changes such a list later no longer crashes or corrupts a call (#897). A call that raises while its arguments are converted, and a declaration that raises, no longer leak memory (#905), and running out of memory there ends with curry's message, not a crash (#906). Threads that make foreign calls at the same time no longer convert values as the wrong type (#923).
+
 **Added: `(curry rpi)` knows the 40-pin connector of a board.** `(rpi-board-info)` names the board, and `(rpi-pin-info 'pin11)` gives a pin's GPIO chip and line, its I2C, SPI and PWM functions, and how to enable them. There are files for the Orange Pi 5 Plus, and, not yet tested on the real boards, for the Raspberry Pi 4 Model B, 3 Model B and 3 Model B+. Another board needs one Scheme file and no C code: see "Adding a board" in `docs/reference/module-rpi.md`.
 
 **Fixed: `(cond-expand ((library (foo)) ...) (else ...))` raised when `(foo)` exists but a library it imports does not (#918).** It now chooses the next clause. This happens with a Scheme library over an optional C module that was not built, such as `(curry sync)`. Any other error in the library is still raised. "module not found" errors have the new code `module-not-found`, so an uncaught one now prints as `Error [module-not-found]: ...`.
