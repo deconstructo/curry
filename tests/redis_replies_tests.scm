@@ -41,7 +41,7 @@
             (loop (cdr replies) (cons r acc)))))))
 
 (let* ((server (thread-start! (make-thread (lambda ()
-                 (serve '(":9223372036854775807\r\n" ":-9223372036854775808\r\n" ":5\r\n"))))))
+                 (serve '(":9223372036854775807\r\n" ":-9223372036854775808\r\n" "+OK\r\n" ":5\r\n"))))))
        (r (redis-connect "127.0.0.1" port)))
   (check "the largest integer" (redis-incr! r "a") 9223372036854775807)
   (check "the smallest integer, and a large increment" (redis-incrby! r "a" 9223372036854775807) -9223372036854775808)
@@ -50,9 +50,12 @@
   ;; the start of a refused command was sent, and became part of the next one (#930)
   (check "a key that is no string is refused, with nothing sent"
          (guard (e (#t 'raised)) (redis-set! r "a" 5)) 'raised)
+  ;; larger than the first buffer of a command, so it has to grow
+  (redis-set! r "long" (make-string 100000 #\x))
   (check "a small integer" (redis-incr! r "a") 5)
   (check "the requests" (thread-join! server)
-         '(("INCR" "a") ("INCRBY" "a" "9223372036854775807") ("INCR" "a"))))
+         (list '("INCR" "a") '("INCRBY" "a" "9223372036854775807")
+               (list "SET" "long" (make-string 100000 #\x)) '("INCR" "a"))))
 
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (exit (if (> fail 0) 1 0))

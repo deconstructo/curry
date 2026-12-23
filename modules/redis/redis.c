@@ -80,6 +80,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <limits.h>
 
 #ifdef HAVE_REDIS_TLS
 #  include <openssl/ssl.h>
@@ -121,8 +122,6 @@ typedef struct {
     size_t  rlen;   /* bytes in rbuf */
     size_t  rpos;   /* read cursor */
     char    line[RBUF_SIZE]; /* per-connection line buffer for rbuf_readline */
-    char   *wbuf;   /* the command being put together; see resp_start */
-    size_t  wlen, wcap;
 } RedisConn;
 
 /* The core makes and checks the handle (curry_handle_*): Scheme code can build a pair
@@ -141,7 +140,7 @@ static void write_all(RedisConn *c, const char *buf, size_t len) {
         ssize_t n;
 #ifdef HAVE_REDIS_TLS
         if (c->ssl)
-            n = (ssize_t)SSL_write(c->ssl, buf, (int)len);
+            n = (ssize_t)SSL_write(c->ssl, buf, len > INT_MAX ? INT_MAX : (int)len);
         else
 #endif
             n = (ssize_t)sock_write(c->fd, buf, len);
@@ -150,44 +149,48 @@ static void write_all(RedisConn *c, const char *buf, size_t len) {
     }
 }
 
-static void put(RedisConn *c, const char *s, size_t len) {
-    if (len > c->wcap - c->wlen) {
-        size_t need = c->wlen + len, cap = need + need / 2 + 256;
-        char *p = need < len || cap < need ? NULL : realloc(c->wbuf, cap);
-        if (!p) curry_error("redis: out of memory");
-        c->wbuf = p; c->wcap = cap;
+/* A command is put together in memory, and resp_call sends it when it is complete. An
+ * argument that is refused halfway therefore leaves nothing on the connection: the start of
+ * the command used to be there already, and the server took the next command for the rest of
+ * it (#930). The buffer is a bytevector, held by the C stack: nothing has to be released
+ * after an error, and actors that wrongly share a connection do not share the buffer. */
+typedef struct {
+    RedisConn *c;
+    curry_val  buf;
+    uint32_t   len, cap;
+} Cmd;
+
+static void put(Cmd *m, const char *s, size_t len) {
+    if (len > m->cap - m->len) {
+        if (len > UINT32_MAX - m->len) curry_error("redis: the command is larger than 4 GB");
+        uint32_t need = m->len + (uint32_t)len;
+        uint32_t cap  = need > UINT32_MAX / 2 ? UINT32_MAX : need + need / 2;
+        curry_val buf = curry_make_bytevector(cap, 0);
+        memcpy((char *)curry_bytevector_data(buf), curry_bytevector_data(m->buf), m->len);
+        m->buf = buf; m->cap = cap;
     }
-    if (len) memcpy(c->wbuf + c->wlen, s, len);
-    c->wlen += len;
+    if (len) memcpy((char *)curry_bytevector_data(m->buf) + m->len, s, len);
+    m->len += (uint32_t)len;
 }
 
-/* A command is put together in memory, and resp_read sends it. An argument that is refused
- * halfway therefore leaves nothing on the connection: the start of the command used to be
- * there already, and the server took the next command for the rest of it (#930). */
-static void resp_start(RedisConn *c, int argc) {
+static void resp_start(Cmd *m, RedisConn *c, int argc) {
     char hdr[32];
     int n = snprintf(hdr, sizeof(hdr), "*%d\r\n", argc);
-    c->wlen = 0;
-    put(c, hdr, (size_t)n);
+    m->c = c; m->len = 0; m->cap = 256;
+    m->buf = curry_make_bytevector(m->cap, 0);
+    put(m, hdr, (size_t)n);
 }
 
-static void resp_send(RedisConn *c) {
-    size_t len = c->wlen;
-    c->wlen = 0;   /* first: write_all does not return if it fails */
-    if (len) write_all(c, c->wbuf, len);
-    if (c->wcap > RBUF_SIZE) { free(c->wbuf); c->wbuf = NULL; c->wcap = 0; }
-}
-
-static void resp_arg(RedisConn *c, const char *s, size_t len) {
+static void resp_arg(Cmd *m, const char *s, size_t len) {
     char hdr[32];
     int n = snprintf(hdr, sizeof(hdr), "$%zu\r\n", len);
-    put(c, hdr, (size_t)n);
-    put(c, s, len);
-    put(c, "\r\n", 2);
+    put(m, hdr, (size_t)n);
+    put(m, s, len);
+    put(m, "\r\n", 2);
 }
 
-static void resp_arg_cstr(RedisConn *c, const char *s) {
-    resp_arg(c, s, strlen(s));
+static void resp_arg_cstr(Cmd *m, const char *s) {
+    resp_arg(m, s, strlen(s));
 }
 
 /* Length-aware: use for any curry_val that came from Scheme (a key,
@@ -198,16 +201,16 @@ static void resp_arg_cstr(RedisConn *c, const char *s) {
  * error, corrupting data instead of failing loudly. resp_arg_cstr is
  * still correct (and fine) for our OWN literal ASCII command names like
  * "SET"/"GET", which can never contain one. */
-static void resp_arg_val(RedisConn *c, curry_val v) {
+static void resp_arg_val(Cmd *m, curry_val v) {
     uint32_t n;
     const char *s = curry_string_view(v, &n);   /* one consistent pair (#754) */
-    resp_arg(c, s, n);
+    resp_arg(m, s, n);
 }
 
-static void resp_arg_int(RedisConn *c, long long n) {
+static void resp_arg_int(Cmd *m, long long n) {
     char buf[32];
     int len = snprintf(buf, sizeof(buf), "%lld", n);
-    resp_arg(c, buf, (size_t)len);
+    resp_arg(m, buf, (size_t)len);
 }
 
 /* ---- RESP reader ---- */
@@ -246,7 +249,6 @@ static const char *rbuf_readline(RedisConn *c) {
 static curry_val resp_read(RedisConn *c);
 
 static curry_val resp_read(RedisConn *c) {
-    resp_send(c);
     int type = rbuf_getc(c);
     const char *line;
 
@@ -311,19 +313,26 @@ static curry_val resp_read(RedisConn *c) {
     }
 }
 
+/* Send the command and return the parsed reply. */
+static curry_val resp_call(Cmd *m) {
+    write_all(m->c, (const char *)curry_bytevector_data(m->buf), m->len);
+    return resp_read(m->c);
+}
+
 /* ---- Generic command sender ---- */
 
 /* Send a command of C strings and return the parsed reply. */
 static curry_val redis_call(RedisConn *c, int argc, ...) {
     va_list ap;
+    Cmd m;
     va_start(ap, argc);
-    resp_start(c, argc);
+    resp_start(&m, c, argc);
     for (int i = 0; i < argc; i++) {
         const char *arg = va_arg(ap, const char *);
-        resp_arg_cstr(c, arg);
+        resp_arg_cstr(&m, arg);
     }
     va_end(ap);
-    return resp_read(c);
+    return resp_call(&m);
 }
 
 /* ---- Connection ---- */
@@ -352,14 +361,15 @@ static curry_val fn_connect(int ac, curry_val *av, void *ud) {
     freeaddrinfo(res);
 
     RedisConn *c = calloc(1, sizeof(RedisConn));
+    Cmd m;
     if (!c) { sock_close(fd); curry_error("redis-connect: out of memory"); }
     c->fd = fd;
 
     if (has_password) {
-        resp_start(c, 2);
-        resp_arg_cstr(c, "AUTH");
-        resp_arg_val(c, av[2]);
-        curry_val r = resp_read(c);
+        resp_start(&m, c, 2);
+        resp_arg_cstr(&m, "AUTH");
+        resp_arg_val(&m, av[2]);
+        curry_val r = resp_call(&m);
         (void)r;
     }
 
@@ -398,7 +408,6 @@ static curry_val fn_close(int ac, curry_val *av, void *ud) {
     }
 #endif
     sock_close(c->fd);
-    free(c->wbuf);
     free(c);
     return curry_void();
 }
@@ -414,11 +423,12 @@ static curry_val fn_ping(int ac, curry_val *av, void *ud) {
 static curry_val fn_select(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     long long db = (long long)checked_fixnum(av[1], 2, "redis-select");
-    resp_start(c, 2);
-    resp_arg_cstr(c, "SELECT");
-    resp_arg_int(c, db);
-    resp_read(c);
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "SELECT");
+    resp_arg_int(&m, db);
+    resp_call(&m);
     return curry_void();
 }
 
@@ -426,11 +436,12 @@ static curry_val fn_select(int ac, curry_val *av, void *ud) {
 static curry_val fn_command(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     int n = ac - 1;   /* arguments after client */
-    resp_start(c, n);
+    resp_start(&m, c, n);
     for (int i = 1; i < ac; i++)
-        resp_arg_val(c, av[i]);
-    return resp_read(c);
+        resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 /* ---- String commands ---- */
@@ -438,100 +449,109 @@ static curry_val fn_command(int ac, curry_val *av, void *ud) {
 static curry_val fn_set(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     if (ac >= 4) {
         /* SET key value EX ttl */
         long long ttl = (long long)checked_int64(av[3], 4, "redis-set!");
-        resp_start(c, 5);
-        resp_arg_cstr(c, "SET");
-        resp_arg_val(c, av[1]);
-        resp_arg_val(c, av[2]);
-        resp_arg_cstr(c, "EX");
-        resp_arg_int(c, ttl);
+        resp_start(&m, c, 5);
+        resp_arg_cstr(&m, "SET");
+        resp_arg_val(&m, av[1]);
+        resp_arg_val(&m, av[2]);
+        resp_arg_cstr(&m, "EX");
+        resp_arg_int(&m, ttl);
     } else {
-        resp_start(c, 3);
-        resp_arg_cstr(c, "SET");
-        resp_arg_val(c, av[1]);
-        resp_arg_val(c, av[2]);
+        resp_start(&m, c, 3);
+        resp_arg_cstr(&m, "SET");
+        resp_arg_val(&m, av[1]);
+        resp_arg_val(&m, av[2]);
     }
-    resp_read(c);
+    resp_call(&m);
     return curry_void();
 }
 
 static curry_val fn_get(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "GET");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "GET");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_del(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     int n = ac - 1;
-    resp_start(c, n + 1);
-    resp_arg_cstr(c, "DEL");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    resp_start(&m, c, n + 1);
+    resp_arg_cstr(&m, "DEL");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_exists(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "EXISTS");
-    resp_arg_val(c, av[1]);
-    curry_val r = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "EXISTS");
+    resp_arg_val(&m, av[1]);
+    curry_val r = resp_call(&m);
     return curry_make_bool(curry_fixnum(r) > 0);
 }
 
 static curry_val fn_incr(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "INCR");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "INCR");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_incrby(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "INCRBY");
-    resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-incrby!"));
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "INCRBY");
+    resp_arg_val(&m, av[1]);
+    resp_arg_int(&m, (long long)checked_int64(av[2], 3, "redis-incrby!"));
+    return resp_call(&m);
 }
 
 static curry_val fn_expire(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "EXPIRE");
-    resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-expire!"));
-    curry_val r = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "EXPIRE");
+    resp_arg_val(&m, av[1]);
+    resp_arg_int(&m, (long long)checked_int64(av[2], 3, "redis-expire!"));
+    curry_val r = resp_call(&m);
     return curry_make_bool(curry_fixnum(r) == 1);
 }
 
 static curry_val fn_ttl(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "TTL");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "TTL");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_keys(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "KEYS");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "KEYS");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 /* ---- Hash commands ---- */
@@ -540,32 +560,35 @@ static curry_val fn_keys(int ac, curry_val *av, void *ud) {
 static curry_val fn_hset(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     int n = ac - 2;   /* field/value args */
-    resp_start(c, 2 + n);
-    resp_arg_cstr(c, "HSET");
-    resp_arg_val(c, av[1]);
-    for (int i = 2; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    resp_start(&m, c, 2 + n);
+    resp_arg_cstr(&m, "HSET");
+    resp_arg_val(&m, av[1]);
+    for (int i = 2; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_hget(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "HGET");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "HGET");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    return resp_call(&m);
 }
 
 /* HGETALL returns flat (field val field val ...) list; convert to alist */
 static curry_val fn_hgetall(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "HGETALL");
-    resp_arg_val(c, av[1]);
-    curry_val flat = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "HGETALL");
+    resp_arg_val(&m, av[1]);
+    curry_val flat = resp_call(&m);
 
     curry_val alist = curry_nil();
     while (curry_is_pair(flat) && curry_is_pair(curry_cdr(flat))) {
@@ -586,38 +609,42 @@ static curry_val fn_hgetall(int ac, curry_val *av, void *ud) {
 static curry_val fn_hdel(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, ac);
-    resp_arg_cstr(c, "HDEL");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, ac);
+    resp_arg_cstr(&m, "HDEL");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_hkeys(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "HKEYS");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "HKEYS");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_hvals(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "HVALS");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "HVALS");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_hexists(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "HEXISTS");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    curry_val r = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "HEXISTS");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    curry_val r = resp_call(&m);
     return curry_make_bool(curry_fixnum(r) == 1);
 }
 
@@ -626,57 +653,63 @@ static curry_val fn_hexists(int ac, curry_val *av, void *ud) {
 static curry_val fn_lpush(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, ac);
-    resp_arg_cstr(c, "LPUSH");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, ac);
+    resp_arg_cstr(&m, "LPUSH");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_rpush(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, ac);
-    resp_arg_cstr(c, "RPUSH");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, ac);
+    resp_arg_cstr(&m, "RPUSH");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_lpop(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "LPOP");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "LPOP");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_rpop(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "RPOP");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "RPOP");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_llen(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "LLEN");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "LLEN");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_lrange(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 4);
-    resp_arg_cstr(c, "LRANGE");
-    resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-lrange"));
-    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-lrange"));
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 4);
+    resp_arg_cstr(&m, "LRANGE");
+    resp_arg_val(&m, av[1]);
+    resp_arg_int(&m, (long long)checked_int64(av[2], 3, "redis-lrange"));
+    resp_arg_int(&m, (long long)checked_int64(av[3], 4, "redis-lrange"));
+    return resp_call(&m);
 }
 
 /* ---- Set commands ---- */
@@ -684,48 +717,53 @@ static curry_val fn_lrange(int ac, curry_val *av, void *ud) {
 static curry_val fn_sadd(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, ac);
-    resp_arg_cstr(c, "SADD");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, ac);
+    resp_arg_cstr(&m, "SADD");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_srem(int ac, curry_val *av, void *ud) {
     (void)ud;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, ac);
-    resp_arg_cstr(c, "SREM");
-    for (int i = 1; i < ac; i++) resp_arg_val(c, av[i]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, ac);
+    resp_arg_cstr(&m, "SREM");
+    for (int i = 1; i < ac; i++) resp_arg_val(&m, av[i]);
+    return resp_call(&m);
 }
 
 static curry_val fn_smembers(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "SMEMBERS");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "SMEMBERS");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_sismember(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "SISMEMBER");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    curry_val r = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "SISMEMBER");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    curry_val r = resp_call(&m);
     return curry_make_bool(curry_fixnum(r) == 1);
 }
 
 static curry_val fn_scard(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "SCARD");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "SCARD");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 /* ---- Sorted set commands ---- */
@@ -733,39 +771,42 @@ static curry_val fn_scard(int ac, curry_val *av, void *ud) {
 static curry_val fn_zadd(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
+    Cmd m;
     double score = curry_is_fixnum(av[2]) ? (double)checked_fixnum(av[2], 3, "redis-zadd!") : checked_float(av[2], 3, "redis-zadd!");
     char score_str[64];
     snprintf(score_str, sizeof(score_str), "%.17g", score);
-    resp_start(c, 4);
-    resp_arg_cstr(c, "ZADD");
-    resp_arg_val(c, av[1]);
-    resp_arg_cstr(c, score_str);
-    resp_arg_val(c, av[3]);
-    return resp_read(c);
+    resp_start(&m, c, 4);
+    resp_arg_cstr(&m, "ZADD");
+    resp_arg_val(&m, av[1]);
+    resp_arg_cstr(&m, score_str);
+    resp_arg_val(&m, av[3]);
+    return resp_call(&m);
 }
 
 static curry_val fn_zrange(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 4);
-    resp_arg_cstr(c, "ZRANGE");
-    resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-zrange"));
-    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-zrange"));
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 4);
+    resp_arg_cstr(&m, "ZRANGE");
+    resp_arg_val(&m, av[1]);
+    resp_arg_int(&m, (long long)checked_int64(av[2], 3, "redis-zrange"));
+    resp_arg_int(&m, (long long)checked_int64(av[3], 4, "redis-zrange"));
+    return resp_call(&m);
 }
 
 /* Returns alist ((member . score) ...) */
 static curry_val fn_zrange_withscores(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 5);
-    resp_arg_cstr(c, "ZRANGE");
-    resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-zrange-withscores"));
-    resp_arg_int(c, (long long)checked_int64(av[3], 4, "redis-zrange-withscores"));
-    resp_arg_cstr(c, "WITHSCORES");
-    curry_val flat = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 5);
+    resp_arg_cstr(&m, "ZRANGE");
+    resp_arg_val(&m, av[1]);
+    resp_arg_int(&m, (long long)checked_int64(av[2], 3, "redis-zrange-withscores"));
+    resp_arg_int(&m, (long long)checked_int64(av[3], 4, "redis-zrange-withscores"));
+    resp_arg_cstr(&m, "WITHSCORES");
+    curry_val flat = resp_call(&m);
 
     curry_val alist = curry_nil();
     while (curry_is_pair(flat) && curry_is_pair(curry_cdr(flat))) {
@@ -783,11 +824,12 @@ static curry_val fn_zrange_withscores(int ac, curry_val *av, void *ud) {
 static curry_val fn_zscore(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "ZSCORE");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    curry_val r = resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "ZSCORE");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    curry_val r = resp_call(&m);
     if (!curry_is_string(r)) return curry_make_bool(false);
     return curry_make_float(atof(curry_string(r)));
 }
@@ -795,20 +837,22 @@ static curry_val fn_zscore(int ac, curry_val *av, void *ud) {
 static curry_val fn_zcard(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 2);
-    resp_arg_cstr(c, "ZCARD");
-    resp_arg_val(c, av[1]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 2);
+    resp_arg_cstr(&m, "ZCARD");
+    resp_arg_val(&m, av[1]);
+    return resp_call(&m);
 }
 
 static curry_val fn_zrank(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "ZRANK");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "ZRANK");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    return resp_call(&m);
 }
 
 /* ---- Pub/Sub — publish only ---- */
@@ -816,11 +860,12 @@ static curry_val fn_zrank(int ac, curry_val *av, void *ud) {
 static curry_val fn_publish(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 3);
-    resp_arg_cstr(c, "PUBLISH");
-    resp_arg_val(c, av[1]);
-    resp_arg_val(c, av[2]);
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 3);
+    resp_arg_cstr(&m, "PUBLISH");
+    resp_arg_val(&m, av[1]);
+    resp_arg_val(&m, av[2]);
+    return resp_call(&m);
 }
 
 /* ---- Server commands ---- */
@@ -828,23 +873,26 @@ static curry_val fn_publish(int ac, curry_val *av, void *ud) {
 static curry_val fn_flushdb(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 1); resp_arg_cstr(c, "FLUSHDB");
-    resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 1); resp_arg_cstr(&m, "FLUSHDB");
+    resp_call(&m);
     return curry_void();
 }
 
 static curry_val fn_dbsize(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 1); resp_arg_cstr(c, "DBSIZE");
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 1); resp_arg_cstr(&m, "DBSIZE");
+    return resp_call(&m);
 }
 
 static curry_val fn_info(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     RedisConn *c = val_to_conn(av[0]);
-    resp_start(c, 1); resp_arg_cstr(c, "INFO");
-    return resp_read(c);
+    Cmd m;
+    resp_start(&m, c, 1); resp_arg_cstr(&m, "INFO");
+    return resp_call(&m);
 }
 
 /* ---- TLS connection ---- */
@@ -906,16 +954,17 @@ static curry_val fn_connect_tls(int ac, curry_val *av, void *ud) {
     }
 
     RedisConn *c = calloc(1, sizeof(RedisConn));
+    Cmd m;
     if (!c) { SSL_free(ssl); SSL_CTX_free(ctx); sock_close(fd); curry_error("redis-connect-tls: out of memory"); }
     c->fd      = fd;
     c->ssl_ctx = ctx;
     c->ssl     = ssl;
 
     if (has_password) {
-        resp_start(c, 2);
-        resp_arg_cstr(c, "AUTH");
-        resp_arg_val(c, av[2]);
-        curry_val r = resp_read(c);
+        resp_start(&m, c, 2);
+        resp_arg_cstr(&m, "AUTH");
+        resp_arg_val(&m, av[2]);
+        curry_val r = resp_call(&m);
         (void)r;
     }
 
