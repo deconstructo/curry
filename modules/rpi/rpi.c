@@ -521,6 +521,17 @@ static int pwm_write(const char *path, const char *val) {
     return (n < 0) ? -1 : 0;
 }
 
+/* Whether this process may write the files that pwm-set! and pwm-enable! use. */
+static int pwm_writable(const char *base) {
+    static const char *const files[] = { "period", "duty_cycle", "enable" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        char path[128];
+        snprintf(path, sizeof(path), "%s/%s", base, files[i]);
+        if (access(path, W_OK) != 0) return 0;
+    }
+    return 1;
+}
+
 /* (pwm-open chip-num channel-num) → pwm-handle */
 static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
     (void)ac; (void)ud;
@@ -538,13 +549,14 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
     /* EBUSY: another process exported it a moment ago (the node appears below), or a
      * kernel driver, such as a fan or a backlight, owns the channel (it never does).
      * Any other error is final (#908). */
-    int err = 0;
+    int err = 0, exported = 0;
+    char chval[12];
+    snprintf(chval, sizeof(chval), "%d", channel);
     if (access(base, F_OK) != 0) {
-        char chval[12];
-        snprintf(chval, sizeof(chval), "%d", channel);
         if (pwm_write(export_path, chval) < 0) err = errno;
         if (err != 0 && err != EBUSY)
             curry_error("pwm-open: cannot export channel %d through %s: %s", channel, export_path, strerror(err));
+        exported = err == 0;
     }
 
     /* brief wait for sysfs node to appear */
@@ -557,6 +569,23 @@ static curry_val fn_pwm_open(int ac, curry_val *av, void *ud) {
             curry_error("pwm-open: channel %d of pwmchip%d is in use by a kernel driver (a fan or backlight, for example)",
                         channel, chip);
         curry_error("pwm-open: sysfs node %s did not appear", base);
+    }
+
+    /* The kernel creates the channel's files writable by root only; a udev rule changes
+     * that a moment later. Wait for it, up to a second, or the pwm-set! that follows
+     * fails with "Permission denied" (#914). */
+    int writable = pwm_writable(base);
+    for (int i = 0; i < 100 && !writable; i++) {
+        nanosleep(&(struct timespec){0, 10000000}, NULL);
+        writable = pwm_writable(base);
+    }
+    if (!writable) {
+        if (exported) {   /* leave the chip as it was found */
+            char unexport[64];
+            snprintf(unexport, sizeof(unexport), "/sys/class/pwm/pwmchip%d/unexport", chip);
+            pwm_write(unexport, chval);
+        }
+        curry_error("pwm-open: no permission to write the files in %s (a udev rule can grant it)", base);
     }
 
     PwmHandle *h = malloc(sizeof(PwmHandle));

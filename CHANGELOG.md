@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Fixed: PWM works without root when a udev rule grants access (#914).** The kernel creates the files of an exported channel writable by root only, and udev changes them a moment later; `pwm-open` returned before that, so `pwm-set!` failed with "Permission denied". `pwm-open` now waits up to a second for the files to be writable, and raises an error if they are not. The udev rule in `docs/guides/RPI.md` never reached those files and is corrected. New guide: `docs/guides/orange-pi-5-plus.md`.
+
 **Fixed: size, range and lifetime faults in `(curry rpi)` (#891).** An integer argument outside its range now raises an error; before, it was shortened, so `(i2c-open 4294967301)` opened bus 5. This is a small breaking change: I2C addresses are 0-127 and register numbers 0-255, a negative `uart-read-line` timeout is refused, and the speed and mode of `spi-open` and the timeouts of `gpio-wait-edge`, `uart-read-line` and `watchdog-open` must be exact integers (another value, such as `1e6`, was silently replaced by the default). `watchdog-open` checks its timeout before it opens the device, which starts the timer. A camera driver that supplies more than four buffers no longer overflows the camera record, a closed camera handle is refused, and the garbage collector can no longer free the record while the camera is open. A garbage collection no longer ends a `gpio-watch` thread. `uart-write` writes all its data or raises an error.
 
 **Fixed: `pwm-open` says why a channel cannot be exported (#908)**, for example "Permission denied" or that a kernel driver uses the channel, where it said that the sysfs node "did not appear".

@@ -15,7 +15,8 @@ Any board running a 64-bit or 32-bit Linux kernel with the standard
 
 - Raspberry Pi 3, 4, 5 (tested)
 - Raspberry Pi Zero 2 W
-- Orange Pi, Radxa Rock, and other Armbian/Debian-based boards
+- Orange Pi 5 Plus (tested): see [its own guide](orange-pi-5-plus.md)
+- Other Orange Pi, Radxa Rock, and other Armbian/Debian-based boards
 
 ---
 
@@ -64,11 +65,19 @@ sudo usermod -aG gpio,i2c,spi $USER
 
 Log out and back in (or `newgrp gpio`) for the change to take effect.
 
-For PWM via sysfs you may need root, or a udev rule:
+PWM through sysfs is writable only by root unless a udev rule changes that. If your
+system does not have one, this rule gives PWM to the group `gpio`:
 
 ```bash
 # /etc/udev/rules.d/99-pwm.rules
-SUBSYSTEM=="pwm*", PROGRAM="/bin/sh -c 'chown -R root:gpio /sys/class/pwm && chmod -R 770 /sys/class/pwm'"
+SUBSYSTEM=="pwm", KERNEL=="pwmchip*", ACTION=="add|change", RUN+="/bin/sh -c 'chgrp -R gpio /sys%p && chmod -R g=u /sys%p'"
+```
+
+Then load it:
+
+```bash
+sudo udevadm control --reload
+sudo udevadm trigger --action=add --subsystem-match=pwm
 ```
 
 ---
@@ -253,6 +262,7 @@ chmod +x blink.scm
 | `cannot open /dev/i2c-1` | I2C not enabled or not in i2c group | `raspi-config` → enable I2C; `usermod -aG i2c` |
 | `cannot open /dev/spidev0.0` | SPI not enabled | `raspi-config` → enable SPI |
 | `cannot export channel ... Permission denied` | `/sys/class/pwm` is writable only by root | Run with `sudo`, or see the udev rule in section 3 |
+| `pwm-open: no permission to write the files in ...` | The udev rule covers `export` but not the channel's files | Use the rule in section 3 |
 | `channel ... is in use by a kernel driver` | A fan or backlight uses this PWM output | Use another PWM chip |
 | `cannot export channel ... No such file or directory` | PWM overlay not loaded | Add `dtoverlay=pwm` to `/boot/firmware/config.txt`, reboot |
 | `line request failed: Device or resource busy` | Another process holds the GPIO line | Check `gpioinfo` for claimed lines |
