@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Fixed: `(cond-expand ((library (foo)) ...) (else ...))` raised when `(foo)` exists but a library it imports does not (#918).** It now chooses the next clause. This happens with a Scheme library over an optional C module that was not built, such as `(curry sync)`. Any other error in the library is still raised. "module not found" errors have the new code `module-not-found`, so an uncaught one now prints as `Error [module-not-found]: ...`.
+
 **Added: `(curry rpi)` builds with libgpiod 2.x as well as 1.x.** libgpiod 2 replaced the interface that the module used. The procedures are the same with both. Some `gpio-open` messages change: they now name the line and the chip.
 
 **Fixed: `gpio-watch` with a Scheme procedure crashed at the first edge (#909).** The watcher's thread had no VM. An error in the callback is now printed and the watcher goes on. **Fixed: `gpio-close` freed a line that a watcher was using (#910).** While a line is watched, or another thread is in `gpio-wait-edge` on it, `gpio-close`, `gpio-wait-edge` and `gpio-watch` now raise an error, and so does `gpio-unwatch` called from a `gpio-watch` callback, which could wait for itself for ever. The example in `docs/reference/module-rpi.md` opened the line as `'input` and gave a callback of one argument; neither works. The timestamp is the kernel's monotonic clock, not the time since 1970.

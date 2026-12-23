@@ -150,5 +150,44 @@
 (check "cond-expand nests correctly at declaration position"
   nested-tag 'nested-match)
 
+;;; ════════════════════════════════════════════════════════════
+;;; § 6  (library ...) — the library exists, one of its imports does not (#918)
+;;; ════════════════════════════════════════════════════════════
+;;; Files: tests/cond_expand_lib/t918/*.scm; CTest puts that directory in
+;;; CURRY_MODULE_PATH. Without it these libraries are not found at all.
+
+(define have-t918? (cond-expand ((library (t918 good)) #t) (else #f)))
+(cond
+  ((not have-t918?) (display "SKIP: tests/cond_expand_lib is not in CURRY_MODULE_PATH") (newline))
+  (else
+    (check "a missing import makes the library unavailable"
+      (eval '(cond-expand ((library (t918 missing-import)) 'wrong) (else 'right)) (interaction-environment)) 'right)
+    (check "the same answer the second time"
+      (eval '(cond-expand ((library (t918 missing-import)) 'wrong) (else 'right)) (interaction-environment)) 'right)
+    (check "a missing import two libraries down"
+      (eval '(cond-expand ((library (t918 indirect)) 'wrong) (else 'right)) (interaction-environment)) 'right)
+    (check "not"
+      (eval '(cond-expand ((not (library (t918 missing-import))) 'right) (else 'wrong)) (interaction-environment)) 'right)
+    (check "the rest of the procedure is still compiled correctly"
+      (eval '(let loop ((i 0) (acc '()))
+               (define tag (cond-expand ((library (t918 missing-import)) 'wrong) (else 'right)))
+               (if (= i 3) (list tag (map (lambda (p) (p)) acc)) (loop (+ i 1) (cons (lambda () i) acc))))
+            (interaction-environment))
+      (list 'right (list 2 1 0)))
+    (check-error "a library with another error still raises"
+      (lambda () (eval '(cond-expand ((library (t918 faulty)) 'wrong) (else 'wrong)) (interaction-environment))))
+    (check "import of a library with a missing import raises module-not-found"
+      (guard (e (#t (error-object-code e))) (eval '(import (t918 missing-import)) (interaction-environment)))
+      'module-not-found)))
+
+(define-library (test after-missing-import)
+  (import (scheme base))
+  (export picked)
+  (cond-expand
+    ((library (t918 missing-import)) (begin (define picked 'wrong)))
+    (else (begin (define picked 'right)))))
+(import (test after-missing-import))
+(check "missing import in a define-library's cond-expand" picked 'right)
+
 (display (string-append (number->string pass) " passed, " (number->string fail) " failed")) (newline)
 (if (> fail 0) (exit 1) (exit 0))

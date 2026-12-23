@@ -131,6 +131,7 @@ SYM(EC_STACK_OVERFLOW,            "stack-overflow")
 SYM(EC_INTERRUPTED,               "interrupted")
 SYM(EC_HANDLER_RETURNED,          "handler-returned")
 SYM(EC_CONTINUATION_EXPIRED,      "continuation-expired")
+SYM(EC_MODULE_NOT_FOUND,          "module-not-found")
 
 SYM(S_APPLY,              "apply")
 SYM(S_MAP,                "map")
