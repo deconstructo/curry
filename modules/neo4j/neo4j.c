@@ -47,6 +47,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <math.h>
 
@@ -67,6 +68,7 @@ typedef SOCKET sock_t;
 #else
 #  include <sys/socket.h>
 #  include <netinet/in.h>
+#  include <netinet/tcp.h>
 #  include <netdb.h>
 #  include <unistd.h>
 typedef int sock_t;
@@ -778,6 +780,9 @@ static NeoConn *bolt_connect(const char *host, int port,
 
     sock_t fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd == SOCK_INVALID) { freeaddrinfo(res); curry_error("neo4j-connect: socket()"); }
+    /* A message is several small writes: without this TCP can hold back the last ones
+     * until the server confirms the first, about 40 ms for each query. */
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&(int){1}, sizeof(int));
 #ifdef SO_NOSIGPIPE
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &(int){1}, sizeof(int));
 #endif
@@ -1030,7 +1035,9 @@ static curry_val fn_begin_tx(int ac, curry_val *av, void *ud) {
     bolt_send(c, &begin);
     bolt_expect_success(c);
     c->tx = TX_OPEN;
-    c->tx_serial++;
+    /* One count for all connections: a new one can have the address of a closed one. */
+    static atomic_long serials;
+    c->tx_serial = (intptr_t)atomic_fetch_add(&serials, 1) + 1;
     curry_val tx = tx_box(c);
     request_end(c, wf);
     return tx;

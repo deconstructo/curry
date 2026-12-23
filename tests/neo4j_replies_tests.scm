@@ -238,6 +238,15 @@
       (check-error "nor run a query in it" "later one" (lambda () (query tx1)))
       (check "the new transaction works" (query tx2) answer)
       (neo4j-commit tx2))))
+;; The new connection can have the address of the old one
+(let ((old #f))
+  (with-server "first connection" (list (list ok)) (list BEGIN-TX BYE)
+    (lambda (db) (set! old (neo4j-begin-tx db))))
+  (with-server "second connection" (list (list ok) (list ok)) (list BEGIN-TX COMMIT BYE)
+    (lambda (db)
+      (let ((tx (neo4j-begin-tx db)))
+        (check-error "a handle of a closed connection cannot roll back" "neo4j-rollback" (lambda () (neo4j-rollback old)))
+        (neo4j-commit tx)))))
 (with-server "undecodable reply in a transaction"
   (list (list ok) (list fields-n) (list (record #xC7) ok) (list ok))
   (list BEGIN-TX RUN PULL RESET BYE)
