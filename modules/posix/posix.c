@@ -107,19 +107,19 @@ enum {
 static curry_val make_file_info(const struct stat *st) {
     curry_val v = curry_make_vector(FI_LEN, curry_void());
     curry_vector_set(v, FI_TAG,     curry_make_symbol("file-info"));
-    curry_vector_set(v, FI_DEVICE,  curry_make_fixnum((intptr_t)st->st_dev));
-    curry_vector_set(v, FI_INODE,   curry_make_fixnum((intptr_t)st->st_ino));
+    curry_vector_set(v, FI_DEVICE,  curry_make_uint64((uint64_t)st->st_dev));
+    curry_vector_set(v, FI_INODE,   curry_make_uint64((uint64_t)st->st_ino));
     curry_vector_set(v, FI_MODE,    curry_make_fixnum((intptr_t)st->st_mode));
     curry_vector_set(v, FI_NLINKS,  curry_make_fixnum((intptr_t)st->st_nlink));
     curry_vector_set(v, FI_UID,     curry_make_fixnum((intptr_t)st->st_uid));
     curry_vector_set(v, FI_GID,     curry_make_fixnum((intptr_t)st->st_gid));
-    curry_vector_set(v, FI_RDEV,    curry_make_fixnum((intptr_t)st->st_rdev));
-    curry_vector_set(v, FI_SIZE,    curry_make_fixnum((intptr_t)st->st_size));
+    curry_vector_set(v, FI_RDEV,    curry_make_uint64((uint64_t)st->st_rdev));
+    curry_vector_set(v, FI_SIZE,    curry_make_int64((int64_t)st->st_size));
     curry_vector_set(v, FI_BLKSIZE, curry_make_fixnum((intptr_t)st->st_blksize));
-    curry_vector_set(v, FI_BLOCKS,  curry_make_fixnum((intptr_t)st->st_blocks));
-    curry_vector_set(v, FI_ATIME,   curry_make_fixnum((intptr_t)st->st_atime));
-    curry_vector_set(v, FI_MTIME,   curry_make_fixnum((intptr_t)st->st_mtime));
-    curry_vector_set(v, FI_CTIME,   curry_make_fixnum((intptr_t)st->st_ctime));
+    curry_vector_set(v, FI_BLOCKS,  curry_make_int64((int64_t)st->st_blocks));
+    curry_vector_set(v, FI_ATIME,   curry_make_int64((int64_t)st->st_atime));
+    curry_vector_set(v, FI_MTIME,   curry_make_int64((int64_t)st->st_mtime));
+    curry_vector_set(v, FI_CTIME,   curry_make_int64((int64_t)st->st_ctime));
     return v;
 }
 

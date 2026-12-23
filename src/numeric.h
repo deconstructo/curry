@@ -33,6 +33,10 @@ val_t make_big_from_mpz(mpz_t z);
 
 /* ---- Constructors ---- */
 val_t num_make_bignum_i(long n);
+val_t num_make_u64(uint64_t n);           /* a fixnum if it fits */
+/* The value of an exact integer in *out; false if v is not one or does not fit. */
+bool  num_to_i64(val_t v, int64_t *out);
+bool  num_to_u64(val_t v, uint64_t *out);
 val_t num_make_bignum_str(const char *s, int base);
 val_t num_make_rational(val_t num, val_t den); /* auto-reduces; may return fixnum */
 val_t num_make_float(double d);

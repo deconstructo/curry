@@ -279,7 +279,8 @@ static curry_val ps_snapshot(curry_val v) {
 static void ps_from_scheme_d(PSBuf *b, curry_val v, int depth) {
     if (curry_is_nil(v))    { ps_null(b); return; }
     if (curry_is_bool(v))   { ps_bool(b, curry_bool(v)); return; }
-    if (curry_is_fixnum(v)) { ps_int(b, (int64_t)curry_fixnum(v)); return; }
+    int64_t n64;
+    if (curry_get_int64(v, &n64)) { ps_int(b, n64); return; }
     if (curry_is_float(v))  { ps_float(b, curry_float(v)); return; }
     if (curry_is_string(v)) { ps_scm_str(b, v); return; }
     if (curry_is_symbol(v)) { ps_cstr(b, curry_symbol(v)); return; }
@@ -528,7 +529,7 @@ static curry_val ps_decode_1(PSCur *c) {
     case 0xC8: { int8_t  v = (int8_t) cur_byte(c); return curry_make_fixnum(v); }
     case 0xC9: { int16_t v = (int16_t)cur_u16(c);  return curry_make_fixnum(v); }
     case 0xCA: { int32_t v = (int32_t)cur_u32(c);  return curry_make_fixnum(v); }
-    case 0xCB: { int64_t v = (int64_t)cur_u64(c);  return curry_make_fixnum((intptr_t)v); }
+    case 0xCB: { int64_t v = (int64_t)cur_u64(c);  return curry_make_int64(v); }
 
     /* Bytes */
     case 0xCC: return ps_read_bytes(c, cur_byte(c));

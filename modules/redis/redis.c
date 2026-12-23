@@ -236,7 +236,7 @@ static curry_val resp_read(RedisConn *c) {
 
     case ':':  /* integer */
         line = rbuf_readline(c);
-        return curry_make_fixnum((intptr_t)atoll(line));
+        return curry_make_int64(atoll(line));
 
     case '$': {  /* bulk string */
         line = rbuf_readline(c);
@@ -476,7 +476,7 @@ static curry_val fn_incrby(int ac, curry_val *av, void *ud) {
     resp_start(c, 3);
     resp_arg_cstr(c, "INCRBY");
     resp_arg_val(c, av[1]);
-    resp_arg_int(c, (long long)checked_fixnum(av[2], 3, "redis-incrby!"));
+    resp_arg_int(c, (long long)checked_int64(av[2], 3, "redis-incrby!"));
     return resp_read(c);
 }
 

@@ -145,6 +145,29 @@ val_t num_make_bignum_i(long n) {
     return vptr(b);
 }
 
+val_t num_make_u64(uint64_t n) {
+    if (n <= (uint64_t)FIXNUM_MAX) return vfix((intptr_t)n);
+    mpz_t z;
+    mpz_init_set_ui(z, (unsigned long)n);
+    val_t v = make_big_from_mpz(z);
+    mpz_clear(z);
+    return v;
+}
+
+bool num_to_i64(val_t v, int64_t *out) {
+    if (vis_fixnum(v)) { *out = vunfix(v); return true; }
+    if (!vis_bignum(v) || !mpz_fits_slong_p(as_big(v)->z)) return false;
+    *out = mpz_get_si(as_big(v)->z);
+    return true;
+}
+
+bool num_to_u64(val_t v, uint64_t *out) {
+    if (vis_fixnum(v)) { *out = (uint64_t)vunfix(v); return vunfix(v) >= 0; }
+    if (!vis_bignum(v) || !mpz_fits_ulong_p(as_big(v)->z)) return false;
+    *out = mpz_get_ui(as_big(v)->z);
+    return true;
+}
+
 /* The integer written in `s` in `base`, or #f if GMP does not accept the text.
  * A leading '+' is dropped first: GMP takes '-' but not '+', and a signed
  * number too big for strtol arrives here. Failure used to leave the value 0,

@@ -60,6 +60,13 @@ static inline intptr_t checked_fixnum(curry_val v, int argpos, const char *who) 
     return curry_fixnum(v);
 }
 
+/* An exact integer that fits 64 bits, also one too large for a fixnum (#924) */
+static inline int64_t checked_int64(curry_val v, int argpos, const char *who) {
+    int64_t n;
+    if (!curry_get_int64(v, &n)) curry_error("%s: argument %d must be an exact 64-bit integer", who, argpos);
+    return n;
+}
+
 /* Issue #192: the same unchecked-cast hazard one layer deeper -- a
  * (string . string) pair pulled out of a caller-supplied alist (e.g. an
  * HTTP/GraphQL headers argument) needs the same guard before

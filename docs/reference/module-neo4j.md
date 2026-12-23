@@ -181,7 +181,7 @@ PackStream values returned by Neo4j are decoded to Scheme values as follows:
 |----------------|--------------|
 | Null | `'()` |
 | Boolean | `#t` / `#f` |
-| Integer | fixnum |
+| Integer | exact integer |
 | Float | flonum |
 | String | string |
 | Bytes | bytevector |
@@ -192,7 +192,7 @@ PackStream values returned by Neo4j are decoded to Scheme values as follows:
 | Path | `(path nodes rels sequence)` — raw decoded fields |
 
 For query parameters (Scheme → PackStream), alists are encoded as maps,
-proper lists as arrays, booleans, fixnums, flonums, strings, and symbols
+proper lists as arrays, booleans, exact integers (of at most 64 bits), flonums, strings, and symbols
 are each encoded to their PackStream equivalents. Symbols are encoded as
 strings. `'()` encodes as Null. A list counts as an alist, and so becomes a
 map, only when every element is a pair whose car is a symbol or a string, since
