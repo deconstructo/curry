@@ -57,6 +57,40 @@
       (close-input-port f)
       #t)))
 
+;;; Every procedure that the C half registers must be exported by the Scheme library,
+;;; and be the same procedure there. The names are read from the C source, whose path
+;;; CTest passes; without it this check is skipped.
+(define (c-module-names path)
+  (call-with-input-file path
+    (lambda (port)
+      (let loop ((names '()))
+        (let ((line (read-line port)))
+          (if (eof-object? line)
+              (reverse names)
+              (let ((in (open-input-string line)))
+                (let skip-blanks ()
+                  (when (eqv? (peek-char in) #\space) (read-char in) (skip-blanks)))
+                (if (equal? (read-string 5 in) "DEF(\"")
+                    (let name ((chars '()))
+                      (let ((c (read-char in)))
+                        (if (eqv? c #\")
+                            (loop (cons (string->symbol (list->string (reverse chars))) names))
+                            (name (cons c chars)))))
+                    (loop names)))))))))
+
+(define rpi-source (get-environment-variable "CURRY_RPI_SOURCE"))
+(when (and on-linux? rpi-source)
+  (let ((names (c-module-names rpi-source))
+        (api  (environment '(curry rpi)))
+        (core (environment '(curry rpi-core))))
+    (check "rpi: names found in the C source" (> (length names) 40) #t)
+    (for-each
+      (lambda (name)
+        (check (string-append "rpi exports " (symbol->string name))
+               (guard (e (#t 'not-exported)) (eq? (eval name api) (eval name core)))
+               #t))
+      names)))
+
 (when on-linux?
   (import (curry rpi))
   ;; Just verify the symbols are bound — don't open hardware.

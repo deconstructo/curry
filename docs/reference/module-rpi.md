@@ -23,6 +23,11 @@ cmake --build build -j$(nproc)
 sudo apt install libgpiod-dev
 ```
 
+`(curry rpi)` is a Scheme library (`lib/curry/modules/curry/rpi.scm`) over the C module
+`(curry rpi-core)`. Import `(curry rpi)`; `rpi-core` is internal and can change. When you
+install over an older version, delete the old `lib/curry/modules/curry/rpi.so`, which
+would be loaded in place of the library.
+
 ---
 
 ## GPIO — `libgpiod`

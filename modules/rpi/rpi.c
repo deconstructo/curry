@@ -1,5 +1,8 @@
 /* rpi.c — Raspberry Pi / Linux embedded hardware module for Curry Scheme.
  *
+ * Built as (curry rpi-core). Programs import (curry rpi), the Scheme library over it
+ * (lib/curry/modules/curry/rpi.scm); a new procedure must be exported there too.
+ *
  * Provides GPIO (via libgpiod), I2C, SPI, PWM (sysfs), Camera (V4L2),
  * UART (termios), 1-Wire (sysfs), hardware watchdog, and board-info
  * interfaces.  Linux-only.  Not supported on macOS.
