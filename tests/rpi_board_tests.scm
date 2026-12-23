@@ -176,6 +176,59 @@
          (list (compatible-strings) (cells "/x")))
        '(("a,b" "c,d") (1)))
 
+;;; opening a pin by name: the numbers for the C procedures, or an error
+
+(define (opens id tree kind pin)   ; list of numbers, or the text of the error
+  (parameterize ((device-tree tree)
+                 (path-exists (lambda (p) (member p '("/sys/bus/platform/devices/fec20000.gpio/gpiochip7"
+                                                      "/sys/bus/platform/devices/fe200000.gpio/gpiochip0"
+                                                      "/sys/bus/platform/devices/fd8b0000.pwm/pwm/pwmchip3")))))
+    (guard (e (#t (error-object-message e))) (open-arguments kind pin (get id)))))
+(define (refused label id tree kind pin part)
+  (check label (let ((r (opens id tree kind pin))) (if (and (string? r) (contains? r part)) #t r)) #t))
+
+(check "gpio by name, chips renumbered" (opens opi opi-tree 'gpio 'pin11) '(7 4))
+(check "spi by its chip-select pin" (opens opi opi-tree 'spi 'pin24) '(0 0))
+(check "pwm by name" (opens opi opi-tree 'pwm 'pin22) '(3 0))
+(check "i2c by either pin"
+       (let ((t (tree '("/aliases/i2c2" "/i2c@feaa0000") '("/i2c@feaa0000/pinctrl-0" (3))
+                      '("/pinctrl/i2c2/i2c2m0-xfer/phandle" (3)))))
+         (list (opens opi t 'i2c 'pin3) (opens opi t 'i2c 'pin5)))
+       '((2) (2)))
+(check "the same names on a Pi 4"
+       (list (opens pi4 (pi-tree '(18)) 'gpio 'pin11) (opens pi4 (pi-tree '(18)) 'spi 'pin26))
+       '((0 17) (0 1)))
+(refused "a power pin" opi opi-tree 'gpio 'pin1 "3.3V")
+(refused "gpio on a pin in use" opi opi-tree 'gpio 'pin24 "connected to SPI")
+(refused "gpio on a pin whose function the board file leaves out (the fan's PWM3)" opi
+         (tree '("/pwm@fd8b0030/pinctrl-0" (4)) '("/pinctrl/pwm3/pwm3m3-pins/phandle" (4)))
+         'gpio 'pin13 "connected to PWM")
+(refused "gpio on a chip that is not there" opi opi-tree 'gpio 'pin12 "fec40000.gpio")
+(refused "PWM0 is enabled on another pin" opi opi-tree 'pwm 'pin5 "add pwm0-m0")
+(refused "a disabled bus, with how to enable it" opi opi-tree 'i2c 'pin3 "add i2c2-m0")
+(refused "SPI on a data line" opi opi-tree 'spi 'pin19 "chip-select")
+(refused "a pin without the function" opi opi-tree 'pwm 'pin13 "no PWM")
+(refused "a power pin has no bus" opi opi-tree 'i2c 'pin1 "no I2C")
+(refused "PWM enabled, but no driver" pi4 (pi-tree '(18)) 'pwm 'pin12 "no PWM chip")
+(refused "not a pin name" opi opi-tree 'gpio 'pin99 "pin1 to 'pin40")
+(refused "a number is not a pin name" opi opi-tree 'pwm 11 "pin1 to 'pin40")
+
+;;; what the open procedures of (curry rpi) pass on; list stands for the C procedure
+
+(define this-is-opi
+  (let ((opi-id (string-append opi "\x0;")))
+    (lambda (path) (if (equal? path "/compatible") (string->utf8 opi-id) (opi-tree path)))))
+(define (by-name kind . args)
+  (parameterize ((device-tree this-is-opi) (path-exists (lambda (p) #t)))
+    (guard (e (#t (error-object-message e))) (apply (open-by-name kind list) args))))
+(check "a name becomes the numbers, the rest follows"
+       (list (cdr (by-name 'gpio 'pin11 'output)) (by-name 'spi 'pin24 1000000 0) (cdr (by-name 'pwm 'pin22)))
+       '((4 output) (0 0 1000000 0) (0)))
+(check "numbers are passed on" (list (by-name 'gpio 0 17 'input) (by-name 'i2c 5)) '((0 17 input) (5)))
+(check "so is a wrong number of arguments" (list (by-name 'gpio) (by-name 'gpio 0 'input) (by-name 'pwm 1 2 3))
+       '(() (0 input) (1 2 3)))
+(check "a wrong name" (contains? (by-name 'i2c 'sda) "pin1 to 'pin40") #t)
+
 ;;; finding the board
 
 (check "the first id with a file is used"
