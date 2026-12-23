@@ -8,7 +8,8 @@
 ;;;   - type errors raise exceptions
 ;;;
 ;;; Sections that require a device node (skipped if absent):
-;;;   GPIO:  /dev/gpiochip0   — opens line 0 as input, reads it, closes
+;;;   GPIO:  /dev/gpiochip0   — opens line 0 as input, reads it, closes;
+;;;                             then watches it for edges and stops
 ;;;   I2C:   /dev/i2c-1       — opens bus, checks handle predicates, closes
 ;;;   SPI:   /dev/spidev0.0   — opens bus, checks handle predicates, closes
 ;;;   PWM:   /sys/class/pwm/pwmchip0  — export ch 0, set period+duty, close
@@ -89,6 +90,31 @@
               (skip! "gpio-read (line not exported or inaccessible)")))
         (gpio-close h))
       (skip! "GPIO section (/dev/gpiochip0 absent or permission denied)")))
+
+;;; ---- GPIO edges and watcher (/dev/gpiochip0 line 0; no signal is needed) ----
+
+(define (error-text thunk)
+  (guard (exn (#t (if (error-object? exn) (error-object-message exn) "?")))
+    (thunk) #f))
+
+(let ((h (and (file-exists? "/dev/gpiochip0") (catch-false (gpio-open 0 0 'both)))))
+  (if h
+      (let ((w (gpio-watch h (lambda (edge ts) #t))))
+        (check "watcher? on real watcher"       (watcher? w) #t)
+        ;; Closing it freed a line that the watcher still used (#910).
+        (check "gpio-close refused while watched" (string? (error-text (lambda () (gpio-close h)))) #t)
+        (check "gpio? after a refused close"    (gpio? h) #t)
+        (check "second gpio-watch refused"      (string? (error-text (lambda () (gpio-watch h (lambda (e t) #t))))) #t)
+        (check "gpio-wait-edge refused while watched"
+               (string? (error-text (lambda () (gpio-wait-edge h 1)))) #t)
+        (gpio-unwatch w)
+        (check "watcher? after gpio-unwatch"    (watcher? w) #f)
+        (check "gpio-close after gpio-unwatch"  (error-text (lambda () (gpio-close h))) #f)
+        (let ((i (gpio-open 0 0 'input)))
+          (check "gpio-watch refuses an 'input line"
+                 (string? (error-text (lambda () (gpio-watch i (lambda (e t) #t))))) #t)
+          (gpio-close i)))
+      (skip! "GPIO edge section (/dev/gpiochip0 absent, denied, or line 0 cannot interrupt)")))
 
 ;;; ---- I2C (/dev/i2c-1) ----
 
