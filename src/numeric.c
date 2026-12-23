@@ -1744,10 +1744,22 @@ static val_t oct_apply(val_t v, val_t (*cf)(val_t)) {
     double re = num_to_double(num_real_part(w)), im = num_to_double(num_imag_part(w));
     if (scaled && cf == num_sqrt) { re = ldexp(re, k / 2); im = ldexp(im, k / 2); }
     if (scaled && cf == num_log)  re += k * M_LN2;
+    /* The direction of the vector part. With an infinite part ns is infinite
+     * and es[i] / ns is inf / inf: the direction is that of the infinite parts,
+     * as in quat_assemble (#877). */
+    double dir[8], dn = ns;
+    for (int i = 1; i < 8; i++) dir[i] = es[i];
+    if (isinf(ns)) {
+        dn = 0.0;
+        for (int i = 1; i < 8; i++) {
+            dir[i] = isinf(es[i]) ? copysign(1.0, es[i]) : copysign(0.0, es[i]);
+            dn = hypot(dn, dir[i]);
+        }
+    }
     double r[8] = {0};
     r[0] = re;
     if (ns == 0.0) r[1] = im;
-    else for (int i = 1; i < 8; i++) r[i] = es[i] == 0.0 ? 0.0 : es[i] / ns * im;   /* a zero part stays +0.0 */
+    else for (int i = 1; i < 8; i++) r[i] = dir[i] == 0.0 ? 0.0 : dir[i] / dn * im;   /* a zero part stays +0.0 */
     return num_make_oct(r);
 }
 
@@ -2186,6 +2198,50 @@ val_t num_acos(val_t v) {
     }
     return num_make_float(acos(d));
 }
+/* x * y where one factor is a sine or cosine and the other a cosh or sinh,
+ * which may be infinite: an exact zero gives a zero with the product's sign, not NaN
+ * (sin 0 * cosh inf). The written-out formulas below are kept rather than
+ * libm's csin, ccos, ...: those give a zero with another sign on macOS than
+ * on glibc ((csin 2+0i) is 0.909-0i on glibc, +0i on macOS) (#877). */
+static double trig_mul(double x, double y) {
+    /* A NaN y gives x itself: the sign of a NaN differs between platforms
+     * (inf - inf is -NaN on x86-64), and C99 gives sin(+-0 + i NaN) = +-0. */
+    if (x == 0.0 || y == 0.0) {   /* the zero may be either factor */
+        double z = (x == 0.0) ? x : y, o = (x == 0.0) ? y : x;
+        return isnan(o) ? z : z * copysign(1.0, o);
+    }
+    return x * y;
+}
+
+/* tanh(a + bi) by Kahan's formula, as FreeBSD's ctanh: no 2a or 2b, which
+ * overflow, and no inf / inf. With t = tan b, s = sinh a, rho = sqrt(1+s^2):
+ *   tanh(a + bi) = (s rho (1+t^2) + i t) / (1 + s^2 (1+t^2)).
+ * For |a| >= 22, tanh a is 1 to double precision and the imaginary part is
+ * 4 sin b cos b e^-2|a| (#877). */
+static void complex_tanh_parts(double a, double b, double *re, double *im) {
+    if (isnan(a)) { *re = a; *im = (b == 0.0) ? b : a; return; }
+    if (isinf(a)) {
+        *re = copysign(1.0, a);
+        *im = isfinite(b) ? copysign(0.0, sin(b) * cos(b)) : isnan(b) ? 0.0 : copysign(0.0, b);
+        return;
+    }
+    if (!isfinite(b)) {   /* tan of an infinity or NaN */
+        *re = (a == 0.0) ? a : b - b;
+        *im = b - b;
+        return;
+    }
+    if (fabs(a) >= 22.0) {
+        double e = exp(-fabs(a));
+        *re = copysign(1.0, a);
+        *im = 4.0 * sin(b) * cos(b) * e * e;
+        return;
+    }
+    double t = tan(b), beta = 1.0 + t * t, sh = sinh(a), rho = sqrt(1.0 + sh * sh);
+    double den = 1.0 + beta * sh * sh;
+    *re = beta * rho * sh / den;
+    *im = t / den;
+}
+
 val_t num_atan(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_atan);
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
@@ -2193,8 +2249,8 @@ val_t num_atan(val_t v) {
     if (vis_mpfr(v)) return mpfr_num_atan(v);
     if (vis_quat(v)) {
         Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
+        /* hypot: the squares overflow above 1e154 (#877) */
+        double vnorm = hypot(hypot(q->b, q->c), q->d);
         val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
         val_t w = num_atan(z);
         return quat_assemble(q, num_to_double(as_cpx(w)->real),
@@ -2294,7 +2350,7 @@ val_t num_sin(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(sin(a)*cosh(b)), num_make_float(cos(a)*sinh(b)));
+        return num_make_complex(num_make_float(trig_mul(sin(a), cosh(b))), num_make_float(trig_mul(cos(a), sinh(b))));
     }
     return num_make_float(sin(num_to_double(v)));
 }
@@ -2312,7 +2368,11 @@ val_t num_cos(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(cos(a)*cosh(b)), num_make_float(-sin(a)*sinh(b) + 0.0));
+        /* A zero imaginary part is +0.0. Written as "x + 0.0" this depended on
+         * the compiler: a fused multiply-add keeps -0.0. */
+        double im = -trig_mul(sin(a), sinh(b));
+        if (im == 0.0) im = 0.0;
+        return num_make_complex(num_make_float(trig_mul(cos(a), cosh(b))), num_make_float(im));
     }
     return num_make_float(cos(num_to_double(v)));
 }
@@ -2322,7 +2382,15 @@ val_t num_tan(val_t v) {
     if (vis_symbolic(v)) return sx_tan(v);
     if (vis_mpfr(v)) return mpfr_num_tan(v);
     /* sin(q) and cos(q) share the same imaginary axis v̂, so they commute */
-    if (vis_quat(v) || vis_complex(v)) return num_div(num_sin(v), num_cos(v));
+    if (vis_quat(v)) return num_div(num_sin(v), num_cos(v));
+    if (vis_complex(v)) {
+        /* tan z = -i tanh(iz): sin / cos was inf / inf for a large imaginary
+         * part, and lost digits to cancellation (#877) */
+        double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
+        double re, im;
+        complex_tanh_parts(-b, a, &re, &im);
+        return num_make_complex(num_make_float(im), num_make_float(-re));
+    }
     return num_make_float(tan(num_to_double(v)));
 }
 val_t num_atan2(val_t y, val_t x) {
@@ -2385,7 +2453,7 @@ val_t num_sinh(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(sinh(a)*cos(b)), num_make_float(cosh(a)*sin(b)));
+        return num_make_complex(num_make_float(trig_mul(cos(b), sinh(a))), num_make_float(trig_mul(sin(b), cosh(a))));
     }
     return num_make_float(sinh(num_to_double(v)));
 }
@@ -2403,7 +2471,7 @@ val_t num_cosh(val_t v) {
     }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        return num_make_complex(num_make_float(cosh(a)*cos(b)), num_make_float(sinh(a)*sin(b)));
+        return num_make_complex(num_make_float(trig_mul(cos(b), cosh(a))), num_make_float(trig_mul(sin(b), sinh(a))));
     }
     return num_make_float(cosh(num_to_double(v)));
 }
@@ -2416,8 +2484,9 @@ val_t num_tanh(val_t v) {
     if (vis_quat(v)) return num_div(num_sinh(v), num_cosh(v));
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
-        double denom = cosh(2*a) + cos(2*b);
-        return num_make_complex(num_make_float(sinh(2*a)/denom), num_make_float(sin(2*b)/denom));
+        double re, im;
+        complex_tanh_parts(a, b, &re, &im);
+        return num_make_complex(num_make_float(re), num_make_float(im));
     }
     return num_make_float(tanh(num_to_double(v)));
 }
@@ -2441,8 +2510,8 @@ val_t num_acosh(val_t v) {
         /* Project to the complex plane of q, apply the complex acosh, rebuild:
          * ln(q + sqrt(q^2 - 1)) is the other root when Re q < 0 (#700). */
         Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(sqrt(b*b + c*c + d*d)));
+        /* hypot: the squares overflow above 1e154 (#877) */
+        val_t z = num_make_complex(num_make_float(q->a), num_make_float(hypot(hypot(q->b, q->c), q->d)));
         val_t w = num_acosh(z);
         return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
     }

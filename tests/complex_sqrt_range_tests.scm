@@ -1,7 +1,8 @@
 ;;; sqrt of a complex number or quaternion with parts far from 1, and exp of an infinite real
 ;;; part with a zero imaginary part (#702, #707). sqrt and log of quaternions and octonions
 ;;; whose parts are finite but whose norm is over DBL_MAX or whose squares overflow or
-;;; underflow (#755).
+;;; underflow (#755). Octonion functions of an infinite part, and complex sin, cos, tan,
+;;; sinh, cosh and tanh of a large or infinite part (#877).
 
 (define pass 0)
 (define fail 0)
@@ -119,5 +120,46 @@
 (let ((r (log (make-octonion 0.0 1.5e308 1.5e308 0.0 0.0 0.0 0.0 0.0))))
   (check-rel "log octonion, norm over DBL_MAX, e0" (octonion-ref r 0) 709.9482473405542077)
   (check-rel "log octonion, norm over DBL_MAX, e1" (octonion-ref r 1) 1.110720734539591518))
+;; #877: an infinite part of an octonion gave the direction inf / inf, so NaN
+(let ((r (log (make-octonion 1.0 +inf.0 0 0 0 0 0 0))))
+  (check "log octonion, infinite e1: e0" (octonion-ref r 0) +inf.0)
+  (check-rel "log octonion, infinite e1: e1 is pi/2" (octonion-ref r 1) 1.5707963267948966)
+  (check "log octonion, infinite e1: e2" (octonion-ref r 2) 0.0))
+(let ((r (log (make-octonion 1.0 +inf.0 -inf.0 0 0 0 0 0))))
+  (check-rel "log octonion, two infinite parts: e1" (octonion-ref r 1) 1.1107207345395915)
+  (check-rel "log octonion, two infinite parts: e2" (octonion-ref r 2) -1.1107207345395915))
+(let ((r (sqrt (make-octonion 1.0 +inf.0 0 0 0 0 0 0))))
+  (check "sqrt octonion, infinite e1: e1" (octonion-ref r 1) +inf.0))
+;; functions of a vector part longer than DBL_MAX: a limit where there is one
+(let ((r (sin (make-octonion 0 1.5e308 1.5e308 0 0 0 0 0))))
+  (check "sin octonion, length over DBL_MAX: e0 is 0" (octonion-ref r 0) 0.0)
+  (check "sin octonion, length over DBL_MAX: e1" (octonion-ref r 1) +inf.0))
+(let ((r (tanh (make-octonion 0 1e308 1e308 0 0 0 0 0))))
+  (check-rel "tanh octonion, length 1.4e308: e1" (octonion-ref r 1) 0.3243051438488007))
+;; complex functions: inf * 0 and inf / inf gave NaN
+(check "sin(+inf i): real part 0" (real-part (sin (make-rectangular 0.0 +inf.0))) 0.0)
+(check "sin(+inf i): imaginary part" (imag-part (sin (make-rectangular 0.0 +inf.0))) +inf.0)
+(check "cos(+inf i): real part" (real-part (cos (make-rectangular 0.0 +inf.0))) +inf.0)
+(check "cos(+inf i): imaginary part 0" (imag-part (cos (make-rectangular 0.0 +inf.0))) 0.0)
+(check "cos(3 + 5e-324i): imaginary part +0" (eqv? (imag-part (cos (make-rectangular 3.0 5e-324))) 0.0) #t)
+(check "sin(-0 + nan i): real part -0" (eqv? (real-part (sin (make-rectangular -0.0 +nan.0))) -0.0) #t)
+(check "sinh(0 + nan i): real part 0" (real-part (sinh (make-rectangular 0.0 +nan.0))) 0.0)
+(check "cosh(0 + nan i): imaginary part 0" (imag-part (cosh (make-rectangular 0.0 +nan.0))) 0.0)
+(check "sin(nan + 0i): imaginary part 0" (imag-part (sin (make-rectangular +nan.0 0.0))) 0.0)
+(check "tanh(inf + nan i): imaginary part +0" (eqv? (imag-part (tanh (make-rectangular +inf.0 (- +nan.0)))) 0.0) #t)
+(check "sinh(+inf + 0i): imaginary part 0" (imag-part (sinh (make-rectangular +inf.0 0.0))) 0.0)
+(check "cosh(+inf + 0i): imaginary part 0" (imag-part (cosh (make-rectangular +inf.0 0.0))) 0.0)
+(check-rel "tanh(1.4e308 i) is i tan(1.4e308)" (imag-part (tanh (make-rectangular 0.0 1.4e308))) -22.010056007008945)
+(check "tanh(800 + 3i): real part" (real-part (tanh (make-rectangular 800.0 3.0))) 1.0)
+(check "tanh(800 + 3i): imaginary part -0" (eqv? (imag-part (tanh (make-rectangular 800.0 3.0))) -0.0) #t)
+(check "tan(+inf i)" (tan (make-rectangular 0.0 +inf.0)) (make-rectangular 0.0 1.0))
+;; tan as -i tanh(iz): sin / cos lost digits to cancellation, and the zero signs
+(check-rel "tan(1 + 10i), real part" (real-part (tan (make-rectangular 1.0 10.0))) 3.748403376781957e-09)
+(check "tan(-0 + 0.5i): real part -0" (eqv? (real-part (tan (make-rectangular -0.0 0.5))) -0.0) #t)
+(check "tan(-3 - 0i): imaginary part -0" (eqv? (imag-part (tan (make-rectangular -3.0 -0.0))) -0.0) #t)
+;; the zero signs of the other functions are as before
+(check "sin(2 + 0i): imaginary part -0" (eqv? (imag-part (sin (make-rectangular 2.0 0.0))) -0.0) #t)
+(check "cos(1 + 0i): imaginary part +0" (eqv? (imag-part (cos (make-rectangular 1.0 0.0))) 0.0) #t)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
