@@ -11,7 +11,7 @@
 ;;; name, as for any other library that exports these.
 
 (define-library (curry rpi)
-  (import (scheme base) (scheme case-lambda) (curry rpi-board)
+  (import (scheme base) (curry rpi-board)
           (rename (curry rpi-core)
             (gpio-open core-gpio-open) (i2c-open core-i2c-open)
             (spi-open core-spi-open) (pwm-open core-pwm-open)))
@@ -30,19 +30,9 @@
     rpi-model rpi-serial rpi-memory-mb rpi-os-info
     rpi-board-info rpi-pin-info ṭuppi-lē'im 𒁾𒇲𒉌 ṭēm-sikkatim 𒅆𒆕)
   (begin
-    ;; Each open procedure takes numbers, which go to the C procedure as they are, or
-    ;; the name of a connector pin in their place.
-    (define gpio-open
-      (case-lambda
-        ((pin direction)       (apply core-gpio-open (append (open-arguments 'gpio pin) (list direction))))
-        ((chip line direction) (core-gpio-open chip line direction))))
-    (define (i2c-open bus)
-      (if (symbol? bus) (apply core-i2c-open (open-arguments 'i2c bus)) (core-i2c-open bus)))
-    (define spi-open
-      (case-lambda
-        ((pin speed mode)        (apply core-spi-open (append (open-arguments 'spi pin) (list speed mode))))
-        ((bus device speed mode) (core-spi-open bus device speed mode))))
-    (define pwm-open
-      (case-lambda
-        ((pin)          (apply core-pwm-open (open-arguments 'pwm pin)))
-        ((chip channel) (core-pwm-open chip channel))))))
+    ;; Each takes the numbers that the C procedure takes, or the name of a connector pin
+    ;; in place of chip and line, bus, bus and device, or chip and channel.
+    (define gpio-open (open-by-name 'gpio core-gpio-open))
+    (define i2c-open  (open-by-name 'i2c core-i2c-open))
+    (define spi-open  (open-by-name 'spi core-spi-open))
+    (define pwm-open  (open-by-name 'pwm core-pwm-open))))

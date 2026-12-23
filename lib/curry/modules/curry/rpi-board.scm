@@ -17,7 +17,7 @@
     make-board board? board-name board-status board-pins board-signal board-gpio
     board-functions make-soc soc? device-tree group-selected? cells find-board
     compatible-strings gpio-chip-number
-    pwm-chip-number path-exists pin-number open-arguments rpi-board-info rpi-pin-info
+    pwm-chip-number path-exists pin-number open-arguments open-by-name rpi-board-info rpi-pin-info
     ṭuppi-lē'im 𒁾𒇲𒉌 ṭēm-sikkatim 𒅆𒆕)
   (begin
     ;; gpio:      signal symbol -> (device line), or #f if it is not a GPIO line.
@@ -227,12 +227,14 @@
       (define functions (board-functions b n))
 
       (define (gpio)
-        (let ((line (board-gpio b n)) (used (first-on functions)))
+        (let ((line (board-gpio b n)))
           (unless line (fail "is a power pin (" (board-signal b n) ")"))
-          ;; Opening it as GPIO would disconnect the function while it is in use.
-          (when used
-            (fail "is connected to " (kind-name (car used))
-                  " now; disable that first, or open the line by its numbers"))
+          ;; Opening it as GPIO would disconnect the function while it is in use. This
+          ;; asks the chip's table, which has functions that the board does not offer.
+          (let ((used (first-on ((soc-functions (board-soc b)) (board-signal b n)))))
+            (when used
+              (fail "is connected to " (kind-name (car used))
+                    " now; disable that first, or open the line by its numbers")))
           (let ((chip (gpio-chip-number (car line))))
             (unless chip (fail "belongs to " (car line) ", which this system does not have"))
             (list chip (cadr line)))))
@@ -259,6 +261,15 @@
                     (list chip (list-ref f 2)))))))
 
       (if (eq? kind 'gpio) (gpio) (bus)))
+
+    ;; The open procedure for kind: core is the C procedure, which takes numbers. The
+    ;; name of a pin can stand in place of the numbers. All else is left to core, so
+    ;; that a wrong count or type of arguments gives its message.
+    (define (open-by-name kind core)
+      (lambda args
+        (if (and (pair? args) (symbol? (car args)))
+            (apply core (append (open-arguments kind (car args)) (cdr args)))
+            (apply core args))))
 
     ;; (rpi-pin-info 'pin11) -> alist:
     ;;   (signal . "GPIO1_A4")  the board maker's name of the line, or "3.3V", "GND"...

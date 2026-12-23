@@ -467,10 +467,12 @@ These raise an error, with what to do about it:
 - a power pin, or a pin without the function on this board,
 - a function that is not enabled on that pin,
 - `gpio-open` on a pin that I2C, SPI or PWM is connected to now, because that would
-  disconnect it. Other uses, such as a serial console, are not noticed.
+  disconnect it. Only functions in the chip's file are noticed: not a serial console,
+  for example, nor I2C on pins 27 and 28 of a Raspberry Pi.
 
 Not every pin has the same functions on every board: `rpi-pin-info` shows them. The
-calls with numbers do none of these checks, work on every board and are specific to it.
+calls with numbers do none of these checks. They also work on a board without a board
+file, but the numbers differ from board to board.
 
 ### Adding a board
 
