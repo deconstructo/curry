@@ -68,7 +68,8 @@ Looking for the [Jupyter kernel](jupyter-kernel.md)? It isn't a `(curry X)` modu
 | [sql](module-sql.md) | `(curry sql)` | Cross-database layer over sqlite/mariadb/postgres — one `?`-placeholder style, alist rows, `sql-with-transaction` *(pure Scheme, no build step)* | `(curry sqlite)`, `(curry mariadb)`, `(curry postgres)`, `(curry conditions)` |
 | [mariadb](module-mariadb.md) | `(curry mariadb)` | MariaDB/MySQL client *(pure Scheme + FFI, no build step)* | `libmariadb`/`libmysqlclient` installed at runtime (`-DBUILD_FFI=ON`) |
 | [postgres](module-postgres.md) | `(curry postgres)` | PostgreSQL client *(pure Scheme + FFI, no build step)* | `libpq` installed at runtime (`-DBUILD_FFI=ON`) |
-| [tts](module-tts.md) | `(curry tts)` | Cross-backend text-to-speech — macOS (`say`) and Linux (`espeak-ng`/`espeak`) *(pure Scheme, no build step)* | `(curry posix)`, `(curry conditions)`; `say` or `espeak-ng`/`espeak` installed at runtime |
+| [tts](module-tts.md) | `(curry tts)` | Cross-backend text-to-speech — macOS (`say`), Linux (`espeak-ng`/`espeak`), and neural voices through `(curry tts piper)` *(pure Scheme, no build step)* | `(curry posix)`, `(curry conditions)`; `say` or `espeak-ng`/`espeak` installed at runtime |
+| [piper](module-piper.md) | `(curry piper)`, `(curry tts piper)` | Piper neural text-to-speech: speak through the sound device or write WAV files; the `'piper` backend of `(curry tts)` ([guide](../guides/tts-piper.md)) | `libpiper` (`-DBUILD_MODULE_PIPER=ON`, off by default); ALSA on Linux for playback |
 | [gillespie](module-gillespie.md) | `(curry gillespie)` | Stochastic simulation of cell biochemistry (Gillespie/SSA): composable rate laws, temperature/pH/nutrient sensitivity *(pure Scheme, no build step)* | — |
 | [typedvec](module-typedvec.md) | `(curry typedvec)` | SRFI-4 core typed numeric vectors: u8/s8/u16/s16/u32/s32/u64/s64vector | — |
 

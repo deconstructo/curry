@@ -13,7 +13,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Debug
 # Configure with every optional module needing nothing beyond a brew/apt
 # package (see Dependencies below) -- most already default ON, listed here
 # for visibility. BUILD_MODULE_PIPER and BUILD_JUPYTER_KERNEL need one
-# extra step first -- see docs/reference/module-piper.md and
+# extra step first -- see docs/guides/tts-piper.md and
 # docs/reference/jupyter-kernel.md.
 cmake -B build -DCMAKE_BUILD_TYPE=Debug \
   -DBUILD_MODULE_CRYPTO=ON \
@@ -89,10 +89,11 @@ sudo apt install libssl-dev libsqlite3-dev libcurl4-openssl-dev libldap-dev \
 # Qt >= 6.7 + Qt Shader Tools: qt6-base-private-dev qt6-shadertools-dev
 # (Homebrew's qt includes them); without them it is skipped with a warning.
 # BUILD_MODULE_VECDB needs nothing extra (vendored usearch/hnswlib). Not
-# covered by apt/brew at all: BUILD_MODULE_PIPER (see
-# docs/reference/module-piper.md) and BUILD_JUPYTER_KERNEL (see
-# docs/reference/jupyter-kernel.md) — both need a build step of their own
-# first, same OS-independent story on Linux and macOS.
+# covered by apt or Homebrew core: BUILD_MODULE_PIPER (see
+# docs/guides/tts-piper.md) and BUILD_JUPYTER_KERNEL (see
+# docs/reference/jupyter-kernel.md). On Linux both need a build step of
+# their own first; on macOS this repository's Homebrew tap has formulas
+# for their dependencies (Formula/libpiper.rb, Formula/xeus*.rb).
 
 # LLVM JIT backend — Linux (requires LLVM ≥ 15)
 # Ubuntu 24.04 / Debian bookworm: LLVM 18 is in the main repo

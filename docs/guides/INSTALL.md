@@ -18,12 +18,17 @@ Optional modules can be enabled at install time with `--with-*` flags:
 ```bash
 brew install deconstructo/curry/curry --with-qt6       # Qt6 GUI + canvas
 brew install deconstructo/curry/curry --with-plplot    # scientific plotting
-brew install deconstructo/curry/curry --with-neo4j     # Neo4j client
-brew install deconstructo/curry/curry --with-graphql   # GraphQL HTTP client
+brew install deconstructo/curry/curry --with-ldap      # LDAP/LDAPS client
+brew install deconstructo/curry/curry --with-piper     # Piper neural text-to-speech (also installs libpiper)
+brew install deconstructo/curry/curry --with-llvm      # LLVM JIT backend
+brew install deconstructo/curry/curry --with-ffi       # general C FFI
+brew install deconstructo/curry/curry --with-jupyter   # Jupyter kernel
 
-# All of the above at once
+# Several at once
 brew install deconstructo/curry/curry \
-  --with-qt6 --with-plplot --with-neo4j --with-graphql
+  --with-qt6 --with-plplot --with-piper
+
+# Every option: brew info deconstructo/curry/curry
 ```
 
 To install the latest development build straight from the `main` branch:
@@ -72,7 +77,7 @@ sudo apt install libgpiod-dev          # rpi (Linux only, off by default) — se
 #   for its gpu-* layer (Metal/Vulkan GPU rendering and compute) also:
 #   sudo apt install qt6-base-private-dev qt6-shadertools-dev    # needs Qt >= 6.7: Ubuntu 25.04+, Debian 13+
 #   (check the version with: apt-cache policy qt6-base-dev)
-# piper: no apt package yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+# piper: no apt package — build libpiper from source first, see docs/guides/tts-piper.md (off by default)
 ```
 
 ### 2. Build options at a glance
@@ -85,7 +90,7 @@ sudo apt install libgpiod-dev          # rpi (Linux only, off by default) — se
 | `VECDB` | OFF | none (optional `usearch` for approximate search — see `docs/reference/module-vecdb.md`) |
 | `QT6` | OFF | Qt6 dev packages — see `docs/reference/module-qt6.md` |
 | ↳ `BUILD_QT6_GPU` | ON (when `QT6` is ON) | Qt ≥ 6.7 plus Qt Shader Tools — the `gpu-*` layer, see `docs/reference/module-qt6-gpu.md`. Without them CMake prints a warning and builds the rest of `(curry qt6)` |
-| `PIPER` | OFF | manual `libpiper`/`onnxruntime` build — see `docs/reference/module-piper.md` |
+| `PIPER` | OFF | `libpiper` (Homebrew: `brew install deconstructo/curry/libpiper`; Linux: build from source), plus `libasound2-dev` on Linux for playback — see `docs/guides/tts-piper.md` |
 | `RPI` | OFF (no default value — must pass `=ON` explicitly), Linux only | `libgpiod-dev` — see `docs/guides/RPI.md` |
 
 Plus two build-wide flags that aren't modules: `-DBUILD_FFI=ON` (general C FFI, `libffi-dev`) and `-DBUILD_LLVM=ON` (tiered native JIT backend, LLVM ≥ 15 — see `docs/reference/llvm-jit.md` and the LLVM dependency notes above).
@@ -146,7 +151,7 @@ sudo dnf install libgpiod-devel               # rpi (Linux only, off by default)
 # qt6: sudo dnf install qt6-qtbase-devel qt6-qtbase-gui — see docs/reference/module-qt6.md (off by default)
 #   for its gpu-* layer also: sudo dnf install qt6-qtbase-private-devel qt6-qtshadertools-devel
 # Package names vary between releases; check with `dnf search qt6`.
-# piper: no dnf package yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+# piper: no dnf package — build libpiper from source first, see docs/guides/tts-piper.md (off by default)
 ```
 
 See the module-flags table in the Debian/Ubuntu section above — it applies here too, just with `dnf` package names instead of `apt` ones.
@@ -211,7 +216,7 @@ brew install libffi             # general FFI, BUILD_FFI=ON (off by default)
 brew install llvm               # LLVM JIT backend, BUILD_LLVM=ON (off by default) — see below
 # curl is bundled with macOS — no extra install needed for http/storage/graphql
 # qt6: see "Optional: Qt6 module on macOS" below (off by default)
-# piper: no Homebrew formula yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+# piper: brew install deconstructo/curry/libpiper, then -DBUILD_MODULE_PIPER=ON -DPIPER_ROOT="$(brew --prefix libpiper)" — see docs/guides/tts-piper.md (off by default)
 ```
 
 See the module-flags table in the Linux section above for which `-DBUILD_MODULE_...` flag maps to which package — it applies here too, just with Homebrew package names instead of apt ones.
