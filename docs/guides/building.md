@@ -73,14 +73,14 @@ then use about twenty times the stack (`ir_emit` grows from 736 bytes to
 
 ## Dependencies
 
-Required: `libgc` (Boehm GC), `libgmp`, `libmpfr`, pthreads, CMake ≥ 3.20, C11 compiler.
+Required: `libgc` (Boehm GC), `libgmp`, `libmpfr`, OpenSSL, `pkg-config`, pthreads, CMake ≥ 3.20, C11 compiler.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install libgc-dev libgmp-dev libmpfr-dev cmake build-essential
+sudo apt install libgc-dev libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
 
 # macOS (Homebrew)
-brew install bdw-gc gmp mpfr cmake
+brew install bdw-gc gmp mpfr openssl pkgconf cmake
 
 # Optional modules — Linux
 sudo apt install libssl-dev libsqlite3-dev libcurl4-openssl-dev libldap-dev \

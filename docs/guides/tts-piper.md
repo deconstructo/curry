@@ -64,55 +64,144 @@ cmake --build build -j$(sysctl -n hw.logicalcpu)
 Playback on macOS uses CoreAudio's `AudioQueue`, which is part of the
 system. Nothing else is needed.
 
-### Linux (and macOS without Homebrew): build libpiper from source
+### Linux: build libpiper from source
 
-`libpiper`'s CMake build downloads the `onnxruntime` libraries and builds
-`espeak-ng` itself; you do not install either separately. You need `cmake`,
-`git` and a C++ compiler.
+No Linux distribution packages `libpiper`, so you build it once from
+source. Its CMake build downloads the `onnxruntime` libraries and builds
+`espeak-ng` itself; you do not install either. The steps below were tested
+on 2026-12-24, on arm64, on each distribution in the table.
+
+| Distribution | Works? | Note |
+|---|---|---|
+| Debian 13, Ubuntu 24.04 | Yes | Everything from the distribution's packages |
+| Debian 12 | Yes | `libpiper` needs CMake 3.26 or newer: install `cmake` from `bookworm-backports` (step 1) |
+| Ubuntu 22.04 | Not yet | Needs a newer CMake (step 1), and curry itself does not build with Ubuntu 22.04's Boehm GC 8.0 until [#935](https://github.com/deconstructo/curry/issues/935) is fixed |
+| RHEL, Rocky, Alma Linux 9; CentOS Stream 9 | Not yet | Needs the CRB repository (step 1); same Boehm GC problem as Ubuntu 22.04 ([#935](https://github.com/deconstructo/curry/issues/935)) |
+| RHEL, Rocky, Alma Linux 8 | No | Its Boehm GC 7.6 is too old for curry |
+| Fedora | Not tested | Same packages as RHEL 9, without CRB |
+
+With the Boehm GC problem worked around, Ubuntu 22.04 and Rocky Linux 9
+passed every Piper test, so only that fix is missing.
+
+#### 1. Install the build tools and libraries
+
+These are curry's own requirements plus what `libpiper` needs (`git`, a C++
+compiler) and ALSA, which speaking through the speakers needs. Install ALSA
+**before** you configure curry: CMake remembers the result of its search.
+
+Debian 13, Ubuntu 24.04:
 
 ```bash
-git clone https://github.com/OHF-Voice/piper1-gpl
-cd piper1-gpl/libpiper
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PWD/install
-cmake --build build --config Release
-cmake --install build --config Release
+sudo apt install build-essential cmake git pkg-config \
+  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
 ```
 
-This gives `install/include/piper.h`, `install/lib/libpiper.*`,
-`install/lib/libonnxruntime.*` and `install/share/espeak-ng-data/`.
-
-On Linux, playback through the speakers needs the ALSA development package.
-Install it **before** you configure curry, because CMake remembers the
-result of its search:
+Debian 12: the same, but take CMake from backports:
 
 ```bash
-sudo apt install libasound2-dev      # Debian, Ubuntu
-sudo dnf install alsa-lib-devel      # Fedora
+echo "deb http://deb.debian.org/debian bookworm-backports main" \
+  | sudo tee /etc/apt/sources.list.d/backports.list
+sudo apt update
+sudo apt install build-essential git pkg-config \
+  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
+sudo apt install -t bookworm-backports cmake
+```
+
+Ubuntu 22.04: the same packages as Ubuntu 24.04, with CMake from Kitware's
+repository:
+
+```bash
+sudo apt install ca-certificates gpg wget
+wget -qO- https://apt.kitware.com/keys/kitware-archive-latest.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/kitware-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ jammy main" \
+  | sudo tee /etc/apt/sources.list.d/kitware.list
+sudo apt update
+sudo apt install build-essential cmake git pkg-config \
+  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
+```
+
+RHEL, Rocky, Alma Linux 9 (on RHEL itself, enable CRB with
+`sudo subscription-manager repos --enable codeready-builder-for-rhel-9-$(arch)-rpms`):
+
+```bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install gcc gcc-c++ make cmake git pkgconfig \
+  gc-devel gmp-devel mpfr-devel openssl-devel sqlite-devel alsa-lib-devel
 ```
 
 Without ALSA, curry's configure step prints a warning and still builds the
 module. Saving to a WAV file works; speaking aloud raises an error.
 
-Then build curry:
+#### 2. Build and install libpiper
+
+Install it to `/usr/local`. With that prefix, `(curry tts piper)` finds
+libpiper's `espeak-ng-data` by itself, and nothing depends on the build
+directory afterwards. Use the same version as the Homebrew formula:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Debug \
-  -DBUILD_MODULE_PIPER=ON \
-  -DPIPER_ROOT=/path/to/piper1-gpl/libpiper/install
+git clone --branch v1.7.0 https://github.com/OHF-Voice/piper1-gpl
+cd piper1-gpl/libpiper
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build -j$(nproc)
+sudo cmake --install build
+```
+
+Clone into a short path, such as your home directory. espeak-ng keeps its
+install path in a 160-byte buffer, and a very long build path makes its
+build fail.
+
+#### 3. Register libpiper with the dynamic linker
+
+`libpiper.so` needs `libonnxruntime.so.1`, which is installed next to it,
+but the installed `libpiper.so` has no search path of its own. Without this
+step curry builds, but `(import (curry piper))` fails with
+`libonnxruntime.so.1: cannot open shared object file`
+([#936](https://github.com/deconstructo/curry/issues/936)).
+
+```bash
+dirname "$(find /usr/local/lib /usr/local/lib64 -name libpiper.so 2>/dev/null | head -1)" \
+  | sudo tee /etc/ld.so.conf.d/libpiper.conf
+sudo ldconfig
+ldconfig -p | grep -E 'libpiper|libonnxruntime'     # both should be listed
+```
+
+The directory is `/usr/local/lib` on Debian and Ubuntu, and
+`/usr/local/lib64` on RHEL and its relatives.
+
+#### 4. Build curry
+
+```bash
+cd /path/to/curry
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=/usr/local
 cmake --build build -j$(nproc)
 ```
 
-You can leave out `-DPIPER_ROOT` if you installed `libpiper` to a standard
-prefix such as `/usr/local`. If CMake cannot find `piper.h`, `libpiper` or
-`libonnxruntime`, configuration stops with an error; it never leaves the
-module out without telling you.
+The configure output should include
+`Piper: ALSA found -- piper-speak-async (direct-to-speaker) enabled`. If
+CMake cannot find `piper.h`, `libpiper` or `libonnxruntime`, configuration
+stops with an error; it never leaves the module out without telling you.
 
-If you did not install to a standard prefix, `(curry tts piper)` will not
-find `espeak-ng-data` by itself. Tell it where the data is (see
-[Troubleshooting](#troubleshooting)):
+To install curry as well, run `sudo cmake --install build`. The installed
+curry loads Piper through the same `ldconfig` entry.
+
+### macOS without Homebrew
+
+This has not been tested. Build libpiper as in Linux step 2, then configure
+curry with `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=<prefix>`. macOS has no
+`ldconfig`, and libpiper's own build gives `libpiper.dylib` and the
+onnxruntime library `@rpath`-relative names, so loading the module can fail
+with `no LC_RPATH's found`. The Homebrew formula (`Formula/libpiper.rb`)
+fixes this with `install_name_tool`; see its comments for the commands. The
+Homebrew route above is simpler.
+
+If you used a prefix other than `/usr/local`, also tell `(curry tts piper)`
+where the espeak data is:
 
 ```scheme
-(current-piper-espeak-data-path "/path/to/piper1-gpl/libpiper/install/share/espeak-ng-data")
+(current-piper-espeak-data-path "/your/prefix/share/espeak-ng-data")
 ```
 
 ### Check the installation
@@ -334,6 +423,10 @@ If your data is elsewhere, set it before you speak:
 must contain `phontab`. Data from a different espeak-ng version than the one
 `libpiper` was built with may not work; the data `libpiper` installs is the
 safe choice.
+
+**`libonnxruntime.so.1: cannot open shared object file` (Linux)**: the
+dynamic linker does not know libpiper's directory. Do Linux step 3
+(`ldconfig`) in Part 1.
 
 **Speaking raises an error but `tts-save` works (Linux)**: curry was
 configured without ALSA. Install `libasound2-dev` or `alsa-lib-devel`, then

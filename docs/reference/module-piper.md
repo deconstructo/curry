@@ -20,10 +20,14 @@ The [Piper guide](../guides/tts-piper.md) has the full steps. In short:
   (after `brew tap deconstructo/curry https://github.com/deconstructo/curry`).
   For your own build of curry, `brew install deconstructo/curry/libpiper`, then
   configure with `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT="$(brew --prefix libpiper)"`.
-- **Linux, or macOS without Homebrew:** build `libpiper` from
-  [source](https://github.com/OHF-Voice/piper1-gpl) (its build downloads
-  `onnxruntime` and builds `espeak-ng` itself), then configure curry with
-  `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=/path/to/libpiper/install`.
+- **Linux:** build `libpiper` from [source](https://github.com/OHF-Voice/piper1-gpl)
+  (needs CMake 3.26 or newer; its build downloads `onnxruntime` and builds
+  `espeak-ng` itself) and install it to `/usr/local`; register its library
+  directory with `ldconfig`, or the module fails to load with
+  `libonnxruntime.so.1: cannot open shared object file` ([#936](https://github.com/deconstructo/curry/issues/936));
+  then configure curry with `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=/usr/local`.
+  The guide has the commands for Debian, Ubuntu and RHEL/Rocky/Alma, and
+  which releases work.
 
 `PIPER_ROOT` is only a search hint (`find_path`/`find_library` `HINTS`); leave it out if `libpiper` is in a standard prefix. If `piper.h`, `libpiper` or `libonnxruntime` cannot be found, configuration stops with an error instead of leaving the module out.
 
