@@ -1,36 +1,74 @@
-# Text-to-speech with Piper: building, speaking, and adding voices
+# Text-to-speech with Piper: installing, speaking, and adding voices
 
-This guide walks through getting neural TTS working end-to-end with curry's
-`'piper` backend: building `libpiper` itself, building curry against it on
-macOS and Linux, speaking/saving audio through `(curry tts)`, and sourcing or
-adding new voice models.
+This guide takes you from nothing to speech with curry's `'piper` backend:
+installing `libpiper` and a curry that uses it, downloading voices, speaking
+and saving audio through `(curry tts)`, choosing one speaker from a voice
+that has several, and testing the installation.
 
-For the exhaustive API reference, see [`module-piper.md`](../reference/module-piper.md)
-(low-level `(curry piper)` primitives) and [`module-tts.md`](../reference/module-tts.md)
-(the cross-backend `(curry tts)` layer piper plugs into). This guide is the
-narrative "how do I actually do this" version; those two are the field-level
-lookup.
+For the full API, see [`module-tts.md`](../reference/module-tts.md) (the
+`(curry tts)` layer that works with every backend) and
+[`module-piper.md`](../reference/module-piper.md) (the low-level
+`(curry piper)` procedures).
 
 ---
 
-## Why a separate build step at all
+## What Piper is, and why it needs an extra step
 
-Piper (`(curry piper)`, wrapping [`libpiper`](https://github.com/OHF-Voice/piper1-gpl))
-is the only `(curry tts)` backend that isn't a thin wrapper around a
-command-line tool. `'macos-say` and `'espeak-ng` just spawn `say`/`espeak-ng`
-as subprocesses — nothing to build, nothing to link. `'piper` is a real C
-module doing native audio output and streaming synthesis through `libpiper`'s
-own C API, and `libpiper` has no system package yet (no `apt`/`brew` formula),
-so it has to be built from source once before curry's own build can link
-against it. That's the extra step below — everything after it is ordinary
-curry usage.
+`(curry tts)` has three backends:
 
-## Part 1: Build `libpiper`
+| Backend | What it uses | Installed with curry? |
+|---|---|---|
+| `'macos-say` | macOS's `say` command | Yes (macOS only) |
+| `'espeak-ng` | the `espeak-ng` or `espeak` command | Yes; install `espeak-ng` itself from your package manager |
+| `'piper` | [Piper](https://github.com/OHF-Voice/piper1-gpl), a neural speech engine, through `libpiper` | No: needs `libpiper` and `-DBUILD_MODULE_PIPER=ON` |
 
-Same steps on macOS and Linux — `libpiper`'s own CMake build handles the
-platform differences internally, including downloading `onnxruntime`'s shared
-libraries and building `espeak-ng` from source (used for phonemization). You
-don't install either of those separately.
+The first two run a command for each utterance. Piper is a C module,
+`(curry piper)`, that loads a neural voice model and sends the audio
+straight to the sound device. It sounds much more natural than `espeak-ng`,
+but it needs `libpiper`, which no Linux distribution and no Homebrew core
+formula provides. curry's own Homebrew tap has a formula for it, so on macOS
+it is one command; on Linux you build it from source once.
+
+## Part 1: Install
+
+### macOS with Homebrew (recommended)
+
+To install a released curry with Piper:
+
+```bash
+brew tap deconstructo/curry https://github.com/deconstructo/curry
+brew install deconstructo/curry/curry --with-piper
+```
+
+`--with-piper` installs the tap's `libpiper` formula first. You can combine
+it with the other options, for example `--with-qt6 --with-piper`. The
+formula needs network access while it builds, because `libpiper`'s own build
+downloads `onnxruntime` and `espeak-ng`.
+
+If you already have curry installed without Piper, run
+`brew reinstall deconstructo/curry/curry --with-piper`.
+
+### macOS: your own build of curry, with Homebrew's libpiper
+
+When you build curry from a source tree, you can still let Homebrew build
+`libpiper`:
+
+```bash
+brew install deconstructo/curry/libpiper
+cmake -B build -DCMAKE_BUILD_TYPE=Debug \
+  -DBUILD_MODULE_PIPER=ON \
+  -DPIPER_ROOT="$(brew --prefix libpiper)"
+cmake --build build -j$(sysctl -n hw.logicalcpu)
+```
+
+Playback on macOS uses CoreAudio's `AudioQueue`, which is part of the
+system. Nothing else is needed.
+
+### Linux (and macOS without Homebrew): build libpiper from source
+
+`libpiper`'s CMake build downloads the `onnxruntime` libraries and builds
+`espeak-ng` itself; you do not install either separately. You need `cmake`,
+`git` and a C++ compiler.
 
 ```bash
 git clone https://github.com/OHF-Voice/piper1-gpl
@@ -40,36 +78,22 @@ cmake --build build --config Release
 cmake --install build --config Release
 ```
 
-After this, `install/include/piper.h` and `install/lib/libpiper.*` +
-`libonnxruntime.*` exist — that's everything curry's own build needs next.
+This gives `install/include/piper.h`, `install/lib/libpiper.*`,
+`install/lib/libonnxruntime.*` and `install/share/espeak-ng-data/`.
 
-You can install to a default system prefix instead of a local `install/`
-directory if you'd rather not pass `-DPIPER_ROOT` in Part 2 — e.g.
-`-DCMAKE_INSTALL_PREFIX=/usr/local` on either platform. Whether that requires
-`sudo cmake --install build` depends on write permissions on that prefix.
-
-## Part 2: Build curry against it
-
-### macOS
+On Linux, playback through the speakers needs the ALSA development package.
+Install it **before** you configure curry, because CMake remembers the
+result of its search:
 
 ```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Debug \
-  -DBUILD_MODULE_PIPER=ON \
-  -DPIPER_ROOT=/path/to/piper1-gpl/libpiper/install
-cmake --build build -j$(sysctl -n hw.logicalcpu)
+sudo apt install libasound2-dev      # Debian, Ubuntu
+sudo dnf install alsa-lib-devel      # Fedora
 ```
 
-Omit `-DPIPER_ROOT` if you installed to a default prefix like `/usr/local` —
-`find_path`/`find_library` search there automatically. Direct-to-speaker
-playback (`tts-speak`, `piper-speak-async`) uses CoreAudio's `AudioQueue`
-API, a system framework that's always present — nothing extra to install or
-link manually.
+Without ALSA, curry's configure step prints a warning and still builds the
+module. Saving to a WAV file works; speaking aloud raises an error.
 
-If you're combining this with the other optional modules (crypto, Qt6, LLVM,
-etc.), `-DBUILD_MODULE_PIPER=ON` composes with all of them in one configure
-call; see the top-level `CLAUDE.md`/README for the full flag list.
-
-### Linux
+Then build curry:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Debug \
@@ -78,177 +102,257 @@ cmake -B build -DCMAKE_BUILD_TYPE=Debug \
 cmake --build build -j$(nproc)
 ```
 
-One extra consideration on Linux: direct-to-speaker playback needs ALSA.
+You can leave out `-DPIPER_ROOT` if you installed `libpiper` to a standard
+prefix such as `/usr/local`. If CMake cannot find `piper.h`, `libpiper` or
+`libonnxruntime`, configuration stops with an error; it never leaves the
+module out without telling you.
 
-```bash
-# Debian/Ubuntu
-sudo apt install libasound2-dev
-# Fedora
-sudo dnf install alsa-lib-devel
+If you did not install to a standard prefix, `(curry tts piper)` will not
+find `espeak-ng-data` by itself. Tell it where the data is (see
+[Troubleshooting](#troubleshooting)):
+
+```scheme
+(current-piper-espeak-data-path "/path/to/piper1-gpl/libpiper/install/share/espeak-ng-data")
 ```
 
-If ALSA isn't found at configure time, curry prints a `WARNING` (not a hard
-failure) — the module still builds, `piper-save` (WAV file output) still
-works with no audio device involved, and only `piper-speak-async`/`tts-speak`
-raise a clear runtime error instead of crashing. Install `libasound2-dev`
-first if you want direct playback, since retrofitting it means reconfiguring
-from scratch (CMake caches the ALSA search result).
-
-### Confirm it worked
+### Check the installation
 
 ```bash
-./build/curry -e '(import (curry piper)) (display (piper-version)) (newline)'
+curry -e '(import (curry piper)) (display (piper-version)) (newline)'
 ```
 
-If `PIPER_ROOT`, `piper.h`, `libpiper`, or `libonnxruntime` can't be found,
-configure fails immediately with a message pointing back at Part 1 — it
-never silently skips the module the way some optional-dependency modules do.
+Use `./build/curry` instead of `curry` to check your own build. This prints
+the `libpiper` version, for example `1.7.0`. If curry was built without
+Piper, the import fails because the library `(curry piper)` does not exist.
 
-## Part 3: Get a voice
+## Part 2: Get a voice
 
-Piper voices are pairs of files: `<name>.onnx` (the model) and
-`<name>.onnx.json` (its config — sample rate, phoneme map, speaker count).
-Both must sit in the same directory.
+A Piper voice is two files that must be in the same directory:
+`<name>.onnx` (the model) and `<name>.onnx.json` (its settings: sample rate,
+phonemes, speakers). Names have the form
+`<language>_<REGION>-<name>-<quality>`, for example `en_GB-alan-medium` or
+`de_DE-thorsten-high`. The quality levels are `x_low`, `low`, `medium` and
+`high`; higher quality means a larger file and more CPU time.
 
-The easiest way to get one is Piper's own downloader (a one-time Python step —
-nothing at runtime imports Python; the resulting `.onnx`/`.onnx.json` files
-are all curry ever touches):
+All voices are published at
+[`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) on
+Hugging Face, with sound samples. `voices.json` in that repository lists
+every voice.
+
+### Download with curl (no Python needed)
+
+Each file's address follows this pattern:
+
+```
+https://huggingface.co/rhasspy/piper-voices/resolve/main/<family>/<lang_REGION>/<name>/<quality>/<voice>.onnx
+```
+
+For `en_GB-alan-medium`, `<family>` is `en`, `<lang_REGION>` is `en_GB`,
+`<name>` is `alan` and `<quality>` is `medium`:
 
 ```bash
-pip install piper-tts
-python3 -m piper.download_voices              # list all available voices
-python3 -m piper.download_voices en_US-lessac-medium
+mkdir -p ~/piper-voices && cd ~/piper-voices
+base=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium
+curl -fLO "$base/en_GB-alan-medium.onnx"
+curl -fLO "$base/en_GB-alan-medium.onnx.json"
 ```
 
-This drops `en_US-lessac-medium.onnx` + `.onnx.json` into the current
-directory. Voice names follow Piper's own convention:
-`<language>_<REGION>-<name>-<quality>`, e.g. `en_GB-alan-medium`,
-`de_DE-thorsten-high`, `fr_FR-siwis-medium`. Quality tiers (`x_low`, `low`,
-`medium`, `high`) trade model size/CPU cost for naturalness.
+### Download with Piper's Python tool
 
-If you'd rather browse before picking, the full voice catalogue (with sample
-audio for each) is published on Hugging Face at
-[`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) — the
-same source `download_voices` itself pulls from. You can download a pair of
-`.onnx`/`.onnx.json` files directly from there with any HTTP client instead
-of using the Python tool, if you'd rather not install `piper-tts` at all;
-functionally identical either way, since curry only ever reads the two local
-files.
+Piper's own downloader does the same. It needs Python only for the download;
+curry never uses Python. On macOS, Homebrew's Python refuses
+`pip install` outside a virtual environment, so make one:
 
-### Telling curry where to find voices
+```bash
+python3 -m venv ~/.venvs/piper
+~/.venvs/piper/bin/pip install piper-tts
+~/.venvs/piper/bin/python -m piper.download_voices                 # list voices
+~/.venvs/piper/bin/python -m piper.download_voices --data-dir ~/piper-voices en_GB-alan-medium
+```
 
-`(current-piper-voice-dir)` is a parameter (same "call with no args to read,
-one argument to set" idiom as `current-tts-voice`) — it defaults to the
-current directory at import time, matching Piper's own `--data-dir` default.
-Point it at wherever you downloaded voices:
+### Tell curry where the voices are
+
+`current-piper-voice-dir` is a parameter. Its default is the directory curry
+was started in, which is the same default Piper itself uses. Set it to your
+voice directory:
 
 ```scheme
 (import (curry tts) (curry tts piper))
-(current-piper-voice-dir "/home/me/piper-voices")
+(current-piper-voice-dir "/Users/me/piper-voices")   ; an absolute path; ~ is not expanded
 (tts-voices #:backend 'piper)
-; => (("en_US-lessac-medium" . #f) ("en_GB-alan-medium" . #f))
+; => (("en_GB-alan-medium" . #f))
 ```
 
-The `#f` in place of a locale is real — piper voices don't expose locale
-metadata the way `say`/`espeak-ng` do without parsing each voice's own
-`.onnx.json`, so `tts-voices` reports `#f` there for this backend
-specifically.
+A voice's name is its file name without `.onnx`. The locale is `#f` for
+Piper voices, because curry does not read it from the `.onnx.json` file.
+So `current-tts-language` cannot choose a Piper voice; give `#:voice` or set
+`current-tts-voice` instead
+([#934](https://github.com/deconstructo/curry/issues/934)).
 
-## Part 4: Speak
+## Part 3: Speak
 
 ```scheme
 (import (curry tts) (curry tts piper))
-(current-piper-voice-dir "/home/me/piper-voices")
+(current-piper-voice-dir "/Users/me/piper-voices")
 
-(tts-speak "hello from piper" #:backend 'piper #:voice "en_US-lessac-medium")
+;; Speak, and wait until it has finished
+(tts-speak "Hello from piper" #:backend 'piper #:voice "en_GB-alan-medium")
 
-;; Render to a WAV file instead of playing it
-(tts-save "hello from piper" "greeting.wav"
-          #:backend 'piper #:voice "en_US-lessac-medium")
+;; Write a WAV file (16-bit PCM, mono) and play nothing
+(tts-save "Hello from piper" "greeting.wav"
+          #:backend 'piper #:voice "en_GB-alan-medium")
 
-;; Non-blocking, with cancellation
-(define h (tts-speak-async "a long paragraph..." #:backend 'piper
-                            #:voice "en_US-lessac-medium"))
+;; Start speaking and return at once; stop early if you want
+(define h (tts-speak-async "A long paragraph..." #:backend 'piper
+                            #:voice "en_GB-alan-medium"))
 (tts-speaking? h)   ; => #t
 (tts-stop h)
 (tts-wait h)
 ```
 
-If you want piper as your default backend rather than passing `#:backend
-'piper` on every call:
+To make Piper and one voice the default, so that you need no keywords:
 
 ```scheme
 (current-tts-backend 'piper)
-(tts-speak "no backend argument needed now")
+(current-tts-voice "en_GB-alan-medium")
+(tts-speak "No keywords needed now")
 ```
 
-`#:rate` (words per minute) works the same as the other backends, but it's a
-heuristic here — piper's native knob is `length_scale`, a speed multiplier,
-and there's no exact WPM conversion for a neural model the way there
-genuinely is for `say`/`espeak-ng`. Leave it unset for the model's own
-natural pace unless you have a specific reason to tune it.
+If you give no voice at all, the Piper backend uses the first `.onnx` file
+it finds in the voice directory.
 
-Once loaded, a voice's ONNX model stays cached in memory (keyed by voice
-directory + name) so repeated `tts-speak` calls with the same voice don't pay
-the model-load cost again — unlike `say`/`espeak-ng`, which spawn cheaply
-every call, loading an ONNX model is real, avoidable cost if it happened on
-every utterance.
+Things that work differently from the other backends:
 
-## Part 5: Using a voice's speaker index (multi-speaker models)
+- **Loading a voice takes time.** The first use of a voice loads its model,
+  which can be 60 MB or more. The backend keeps each loaded voice in memory
+  for the rest of the session, so later calls start at once. In a script
+  that speaks only once, most of the time is the loading.
+- **`#:rate` is approximate.** Piper has no words-per-minute setting; it has
+  a speed factor (`length_scale`; 0.5 is twice as fast). curry converts a
+  rate by taking 150 words per minute as normal speed. Leave `#:rate` unset
+  to use the voice's own speed.
+- **Pronunciation comes from espeak-ng.** Piper turns text into phonemes with
+  espeak-ng's rules for the language named in the voice's `.onnx.json`, then
+  the model turns the phonemes into sound. A word that espeak-ng pronounces
+  wrongly will also be wrong in Piper.
 
-Some models (e.g. many `_low` quality tiers trained on multi-speaker corpora)
-expose more than one speaker in a single `.onnx` file. The high-level
-`(curry tts)` API doesn't expose a `#:speaker` keyword — for that you drop
-down to the low-level `(curry piper)` API directly:
+## Part 4: Voices with several speakers
+
+Some voices contain many speakers in one model. For example,
+`en_GB-vctk-medium` has 109 speakers with different accents, from the VCTK
+corpus. `(curry tts)` has no `#:speaker` option, so choose the speaker with
+the low-level `(curry piper)` procedures.
+
+A speaker is given by a **number**. The `.onnx.json` file maps speaker
+names to numbers in `speaker_id_map`. The numbers are not in the same order
+as the names, so look the number up; do not count:
+
+```bash
+python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["speaker_id_map"]["p245"])' \
+  ~/piper-voices/en_GB-vctk-medium.onnx.json
+# => 97
+```
+
+Then:
 
 ```scheme
-(import (curry piper))
-(define synth (piper-create "/home/me/piper-voices/some-multispeaker.onnx" #f #f))
-(piper-save synth "hello" "out.wav" 3 #f)   ; speaker-id 3, default length-scale
+(import (curry piper) (curry tts piper))
+
+(define synth
+  (piper-create "/Users/me/piper-voices/en_GB-vctk-medium.onnx"
+                #f                                  ; settings file: <model>.onnx.json
+                (current-piper-espeak-data-path)))  ; see the warning below
+
+(piper-wait (piper-speak-async synth "Hello from Dublin." 97 #f))  ; speaker 97 = p245
+(piper-save synth "Hello from Dublin." "dublin.wav" 97 #f)
 (piper-free! synth)
 ```
 
-Check the voice's `.onnx.json` (`num_speakers` field) to know the valid
-speaker-id range.
+The last argument of `piper-speak-async` and `piper-save` is the speed
+factor; `#f` means the voice's own speed.
+
+**Always pass an espeak-ng data directory to `piper-create`.** If you pass
+`#f`, `libpiper` uses a directory that was fixed when it was compiled. For a
+Homebrew `libpiper`, that is a temporary build directory which no longer
+exists, and espeak-ng then ends the whole process with
+`Error processing file '…/phontab'`; `guard` cannot catch this
+([#933](https://github.com/deconstructo/curry/issues/933)). Importing
+`(curry tts piper)` gives you `current-piper-espeak-data-path`, which finds
+the installed directory.
+
+**Always call `piper-free!` on a synth you made with `piper-create`.** See
+[Troubleshooting](#troubleshooting) for what happens if you do not.
+
+## Part 5: Test the installation
+
+curry's test suite has `tests/piper_tests.scm` (only when curry was built
+with `-DBUILD_MODULE_PIPER=ON`) and `tests/tts_tests.scm`:
+
+```bash
+ctest --test-dir build -R 'piper|tts' --output-on-failure
+```
+
+The live part of `piper_tests.scm` (save a WAV file, speak, stop) runs only
+when it finds a voice in `current-piper-voice-dir`. Under ctest that is
+`build/tests`, which normally has none, so the live tests are skipped and
+the output says `SKIP: piper backend not available`. The suite still
+passes. To run the live tests, run the suite from your voice directory:
+
+```bash
+cd ~/piper-voices
+CURRY_MODULE_PATH=/path/to/curry/build/mods \
+  /path/to/curry/build/curry --clear-cache /path/to/curry/tests/piper_tests.scm
+```
+
+or link a voice into `build/tests` and run ctest again. The `piper` source
+tree has a very small model, `piper1-gpl/tests/test_voice.onnx`, that is
+enough for these tests; it does not produce real speech.
 
 ## Troubleshooting
 
-**`tts: no piper voices found in <dir>`** — `(current-piper-voice-dir)` is
-pointing somewhere without any `*.onnx` files, or you haven't downloaded one
-yet (Part 3).
+**`tts: no piper voices found in <dir>`**: `current-piper-voice-dir` points
+to a directory without `.onnx` files. Download a voice (Part 2) or set the
+parameter.
 
-**`tts: no such piper voice: <name>`** — the `.onnx` file for that exact name
-isn't in the current `(current-piper-voice-dir)`. Voice names are matched by
-file basename (`<name>.onnx`), case-sensitive.
+**`tts: no such piper voice: <name>`** or an unknown-voice error: there is
+no `<name>.onnx` in the voice directory. Names are compared exactly,
+including upper and lower case.
 
-**`piper-speak-async` raises at runtime, but `piper-save` works fine** — on
-Linux, this means ALSA wasn't found when curry was configured. Install
-`libasound2-dev`/`alsa-lib-devel` and reconfigure+rebuild from scratch (see
-Part 2).
+**The process ends with `Error processing file '…/espeak-ng-data/phontab'`**:
+`piper-create` was given `#f` as its espeak-ng data directory, or the
+directory is wrong. See Part 4. `(curry tts piper)` searches these
+directories, in this order, when it is imported, and uses the first one that
+exists:
 
-**Process aborts (`SIGABRT`) on exit after using piper** — this means a
-`piper-synth` from `piper-create` was never released with `piper-free!`, and
-`onnxruntime`'s process-global singleton crashed the process at exit while a
-synthesizer was still alive. `(curry tts piper)`'s own `%get-synth` cache
-keeps synths alive for the process lifetime deliberately, so this normally
-only bites low-level `(curry piper)` usage that calls `piper-create` directly
-without a matching `piper-free!` — always pair them (see Part 5's example).
-There's an `atexit()` safety net that force-frees anything still outstanding,
-so an occasional missed `piper-free!` degrades to a leak rather than a
-guaranteed crash, but don't rely on it.
+1. `/opt/homebrew/opt/libpiper/share/espeak-ng-data` (Homebrew `libpiper`)
+2. `/opt/homebrew/share/espeak-ng-data`
+3. `/usr/local/share/espeak-ng-data`
+4. `/usr/share/espeak-ng-data`
 
-**Espeak-ng phonemization data not found** — `(curry tts piper)` auto-locates
-`espeak-ng-data` at import time by checking
-`/opt/homebrew/share/espeak-ng-data`, `/usr/local/share/espeak-ng-data`, and
-`/usr/share/espeak-ng-data` in that order. If yours is somewhere else (e.g. a
-non-standard `libpiper` install prefix), set it explicitly:
+If your data is elsewhere, set it before you speak:
+`(current-piper-espeak-data-path "/path/to/espeak-ng-data")`. The directory
+must contain `phontab`. Data from a different espeak-ng version than the one
+`libpiper` was built with may not work; the data `libpiper` installs is the
+safe choice.
 
-```scheme
-(current-piper-espeak-data-path "/path/to/espeak-ng-data")
-```
+**Speaking raises an error but `tts-save` works (Linux)**: curry was
+configured without ALSA. Install `libasound2-dev` or `alsa-lib-devel`, then
+delete `build/CMakeCache.txt`, configure and build again.
+
+**The process aborts (`SIGABRT`) when it exits**: a synth made with
+`piper-create` was not freed with `piper-free!`. `onnxruntime` aborts at
+exit if a synth is still open. `(curry piper)` frees any open synth at exit
+to prevent this, so it should not happen; if it does, add the missing
+`piper-free!`. Synths that `(curry tts piper)` keeps in its cache are
+handled for you.
+
+**`(import (curry piper))` fails: library not found**: this curry was built
+without Piper. Check with
+`grep BUILD_MODULE_PIPER build/CMakeCache.txt`, or for Homebrew, install
+again with `--with-piper` (Part 1).
 
 ## See also
 
-- [`module-piper.md`](../reference/module-piper.md) — full `(curry piper)` API reference
-- [`module-tts.md`](../reference/module-tts.md) — full `(curry tts)` cross-backend API reference
-- [`module-ffi.md`](../reference/module-ffi.md) — why this is a C module rather than built on `(curry ffi)`
+- [`module-tts.md`](../reference/module-tts.md): the `(curry tts)` API
+- [`module-piper.md`](../reference/module-piper.md): the `(curry piper)` API, and how the module handles threads and memory
+- [`module-ffi.md`](../reference/module-ffi.md): why Piper is a C module and not built on `(curry ffi)`

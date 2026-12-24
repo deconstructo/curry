@@ -12,43 +12,30 @@ Native bindings to [Piper](https://github.com/OHF-Voice/piper1-gpl) (`libpiper`)
 
 Building this through curry's generic FFI primitives (`peek-bytes`, pinned bytevectors, manual struct-offset arithmetic) would be slower, harder to get right, and harder to review than a real C module wrapping the same six functions directly.
 
-## Build / install
+## Install
 
-`libpiper` has no system package yet (no `apt`/`brew` formula) — build it from source:
+The [Piper guide](../guides/tts-piper.md) has the full steps. In short:
 
-```bash
-git clone https://github.com/OHF-Voice/piper1-gpl
-cd piper1-gpl/libpiper
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PWD/install
-cmake --build build --config Release
-cmake --install build --config Release
-```
+- **macOS, Homebrew:** `brew install deconstructo/curry/curry --with-piper`
+  (after `brew tap deconstructo/curry https://github.com/deconstructo/curry`).
+  For your own build of curry, `brew install deconstructo/curry/libpiper`, then
+  configure with `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT="$(brew --prefix libpiper)"`.
+- **Linux, or macOS without Homebrew:** build `libpiper` from
+  [source](https://github.com/OHF-Voice/piper1-gpl) (its build downloads
+  `onnxruntime` and builds `espeak-ng` itself), then configure curry with
+  `-DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=/path/to/libpiper/install`.
 
-This automatically downloads `onnxruntime`'s shared libraries and builds `espeak-ng` from source (used for phonemization) — no separate install step for either. `install/include/piper.h` and `install/lib/libpiper.*` + `libonnxruntime.*` are what curry's own build needs next.
+`PIPER_ROOT` is only a search hint (`find_path`/`find_library` `HINTS`); leave it out if `libpiper` is in a standard prefix. If `piper.h`, `libpiper` or `libonnxruntime` cannot be found, configuration stops with an error instead of leaving the module out.
 
-Then configure curry itself:
+**Linux:** playback through the speakers (`tts-speak`, `piper-speak-async`) needs ALSA (`libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora). Without it, configuration prints a warning, `piper-save` still works, and `piper-speak-async` raises an error.
 
-```bash
-cmake -B build -DBUILD_MODULE_PIPER=ON -DPIPER_ROOT=/path/to/piper1-gpl/libpiper/install
-cmake --build build
-```
-
-`PIPER_ROOT` is only a search hint (`find_path`/`find_library` `HINTS`) — if you installed `libpiper` to a default system prefix instead, omit it. If either `piper.h`, `libpiper`, or `libonnxruntime` can't be found, configure fails with a clear message pointing back at the steps above, rather than silently skipping the module.
-
-**Linux only:** `libasound`/`alsa-lib` (`libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora) is needed for direct-to-speaker playback (`tts-speak`/`piper-speak-async`) specifically — `piper-save` (WAV file output) works without it. If ALSA isn't found, curry's configure step prints a warning (not a hard failure) and `piper-speak-async` raises a clear runtime error instead of crashing; everything else still builds and works.
-
-**macOS:** direct-to-speaker playback uses CoreAudio's `AudioQueue` API — a system framework, always present, nothing extra to install.
+**macOS:** playback uses CoreAudio's `AudioQueue`, which is part of the system.
 
 ## Voice models
 
-Download a voice with Piper's own tooling (needs Python + `pip install piper-tts`, but only for this one-time download step — nothing at runtime imports Python):
+A voice is a `<name>.onnx` model and its `<name>.onnx.json` settings file, in the same directory. Download them from [`rhasspy/piper-voices`](https://huggingface.co/rhasspy/piper-voices) with `curl`, or with Piper's Python downloader; the [guide](../guides/tts-piper.md#part-2-get-a-voice) shows both. curry itself never uses Python.
 
-```bash
-python3 -m piper.download_voices          # list available voices
-python3 -m piper.download_voices en_US-lessac-medium
-```
-
-This downloads `en_US-lessac-medium.onnx` + `en_US-lessac-medium.onnx.json` into the current directory by default. `(current-piper-voice-dir)` (a parameter, same idiom as every other `(curry tts)` setting) controls where curry looks for voices — defaults to `(current-directory)` at import time, matching Piper's own `--data-dir` default exactly.
+`(current-piper-voice-dir)`, a parameter exported by `(curry tts piper)`, is where the `tts` backend looks for voices. Its default is the current directory when the library is imported, which is also Piper's own default.
 
 ## Import
 
@@ -83,6 +70,14 @@ This downloads `en_US-lessac-medium.onnx` + `en_US-lessac-medium.onnx.json` into
 
 (piper-save synth text path speaker-id-or-#f length-scale-or-#f) -> void  ; blocking
 ```
+
+Arguments:
+
+- `model-path`: the `.onnx` file. An error is raised if it does not exist.
+- `config-path-or-#f`: the `.onnx.json` file; `#f` means `<model-path>.json`.
+- `espeak-data-path-or-#f`: the `espeak-ng-data` directory. **Do not pass `#f`.** `libpiper` then uses a directory fixed when it was compiled, which for a Homebrew `libpiper` is a deleted build directory, and espeak-ng ends the whole process (`guard` cannot catch it; [#933](https://github.com/deconstructo/curry/issues/933)). Pass `(current-piper-espeak-data-path)` from `(curry tts piper)`, which finds the installed directory.
+- `speaker-id-or-#f`: for a voice with several speakers, the number from `speaker_id_map` in the `.onnx.json` file (not the speaker's position in that list). `#f` means speaker 0.
+- `length-scale-or-#f`: speed factor; 0.5 is twice as fast, 2.0 half as fast. `#f` means the voice's own value.
 
 `piper-speak-async` synthesizes on a background thread and feeds each audio chunk directly to the platform's audio output device as it's produced (CoreAudio `AudioQueue` on macOS, ALSA on Linux) — no temp file, no external player process. `piper-save` writes a 16-bit PCM WAV file instead, blocking, no audio device involved.
 
