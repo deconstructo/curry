@@ -4,7 +4,7 @@
 
 Cross-backend text-to-speech. Three backends: `'macos-say` (macOS's built-in `say` command), `'espeak-ng` (Linux, via `espeak-ng` or the older `espeak` binary name), and `'piper` (neural TTS via `libpiper`, see [`module-piper.md`](module-piper.md)). The first two are plain command-line tools run through `(curry posix)`'s `process-run`/`process-start` — no Objective-C, no framework linking, no new C module, and no shell-injection surface: `process-run`/`process-start` are backed by `posix_spawn` directly, never a shell, so the text to speak, voice names, and file paths all pass through as literal argv data, never interpreted by anything. `'piper` is different — a real C module (`(curry piper)`) doing native audio output, and (unlike the other two) not compiled in by default; see [`module-piper.md`](module-piper.md) for why and how to enable it.
 
-Install: `say` ships with macOS — nothing to install. On Linux, `apt install espeak-ng` (Debian/Ubuntu) or the equivalent for your distro; the older `espeak` package also works if that's what's available. `'piper` needs a separate build step — see [`module-piper.md`](module-piper.md).
+Install: `say` ships with macOS — nothing to install. On Linux, `apt install espeak-ng` (Debian/Ubuntu) or the equivalent for your distro; the older `espeak` package also works if that's what's available. `'piper` needs `libpiper` and a curry built with `-DBUILD_MODULE_PIPER=ON` (on macOS: `brew install deconstructo/curry/curry --with-piper`), plus at least one downloaded voice; see the [Piper guide](../guides/tts-piper.md).
 
 ## Backend registration
 
@@ -60,11 +60,11 @@ A step removed from `current-tts-voice`: `say`/`espeak-ng` both take a *voice na
 
 ### `(tts-backends)` → list of symbols
 
-The full set of registered backends, e.g. `(macos-say espeak-ng)` — `'macos-say`/`'espeak-ng` are always both registered regardless of platform (only their *availability* differs); `'piper` only appears here at all once `(curry tts piper)` has been imported (see "Backend registration" above).
+The full set of registered backends, e.g. `(macos-say espeak-ng)`, or `(macos-say espeak-ng piper)` after `(import (curry tts piper))` — `'macos-say`/`'espeak-ng` are always both registered regardless of platform (only their *availability* differs); `'piper` only appears here at all once `(curry tts piper)` has been imported (see "Backend registration" above).
 
 ### `(tts-backend-available? sym)` → boolean
 
-A `PATH` lookup only — never spawns a process. `'macos-say` is available only on macOS; `'espeak-ng` is available wherever `espeak-ng` or `espeak` is on `PATH`. Unlike every other procedure below, an unrecognized `sym` here returns `#f` rather than raising — a pure query naturally answers "no" for something that doesn't exist, rather than treating it as a usage error.
+Never spawns a process. `'macos-say` is available only on macOS; `'espeak-ng` is available wherever `espeak-ng` or `espeak` is on `PATH` (a `PATH` lookup); `'piper` is available when `(current-piper-voice-dir)` exists and contains at least one `.onnx` voice. Unlike every other procedure below, an unrecognized `sym` here returns `#f` rather than raising — a pure query naturally answers "no" for something that doesn't exist, rather than treating it as a usage error.
 
 ## Speaking
 
@@ -83,9 +83,9 @@ Blocks until the utterance finishes playing through the system's default audio o
 - `#:rate n` — words per minute (`say -r`/`espeak-ng -s`); must be a positive exact integer, or `'tts-error` is raised rather than passing something the underlying CLI can't parse straight through.
 - `#:backend sym` — one-off override of `current-tts-backend` for this call only.
 
-### `(tts-speak-async text . kwargs)` → process handle
+### `(tts-speak-async text . kwargs)` → handle
 
-Same options, non-blocking — returns immediately while the utterance plays in the background. The returned handle is an ordinary `(curry posix)` process handle.
+Same options, non-blocking — returns immediately while the utterance plays in the background. For `'macos-say` and `'espeak-ng` the handle is an ordinary `(curry posix)` process handle. For `'piper` it is a `piper-handle` (a background thread, not a process). Use `tts-wait`, `tts-stop` and `tts-speaking?` on either kind.
 
 ### `(tts-wait h)`
 
@@ -93,7 +93,7 @@ Blocks until the utterance started by `tts-speak-async` finishes.
 
 ### `(tts-stop h)`
 
-Cancels a still-playing utterance immediately (sends `SIGTERM` to the underlying process). `tts-stop` alone doesn't reap the process — pair it with `tts-wait` (as in the example below), same as `(curry posix)`'s own `process-kill`/`process-wait` pairing; a `tts-stop` with no follow-up `tts-wait` leaves a zombie process for the life of the curry process.
+Cancels a still-playing utterance immediately (for `'macos-say`/`'espeak-ng`, sends `SIGTERM` to the underlying process; for `'piper`, tells the playback thread to stop after the current audio chunk). `tts-stop` alone doesn't reap the process — pair it with `tts-wait` (as in the example below), same as `(curry posix)`'s own `process-kill`/`process-wait` pairing; a `tts-stop` with no follow-up `tts-wait` leaves a zombie process for the life of the curry process.
 
 ### `(tts-speaking? h)` → boolean
 
@@ -111,7 +111,7 @@ Non-blocking check — `#t` while `h` is still playing.
 
 ### `(tts-save text path . kwargs)`
 
-Same `#:voice`/`#:rate`/`#:backend` options as `tts-speak`, but renders to `path` instead of playing anything — no sound at all. Blocks until the file is written. Format follows each backend's own default (AIFF for `say`, WAV for `espeak-ng`); pass a backend-specific extension in `path` to match.
+Same `#:voice`/`#:rate`/`#:backend` options as `tts-speak`, but renders to `path` instead of playing anything — no sound at all. Blocks until the file is written. Format follows each backend's own default (AIFF for `say`, WAV for `espeak-ng`, 16-bit mono WAV for `'piper`); pass a backend-specific extension in `path` to match.
 
 ```scheme
 (tts-save "hello world" "greeting.aiff")
@@ -137,7 +137,7 @@ Note the two backends use different `name` conventions: macOS's `say` uses real 
 
 ### `tts-error` condition (field: `backend`)
 
-Raised (via `(curry conditions)`) for: an unknown `#:backend` symbol, an unrecognized `#:voice` value, or a non-zero exit from the underlying `say`/`espeak-ng` process. `condition-field`'s `backend` names which backend the failure came from.
+Raised (via `(curry conditions)`) for: an unknown `#:backend` symbol, an unrecognized `#:voice` value, a non-zero exit from the underlying `say`/`espeak-ng` process, or (for `'piper`) a voice directory with no `.onnx` voices. `condition-field`'s `backend` names which backend the failure came from.
 
 ```scheme
 (import (curry tts) (curry conditions))
@@ -148,8 +148,9 @@ Raised (via `(curry conditions)`) for: an unknown `#:backend` symbol, an unrecog
 
 ## Notes
 
-- Neither backend supports capturing spoken audio as an in-memory bytevector — only playback through the default audio device or rendering to a file on disk.
-- `tts-voices`/`tts-save`/`tts-speak` all spawn a real subprocess per call (`say -v ?`/`espeak-ng --voices` to list voices); there's no persistent "connection" or daemon the way `(curry sql)`'s backends have, since neither `say` nor `espeak-ng` needs one. Note `tts-speak`/`tts-save`/`tts-speak-async` spawn **two** subprocesses, not one, whenever a voice ends up in play — either `#:voice`/`current-tts-voice` given directly (validated against a live `tts-voices` listing before speaking/rendering), or `current-tts-language` set (which itself calls `tts-voices` once to resolve a matching name — that name is already known-good off that same list, so it isn't re-validated against a second fetch). Leave voice/language unset (use the backend's own default) if that per-call cost matters for a tight loop.
+- No backend supports capturing spoken audio as an in-memory bytevector — only playback through the default audio device or rendering to a file on disk.
+- For `'macos-say`/`'espeak-ng`, `tts-voices`/`tts-save`/`tts-speak` all spawn a real subprocess per call (`say -v ?`/`espeak-ng --voices` to list voices); there's no persistent "connection" or daemon the way `(curry sql)`'s backends have, since neither `say` nor `espeak-ng` needs one. Note `tts-speak`/`tts-save`/`tts-speak-async` spawn **two** subprocesses, not one, whenever a voice ends up in play — either `#:voice`/`current-tts-voice` given directly (validated against a live `tts-voices` listing before speaking/rendering), or `current-tts-language` set (which itself calls `tts-voices` once to resolve a matching name — that name is already known-good off that same list, so it isn't re-validated against a second fetch). Leave voice/language unset (use the backend's own default) if that per-call cost matters for a tight loop.
+- `'piper` spawns no process. `tts-voices` lists the `.onnx` files in `(current-piper-voice-dir)`, and the first use of a voice loads its model (tens of MB, about a second); the model then stays loaded for the rest of the session. Its `tts-voices` entries have `#f` as the locale, so `current-tts-language` cannot choose a Piper voice (at present it raises `string-length: not a string` instead of a `tts-error`, [#934](https://github.com/deconstructo/curry/issues/934)); give `#:voice` or set `current-tts-voice` instead. It has no `#:speaker` option: to choose a speaker in a voice with several, use `(curry piper)` directly (see the [guide](../guides/tts-piper.md#part-4-voices-with-several-speakers)).
 - On macOS, a voice's own display name can contain spaces and nested parentheses (e.g. `"Moira (English (Ireland))"`) — `tts-voices`' own parser locates each line's locale tag (always `xx_XX`) via regex rather than splitting on whitespace, specifically to handle this correctly.
 
 ## See also

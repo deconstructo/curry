@@ -18,12 +18,17 @@ Optional modules can be enabled at install time with `--with-*` flags:
 ```bash
 brew install deconstructo/curry/curry --with-qt6       # Qt6 GUI + canvas
 brew install deconstructo/curry/curry --with-plplot    # scientific plotting
-brew install deconstructo/curry/curry --with-neo4j     # Neo4j client
-brew install deconstructo/curry/curry --with-graphql   # GraphQL HTTP client
+brew install deconstructo/curry/curry --with-ldap      # LDAP/LDAPS client
+brew install deconstructo/curry/curry --with-piper     # Piper neural text-to-speech (also installs libpiper)
+brew install deconstructo/curry/curry --with-llvm      # LLVM JIT backend
+brew install deconstructo/curry/curry --with-ffi       # general C FFI
+brew install deconstructo/curry/curry --with-jupyter   # Jupyter kernel
 
-# All of the above at once
+# Several at once
 brew install deconstructo/curry/curry \
-  --with-qt6 --with-plplot --with-neo4j --with-graphql
+  --with-qt6 --with-plplot --with-piper
+
+# Every option: brew info deconstructo/curry/curry
 ```
 
 To install the latest development build straight from the `main` branch:
@@ -43,13 +48,15 @@ brew install --formula Formula/curry.rb
 
 ## Building on Linux (Debian / Ubuntu)
 
+curry needs Boehm GC 8.2 or newer at present, so Debian 12 and 13 and Ubuntu 24.04 work, but Ubuntu 22.04 (`libgc-dev` 8.0) does not until [#935](https://github.com/deconstructo/curry/issues/935) is fixed.
+
 ### 1. Install dependencies
 
 ```bash
 # Required — note OpenSSL: the network module (on by default, TLS sockets)
 # links it unconditionally, so CMake's top-level configure fails without it
 # even if you don't touch any module flags.
-sudo apt install libgc-dev libgmp-dev libmpfr-dev libssl-dev cmake build-essential
+sudo apt install libgc-dev libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
 
 # Modules that are ON by default need no extra package beyond the above —
 # json, network, redis, sqlite, regex, sync, mcp, lsp, profiling, posix,
@@ -72,7 +79,9 @@ sudo apt install libgpiod-dev          # rpi (Linux only, off by default) — se
 #   for its gpu-* layer (Metal/Vulkan GPU rendering and compute) also:
 #   sudo apt install qt6-base-private-dev qt6-shadertools-dev    # needs Qt >= 6.7: Ubuntu 25.04+, Debian 13+
 #   (check the version with: apt-cache policy qt6-base-dev)
-# piper: no apt package yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+sudo apt install libasound2-dev        # piper: playback through the speakers (off by default)
+# piper: no apt package for libpiper — build it from source (needs CMake >= 3.26; on
+#   Debian 12 install cmake from bookworm-backports), see docs/guides/tts-piper.md
 ```
 
 ### 2. Build options at a glance
@@ -85,7 +94,7 @@ sudo apt install libgpiod-dev          # rpi (Linux only, off by default) — se
 | `VECDB` | OFF | none (optional `usearch` for approximate search — see `docs/reference/module-vecdb.md`) |
 | `QT6` | OFF | Qt6 dev packages — see `docs/reference/module-qt6.md` |
 | ↳ `BUILD_QT6_GPU` | ON (when `QT6` is ON) | Qt ≥ 6.7 plus Qt Shader Tools — the `gpu-*` layer, see `docs/reference/module-qt6-gpu.md`. Without them CMake prints a warning and builds the rest of `(curry qt6)` |
-| `PIPER` | OFF | manual `libpiper`/`onnxruntime` build — see `docs/reference/module-piper.md` |
+| `PIPER` | OFF | `libpiper` (Homebrew: `brew install deconstructo/curry/libpiper`; Linux: build from source), plus `libasound2-dev` on Linux for playback — see `docs/guides/tts-piper.md` |
 | `RPI` | OFF (no default value — must pass `=ON` explicitly), Linux only | `libgpiod-dev` — see `docs/guides/RPI.md` |
 
 Plus two build-wide flags that aren't modules: `-DBUILD_FFI=ON` (general C FFI, `libffi-dev`) and `-DBUILD_LLVM=ON` (tiered native JIT backend, LLVM ≥ 15 — see `docs/reference/llvm-jit.md` and the LLVM dependency notes above).
@@ -118,9 +127,19 @@ cmake --build build -j$(nproc)
 
 ---
 
-## Building on Linux (Fedora / RHEL)
+## Building on Linux (Fedora / RHEL, Rocky, Alma Linux)
 
 Package names differ from Debian's (`gc-devel` vs. `libgc-dev`, etc.), but the CMake invocation itself is identical to the Debian/Ubuntu section above — only the package-manager step changes.
+
+curry needs Boehm GC 8.2 or newer at present. Fedora has it; RHEL, Rocky and Alma Linux 9 have 8.0, so curry does not build there until [#935](https://github.com/deconstructo/curry/issues/935) is fixed, and RHEL 8 (7.6) is too old.
+
+On RHEL, Rocky and Alma Linux 9, `gc-devel` is in the CRB repository, which is off by default. Enable it first:
+
+```bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb      # Rocky, Alma
+# RHEL: sudo subscription-manager repos --enable codeready-builder-for-rhel-9-$(arch)-rpms
+```
 
 ### 1. Install dependencies
 
@@ -146,7 +165,8 @@ sudo dnf install libgpiod-devel               # rpi (Linux only, off by default)
 # qt6: sudo dnf install qt6-qtbase-devel qt6-qtbase-gui — see docs/reference/module-qt6.md (off by default)
 #   for its gpu-* layer also: sudo dnf install qt6-qtbase-private-devel qt6-qtshadertools-devel
 # Package names vary between releases; check with `dnf search qt6`.
-# piper: no dnf package yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+sudo dnf install alsa-lib-devel              # piper: playback through the speakers (off by default)
+# piper: no dnf package for libpiper — build it from source, see docs/guides/tts-piper.md
 ```
 
 See the module-flags table in the Debian/Ubuntu section above — it applies here too, just with `dnf` package names instead of `apt` ones.
@@ -192,7 +212,7 @@ xcode-select --install
 # Required — OpenSSL too: the network module (on by default, TLS sockets)
 # links it unconditionally, so CMake's top-level configure fails without it
 # even if you don't touch any module flags.
-brew install bdw-gc gmp mpfr openssl cmake
+brew install bdw-gc gmp mpfr openssl pkgconf cmake
 
 # Modules that are ON by default need no extra package beyond the above —
 # json, network, redis, sqlite, regex, sync, mcp, lsp, profiling, posix,
@@ -211,7 +231,7 @@ brew install libffi             # general FFI, BUILD_FFI=ON (off by default)
 brew install llvm               # LLVM JIT backend, BUILD_LLVM=ON (off by default) — see below
 # curl is bundled with macOS — no extra install needed for http/storage/graphql
 # qt6: see "Optional: Qt6 module on macOS" below (off by default)
-# piper: no Homebrew formula yet — build libpiper from source first, see docs/reference/module-piper.md (off by default)
+# piper: brew install deconstructo/curry/libpiper, then -DBUILD_MODULE_PIPER=ON -DPIPER_ROOT="$(brew --prefix libpiper)" — see docs/guides/tts-piper.md (off by default)
 ```
 
 See the module-flags table in the Linux section above for which `-DBUILD_MODULE_...` flag maps to which package — it applies here too, just with Homebrew package names instead of apt ones.
