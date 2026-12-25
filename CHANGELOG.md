@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+**Fixed: `map/par` over several lists and `for-each/par` emptied a values object passed to them through `apply` (#951).** With `call-with-values` called as a procedure, the consumer's arguments are the values object's own array, and these two advanced the lists in that array, so a values object kept in a variable lost its lists. They now work on a copy.
+
 **Changed: `record-type-field-names` returns a vector of the type's own fields, as R6RS says (#846).** It returned a list, and for a type with a `(parent ...)` clause it also listed the parent's fields. Code that treats the result as a list needs `vector->list`. **Added:** `record-type-parent`, also from `(rnrs records inspection)`, returns a record type's parent or `#f`. The `rtd-field-names` property of `(srfi 279)` is unchanged: a list of all fields, the parent's first.
 
 **Fixed: a curry installed with `cmake --install` could fail to start or not find its libraries (#917, #919).** The install step removed the library path that the build had set, so if, for example, the garbage collector's library is in `/usr/local/lib`, the installed curry could load an older one. It now keeps the path; a packager who does not want it sets `-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=OFF`. The Scheme libraries are always installed in `lib/curry/modules`, where curry looks; on systems that use `lib64` they went there.
