@@ -158,10 +158,10 @@ static val_t scm_append_inner(val_t a, val_t b) {
     for (a = vcdr(a); !vis_nil(a); a = vcdr(a)) {
         if (!vis_pair(a)) scm_raise(V_FALSE, "append: not a list");
         val_t cell = scm_cons(vcar(a), V_NIL);
-        as_pair(tail)->cdr = cell;
+        GC_WB(as_pair(tail), cdr, cell);
         tail = cell;
     }
-    as_pair(tail)->cdr = b;
+    GC_WB(as_pair(tail), cdr, b);
     return head;
 }
 val_t scm_append(val_t a, val_t b) {
@@ -523,7 +523,7 @@ static val_t prim_list_set(int ac, val_t *av, void *ud) {
      * long as it says */
     for (intptr_t i = 0; i < k && vis_pair(lst); i++) lst = vcdr(lst);
     if (k < 0 || !vis_pair(lst)) scm_raise_code(EC_INDEX_OUT_OF_RANGE, "list-set!: index out of range");
-    as_pair(lst)->car = av[2];
+    GC_WB(as_pair(lst), car, av[2]);
     return V_VOID;
 }
 static val_t prim_list_copy(int ac, val_t *av, void *ud) {
@@ -1702,7 +1702,7 @@ static val_t prim_list_to_vector(int ac, val_t *av, void *ud) {
     if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "list->vector: not a proper list");
     Vector *v=CURRY_NEW_FLEX(Vector,(uint32_t)n);
     v->hdr.type=T_VECTOR; v->hdr.flags=0; v->len=(uint32_t)n;
-    val_t lst=av[0]; for(int i=0;i<n;i++){v->data[i]=list_next_car(lst, "list->vector");lst=vcdr(lst);}
+    val_t lst=av[0]; for(int i=0;i<n;i++){gc_wb_slot(&v->data[i], list_next_car(lst, "list->vector"));lst=vcdr(lst);}
     return vptr(v);
 }
 static val_t prim_vector_fill(int ac, val_t *av, void *ud) {
@@ -1711,7 +1711,7 @@ static val_t prim_vector_fill(int ac, val_t *av, void *ud) {
     Vector *v=as_vec(av[0]); val_t fill=av[1];
     uint32_t s, e;
     validate_index_range(ac, av, 2, v->len, "vector-fill!", &s, &e);
-    for(uint32_t i=s;i<e;i++) v->data[i]=fill;
+    for(uint32_t i=s;i<e;i++) gc_wb_slot(&v->data[i], fill);
     return V_VOID;
 }
 static val_t prim_vector_copy(int ac, val_t *av, void *ud) {
@@ -1765,7 +1765,7 @@ static val_t prim_vector_map(int ac, val_t *av, void *ud) {
         val_t args = V_NIL;
         for (int j = nvecs - 1; j >= 0; j--)
             args = scm_cons(vecs[j]->data[i], args);
-        r->data[i] = apply(proc, args);
+        gc_wb_slot(&r->data[i], apply(proc, args));
     }
     return vptr(r);
 }
@@ -2644,8 +2644,8 @@ static val_t prim_error(int ac, val_t *av, void *ud) {
     ErrorObj *e = CURRY_NEW(ErrorObj);
     e->hdr.type=T_ERROR; e->hdr.flags=0;
     e->message=msg; e->irritants=irritants; e->kind=S_ERROR;
-    e->backtrace = vm_capture_backtrace();
-    e->code = V_FALSE; /* (error ...) is user-authored text, not a stable code site */
+    GC_WB(e, backtrace, vm_capture_backtrace());
+    GC_WB(e, code, V_FALSE); /* (error ...) is user-authored text, not a stable code site */
     scm_raise_val(vptr(e));
 }
 /* (%raise-deferred-error '(message irritants kind code)): raise the error a
@@ -2678,9 +2678,9 @@ static val_t prim_raise_deferred_error(int ac, val_t *av, void *ud) {
         m->hdr.type = T_STRING; m->hdr.flags = 0;
         m->ilen = len; m->hash = 0; m->orig_cap = len; m->ext = NULL;
         memcpy(m->data, fallback, len + 1);
-        e->message = vptr(m);
+        GC_WB(e, message, vptr(m));
     }
-    e->backtrace = vm_capture_backtrace();
+    GC_WB(e, backtrace, vm_capture_backtrace());
     scm_raise_val(vptr(e));
 }
 /* (%control-depth): how many control records (handlers, wind frames, live
@@ -2877,7 +2877,7 @@ static val_t prim_make_parameter(int ac, val_t *av, void *ud) {
     p->hdr.type=T_PARAMETER; p->hdr.flags=0;
     p->converter = ac>1 ? av[1] : V_FALSE;
     /* R7RS 4.2.6: the initial value is (converter value) (#525). */
-    p->init = vis_false(p->converter) ? av[0] : apply(p->converter, scm_cons(av[0], V_NIL));
+    GC_WB(p, init, vis_false(p->converter) ? av[0] : apply(p->converter, scm_cons(av[0], V_NIL)));
     /* A parameter is a procedure: called with no args returns value, with 1 arg sets it */
     /* We return the Parameter object; the evaluator handles parameterize */
     return vptr(p);
@@ -2936,7 +2936,7 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
     r->hdr.type = T_RECORD; r->hdr.flags = 0;
     r->rtd = rtd;
     val_t l = av[1];
-    for (uint32_t i = 0; i < rtd->nfields; i++) { r->fields[i] = list_next_car(l, "%record-ctor-apply"); l = vcdr(l); }
+    for (uint32_t i = 0; i < rtd->nfields; i++) { gc_wb_slot(&r->fields[i], list_next_car(l, "%record-ctor-apply")); l = vcdr(l); }
     return vptr(r);
 }
 static val_t prim_record_pred(int ac, val_t *av, void *ud) {
@@ -2975,7 +2975,7 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
     if (i >= 0 && ac >= 4) i += vunptr(RecordType, av[3])->nparent;   /* #542, as in %record-ref */
     if (i < 0 || (uintptr_t)i >= r->rtd->nfields)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "%%record-set!: field index %ld out of bounds (nfields %u)", (long)i, r->rtd->nfields);
-    r->fields[i] = av[2];
+    gc_wb_slot(&r->fields[i], av[2]);
     return V_VOID;
 }
 
@@ -2997,13 +2997,13 @@ static val_t prim_record_set(int ac, val_t *av, void *ud) {
 static val_t prim_rtd_set_constructor(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%rtd-set-constructor!: not a record type");
-    vunptr(RecordType, av[0])->constructor = av[1];
+    GC_WB(vunptr(RecordType, av[0]), constructor, av[1]);
     return V_VOID;
 }
 static val_t prim_rtd_set_predicate(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%rtd-set-predicate!: not a record type");
-    vunptr(RecordType, av[0])->predicate = av[1];
+    GC_WB(vunptr(RecordType, av[0]), predicate, av[1]);
     return V_VOID;
 }
 static val_t prim_rtd_set_accessor(int ac, val_t *av, void *ud) {
@@ -3013,7 +3013,7 @@ static val_t prim_rtd_set_accessor(int ac, val_t *av, void *ud) {
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
     if (idx >= 0) idx += rtd->nparent;   /* #542: counts the type's own fields */
-    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) rtd->accessors[idx] = av[2];
+    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) gc_wb_slot(&rtd->accessors[idx], av[2]);
     return V_VOID;
 }
 static val_t prim_rtd_set_mutator(int ac, val_t *av, void *ud) {
@@ -3023,7 +3023,7 @@ static val_t prim_rtd_set_mutator(int ac, val_t *av, void *ud) {
     RecordType *rtd = vunptr(RecordType, av[0]);
     intptr_t idx = vunfix(av[1]);
     if (idx >= 0) idx += rtd->nparent;   /* #542 */
-    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) rtd->mutators[idx] = av[2];
+    if (idx >= 0 && (uintptr_t)idx < rtd->nfields) gc_wb_slot(&rtd->mutators[idx], av[2]);
     return V_VOID;
 }
 
@@ -3128,10 +3128,10 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
     rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
     rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
-    for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
-    for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
+    for (uint32_t i = 0; i < nfields; i++) { gc_wb_slot(&rtd->accessors[i], V_FALSE); gc_wb_slot(&rtd->mutators[i], V_FALSE); }
+    for (uint32_t i = 0; i < nparent; i++) gc_wb_slot(&rtd->field_names[i], parent->field_names[i]);
     val_t f = av[1];
-    for (uint32_t i = nparent; i < nfields; i++) { rtd->field_names[i] = list_next_car(f, "%make-record-type"); f = vcdr(f); }
+    for (uint32_t i = nparent; i < nfields; i++) { gc_wb_slot(&rtd->field_names[i], list_next_car(f, "%make-record-type")); f = vcdr(f); }
     return vptr(rtd);
 }
 

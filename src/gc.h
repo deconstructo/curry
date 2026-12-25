@@ -198,9 +198,27 @@ void   gc_reset_boehm_stats(void);
 
 /*
  * GC_WB(obj, field, val): store val into obj->field. gc_wb_slot(&slot, val)
- * for array elements. Today these are plain stores. Keep using them for every
- * store of a pointer into an object that already exists: a concurrent
- * collector needs a barrier on exactly these stores.
+ * for array elements. Today these are plain stores; a generational or
+ * concurrent collector (2.x) adds its work here.
+ *
+ * The rule: collected memory is of two kinds.
+ *
+ *   Object memory: everything from gc_alloc, gc_alloc_atomic and CURRY_NEW*,
+ *   including an array that belongs to an object (a hash table's keys, a
+ *   record type's accessors). Every store of a value into it goes through
+ *   GC_WB or gc_wb_slot, whatever the value (an immediate too: a snapshot
+ *   barrier logs the value overwritten). The one exception is filling in an
+ *   object just allocated, when nothing that can allocate runs between the
+ *   allocation and the store, the right-hand side included.
+ *
+ *   Scratch memory: from gc_alloc_scratch. Short-lived working memory of the
+ *   compiler, the reader and the algebra code (an IR arena, an array of terms
+ *   being collected). It is never promoted: a minor collection scans it if it
+ *   is reachable. Stores into it need no barrier. Do not keep it for long, or
+ *   store it in an object: every minor collection pays for it.
+ *
+ * Stores into the VM stack, C locals and static or uncollectable roots need
+ * no barrier. tools/wb-audit.py lists stores that break the rule.
  */
 static inline void gc_wb_slot(val_t *slot, val_t newval) {
     *slot = newval;
@@ -208,6 +226,9 @@ static inline void gc_wb_slot(val_t *slot, val_t newval) {
 
 #define GC_WB(obj, field, newval) \
     do { val_t _gc_v = (newval); gc_wb_slot((val_t *)&(obj)->field, _gc_v); } while(0)
+
+/* Scratch memory (see above), scanned for values. Today the same as gc_alloc. */
+static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }
 
 /*
  * gc_wb_slot_atomic_relaxed: the same barrier for a slot that another thread

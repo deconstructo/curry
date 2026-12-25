@@ -56,3 +56,6 @@ Thumbs.db
 
 __pycache__/
 *.pyc
+
+# clangd / clang tooling index
+.cache/

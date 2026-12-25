@@ -599,7 +599,7 @@ void set_add_mut(val_t sv, val_t elem) {
     while (s->buckets[idx] != EMPTY_SLOT && s->buckets[idx] != DEAD_SLOT)
         idx = (idx + 1) & mask;
     if (s->buckets[idx] == EMPTY_SLOT) s->used++;
-    s->buckets[idx] = elem;
+    gc_wb_slot(&s->buckets[idx], elem);
     s->size++;
     table_unlock(&s->lock);
 }
@@ -614,7 +614,7 @@ void set_delete_mut(val_t sv, val_t elem) {
         val_t e = s->buckets[idx];
         if (e == EMPTY_SLOT) break;
         if (e != DEAD_SLOT && slot_matches(e, elem, s->cmp)) {
-            s->buckets[idx] = DEAD_SLOT;
+            gc_wb_slot(&s->buckets[idx], DEAD_SLOT);
             s->size--;
             break;
         }
@@ -745,14 +745,14 @@ void hash_set(val_t hv, val_t key, val_t val) {
         if (h->keys[idx] == DEAD_SLOT) {
             if (!have_dead) { have_dead = true; dead_idx = idx; }
         } else if (slot_matches(h->keys[idx], key, h->cmp)) {
-            h->vals[idx] = val;
+            gc_wb_slot(&h->vals[idx], val);
             table_unlock(&h->lock);
             return;
         }
         idx = (idx + 1) & mask;
     }
     if (have_dead) idx = dead_idx; else h->used++;
-    h->keys[idx] = key; h->vals[idx] = val; h->size++;
+    gc_wb_slot(&h->keys[idx], key); gc_wb_slot(&h->vals[idx], val); h->size++;
     table_unlock(&h->lock);
 }
 
@@ -786,7 +786,7 @@ void hash_delete(val_t hv, val_t key) {
     uint32_t idx  = hc & mask;
     while (h->keys[idx] != EMPTY_SLOT) {
         if (h->keys[idx] != DEAD_SLOT && slot_matches(h->keys[idx], key, h->cmp)) {
-            h->keys[idx] = DEAD_SLOT; h->size--;
+            gc_wb_slot(&h->keys[idx], DEAD_SLOT); h->size--;
             break;
         }
         idx = (idx + 1) & mask;

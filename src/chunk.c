@@ -269,7 +269,7 @@ int chunk_add_const(Chunk *c, val_t v) {
         c->module_form_cache = new_tc;
     }
     int idx = c->const_len++;
-    c->constants[idx] = v;
+    gc_wb_slot(&c->constants[idx], v);
     return idx;
 }
 

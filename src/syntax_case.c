@@ -137,7 +137,7 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
         Vector *dst = CURRY_NEW_FLEX(Vector, src->len);
         dst->hdr.type = T_VECTOR; dst->hdr.flags = src->hdr.flags; dst->len = src->len;
         for (uint32_t i = 0; i < src->len; i++)
-            dst->data[i] = sc_rebuild(src->data[i], on_syn, on_sym, ud);
+            gc_wb_slot(&dst->data[i], sc_rebuild(src->data[i], on_syn, on_sym, ud));
         return vptr(dst);
     }
     if (!vis_pair(v)) return v;
@@ -148,7 +148,7 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
         Pair *cell = as_pair(v);
         val_t nc = scm_cons(sc_rebuild(cell->car, on_syn, on_sym, ud), V_NIL);
         as_pair(nc)->hdr.flags = cell->hdr.flags;
-        if (vis_nil(tail)) head = nc; else as_pair(tail)->cdr = nc;
+        if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         v = cell->cdr;
         /* A circular list with a syntax object in it cannot be rebuilt
@@ -159,7 +159,7 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
         }
         step = !step;
         if (!vis_pair(v)) {
-            if (!vis_nil(v)) as_pair(tail)->cdr = sc_rebuild(v, on_syn, on_sym, ud);
+            if (!vis_nil(v)) GC_WB(as_pair(tail), cdr, sc_rebuild(v, on_syn, on_sym, ud));
             return head;
         }
     }
@@ -193,7 +193,7 @@ static val_t sc_strip_qq(val_t v, int level) {
         Vector *src = as_vec(v);
         Vector *dst = CURRY_NEW_FLEX(Vector, src->len);
         dst->hdr.type = T_VECTOR; dst->hdr.flags = src->hdr.flags; dst->len = src->len;
-        for (uint32_t i = 0; i < src->len; i++) dst->data[i] = sc_strip_qq(src->data[i], level);
+        for (uint32_t i = 0; i < src->len; i++) gc_wb_slot(&dst->data[i], sc_strip_qq(src->data[i], level));
         return vptr(dst);
     }
     /* Symbols, numbers, strings, (): data with nothing to resolve. */
@@ -205,7 +205,7 @@ static val_t sc_strip_qq(val_t v, int level) {
         Pair *cell = as_pair(v);
         val_t nc = scm_cons(sc_strip_qq(cell->car, level), V_NIL);
         as_pair(nc)->hdr.flags = cell->hdr.flags;
-        if (vis_nil(tail)) head = nc; else as_pair(tail)->cdr = nc;
+        if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         v = cell->cdr;
         /* A circular list with a syntax object in it cannot be rebuilt
@@ -216,12 +216,12 @@ static val_t sc_strip_qq(val_t v, int level) {
         }
         step = !step;
         if (!vis_pair(v)) {
-            if (!vis_nil(v)) as_pair(tail)->cdr = sc_strip_qq(v, level);
+            if (!vis_nil(v)) GC_WB(as_pair(tail), cdr, sc_strip_qq(v, level));
             return head;
         }
         /* (a . ,b) reads as (a unquote b): the tail is itself an unquote. */
         if (sc_form2(v, S_UNQUOTE) || sc_form2(v, S_UNQUOTE_SPLICING)) {
-            as_pair(tail)->cdr = sc_strip_qq(v, level);
+            GC_WB(as_pair(tail), cdr, sc_strip_qq(v, level));
             return head;
         }
     }
@@ -256,12 +256,12 @@ static val_t sc_strip_code(val_t v) {
         }
         val_t nc = scm_cons(elem, V_NIL);
         as_pair(nc)->hdr.flags = cell->hdr.flags;
-        if (vis_nil(tail)) head = nc; else as_pair(tail)->cdr = nc;
+        if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         index++;
         v = cell->cdr;
         if (!vis_pair(v)) {
-            if (!vis_nil(v)) as_pair(tail)->cdr = sc_strip_code(v);
+            if (!vis_nil(v)) GC_WB(as_pair(tail), cdr, sc_strip_code(v));
             return head;
         }
     }

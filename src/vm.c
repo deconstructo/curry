@@ -1509,7 +1509,7 @@ static inline BcClosure *make_closure_capturing(BcClosure *encl, val_t *slots,
     for (int i = 0; i < ch->upval_count; i++) {
         uint8_t is_local = caps[2 * i];
         uint8_t idx      = caps[2 * i + 1];
-        cl->free_vals[i] = is_local ? slots[idx] : encl->free_vals[idx];
+        gc_wb_slot(&cl->free_vals[i], is_local ? slots[idx] : encl->free_vals[idx]);
     }
     return cl;
 }

@@ -487,8 +487,8 @@ val_t interval_make(val_t lo, val_t hi) {
     Interval *iv = CURRY_NEW(Interval);
     iv->hdr.type  = T_INTERVAL;
     iv->hdr.flags = 0;
-    iv->lo = coerce_directed(lo, MPFR_RNDD);
-    iv->hi = coerce_directed(hi, MPFR_RNDU);
+    GC_WB(iv, lo, coerce_directed(lo, MPFR_RNDD));
+    GC_WB(iv, hi, coerce_directed(hi, MPFR_RNDU));
     return vptr(iv);
 }
 

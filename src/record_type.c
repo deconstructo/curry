@@ -177,13 +177,13 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         rtd->parent = V_FALSE; rtd->nparent = 0;
         rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
         rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
-        for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
+        for (uint32_t k = 0; k < nfields; k++) { gc_wb_slot(&rtd->accessors[k], V_FALSE); gc_wb_slot(&rtd->mutators[k], V_FALSE); }
 
         val_t fs = field_list; uint32_t fi = 0;
         while (vis_pair(fs)) {
             val_t fspec = vcar(fs);
             val_t fname = vis_pair(fspec) ? vcadr(fspec) : fspec;
-            rtd->field_names[fi++] = fname;
+            gc_wb_slot(&rtd->field_names[fi++], fname);
             fs = vcdr(fs);
         }
         val_t rtd_val = vptr(rtd);
@@ -312,9 +312,9 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     rtd->parent = V_FALSE; rtd->nparent = 0;
     rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
     rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
-    for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
+    for (uint32_t k = 0; k < nfields; k++) { gc_wb_slot(&rtd->accessors[k], V_FALSE); gc_wb_slot(&rtd->mutators[k], V_FALSE); }
     val_t fs = field_specs; uint32_t fi = 0;
-    while (vis_pair(fs)) { rtd->field_names[fi++] = vcar(vcar(fs)); fs = vcdr(fs); }
+    while (vis_pair(fs)) { gc_wb_slot(&rtd->field_names[fi++], vcar(vcar(fs))); fs = vcdr(fs); }
 
     val_t rtd_val = vptr(rtd);
     spec->rtd_val = rtd_val;

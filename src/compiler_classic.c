@@ -92,11 +92,11 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
     Chunk *ch = end_compiler(c);
 
     /* Preserve source AST and upvalue names for tiered JIT hot-swap. */
-    ch->src_lambda = kw_cons(S_LAMBDA, scm_cons(params, body));
+    GC_WB(ch, src_lambda, kw_cons(S_LAMBDA, scm_cons(params, body)));
     if (c->upval_count > 0) {
         ch->upval_names = (val_t *)gc_alloc((size_t)c->upval_count * sizeof(val_t));
         for (int i = 0; i < c->upval_count; i++)
-            ch->upval_names[i] = c->upvals[i].name;
+            gc_wb_slot(&ch->upval_names[i], c->upvals[i].name);
     }
 
     /* In parent: emit OP_CLOSURE followed by upvalue descriptors */
@@ -578,7 +578,7 @@ static val_t deferred_plain_data(val_t v, int depth) {
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
         nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
         for (uint32_t i = 0; i < vec->len; i++)
-            nv->data[i] = deferred_plain_data(vec->data[i], depth + 1);
+            gc_wb_slot(&nv->data[i], deferred_plain_data(vec->data[i], depth + 1));
         return vptr(nv);
     }
     default: {

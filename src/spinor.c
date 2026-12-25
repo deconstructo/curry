@@ -273,7 +273,7 @@ static val_t prim_spinor_to_list(int argc, val_t *av, void *ud) {
     for (int i=s->ncomp-1;i>=0;i--) {
         Pair *p=(Pair *)gc_alloc(sizeof(Pair));
         p->hdr.type=T_PAIR; p->hdr.flags=0;
-        p->car=make_cpx(spinor_re(s,i),spinor_im(s,i)); p->cdr=lst; lst=vptr(p);
+        GC_WB(p, car, make_cpx(spinor_re(s,i),spinor_im(s,i))); GC_WB(p, cdr, lst); lst=vptr(p);
     }
     return lst;
 }

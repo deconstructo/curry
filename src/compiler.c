@@ -147,7 +147,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->syntax_locals = NULL;  c->syntax_local_cap = 0;  c->syntax_local_count = 0;
     c->chunk->name = name;
     c->chunk->source_name = g_compile_source_name;
-    c->chunk->target_env  = g_compile_target_env;
+    GC_WB(c->chunk, target_env, g_compile_target_env);
     c->self_tail_name     = g_compile_self_tail_name;
     c->self_tail_mutated  = g_compile_self_tail_mutated;
     c->no_box             = false;
@@ -1188,7 +1188,7 @@ static val_t take_entry(val_t *list, val_t key) {
         val_t entry = vcar(p);
         if (vcar(entry) == key) {
             if (prev == V_FALSE) *list = vcdr(p);
-            else as_pair(prev)->cdr = vcdr(p);
+            else GC_WB(as_pair(prev), cdr, vcdr(p));
             return vcdr(entry);
         }
     }

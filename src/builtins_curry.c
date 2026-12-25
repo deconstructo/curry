@@ -588,8 +588,8 @@ static val_t prim_grad(int ac, val_t *av, void *ud) {
         if (!vis_symvar(v)) scm_raise(V_FALSE, "grad: vars must be a list of symbolic variables");
         Pair *cell = CURRY_NEW(Pair);
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
-        cell->car = sx_simplify(sx_diff(f, v));
-        cell->cdr = V_NIL;
+        GC_WB(cell, car, sx_simplify(sx_diff(f, v)));
+        GC_WB(cell, cdr, V_NIL);
         *tail_ptr = vptr(cell); tail_ptr = &cell->cdr;
         vars = vcdr(vars);
     }
@@ -2367,8 +2367,8 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
             double fy = r10*x + r11*y + r12*z;
             double fz = r20*x + r21*y + r22*z;
             double w  = dist / (dist + fz);
-            sx->data[i] = num_make_float(cx + sc * fx * w);
-            sy->data[i] = num_make_float(cy - sc * fy * w);
+            gc_wb_slot(&sx->data[i], num_make_float(cx + sc * fx * w));
+            gc_wb_slot(&sy->data[i], num_make_float(cy - sc * fy * w));
         }
     } else {
         Vector *lx = as_vec(av[0]), *ly = as_vec(av[1]), *lz = as_vec(av[2]);
@@ -2380,8 +2380,8 @@ static val_t prim_vec3_project_batch(int ac, val_t *av, void *ud) {
             double fy = r10*x + r11*y + r12*z;
             double fz = r20*x + r21*y + r22*z;
             double w  = dist / (dist + fz);
-            sx->data[i] = num_make_float(cx + sc * fx * w);
-            sy->data[i] = num_make_float(cy - sc * fy * w);
+            gc_wb_slot(&sx->data[i], num_make_float(cx + sc * fx * w));
+            gc_wb_slot(&sy->data[i], num_make_float(cy - sc * fy * w));
         }
     }
     Vector *result = CURRY_NEW_FLEX(Vector, 2);
@@ -3495,7 +3495,7 @@ void builtins_curry_register(val_t env) {
         if (!vis_eof(rules)) {
             Syntax *syn = CURRY_NEW(Syntax);
             syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-            syn->transformer = sr_rebuild_syntax_env(V_NIL, rules, sr_default_ellipsis(), V_VOID);
+            GC_WB(syn, transformer, sr_rebuild_syntax_env(V_NIL, rules, sr_default_ellipsis(), V_VOID));
             env_define(env, sym_intern_cstr("with-precision"), vptr(syn));
         }
     }

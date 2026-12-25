@@ -51,8 +51,8 @@ static val_t from_arrays(int n, val_t *exps, val_t *coeffs) {
     val_t r = alloc_sur(n);
     Surreal *s = as_surreal(r);
     for (int i = 0; i < n; i++) {
-        s->data[2*i]   = exps[i];
-        s->data[2*i+1] = coeffs[i];
+        gc_wb_slot(&s->data[2*i], exps[i]);
+        gc_wb_slot(&s->data[2*i+1], coeffs[i]);
     }
     return r;
 }
@@ -62,8 +62,8 @@ static val_t from_arrays(int n, val_t *exps, val_t *coeffs) {
 val_t sur_make_term(val_t exp, val_t coeff) {
     if (num_is_zero(coeff)) return SUR_ZERO;
     val_t r = alloc_sur(1);
-    as_surreal(r)->data[0] = exp;
-    as_surreal(r)->data[1] = coeff;
+    gc_wb_slot(&as_surreal(r)->data[0], exp);
+    gc_wb_slot(&as_surreal(r)->data[1], coeff);
     return r;
 }
 
@@ -75,8 +75,8 @@ val_t sur_from_val(val_t v) {
     if (vis_surreal(v)) return v;
     if (num_is_zero(v)) return SUR_ZERO;
     val_t r = alloc_sur(1);
-    as_surreal(r)->data[0] = vfix(0);
-    as_surreal(r)->data[1] = v;
+    gc_wb_slot(&as_surreal(r)->data[0], vfix(0));
+    gc_wb_slot(&as_surreal(r)->data[1], v);
     return r;
 }
 
@@ -140,8 +140,8 @@ val_t sur_neg(val_t a) {
     val_t r = alloc_sur(n);
     Surreal *sr = as_surreal(r);
     for (int i = 0; i < n; i++) {
-        sr->data[2*i]   = sa->data[2*i];
-        sr->data[2*i+1] = num_neg(sa->data[2*i+1]);
+        gc_wb_slot(&sr->data[2*i], sa->data[2*i]);
+        gc_wb_slot(&sr->data[2*i+1], num_neg(sa->data[2*i+1]));
     }
     return r;
 }
