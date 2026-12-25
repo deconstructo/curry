@@ -53,6 +53,8 @@ These are exactly the **C entries into Scheme** that the design keeps (section 6
 
 *Assessment: A for these two now, and B later if packages need it.* `curry_handle_make` already covers most module types (a tagged pointer to C memory); B is only needed for types that must print, compare and be scanned by the collector, and so far only these two are.
 
+**Decided 2026-12-25 (Scáth): A.** f64vector and typedvec move into the core; a type registry can follow later if packages need one.
+
 ## 5. Not modules in D2's sense
 
 - **`modules/jupyter/interpreter.cpp`** uses 66 internal names from 16 of the 18 internal headers it includes: it compiles and runs cells, resets the VM after an error, interrupts, writes LaTeX for symbolic values, and asks the editor-assist code for completions. It is a program that **embeds** curry, like `main.c`. It should move to the embedding interface (section 3 of the core-rebuild note lists it as a 2.0 change): `curry_eval_string`, `curry_interrupt`, `curry_reset`, and a small tooling interface shared with the LSP (`editor_assist.h`: completions, descriptions, token ranges). Its type tests (`vis_quat`, `vis_mv`, `vis_surreal`, ...) are for choosing a display format, and become `curry_type_name(v)` or a `curry_display_mime(v)` hook.
@@ -64,7 +66,7 @@ These are exactly the **C entries into Scheme** that the design keeps (section 6
 
 1. Groups 6–10 (mechanical) and `posix`, `math`: one PR, many small changes.
 2. Groups 1–5 (`curry_call_protected`, `curry_unwind_protect`, `curry_thread_enter`): one PR adding the interface with tests in `tests/` through a test module, then one PR per module moving onto it (future, sync, neo4j, rpi, mcp, qt6, lsp).
-3. f64vector and typedvec into `src/` (section 4.2, if A).
+3. f64vector and typedvec into `src/` (section 4.2, decided A).
 4. Jupyter and LSP onto the embedding and tooling interfaces.
 5. The interface version: `CURRY_API_VERSION` in `curry.h`, checked by the module loader; a module built without it is refused with an Akkadian-prefaced message naming the version it needs.
 6. A CI check that no file under `modules/` includes a header from `src/`.
@@ -73,6 +75,6 @@ Each step is behaviour-preserving and goes through the gate. After step 6, D1's 
 
 ## 7. Questions for Scáth
 
-- **Q1.** Section 4.2: f64vector and typedvec into the core (A), or a type registry (B)?
+- **Q1.** Section 4.2: f64vector and typedvec into the core (A), or a type registry (B)? **Decided: A.**
 - **Q2.** Section 5: profiling into `src/`; matrices registered from `src/` and `modules/math` deleted?
 - **Q3.** Should out-of-tree modules built against 1.x `curry.h` (no internal headers) keep loading in 2.0? They can, if every 1.x function keeps its meaning; the version check would accept 1.x modules that use only `curry.h`.
