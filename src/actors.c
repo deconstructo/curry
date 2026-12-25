@@ -383,7 +383,7 @@ val_t actor_spawn(val_t closure, val_t args) {
     start->closure = closure;
     start->args    = args;
     start->load_dir_snap = load_dir_snapshot(&start->load_dir_snap_count);
-    start->params  = vm_param_snapshot();
+    GC_WB(start, params, vm_param_snapshot());
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);

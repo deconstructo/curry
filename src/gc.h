@@ -223,7 +223,10 @@ void   gc_reset_boehm_stats(void);
  *   long-lived structure points to is object memory.
  *
  * Stores into the VM stack, C locals and static or uncollectable roots need
- * no barrier. tools/wb-audit.py lists stores that break the rule.
+ * no barrier. gc_wb_slot must still accept such a slot, and do nothing
+ * wrong there: one store path may serve both, as in a list built through a
+ * tail pointer that starts at a C local and then moves to each pair's cdr.
+ * tools/wb-audit.py lists stores that break the rule.
  */
 static inline void gc_wb_slot(val_t *slot, val_t newval) {
     *slot = newval;

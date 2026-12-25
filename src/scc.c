@@ -514,7 +514,7 @@ static bool read_const_body(FILE *f, val_t *out) {
                           v == V_VOID || v == V_EOF || v == V_UNDEF;
             if (!ok_imm) return false;
         }
-        *out = (val_t)raw;
+        gc_wb_slot(out, (val_t)raw);
         return true;
     }
     case CTAG_FLONUM: {
@@ -522,14 +522,14 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!ru64(f, &bits)) return false;
         double d;
         memcpy(&d, &bits, 8);
-        *out = num_make_float(d);
+        gc_wb_slot(out, num_make_float(d));
         return true;
     }
     case CTAG_BIGNUM: {
         uint32_t len;
         char *buf = rstr(f, &len);
         if (!buf) return false;
-        *out = num_make_bignum_str(buf, 16);
+        gc_wb_slot(out, num_make_bignum_str(buf, 16));
         free(buf);
         return !vis_false(*out);   /* #f: not a number, a corrupt file */
     }
@@ -554,14 +554,14 @@ static bool read_const_body(FILE *f, val_t *out) {
         /* A corrupt file: not numbers, or a zero denominator (SIGFPE in mpq). */
         if (vis_false(num_v) || vis_false(den_v) || (vis_fixnum(den_v) && vunfix(den_v) == 0))
             return false;
-        *out = num_make_rational(num_v, den_v);
+        gc_wb_slot(out, num_make_rational(num_v, den_v));
         return true;
     }
     case CTAG_COMPLEX: {
         val_t re, im;
         if (!read_const(f, &re) || !read_const(f, &im)) return false;
         if (!num_is_complex_part(re) || !num_is_complex_part(im)) return false;   /* parts are real (#513) */
-        *out = num_make_complex(re, im);
+        gc_wb_slot(out, num_make_complex(re, im));
         return true;
     }
     case CTAG_QUAT: {
@@ -571,7 +571,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         double a, b, c, d;
         memcpy(&a, &bits[0], 8); memcpy(&b, &bits[1], 8);
         memcpy(&c, &bits[2], 8); memcpy(&d, &bits[3], 8);
-        *out = num_make_quat(a, b, c, d);
+        gc_wb_slot(out, num_make_quat(a, b, c, d));
         return true;
     }
     case CTAG_OCT: {
@@ -581,7 +581,7 @@ static bool read_const_body(FILE *f, val_t *out) {
             if (!ru64(f, &bits)) return false;
             memcpy(&e[i], &bits, 8);
         }
-        *out = num_make_oct(e);
+        gc_wb_slot(out, num_make_oct(e));
         return true;
     }
     case CTAG_STRING: {
@@ -593,14 +593,14 @@ static bool read_const_body(FILE *f, val_t *out) {
         s->ilen = len; s->hash = 0; s->orig_cap = len; s->ext = NULL;
         memcpy(s->data, buf, len + 1);
         free(buf);
-        *out = vptr(s);
+        gc_wb_slot(out, vptr(s));
         return true;
     }
     case CTAG_SYMBOL: {
         uint32_t len;
         char *buf = rstr(f, &len);
         if (!buf) return false;
-        *out = sym_intern(buf, len);
+        gc_wb_slot(out, sym_intern(buf, len));
         free(buf);
         return true;
     }
@@ -608,7 +608,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         Pair *p = (Pair *)gc_alloc(sizeof(Pair));
         p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = V_NIL; p->cdr = V_NIL;
-        *out = vptr(p);
+        gc_wb_slot(out, vptr(p));
         /* Read car and cdr after setting *out so GC can find the pair */
         val_t car, cdr;
         if (!read_const(f, &car) || !read_const(f, &cdr)) return false;
@@ -622,7 +622,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         Vector *vec = (Vector *)gc_alloc(sizeof(Vector) + (size_t)len * sizeof(val_t));
         if (!vec) return false;
         vec->hdr.type = T_VECTOR; vec->hdr.flags = 0; vec->len = len;
-        *out = vptr(vec);
+        gc_wb_slot(out, vptr(vec));
         for (uint32_t i = 0; i < len; i++) {
             val_t elem;
             if (!read_const(f, &elem)) return false;
@@ -645,7 +645,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         bv->hdr.type = T_BYTEVECTOR; bv->hdr.flags = 0; bv->len = len;
         if (len) memcpy(bv->data, buf, len);
         if (buf) free(buf);
-        *out = vptr(bv);
+        gc_wb_slot(out, vptr(bv));
         return true;
     }
     case CTAG_RECORD_TYPE: {
@@ -670,7 +670,7 @@ static bool read_const_body(FILE *f, val_t *out) {
             gc_wb_slot(&rtd->accessors[i], V_FALSE); gc_wb_slot(&rtd->mutators[i], V_FALSE);
             gc_wb_slot(&rtd->field_names[i], V_FALSE);
         }
-        *out = vptr(rtd);   /* published before the reads below, so the GC sees it */
+        gc_wb_slot(out, vptr(rtd));   /* published before the reads below, so the GC sees it */
         if (!vis_symbol(name)) return false;
         for (uint32_t i = 0; i < nfields; i++) {
             if (!read_const(f, &rtd->field_names[i])) return false;
@@ -681,7 +681,7 @@ static bool read_const_body(FILE *f, val_t *out) {
     case CTAG_CHUNK: {
         Chunk *sub = chunk_new();
         if (!read_chunk(f, sub)) return false;
-        *out = vptr(sub);
+        gc_wb_slot(out, vptr(sub));
         return true;
     }
     default:

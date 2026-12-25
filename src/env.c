@@ -146,8 +146,8 @@ static inline val_t g_load_val(val_t *p, bool atomic) {
     return atomic ? atomic_load_explicit((_Atomic val_t *)p, memory_order_relaxed) : *p;
 }
 static inline void g_store_val(val_t *p, val_t v, bool atomic) {
-    if (atomic) atomic_store_explicit((_Atomic val_t *)p, v, memory_order_relaxed);
-    else *p = v;
+    if (atomic) gc_wb_slot_atomic_relaxed(p, v);
+    else gc_wb_slot(p, v);
 }
 static inline val_t *g_load_valptr(val_t **p, bool atomic) {
     return atomic ? (val_t *)atomic_load_explicit((_Atomic(val_t *) *)p, memory_order_relaxed) : *p;

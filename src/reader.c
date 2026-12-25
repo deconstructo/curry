@@ -822,7 +822,7 @@ static void patch_queue(Patch *p, val_t v) {
 }
 
 static void patch_slot(Patch *p, val_t *slot) {
-    if (is_placeholder(*slot)) *slot = label_value(*slot);
+    if (is_placeholder(*slot)) gc_wb_slot(slot, label_value(*slot));
     patch_queue(p, *slot);
 }
 

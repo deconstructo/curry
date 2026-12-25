@@ -307,7 +307,7 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
     sb->n   = n;
     sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
     sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
-    val_t *newv = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    val_t *newv = gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
     /* Old values and converted new values first, then set them all: a
      * converter that raises leaves nothing changed. */
     for (int i = 0; i < n; i++) {
@@ -590,7 +590,7 @@ static val_t prim_grad(int ac, val_t *av, void *ud) {
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         GC_WB(cell, car, sx_simplify(sx_diff(f, v)));
         GC_WB(cell, cdr, V_NIL);
-        *tail_ptr = vptr(cell); tail_ptr = &cell->cdr;
+        gc_wb_slot(tail_ptr, vptr(cell)); tail_ptr = &cell->cdr;
         vars = vcdr(vars);
     }
     return result;
@@ -655,7 +655,7 @@ static val_t prim_vec_laplacian(int ac, val_t *av, void *ud) {
         Pair *cell = CURRY_NEW(Pair);
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = lfi; cell->cdr = V_NIL;
-        *tail_ptr = vptr(cell); tail_ptr = &cell->cdr;
+        gc_wb_slot(tail_ptr, vptr(cell)); tail_ptr = &cell->cdr;
         F = vcdr(F);
     }
     (void)ac;
@@ -1126,7 +1126,7 @@ static val_t prim_sym_fn(int ac, val_t *av, void *ud) {
         Pair *cell = CURRY_NEW(Pair);
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = av[i]; cell->cdr = V_NIL;
-        *tail = vptr(cell); tail = &cell->cdr;
+        gc_wb_slot(tail, vptr(cell)); tail = &cell->cdr;
     }
     return sx_make_fn(name, params);
 }
@@ -1511,7 +1511,10 @@ static val_t prim_map_seq(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
     int nlists = ac - 1;
-    val_t *lists = av + 1;
+    /* A copy: av may be another object's array (apply_arr gets a values
+     * object's vals from call-with-values), and the loop advances the lists. */
+    val_t *lists = gc_alloc_scratch((size_t)nlists * sizeof(val_t));
+    memcpy(lists, av + 1, (size_t)nlists * sizeof(val_t));
     val_t result = V_NIL;
     scm_check_list_args("map", nlists, lists);
     for (;;) {
@@ -1554,7 +1557,7 @@ static bool under_exception_handler(void) {
 static val_t map_pool(const char *who, val_t proc, val_t lst, int n) {
     val_t *elems   = gc_alloc(n * sizeof(val_t));
     val_t *results = gc_alloc(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, who); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) gc_wb_slot(&elems[i], list_next_car(p, who)); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1682,7 +1685,7 @@ static val_t prim_reduce(int ac, val_t *av, void *ud) {
     if (n < map_par_threshold || pool_is_worker || under_exception_handler()) return prim_reduce_seq(ac, av, ud);
 
     val_t *elems = gc_alloc(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "reduce"); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) gc_wb_slot(&elems[i], list_next_car(p, "reduce")); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);
@@ -1719,7 +1722,10 @@ static val_t prim_for_each_par(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
     if (ac != 2) {
-        int nlists = ac - 1; val_t *lists = av + 1;
+        int nlists = ac - 1;
+        /* A copy, as in prim_map_seq: av may be another object's array. */
+        val_t *lists = gc_alloc_scratch((size_t)nlists * sizeof(val_t));
+        memcpy(lists, av + 1, (size_t)nlists * sizeof(val_t));
         scm_check_list_args("for-each/par", nlists, lists);
         for (;;) {
             if (scm_list_args_done("for-each/par", nlists, lists)) return V_VOID;
@@ -1739,7 +1745,7 @@ static val_t prim_for_each_par(int ac, val_t *av, void *ud) {
         return V_VOID;
     }
     val_t *elems = gc_alloc(n * sizeof(val_t));
-    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) elems[i] = list_next_car(p, "for-each/par"); }
+    { val_t p = lst; for (int i = 0; i < n; i++, p = vcdr(p)) gc_wb_slot(&elems[i], list_next_car(p, "for-each/par")); }
 
     atomic_int n_done; atomic_init(&n_done, 0);
     pthread_mutex_t mu; pthread_mutex_init(&mu, NULL);

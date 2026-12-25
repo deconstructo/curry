@@ -576,7 +576,7 @@ static void raise_unwind(val_t exn) {
     int ti = ctl_find_catch();
     if (ti >= 0) {
         ExnHandler *h = ctl_stack.recs[ti].p;
-        h->exn = exn;
+        GC_WB(h, exn, exn);
         ctl_pop_to(ti + 1);     /* leave what was entered after the handler; its own record stays for the frame that lands */
         /* An after thunk was left out: the handler must hear of that, not of
          * whatever was being raised. Which of the two it was used to depend on
@@ -586,8 +586,8 @@ static void raise_unwind(val_t exn) {
             ctl_thunk_skipped = false;
             if (!is_stack_overflow(h->exn) && !vis_restart(h->exn)) {
                 vm_note_overflow();
-                h->exn = make_error(V_FALSE, EC_STACK_OVERFLOW,
-                                    "dynamic-wind: call stack overflow, after thunks skipped");
+                GC_WB(h, exn, make_error(V_FALSE, EC_STACK_OVERFLOW,
+                                    "dynamic-wind: call stack overflow, after thunks skipped"));
             }
         }
         longjmp(h->jmp, 1);
@@ -869,7 +869,7 @@ val_t apply(val_t proc, val_t args) {
         /* Matches prim_values' own convention exactly: exactly one
          * value stays unboxed, 0 or 2+ values become a T_VALUES object
          * -- so (k) delivers zero values, same as (values). */
-        cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
+        GC_WB(cont, result, (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args));
         __asm__ volatile("" ::: "memory");
         ctl_check("continuation call");
         if (ctl_unwind_above(cont)) {

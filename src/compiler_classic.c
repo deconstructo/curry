@@ -1607,7 +1607,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
         }
 
         val_t cc = scm_cons(test, cond_body);
-        *cond_tail = scm_cons(cc, V_NIL);
+        gc_wb_slot(cond_tail, scm_cons(cc, V_NIL));
         cond_tail  = &as_pair(*cond_tail)->cdr;
     }
 
@@ -1958,7 +1958,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
      * 64, and clauses past the 64th were silently dropped). */
     val_t cond_list = V_NIL, *cond_tail = &cond_list;
     val_t case_list = V_NIL, *case_tail = &case_list;
-#define GUARD_APPEND(tail_, v_) do { *(tail_) = scm_cons((v_), V_NIL); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
+#define GUARD_APPEND(tail_, v_) do { gc_wb_slot((tail_), scm_cons((v_), V_NIL)); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
     /* (%guard-eq %sel i): the dispatch on the picked clause is a cond on the
      * index, not a case, so each clause costs one fixnum constant (shared
      * with its (set! %sel i)) instead of a quoted datum list of its own. */

@@ -531,9 +531,9 @@ static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     val_t lst = av[0], r = V_NIL, *tail = &r;
     while (vis_pair(lst)) {
         Pair *p = CURRY_NEW(Pair); p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=vcar(lst); p->cdr=V_NIL;
-        *tail = vptr(p); tail = &p->cdr; lst = vcdr(lst);
+        gc_wb_slot(tail, vptr(p)); tail = &p->cdr; lst = vcdr(lst);
     }
-    *tail = lst; return r;
+    gc_wb_slot(tail, lst); return r;
 }
 
 /* R7RS 6.4: the optional third argument is the comparison, called as
