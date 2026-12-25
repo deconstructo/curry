@@ -353,8 +353,8 @@ from the discussion that led to removing the generational backend (see
    finds stores that bypass it. Started: the rule above, and
    `tools/wb-audit.py`, which classifies every store of a `val_t` through a
    pointer, other pointers and bulk copies included, and finds none into
-   object memory without the barrier. Still to do: the stores the tool does
-   not see (the JIT's generated code, struct assignment).
+   object memory without the barrier; struct copies are checked like bulk
+   copies. Still to do: the stores the JIT's generated code makes.
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;

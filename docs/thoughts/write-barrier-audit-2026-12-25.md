@@ -69,9 +69,9 @@ New in `gc.h`: `GC_WB_PTR(obj, field, p)`, `GC_WB_PTR_AT(lvalue, p)` (a `sizeof`
 
 To classify them the tool learnt more ways a pointer travels: loads through a pointer-to-pointer parameter or local (`*frame_ptr`, a linked-list walk through `HandleEntry **pp`), the elements of an array that a field or a global points to (`n->as.call.args[i]`, `handle_tab[h]`), functions that call a function they are given (`gc_with_alloc_lock`, `pthread_create`, `wind_push_cleanup`), out-parameters a function never writes, C++ `new` and library functions (outside the heap), and the barrier calls themselves as assignments. 1342 stores of `val_t` or other pointers: none unknown, none into object memory without the barrier; 251 into fields that never hold a heap pointer.
 
+**Struct copies.** An assignment that copies a whole struct holding references (`fc->frames[i] = vm->frames[i]`) is checked like a bulk copy, by the memory it writes. 23 of them; one was wrong: `full_cont_capture` filled the continuation's frame array after allocating its stack copy. Each array is now filled straight after its own allocation. Indexed stores into an array a member path was just set to (`fc->frames[i]` after `fc->frames = gc_alloc(...)`) count as filling in new memory, as bulk copies already did.
+
 ## Still to do (part 3)
 
-1. Stores the tool does not see:
-   - the JIT: stores in LLVM IR emitted by `src/llvm/bcjit.cpp` and `jit.cpp` into objects;
-   - struct assignment that copies `val_t` fields into collected memory.
+1. The JIT: stores in LLVM IR emitted by `src/llvm/bcjit.cpp` and `jit.cpp` into objects. The tool reads C, not the IR the JIT builds.
 2. `modules/rpi/rpi.c` and `modules/vecdb/vecdb.cpp`, checked by hand or in a build that compiles them.

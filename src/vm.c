@@ -896,13 +896,16 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     fc->sf       = sf;
     fc->ss       = ss;
     fc->depth    = parent ? parent->depth + 1 : 0;
+    /* Each array filled straight after its own allocation: filling in new
+     * memory needs no barrier only while nothing that can allocate runs in
+     * between. */
     GC_WB_PTR(fc, frames, (CallFrame *)gc_alloc((size_t)(nframes - sf ? nframes - sf : 1) * sizeof(CallFrame)));
-    GC_WB_PTR(fc, stack, (val_t *)gc_alloc((size_t)(fc->nslots - ss ? fc->nslots - ss : 1) * sizeof(val_t)));
-    memcpy(fc->stack, vm->stack + ss, (size_t)(fc->nslots - ss) * sizeof(val_t));
     for (int i = sf; i < nframes; i++) {
         fc->frames[i - sf] = vm->frames[i];
         fc->frames[i - sf].slots = (val_t *)(intptr_t)(vm->frames[i].slots - vm->stack);
     }
+    GC_WB_PTR(fc, stack, (val_t *)gc_alloc((size_t)(fc->nslots - ss ? fc->nslots - ss : 1) * sizeof(val_t)));
+    memcpy(fc->stack, vm->stack + ss, (size_t)(fc->nslots - ss) * sizeof(val_t));
     vm->last_cap = fc;
     vm->cap_low  = vm->frame_count;
     Continuation *k = CURRY_NEW(Continuation);

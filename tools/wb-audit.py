@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """tools/wb-audit.py -- check the write-barrier rule (src/gc.h, "Write barrier").
 
-Lists every C/C++ store of a val_t or another pointer through a pointer, and
+Lists every C/C++ store of a val_t or another pointer through a pointer, every
+copy of a struct that holds one (s->f = t), and
 every memcpy/memmove/memset into memory that can hold references, using
 libclang on the compile commands of a build, and decides what memory each one
 writes:
@@ -1029,11 +1030,14 @@ def analyse_function(fn, tufile):
         if len(ch) != 2:
             continue
         lhs, rhs = ch
-        isptr = False
+        isptr = isstruct = False
         if not is_val_t(lhs.type):
-            if not is_ptr(lhs.type):
+            if is_ptr(lhs.type):
+                isptr = True
+            elif lhs.type.get_canonical().kind == ci.TypeKind.RECORD and holds_ref(lhs.type):
+                isstruct = True     # a struct copy: judged by its memory, like a bulk copy
+            else:
                 continue
-            isptr = True
         key = (node.location.file.name, node.location.line, node.location.column)
         if key in seen or not in_repo(key[0]):
             continue
@@ -1059,11 +1063,15 @@ def analyse_function(fn, tufile):
         else:
             cat, tname = 'P', pt.spelling
         isfresh, why = fresh(objptr, node)
+        if not isfresh and kind == 'index' and strip(base).kind == K.MEMBER_REF_EXPR:
+            # p->arr[i] = x, with p->arr just set to a new allocation
+            isfresh = fresh_member(base, node)
         atoms = origin_addr(lhs, fi) if cat != 'H' else {'object'}
         lf = strip(lhs)
         field = ('F', lf.referenced.get_usr()) if (isptr and lf.kind == K.MEMBER_REF_EXPR
                                                    and lf.referenced is not None) else None
         results.append({
+            'struct': isstruct,
             'ptr': isptr,
             'field': field,
             'val': origin(rhs, fi) if isptr else None,
@@ -1150,6 +1158,8 @@ if opt.json:
 bad = sorted((r for r in results if r['cat'] in 'HO' and not r['fresh']), key=lambda r: (r['file'], r['line']))
 for r in bad:
     where = r['type'] if r['cat'] == 'H' else 'object memory through %s' % r['base']
+    if r['struct']:
+        where = 'object memory, a struct copy (use gc_wb_memmove),'
     print('%s:%d: store into %s without the write barrier: %s = %s'
           % (r['file'], r['line'], where, r['lhs'] or '(macro)', r['rhs']))
 seen_sio = set()
