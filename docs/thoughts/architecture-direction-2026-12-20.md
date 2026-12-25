@@ -1,5 +1,7 @@
 # Architecture direction (2026-12-20)
 
+**2026-12-25:** on the `pre-2.0` branch, the steps below become phases of the 2.0 core rebuild, `core-rebuild-2026-12-25.md`, which is now the plan. The measurements (section 2) and the weak points (section 3) still hold; the whole-suite figure measured again on 2026-12-25 is 11.2× Chez.
+
 Status: proposal, 2026-12-20. **No code has changed.** Two of the questions in section 5 were decided on 2026-12-22 (see there); the order of the steps and the benchmark programs are still open. This note:
 - measures curry against Chez, Gambit, Racket and Chicken;
 - names the weak points of the architecture;
