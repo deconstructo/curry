@@ -30,7 +30,7 @@ int pool_hw_concurrency(void) {
 /* ── Chase-Lev deque ────────────────────────────────────────────────────── */
 
 static void deque_init(WSDeque *d) {
-    d->buf = gc_alloc(DEQUE_CAP * sizeof(WorkItem *));
+    GC_WB_PTR(d, buf, gc_alloc(DEQUE_CAP * sizeof(WorkItem *)));
     atomic_init(&d->bottom, 0);
     atomic_init(&d->top,    0);
     pthread_mutex_init(&d->owner_mutex, NULL);
@@ -47,7 +47,7 @@ static bool deque_push(WSDeque *d, WorkItem *item) {
         pthread_mutex_unlock(&d->owner_mutex);
         return false;
     }
-    d->buf[b & (DEQUE_CAP - 1)] = item;
+    GC_WB_PTR_AT(d->buf[b & (DEQUE_CAP - 1)], item);
     atomic_thread_fence(memory_order_release);
     atomic_store_explicit(&d->bottom, b + 1, memory_order_relaxed);
     pthread_mutex_unlock(&d->owner_mutex);
@@ -248,8 +248,8 @@ void pool_init(void) {
      * keeps it (and the deques and work items it points to) reachable. */
     global_pool = gc_alloc(sizeof(WorkPool));
     global_pool->n_workers = n;
-    global_pool->threads   = gc_alloc(n * sizeof(pthread_t));
-    global_pool->deques    = gc_alloc(n * sizeof(WSDeque));
+    GC_WB_PTR(global_pool, threads, gc_alloc(n * sizeof(pthread_t)));
+    GC_WB_PTR(global_pool, deques, gc_alloc(n * sizeof(WSDeque)));
     atomic_init(&global_pool->shutdown, false);
     atomic_init(&global_pool->n_parked, 0);
     pthread_mutex_init(&global_pool->park_mutex, NULL);
@@ -355,7 +355,7 @@ WorkItem **pool_submit(WorkKind kind, val_t fn,
             .done_cond  = done_cond,
             .params     = params,
         };
-        items[c] = item;
+        GC_WB_PTR_AT(items[c], item);
 
         /* Distribute across worker deques round-robin.
          * If a deque is unexpectedly full, execute inline (safety valve). */

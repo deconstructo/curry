@@ -89,7 +89,7 @@ void port_init(void) {
 
 val_t port_wrap_file(FILE *fp, int flags) {
     val_t v = make_port(flags);
-    as_port(v)->u.fp = fp;
+    GC_WB_PTR(as_port(v), u.fp, fp);
     return v;
 }
 
@@ -99,7 +99,7 @@ static void port_gc_finalize(void *obj, void *cd) {
     if (!(p->flags & PORT_CLOSED) && !(p->flags & PORT_STRING) &&
         p->u.fp && p->u.fp != stdin && p->u.fp != stdout && p->u.fp != stderr) {
         fclose(p->u.fp);
-        p->u.fp = NULL;
+        GC_WB_PTR_AT(p->u.fp, NULL);
         p->flags |= PORT_CLOSED;
     }
 }
@@ -110,7 +110,7 @@ static void port_gc_finalize(void *obj, void *cd) {
  * "this port is responsible for eventually fclose()-ing its FILE*". */
 val_t port_wrap_file_owned(FILE *fp, int flags) {
     val_t v = make_port(flags);
-    as_port(v)->u.fp = fp;
+    GC_WB_PTR(as_port(v), u.fp, fp);
     gc_finalizer(as_port(v), port_gc_finalize, NULL);
     return v;
 }
@@ -136,7 +136,7 @@ val_t port_wrap_fd(int fd, int flags) {
 val_t port_open_input_string(const char *str, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
+    GC_WB_PTR_AT(p->u.str.buf, (char *)gc_alloc_atomic((size_t)len + 1));   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, str, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;
@@ -149,7 +149,7 @@ val_t port_open_output_string(void) {
     val_t v = make_port(PORT_OUTPUT | PORT_STRING);
     Port *p = as_port(v);
     p->u.str.cap = 64;
-    p->u.str.buf = (char *)gc_alloc_atomic(64);
+    GC_WB_PTR_AT(p->u.str.buf, (char *)gc_alloc_atomic(64));
     p->u.str.buf[0] = '\0';  /* gc_alloc_atomic doesn't zero memory */
     p->u.str.pos = 0;
     p->u.str.len = 0;
@@ -330,7 +330,7 @@ static void str_append(Port *p, const void *data, size_t len) {
         while (p->u.str.len + len + 1 >= cap) cap *= 2;
         char *nb = (char *)gc_alloc_atomic(cap);
         memcpy(nb, p->u.str.buf, p->u.str.len);
-        p->u.str.buf = nb;
+        GC_WB_PTR_AT(p->u.str.buf, nb);
         p->u.str.cap = cap;
     }
     memcpy(p->u.str.buf + p->u.str.len, data, len);
@@ -448,7 +448,7 @@ void port_close(val_t v) {
     if (!(p->flags & PORT_STRING) && p->u.fp &&
         p->u.fp != stdin && p->u.fp != stdout && p->u.fp != stderr) {
         fclose(p->u.fp);
-        p->u.fp = NULL;
+        GC_WB_PTR_AT(p->u.fp, NULL);
     }
     p->flags |= PORT_CLOSED;
 }
@@ -456,7 +456,7 @@ void port_close(val_t v) {
 val_t port_open_input_bytevector(const uint8_t *data, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_BINARY | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
+    GC_WB_PTR_AT(p->u.str.buf, (char *)gc_alloc_atomic((size_t)len + 1));   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, data, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;
@@ -469,7 +469,7 @@ val_t port_open_output_bytevector(void) {
     val_t v = make_port(PORT_OUTPUT | PORT_BINARY | PORT_STRING);
     Port *p = as_port(v);
     p->u.str.cap = 64;
-    p->u.str.buf = (char *)gc_alloc_atomic(64);
+    GC_WB_PTR_AT(p->u.str.buf, (char *)gc_alloc_atomic(64));
     p->u.str.buf[0] = '\0';
     p->u.str.pos = 0;
     p->u.str.len = 0;

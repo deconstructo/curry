@@ -290,7 +290,7 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
 
     ffi_type **atypes = gc_alloc((nargs ? (size_t)nargs : 1) * sizeof(ffi_type *));
     for (int i = 0; i < nargs; i++) {
-        atypes[i] = ffi_type_for_tag(tags[i]);
+        GC_WB_PTR_AT(atypes[i], ffi_type_for_tag(tags[i]));
         if (!atypes[i]) scm_raise(V_FALSE, "ffi-make-fn: unknown arg type '%s' for %s",
                                   tag_str(tags[i]), c_name);
     }
@@ -310,11 +310,11 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
     ff->fn         = fn;
     ff->cif        = cif;
     ff->cif_atypes = atypes;
-    ff->arg_tags   = tags_keep(tags, nargs);
+    GC_WB_PTR(ff, arg_tags, tags_keep(tags, nargs));
     GC_WB(ff, ret_tag, ret_tag);
     ff->nargs      = nargs;
     ff->variadic   = false;
-    ff->name       = name_keep(c_name);
+    GC_WB_PTR(ff, name, name_keep(c_name));
     return vptr(ff);
 }
 
@@ -361,7 +361,7 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
         if (vis_ffistructtype(tags[i]))
             scm_raise(V_FALSE, "ffi-make-fn-variadic: struct-by-value fixed arguments are not "
                       "supported for variadic functions (use %%ffi-make-fn instead)");
-        atypes[i] = ffi_type_for_tag(tags[i]);
+        GC_WB_PTR_AT(atypes[i], ffi_type_for_tag(tags[i]));
         if (!atypes[i])
             scm_raise(V_FALSE, "ffi-make-fn-variadic: unknown arg type '%s' for %s",
                       tag_str(tags[i]), c_name);
@@ -387,11 +387,11 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
     ff->fn         = fn;
     ff->cif        = cif;
     ff->cif_atypes = atypes;
-    ff->arg_tags   = tags_keep(tags, nfixed);
+    GC_WB_PTR(ff, arg_tags, tags_keep(tags, nfixed));
     GC_WB(ff, ret_tag, ret_tag);
     ff->nargs      = nfixed;
     ff->variadic   = true;
-    ff->name       = name_keep(c_name);
+    GC_WB_PTR(ff, name, name_keep(c_name));
     return vptr(ff);
 }
 
@@ -760,7 +760,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
         if (vis_ffistructtype(tags[i]))
             scm_raise(V_FALSE, "ffi-make-callback: struct-by-value arguments are not "
                       "supported for callbacks");
-        atypes[i] = ffi_type_for_tag(tags[i]);
+        GC_WB_PTR_AT(atypes[i], ffi_type_for_tag(tags[i]));
         if (!atypes[i])
             scm_raise(V_FALSE, "ffi-make-callback: unknown arg type '%s'", tag_str(tags[i]));
     }
@@ -809,7 +809,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
     fc->cif       = cif;
     fc->cif_atypes = atypes;
     fc->proc      = proc;
-    fc->arg_tags  = tags_keep(tags, nargs);
+    GC_WB_PTR(fc, arg_tags, tags_keep(tags, nargs));
     GC_WB(fc, ret_tag, ret_tag);
     fc->nargs     = nargs;
     fc->freed     = false;
@@ -929,7 +929,7 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
         if (!ft || ft == &ffi_type_void)
             scm_raise(V_FALSE, "ffi-make-struct-type: '%s' is not a valid struct field type (field %d)",
                       tag_str(tag), i + 1);
-        elements[i] = ft;
+        GC_WB_PTR_AT(elements[i], ft);
     }
     elements[n] = NULL;
 
@@ -964,8 +964,8 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
     st->ffi_type_ptr = st_type;
     st->elements    = elements;
     st->offsets     = offsets;
-    st->field_tags  = tags_keep(tags, n);
-    st->field_names = vis_nil(field_names) ? NULL : tags_keep(names, n);
+    GC_WB_PTR(st, field_tags, tags_keep(tags, n));
+    GC_WB_PTR(st, field_names, vis_nil(field_names) ? NULL : tags_keep(names, n));
     st->nfields     = n;
     st->size        = st_type->size;
     return vptr(st);

@@ -175,8 +175,8 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         rtd->name = name_sym; rtd->nfields = nfields;
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
         rtd->parent = V_FALSE; rtd->nparent = 0;
-        rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
-        rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
+        GC_WB_PTR(rtd, accessors, (val_t *)gc_alloc(nfields * sizeof(val_t)));
+        GC_WB_PTR(rtd, mutators, (val_t *)gc_alloc(nfields * sizeof(val_t)));
         for (uint32_t k = 0; k < nfields; k++) { gc_wb_slot(&rtd->accessors[k], V_FALSE); gc_wb_slot(&rtd->mutators[k], V_FALSE); }
 
         val_t fs = field_list; uint32_t fi = 0;
@@ -310,8 +310,8 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     rtd->name = name_sym; rtd->nfields = nfields;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
     rtd->parent = V_FALSE; rtd->nparent = 0;
-    rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
-    rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
+    GC_WB_PTR(rtd, accessors, (val_t *)gc_alloc(nfields * sizeof(val_t)));
+    GC_WB_PTR(rtd, mutators, (val_t *)gc_alloc(nfields * sizeof(val_t)));
     for (uint32_t k = 0; k < nfields; k++) { gc_wb_slot(&rtd->accessors[k], V_FALSE); gc_wb_slot(&rtd->mutators[k], V_FALSE); }
     val_t fs = field_specs; uint32_t fi = 0;
     while (vis_pair(fs)) { gc_wb_slot(&rtd->field_names[fi++], vcar(vcar(fs))); fs = vcdr(fs); }

@@ -18,7 +18,8 @@
  * docs/reference/gc.md.
  *
  * Hooks kept for that future collector (all cheap no-ops under Boehm):
- *   - gc_wb_slot / gc_wb_slot_atomic_relaxed / GC_WB: the write barrier.
+ *   - gc_wb_slot / gc_wb_slot_atomic_relaxed / GC_WB / gc_wb_memmove / GC_WB_PTR:
+ *     the write barrier.
  *     Keep routing pointer stores into existing objects through these.
  *   - gc_thread_park / gc_thread_unpark: brackets around blocking
  *     calls, for per-thread handshakes. (The per-instruction safe-point poll
@@ -40,6 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>    /* memmove, for gc_wb_memmove */
 #include <pthread.h>
 #ifndef __cplusplus
 #include <stdatomic.h> /* C++ TUs (qt6.cpp) that include this header never
@@ -235,6 +237,37 @@ static inline void gc_wb_slot(val_t *slot, val_t newval) {
 #define GC_WB(obj, field, newval) \
     do { val_t _gc_v = (newval); gc_wb_slot((val_t *)&(obj)->field, _gc_v); } while(0)
 
+/*
+ * gc_wb_memmove(dst, src, n): memmove n bytes into object memory that holds
+ * references (val_t or other pointers), with the barrier for every slot
+ * overwritten: vector-copy! and other copies into an object that already
+ * existed. One call, not a barrier then a copy, because a snapshot barrier
+ * must see the old values before they go. Filling in an object just
+ * allocated, with nothing that can allocate in between, may use plain
+ * memcpy, as with single stores.
+ */
+static inline void gc_wb_memmove(void *dst, const void *src, size_t n) {
+    memmove(dst, src, n);
+}
+
+/*
+ * GC_WB_PTR(obj, field, p) and GC_WB_PTR_AT(lvalue, p): store a pointer that
+ * is not a val_t (an owned array, a Chunk *, a link to another structure)
+ * into object memory, with the barrier. Needed only for a field that can hold
+ * a pointer into the collected heap; a field that only ever holds other
+ * pointers (a FILE *, a Qt object, a libffi type) needs none, and
+ * tools/wb-audit.py tells the two apart by everything assigned to the field.
+ * The sizeof checks the types without evaluating anything; the store itself
+ * is a memcpy, which compiles to one store and is safe under C's aliasing
+ * rules whatever the pointer type.
+ */
+static inline void gc_wb_ptr_slot(void *slot, const void *newval) {
+    memcpy(slot, &newval, sizeof newval);
+}
+#define GC_WB_PTR_AT(lv, newval) \
+    do { (void)sizeof((lv) = (newval)); gc_wb_ptr_slot(&(lv), (newval)); } while (0)
+#define GC_WB_PTR(obj, field, newval) GC_WB_PTR_AT((obj)->field, newval)
+
 /* Scratch memory (see above), scanned for values. Today the same as gc_alloc. */
 static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }
 #define CURRY_NEW_SCRATCH(T)      ((T *)gc_alloc_scratch(sizeof(T)))
@@ -251,6 +284,10 @@ static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }
 #ifndef __cplusplus
 static inline void gc_wb_slot_atomic_relaxed(val_t *slot, val_t newval) {
     atomic_store_explicit((_Atomic val_t *)slot, newval, memory_order_relaxed);
+}
+/* The same for a pointer that is not a val_t (env.c's frame arrays). */
+static inline void gc_wb_ptr_slot_atomic_relaxed(void *slot, void *newval) {
+    atomic_store_explicit((void *_Atomic *)slot, newval, memory_order_relaxed);
 }
 #endif
 

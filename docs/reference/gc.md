@@ -309,9 +309,23 @@ configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. For every store of a
 following the pointer's values through locals, arguments, return values,
 pointer fields, globals and out-parameters, in every file. It fails on a store
 into object memory that bypasses the barrier, on scratch memory stored in an
-object's field, and on a store whose memory it cannot tell. Helpers called
-from the JIT's generated code are listed in the tool (`JIT_HELPERS`), since
-they have no C callers to read.
+object's field, and on a store whose memory it cannot tell. Functions whose
+callers it cannot read (the JIT's helpers, libffi's callback trampoline) are
+listed in the tool (`UNSEEN_CALLERS`).
+
+A `memcpy`, `memmove` or `memset` into object memory that holds references
+(`val_t` or other pointers) must use `gc_wb_memmove(dst, src, n)` instead,
+unless it fills in memory just allocated with nothing that can allocate in
+between. The checker fails on one that does not.
+
+A pointer that is not a `val_t` (an owned array, a `Chunk *`, a link to
+another structure) is stored into object memory with `GC_WB_PTR(obj, field,
+p)` or `GC_WB_PTR_AT(lvalue, p)`, under the same exception. This applies only
+to a field that can hold a pointer into the collected heap. A field that only
+ever holds other pointers (a `FILE *`, a Qt object, a libffi type) needs no
+barrier; the checker decides from everything assigned to the field anywhere.
+If a heap pointer is later stored into such a field, every store into it
+needs the barrier from then on, and the checker says so.
 
 ### Blocking calls
 
@@ -338,10 +352,10 @@ from the discussion that led to removing the generational backend (see
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that
    finds stores that bypass it. Started: the rule above, and
    `tools/wb-audit.py`, which classifies every store of a `val_t` through a
-   pointer and finds none into object memory without the barrier. Still to
-   do: the stores the tool does not see (the JIT's generated code, `memcpy`
-   and `memmove` into objects, stores of pointers other than `val_t`, struct
-   assignment).
+   pointer, other pointers and bulk copies included, and finds none into
+   object memory without the barrier; struct copies are checked like bulk
+   copies. The JIT's generated code stores only into the VM stack and the
+   VM's frames; object stores go through C helpers. Done (2026-12-26).
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;

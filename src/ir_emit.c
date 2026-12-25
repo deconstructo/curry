@@ -789,8 +789,8 @@ void ir_emit(Compiler *c, IRNode *n) {
         GC_WB(ch, src_lambda, kw_cons(S_LAMBDA,
                               scm_cons(n->as.lambda.params, n->as.lambda.body)));
         if (child->upval_count > 0) {
-            ch->upval_names = (val_t *)gc_alloc(
-                                  (size_t)child->upval_count * sizeof(val_t));
+            GC_WB_PTR(ch, upval_names, (val_t *)gc_alloc(
+                                  (size_t)child->upval_count * sizeof(val_t)));
             for (int i = 0; i < child->upval_count; i++)
                 gc_wb_slot(&ch->upval_names[i], child->upvals[i].name);
         }

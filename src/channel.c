@@ -40,7 +40,7 @@ val_t channel_make(uint32_t cap) {
     ch->closed    = false;
 
     uint32_t ring_cap = (cap == 0) ? 1 : cap;
-    ch->buf = (val_t *)gc_alloc(ring_cap * sizeof(val_t));
+    GC_WB_PTR(ch, buf, (val_t *)gc_alloc(ring_cap * sizeof(val_t)));
 
     pthread_mutex_init(&ch->lock,      NULL);
     pthread_cond_init(&ch->not_full,   NULL);

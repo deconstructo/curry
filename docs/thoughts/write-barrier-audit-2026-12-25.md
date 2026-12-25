@@ -59,11 +59,20 @@ Because a tail pointer starts at a C local and then moves into pairs, `gc_wb_slo
 
 **A bug found on the way.** `map/par` over several lists and `for-each/par` advanced the lists in place in their argument array `av`. Through `apply_arr` that array can belong to another object: with `call-with-values` passed as a procedure, it is the values object's own array, so a values object kept in a variable was emptied. They now advance a copy (test in `core_library_tests.scm`). The bug is on `main` too.
 
-## Still to do (part 3)
+## Part 3 (in progress, 2026-12-26)
 
-1. Stores the tool does not see:
-   - the JIT: stores in LLVM IR emitted by `src/llvm/bcjit.cpp` and `jit.cpp` into objects;
-   - `memcpy` / `memmove` into objects (`vector-copy!`, `vector-grow`, closure and frame copies): these need a bulk barrier, `gc_wb_range`;
-   - stores of pointers other than `val_t` into objects (`rtd->accessors = gc_alloc(...)`, `Chunk *` fields): the same rule, a barrier on a `void *` slot;
-   - struct assignment that copies `val_t` fields into collected memory.
-2. `modules/rpi/rpi.c` and `modules/vecdb/vecdb.cpp`, checked by hand or in a build that compiles them.
+**Bulk copies.** A `memcpy`, `memmove` or `memset` into object memory that holds references now needs the barrier: `gc_wb_memmove(dst, src, n)`, one call because a snapshot barrier must see the old values before they go. The tool checks every such call (also in the `__builtin___*_chk` forms that macOS's headers produce) whose destination type can hold a reference, with the same exception for filling in memory just allocated, through a local or a member path such as `fc->stack`. 81 such copies; `vector-copy!` was the one into an existing object. `frame_grow` copied into its first new array after allocating the second (reordered), and `read_chunk` cleared memory `gc_alloc` had already zeroed (removed). New atom `atomic`: `gc_alloc_atomic` memory and an object's fields that hold no references (string characters, bytevector data).
+
+**Pointers other than `val_t`.** Decided with Scáth on 2026-12-26: a pointer store into object memory needs the barrier only if the field can hold a pointer into the collected heap, judged from everything assigned to the field anywhere. The alternative, a barrier on every pointer store into an object, meant about 250 more edits for fields that only hold a `FILE *`, Qt objects or libffi types. Cost of the choice: a field that starts to hold a heap pointer makes all its stores need the barrier, and the checker reports them.
+
+New in `gc.h`: `GC_WB_PTR(obj, field, p)`, `GC_WB_PTR_AT(lvalue, p)` (a `sizeof` that checks the types without running anything, then a `memcpy` store, which is safe under C's aliasing rules), and `gc_wb_ptr_slot_atomic_relaxed` for `env.c`'s atomic frame arrays. 87 stores now use them: owned arrays set on an object (`c->constants = gc_realloc(...)`, record type accessors), links between structures (`fc->parent`, `e->next`, actor mailboxes), and port buffers, whose union shares storage with the `FILE *`.
+
+To classify them the tool learnt more ways a pointer travels: loads through a pointer-to-pointer parameter or local (`*frame_ptr`, a linked-list walk through `HandleEntry **pp`), the elements of an array that a field or a global points to (`n->as.call.args[i]`, `handle_tab[h]`), functions that call a function they are given (`gc_with_alloc_lock`, `pthread_create`, `wind_push_cleanup`), out-parameters a function never writes, C++ `new` and library functions (outside the heap), and the barrier calls themselves as assignments. 1342 stores of `val_t` or other pointers: none unknown, none into object memory without the barrier; 251 into fields that never hold a heap pointer.
+
+**Struct copies.** An assignment that copies a whole struct holding references (`fc->frames[i] = vm->frames[i]`) is checked like a bulk copy, by the memory it writes. 23 of them; one was wrong: `full_cont_capture` filled the continuation's frame array after allocating its stack copy. Each array is now filled straight after its own allocation. Indexed stores into an array a member path was just set to (`fc->frames[i]` after `fc->frames = gc_alloc(...)`) count as filling in new memory, as bulk copies already did.
+
+**The JIT.** `src/llvm/bcjit.cpp` is the only code that builds IR at run time, and it emits three kinds of store: VM stack slots, `vm->sp` and the current frame's `ip`. None is object memory. Every change to an object goes through a C helper (`bcjit_cons`, `bcjit_store_global`, ...), which the tool checks. A comment by those stores says so, for later changes. (`src/llvm/curry_llvm.cpp` lets Scheme programs build their own IR; that is outside this rule.)
+
+**Modules not built on macOS.** Checked by hand. `modules/vecdb/vecdb.cpp` keeps its data in a C++ `std::map` of `std::vector<float>`: no Scheme values, not the collected heap. `modules/rpi/rpi.c`: the camera's fields are filled straight after allocation and hold only uncollectable or `mmap` pointers; a GPIO watcher keeps its Scheme callback in `malloc` memory registered with `gc_add_roots`, so it is a root. No change needed.
+
+Part 3 is done. Every store the C code makes into object memory goes through the barrier, or fills in memory just allocated, and `tools/wb-audit.py` checks it. The barrier functions are still plain stores: the collector that gives them work is the next step (D8's purpose, and step 3 of phase 1).

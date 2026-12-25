@@ -1910,7 +1910,7 @@ static WindFrame *push_wind(curry_val after) {
     WindFrame *wf = (WindFrame *)gc_alloc(sizeof(WindFrame));
     wf->before = s_noop_prim;
     wf->after = after;
-    wf->prev = current_wind;
+    GC_WB_PTR(wf, prev, current_wind);
     CTL_LINK_WIND(wf);
     return wf;
 }

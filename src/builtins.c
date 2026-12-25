@@ -1743,7 +1743,7 @@ static val_t prim_vector_copy_bang(int ac, val_t *av, void *ud) {
     if (iat < 0 || iat > (intptr_t)to->len || iat + (intptr_t)n > (intptr_t)to->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "vector-copy!: at/length out of range");
     uint32_t at = (uint32_t)iat;
-    memmove(to->data + at, from->data + s, n * sizeof(val_t));
+    gc_wb_memmove(to->data + at, from->data + s, n * sizeof(val_t));
     return V_VOID;
 }
 static val_t prim_vector_map(int ac, val_t *av, void *ud) {
@@ -2781,7 +2781,7 @@ val_t prim_call_cc(int ac, val_t *av, void *ud) {
         cont->result   = V_VOID;
         cont->nocopy_why = why;
     }
-    cont->jmpbuf   = gc_alloc(sizeof(jmp_buf));
+    GC_WB_PTR(cont, jmpbuf, gc_alloc(sizeof(jmp_buf)));
     int saved_fc   = vm->frame_count;
     val_t *saved_sp = vm->sp;
     /* Mirrors SCM_PROTECT's own save/restore (eval.h) and eval_call_cc's
@@ -2849,7 +2849,7 @@ static val_t prim_wind_push(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     CPtr *c = CURRY_NEW(CPtr);   /* scanned, so the pointer keeps the frame alive */
     c->hdr.type = T_CPTR; c->hdr.flags = 0;
-    c->ptr = wind_scheme_push(av[0], av[1]);
+    GC_WB_PTR(c, ptr, wind_scheme_push(av[0], av[1]));
     return vptr(c);
 }
 
@@ -3126,8 +3126,8 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     rtd->name = name; rtd->nfields = nfields;
     rtd->parent = parent ? av[2] : V_FALSE; rtd->nparent = nparent;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
-    rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
-    rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
+    GC_WB_PTR(rtd, accessors, (val_t *)gc_alloc(nfields * sizeof(val_t)));
+    GC_WB_PTR(rtd, mutators, (val_t *)gc_alloc(nfields * sizeof(val_t)));
     for (uint32_t i = 0; i < nfields; i++) { gc_wb_slot(&rtd->accessors[i], V_FALSE); gc_wb_slot(&rtd->mutators[i], V_FALSE); }
     for (uint32_t i = 0; i < nparent; i++) gc_wb_slot(&rtd->field_names[i], parent->field_names[i]);
     val_t f = av[1];

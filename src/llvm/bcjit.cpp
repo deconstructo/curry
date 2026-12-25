@@ -342,6 +342,11 @@ struct Emitter {
     Value *addr(const void *p) { return B.CreateIntToPtr(c64((uint64_t)(uintptr_t)p), ptr); }
     Value *chunk_ptr() { return addr(ch); }
 
+    /* The only stores this code emits are put, set_sp and mark_ip below: into
+     * the VM stack, vm->sp and the current frame's ip, none of them object
+     * memory. A store into an object must go through a C helper (bcjit_cons,
+     * bcjit_store_global, ...), where the write barrier is (src/gc.h) and
+     * tools/wb-audit.py can check it, or emit the barrier itself. */
     Value *slot(int k) { return B.CreateConstInBoundsGEP1_64(i64, slots, (uint64_t)k); }
     Value *get(int k)  { return B.CreateLoad(i64, slot(k)); }
     void   put(int k, Value *v) { B.CreateStore(v, slot(k)); }

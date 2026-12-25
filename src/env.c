@@ -153,15 +153,15 @@ static inline val_t *g_load_valptr(val_t **p, bool atomic) {
     return atomic ? (val_t *)atomic_load_explicit((_Atomic(val_t *) *)p, memory_order_relaxed) : *p;
 }
 static inline void g_store_valptr(val_t **p, val_t *v, bool atomic) {
-    if (atomic) atomic_store_explicit((_Atomic(val_t *) *)p, v, memory_order_relaxed);
-    else *p = v;
+    if (atomic) gc_wb_ptr_slot_atomic_relaxed(p, v);
+    else GC_WB_PTR_AT(*p, v);
 }
 static inline uint32_t *g_load_u32ptr(uint32_t **p, bool atomic) {
     return atomic ? (uint32_t *)atomic_load_explicit((_Atomic(uint32_t *) *)p, memory_order_relaxed) : *p;
 }
 static inline void g_store_u32ptr(uint32_t **p, uint32_t *v, bool atomic) {
-    if (atomic) atomic_store_explicit((_Atomic(uint32_t *) *)p, v, memory_order_relaxed);
-    else *p = v;
+    if (atomic) gc_wb_ptr_slot_atomic_relaxed(p, v);
+    else GC_WB_PTR_AT(*p, v);
 }
 
 /* ---- Pair construction (needed for rest-arg list building) ---- */
@@ -234,10 +234,10 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
     f->hdr.flags = 0;
     f->size   = 0;
     f->cap    = cap ? cap : 8;
-    f->syms   = (val_t *)gc_alloc(f->cap * sizeof(val_t));
-    f->vals   = (val_t *)gc_alloc(f->cap * sizeof(val_t));
+    GC_WB_PTR(f, syms, (val_t *)gc_alloc(f->cap * sizeof(val_t)));
+    GC_WB_PTR(f, vals, (val_t *)gc_alloc(f->cap * sizeof(val_t)));
     f->parent = parent;
-    f->hidx   = NULL;
+    GC_WB_PTR(f, hidx, NULL);
     f->hcap   = 0;
     f->version = 0;
     return f;
@@ -253,9 +253,11 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
 static void frame_grow(EnvFrame *f) {
     bool g = frame_is_global(f);
     uint32_t new_cap = f->cap * 2;
+    /* Each copy straight after its allocation: filling in new memory needs
+     * no barrier only while nothing that can allocate runs in between. */
     val_t *ns = (val_t *)gc_alloc(new_cap * sizeof(val_t));
-    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(ns, f->syms, f->size * sizeof(val_t));
+    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(nv, f->vals, f->size * sizeof(val_t));
     g_store_valptr(&f->syms, ns, g);
     g_store_valptr(&f->vals, nv, g);
@@ -525,10 +527,10 @@ static val_t env_new_root_permanent(void) {
     /* Use GC_MALLOC_UNCOLLECTABLE for the arrays too so Boehm's scan of
      * the uncollectable frame block keeps them reachable.  They are
      * effectively leaked (intentionally — they live for the process lifetime). */
-    f->syms = (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t));
-    f->vals = (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t));
+    GC_WB_PTR(f, syms, (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t)));
+    GC_WB_PTR(f, vals, (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t)));
     f->parent  = NULL;
-    f->hidx    = NULL;
+    GC_WB_PTR(f, hidx, NULL);
     f->hcap    = 0;
     f->version = 0;
     return vptr(f);
