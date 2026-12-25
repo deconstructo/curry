@@ -43,7 +43,7 @@ typedef struct {
 
 typedef struct {
     val_t          rtd_val;   /* the built RecordType*, wrapped as val_t */
-    RecordBinding *bindings;  /* gc_alloc_raw_pinned'd array, length = count */
+    RecordBinding *bindings;  /* gc_alloc'd array, length = count */
     int            count;
     val_t          parent;    /* R6RS (parent <name>): the symbol, else V_FALSE */
 } RecordTypeSpec;

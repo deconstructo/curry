@@ -279,9 +279,8 @@
 ;;; the Scheme side references it, as long as C might still hold its raw
 ;;; function pointer ────────────────────────────────────────────────────────
 ;;;
-;;; CURRY_NEW_PINNED is an ORDINARY COLLECTIBLE allocation under the
-;;; current Boehm backend (PIN only means non-moving for a future
-;;; precise/generational backend) -- without an explicit GC root, a
+;;; CURRY_NEW is an ORDINARY COLLECTIBLE allocation -- without an
+;;; explicit GC root, a
 ;;; <foreign-callback> reachable only via the bare C function pointer
 ;;; handed to a C library (nothing on the Scheme side references the
 ;;; object itself) is a real use-after-free waiting to happen the next

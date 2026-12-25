@@ -47,8 +47,8 @@
  *   (%ffi-callback-free! cb)                → void
  *     NOT automatic/GC-finalized -- the caller must only call this once
  *     certain the C library will never invoke the callback again; the
- *     ForeignCallback object itself is GC:PIN and never collected on its
- *     own for exactly this reason.
+ *     ForeignCallback object itself is held by a GC root and never
+ *     collected on its own for exactly this reason.
  *   (%ffi-make-cptr address-fixnum)         → c-ptr
  *   (%ffi-cptr-address c-ptr)               → fixnum
  *   (%ffi-matrix-ptr matrix)                → c-ptr (double*)

@@ -158,10 +158,10 @@ static uint64_t curry_jit_alloc_cell(uint64_t v) {
  * n_caps: number of captured values
  * caps:   pointer to array of captured val_t values (copied into the closure)
  *
- * Allocated with gc_alloc_pinned: BcClosure.jit_val holds a raw JitClosure*,
+ * Allocated with gc_alloc: BcClosure.jit_val holds a raw JitClosure*,
  * so it must never move under any future moving collector. */
 static uint64_t curry_jit_make_closure(void *fn, int32_t n_caps, uint64_t *caps) {
-    JitClosure *jc = (JitClosure *)gc_alloc_pinned(
+    JitClosure *jc = (JitClosure *)gc_alloc(
         sizeof(JitClosure) + (size_t)n_caps * sizeof(val_t));
     jc->hdr.type  = T_JITCLOSURE;
     jc->hdr.flags = 0;

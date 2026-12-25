@@ -53,7 +53,7 @@ val_t mpfr_make(mpfr_prec_t prec) {
     /* mpfr_init2 asserts outside its range, and GMP kills the process on a huge one (#746) */
     if (prec < MPFR_PREC_MIN || (double)prec > NUM_MAX_BITS)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "mpfr: precision out of range");
-    Mpfr *m = CURRY_NEW_PINNED_ATOM(Mpfr);
+    Mpfr *m = CURRY_NEW_ATOM(Mpfr);
     m->hdr.type  = T_MPFR;
     m->hdr.flags = 0;
     mpfr_init2(m->x, prec);

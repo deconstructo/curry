@@ -1899,7 +1899,7 @@ static curry_val protected_apply1(curry_val proc, curry_val arg, curry_val *resu
 static curry_val s_noop_prim = 0, s_end_pass_prim = 0, s_end_device_frame_prim = 0;
 
 static curry_val make_prim(const char *name, CurryFn fn) {
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name = name; p->min_args = 0; p->max_args = 0;
     p->fn = (PrimFn)fn; p->ud = nullptr;
@@ -1907,7 +1907,7 @@ static curry_val make_prim(const char *name, CurryFn fn) {
 }
 
 static WindFrame *push_wind(curry_val after) {
-    WindFrame *wf = (WindFrame *)gc_alloc_raw_pinned(sizeof(WindFrame));
+    WindFrame *wf = (WindFrame *)gc_alloc(sizeof(WindFrame));
     wf->before = s_noop_prim;
     wf->after = after;
     wf->prev = current_wind;

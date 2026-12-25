@@ -30,7 +30,7 @@ int pool_hw_concurrency(void) {
 /* ── Chase-Lev deque ────────────────────────────────────────────────────── */
 
 static void deque_init(WSDeque *d) {
-    d->buf = gc_alloc_raw_pinned(DEQUE_CAP * sizeof(WorkItem *));
+    d->buf = gc_alloc(DEQUE_CAP * sizeof(WorkItem *));
     atomic_init(&d->bottom, 0);
     atomic_init(&d->top,    0);
     pthread_mutex_init(&d->owner_mutex, NULL);
@@ -246,10 +246,10 @@ void pool_init(void) {
     int n = pool_hw_concurrency();
     /* WorkPool lives for the process lifetime; the global `global_pool`
      * keeps it (and the deques and work items it points to) reachable. */
-    global_pool = gc_alloc_raw_pinned(sizeof(WorkPool));
+    global_pool = gc_alloc(sizeof(WorkPool));
     global_pool->n_workers = n;
-    global_pool->threads   = gc_alloc_raw_pinned(n * sizeof(pthread_t));
-    global_pool->deques    = gc_alloc_raw_pinned(n * sizeof(WSDeque));
+    global_pool->threads   = gc_alloc(n * sizeof(pthread_t));
+    global_pool->deques    = gc_alloc(n * sizeof(WSDeque));
     atomic_init(&global_pool->shutdown, false);
     atomic_init(&global_pool->n_parked, 0);
     pthread_mutex_init(&global_pool->park_mutex, NULL);
@@ -303,7 +303,7 @@ bool pool_submit_task(void (*task)(void *), void *arg) {
     static atomic_uint next_deque = 0;
     int nw = global_pool->n_workers;
     /* Reachable through the deque's buf[] (GC memory, via global_pool). */
-    WorkItem *item = gc_alloc_raw_pinned(sizeof(WorkItem));
+    WorkItem *item = gc_alloc(sizeof(WorkItem));
     *item = (WorkItem){ .kind = WORK_TASK, .result = V_VOID, .exn = V_FALSE,
                         .task = task, .task_arg = arg,
                         .params = V_NIL };
@@ -330,7 +330,7 @@ WorkItem **pool_submit(WorkKind kind, val_t fn,
                                     ? n : nw * OVERSUBSCRIPTION);
     *nchunks_out = nchunks;
 
-    WorkItem **items = gc_alloc_raw_pinned(nchunks * sizeof(WorkItem *));
+    WorkItem **items = gc_alloc(nchunks * sizeof(WorkItem *));
 
     /* One copy for every chunk of this call. */
     val_t params = vm_param_snapshot();
@@ -339,7 +339,7 @@ WorkItem **pool_submit(WorkKind kind, val_t fn,
     for (int c = 0; c < nchunks; c++) {
         int sz = (n - pos) / (nchunks - c);
         /* Reachable through the deque's buf[] (GC memory, via global_pool). */
-        WorkItem *item = gc_alloc_raw_pinned(sizeof(WorkItem));
+        WorkItem *item = gc_alloc(sizeof(WorkItem));
         *item = (WorkItem){
             .kind       = kind,
             .fn         = fn,

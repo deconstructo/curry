@@ -188,22 +188,21 @@ These are measurements of one machine; check your own workload with
 ```c
 void *gc_alloc(size_t n);                   /* may contain GC pointers   */
 void *gc_alloc_atomic(size_t n);            /* pointer-free data         */
-void *gc_alloc_pinned(size_t n);            /* same as gc_alloc today     */
-void *gc_alloc_pinned_atomic(size_t n);
-void *gc_alloc_raw_pinned(size_t n);        /* untyped helper arrays      */
-void *gc_alloc_raw_pinned_atomic(size_t n);
 ```
 
 The scanned variants return zeroed memory; the `_atomic` variants do not,
 so initialize every byte. Use the `_atomic` variants for data that never
 holds pointers (strings, numbers, byte buffers): Boehm does not scan it, so
-it cannot keep other objects alive by accident. The `_pinned` variants mean
-"must never move"; they are identical to the others today, but keep using
-them for objects with mutexes, GMP data, `FILE *`, `jmp_buf`, or raw C
-pointers held from outside the heap.
+it cannot keep other objects alive by accident.
+
+The collector never moves an object, so a C pointer into a heap object
+(a mutex, GMP data, a `jmp_buf`, a bytevector's bytes) stays valid as long
+as the object is reachable. There are no separate "pinned" allocations; the
+`_pinned` variants, `CURRY_NEW_PINNED` and `gc_pin`/`gc_unpin` were removed
+on the `pre-2.0` branch (2026-12-25).
 
 Macros: `CURRY_NEW(T)`, `CURRY_NEW_FLEX(T, n)`, `CURRY_NEW_ATOM(T)`,
-`CURRY_NEW_PINNED(T)`, and their `_FLEX` / `_ATOM` combinations.
+`CURRY_NEW_FLEX_ATOM(T, n)`.
 
 Memory from `malloc`, C++ `new`, and thread-local storage is **not scanned**.
 A Scheme value stored only there can be collected while still in use.
@@ -227,9 +226,6 @@ changes to the slot. So:
 - A slot in `malloc`/`new` memory whose value changes: keep each new value
   reachable some other way (for example a list held in a global, as the Qt6
   module's `keep_alive` does), or move the slot into GC memory.
-
-`gc_pin` / `gc_unpin` / `gc_val_pin` / `gc_val_unpin` are no-ops, kept for
-modules that call them.
 
 ### Threads
 

@@ -353,7 +353,7 @@ void cc_check_live(Continuation *cont) {
 }
 
 WindFrame *wind_push_cleanup(void (*fn)(void *), void *arg) {
-    WindFrame *wf = gc_alloc_raw_pinned(sizeof(WindFrame));
+    WindFrame *wf = gc_alloc(sizeof(WindFrame));
     wf->before        = V_VOID;
     wf->after         = V_VOID;
     wf->prev          = current_wind;
@@ -372,7 +372,7 @@ void wind_drop(WindFrame *wf) {
 /* ---- Wind frames of the Scheme dynamic-wind, and re-entry (step 5c) ---- */
 
 WindFrame *wind_scheme_push(val_t before, val_t after) {
-    WindFrame *wf = gc_alloc_raw_pinned(sizeof(WindFrame));
+    WindFrame *wf = gc_alloc(sizeof(WindFrame));
     wf->before  = before;
     wf->after   = after;
     wf->prev    = current_wind;
@@ -1469,7 +1469,7 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
  * comment on the shared declaration. Mirrors prim_values' allocation
  * exactly (src/builtins.c), just with argc pre-validated by callers. */
 val_t make_values_from_arr(int argc, val_t *arr) {
-    Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)argc * sizeof(val_t));
+    Values *mv = (Values *)gc_alloc(sizeof(Values) + (size_t)argc * sizeof(val_t));
     mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = (uint32_t)argc;
     for (int i = 0; i < argc; i++) mv->vals[i] = arr[i];
     return vptr(mv);
@@ -1480,7 +1480,7 @@ val_t make_values_from_list(val_t lst) {
      * list that grew in between was written past the object. */
     int n = scm_list_length(lst);
     if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "values: not a proper list");
-    Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)n * sizeof(val_t));
+    Values *mv = (Values *)gc_alloc(sizeof(Values) + (size_t)n * sizeof(val_t));
     mv->hdr.type = T_VALUES; mv->hdr.flags = 0;
     int i = 0;
     for (val_t p = lst; vis_pair(p) && i < n; p = vcdr(p)) mv->vals[i++] = vcar(p);

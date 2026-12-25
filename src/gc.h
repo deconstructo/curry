@@ -71,10 +71,9 @@ size_t gc_total_bytes(void);
  * gc_alloc: an object that may contain GC pointers (scanned).
  * gc_alloc_atomic: pointer-free data (strings, flonums, byte buffers); never
  *   scanned, so it cannot keep anything alive by accident.
- * The _pinned / _raw_pinned variants are the same allocations under a
- * non-moving collector; they are kept so call sites keep stating which
- * objects must never move (mutexes, GMP data, FILE*, jmp_buf, raw helper
- * arrays), for any future collector that cares.
+ * The collector never moves an object, so a raw C pointer into the heap
+ * stays valid while the object is reachable (core-rebuild-2026-12-25.md,
+ * section 6.2). There are no separate "pinned" allocations.
  * The scanned variants return zeroed memory; the _atomic variants do NOT
  * (GC_MALLOC_ATOMIC leaves old contents), so initialize every byte.
  */
@@ -93,31 +92,15 @@ void gc_stress_tick(void);
 
 static inline void *gc_alloc(size_t n)                   { GC_STRESS_POINT(); return GC_MALLOC(n); }
 static inline void *gc_alloc_atomic(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_pinned(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC(n); }
-static inline void *gc_alloc_pinned_atomic(size_t n)     { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_raw_pinned(size_t n)        { GC_STRESS_POINT(); return GC_MALLOC(n); }
-static inline void *gc_alloc_raw_pinned_atomic(size_t n) { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_alloc_obj(size_t n)               { GC_STRESS_POINT(); return GC_MALLOC(n); }
 static inline void  gc_collect(void)                     { GC_gcollect(); }
 
-#define CURRY_NEW(T)              ((T *)gc_alloc_obj(sizeof(T)))
-#define CURRY_NEW_FLEX(T, n)      ((T *)gc_alloc_obj(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
+#define CURRY_NEW(T)              ((T *)gc_alloc(sizeof(T)))
+#define CURRY_NEW_FLEX(T, n)      ((T *)gc_alloc(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
 #define CURRY_NEW_ATOM(T)         ((T *)gc_alloc_atomic(sizeof(T)))
 #define CURRY_NEW_FLEX_ATOM(T, n) ((T *)gc_alloc_atomic(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
 
-#define CURRY_NEW_PINNED(T)              ((T *)gc_alloc_pinned(sizeof(T)))
-#define CURRY_NEW_FLEX_PINNED(T, n)      ((T *)gc_alloc_pinned(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
-#define CURRY_NEW_PINNED_ATOM(T)         ((T *)gc_alloc_pinned_atomic(sizeof(T)))
-#define CURRY_NEW_FLEX_PINNED_ATOM(T, n) ((T *)gc_alloc_pinned_atomic(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
-
 /* ── Roots ────────────────────────────────────────────────────────────────── */
 
-/* Pin/unpin: no-ops for a non-moving collector. Kept for C extensions that
- * already call them. */
-static inline void gc_pin(void *obj)     { (void)obj; }
-static inline void gc_unpin(void *obj)   { (void)obj; }
-static inline void gc_val_pin(val_t v)   { (void)v; }
-static inline void gc_val_unpin(val_t v) { (void)v; }
 
 /*
  * Register a val_t slot as a GC root. Needed only when the slot lives in

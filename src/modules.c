@@ -81,7 +81,7 @@ static Module *registry_lookup(val_t name) {
 
 static void registry_insert(val_t name, Module *mod) {
     /* Allocate before taking the lock: keep the critical section short. */
-    ModuleEntry *e = (ModuleEntry *)gc_alloc_raw_pinned(sizeof(ModuleEntry));
+    ModuleEntry *e = (ModuleEntry *)gc_alloc(sizeof(ModuleEntry));
     e->name   = name;
     e->module = mod;
     pthread_rwlock_wrlock(&module_registry_lock);
@@ -143,7 +143,7 @@ struct CurryVM {
 };
 
 CurryVM *curry_vm_new(val_t module_env) {
-    CurryVM *vm = (CurryVM *)gc_alloc_raw_pinned(sizeof(CurryVM));
+    CurryVM *vm = (CurryVM *)gc_alloc(sizeof(CurryVM));
     vm->env = module_env;
     return vm;
 }
@@ -152,7 +152,7 @@ val_t curry_vm_env(CurryVM *vm) { return vm->env; }
 
 void curry_define_fn(CurryVM *vm, const char *name, CurryFn fn,
                      int min_args, int max_args, void *ud) {
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type  = T_PRIMITIVE; p->hdr.flags = 0;
     p->name      = name;
     p->min_args  = min_args;
@@ -174,7 +174,7 @@ void curry_define_val(CurryVM *vm, const char *name, val_t value) {
  * symbols in `exports` are importable. */
 static Module *make_module(val_t name, val_t mod_env, val_t exports,
                             bool has_exports, void *dl_handle) {
-    Module *mod = CURRY_NEW_PINNED(Module);
+    Module *mod = CURRY_NEW(Module);
     mod->hdr.type    = T_MODULE; mod->hdr.flags = 0;
     mod->name        = name;
     mod->env         = as_env(mod_env);

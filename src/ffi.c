@@ -266,7 +266,7 @@ val_t ffi_load_library(const char *path) {
     void *h = dlopen(path, RTLD_LAZY | RTLD_GLOBAL);
     if (!h) scm_raise(V_FALSE, "foreign-load-library: cannot open '%s': %s",
                       path, dlerror());
-    ForeignLib *lib = CURRY_NEW_PINNED(ForeignLib);
+    ForeignLib *lib = CURRY_NEW(ForeignLib);
     lib->hdr.type  = T_FOREIGN_LIB;
     lib->hdr.flags = 0;
     lib->handle    = h;
@@ -304,7 +304,7 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
                      nargs ? atypes : NULL) != FFI_OK)
         scm_raise(V_FALSE, "ffi-make-fn: ffi_prep_cif failed for %s", c_name);
 
-    ForeignFn *ff = CURRY_NEW_PINNED(ForeignFn);
+    ForeignFn *ff = CURRY_NEW(ForeignFn);
     ff->hdr.type   = T_FOREIGN_FN;
     ff->hdr.flags  = 0;
     ff->fn         = fn;
@@ -381,7 +381,7 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
                          rtype, nfixed ? atypes : NULL) != FFI_OK)
         scm_raise(V_FALSE, "ffi-make-fn-variadic: ffi_prep_cif_var failed for %s", c_name);
 
-    ForeignFn *ff = CURRY_NEW_PINNED(ForeignFn);
+    ForeignFn *ff = CURRY_NEW(ForeignFn);
     ff->hdr.type   = T_FOREIGN_FN;
     ff->hdr.flags  = 0;
     ff->fn         = fn;
@@ -801,7 +801,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
         scm_raise(V_FALSE, "ffi-make-callback: ffi_closure_alloc failed");
     }
 
-    ForeignCallback *fc = CURRY_NEW_PINNED(ForeignCallback);
+    ForeignCallback *fc = CURRY_NEW(ForeignCallback);
     fc->hdr.type  = T_FOREIGN_CALLBACK;
     fc->hdr.flags = 0;
     fc->closure   = closure;
@@ -818,7 +818,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
     /* user_data is this ForeignCallback itself -- closure_trampoline gets
      * it back as the 4th argument on every call. Root registration
      * happens strictly AFTER this succeeds: `fc` is not yet reachable
-     * from anywhere else at this point (CURRY_NEW_PINNED is an ordinary
+     * from anywhere else at this point (CURRY_NEW is an ordinary
      * collectible allocation, not an immortal one -- see the struct's own
      * doc comment in object.h), so a failure path below can free
      * `closure` and let `fc` itself become ordinary
@@ -958,7 +958,7 @@ val_t ffi_make_struct_type(val_t field_tags, val_t field_names) {
         scm_raise(V_FALSE, "ffi-make-struct-type: ffi_get_struct_offsets failed");
     }
 
-    FfiStructType *st = CURRY_NEW_PINNED(FfiStructType);
+    FfiStructType *st = CURRY_NEW(FfiStructType);
     st->hdr.type    = T_FFI_STRUCT_TYPE;
     st->hdr.flags   = 0;
     st->ffi_type_ptr = st_type;
@@ -1038,7 +1038,7 @@ val_t ffi_struct_set(val_t struct_type, val_t bv_val, val_t field, val_t value) 
 
 static void ffi_def(val_t env, const char *name,
                     val_t (*fn)(int, val_t *, void *), int mn, int mx) {
-    Primitive *p = (Primitive *)gc_alloc_pinned(sizeof(Primitive));
+    Primitive *p = (Primitive *)gc_alloc(sizeof(Primitive));
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name = name; p->fn = fn; p->min_args = mn; p->max_args = mx; p->ud = NULL;
     env_define(env, sym_intern_cstr(name), vptr(p));
@@ -1111,25 +1111,23 @@ static val_t prim_cptr_address(int ac, val_t *av, void *ud) {
 static val_t prim_ffi_matrix_ptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_matrix(av[0])) scm_raise(V_FALSE, "%%ffi-matrix-ptr: not a matrix");
-    gc_pin(as_matrix(av[0]));   /* no-op under Boehm; protocol for moving GC */
     return ffi_make_cptr(as_matrix(av[0])->data);
 }
 static val_t prim_ffi_matrix_unpin(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (vis_matrix(av[0])) gc_unpin(as_matrix(av[0]));
+    (void)av;   /* the collector never moves objects; the call keeps av[0] alive until here */
     return V_VOID;
 }
 static val_t prim_ffi_tensor_ptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_tensor(av[0])) scm_raise(V_FALSE, "%%ffi-tensor-ptr: not a tensor");
-    gc_pin(as_tensor(av[0]));
     Tensor *t = as_tensor(av[0]);
     double *data = tensor_data(t);
     return ffi_make_cptr(data);
 }
 static val_t prim_ffi_tensor_unpin(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (vis_tensor(av[0])) gc_unpin(as_tensor(av[0]));
+    (void)av;   /* the collector never moves objects; the call keeps av[0] alive until here */
     return V_VOID;
 }
 /* General raw-buffer pinning: a bytevector's own bytes, read/writable by a
@@ -1141,12 +1139,11 @@ static val_t prim_ffi_tensor_unpin(int ac, val_t *av, void *ud) {
 static val_t prim_ffi_bytevector_ptr(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_bytes(av[0])) scm_raise(V_FALSE, "%%ffi-bytevector-ptr: not a bytevector");
-    gc_pin(as_bytes(av[0]));
     return ffi_make_cptr(as_bytes(av[0])->data);
 }
 static val_t prim_ffi_bytevector_unpin(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    if (vis_bytes(av[0])) gc_unpin(as_bytes(av[0]));
+    (void)av;   /* the collector never moves objects; the call keeps av[0] alive until here */
     return V_VOID;
 }
 /* Read n bytes from an arbitrary address into a fresh bytevector — needed

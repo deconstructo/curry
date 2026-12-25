@@ -630,7 +630,7 @@ static val_t mac_with_syntax(int ac, val_t *av, void *ud) {
 /* ---- Registration ---- */
 
 static void sc_def_macro(val_t env, const char *name, PrimFn fn) {
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name = name; p->min_args = 1; p->max_args = 1;
     p->fn = fn; p->ud = NULL;

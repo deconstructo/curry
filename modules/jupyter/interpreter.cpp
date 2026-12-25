@@ -371,7 +371,7 @@ val_t jupyter_display_file_prim(int argc, val_t *argv, void *ud) {
 void curry_interpreter::configure_impl() {
     curry_runtime_init();
 
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type  = T_PRIMITIVE; p->hdr.flags = 0;
     p->name      = "jupyter-display-file";
     p->min_args  = 1; p->max_args = 2;

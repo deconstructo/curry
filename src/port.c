@@ -49,7 +49,7 @@ static Port *checked_output_port(val_t v, const char *who) {
 }
 
 static val_t make_port(int flags) {
-    Port *p = CURRY_NEW_PINNED(Port);
+    Port *p = CURRY_NEW(Port);
     p->hdr.type  = T_PORT;
     p->hdr.flags = 0;
     p->flags     = (uint8_t)flags;
@@ -136,7 +136,7 @@ val_t port_wrap_fd(int fd, int flags) {
 val_t port_open_input_string(const char *str, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
+    p->u.str.buf = (char *)gc_alloc_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, str, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;
@@ -149,7 +149,7 @@ val_t port_open_output_string(void) {
     val_t v = make_port(PORT_OUTPUT | PORT_STRING);
     Port *p = as_port(v);
     p->u.str.cap = 64;
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic(64);
+    p->u.str.buf = (char *)gc_alloc_atomic(64);
     p->u.str.buf[0] = '\0';  /* gc_alloc_atomic doesn't zero memory */
     p->u.str.pos = 0;
     p->u.str.len = 0;
@@ -328,7 +328,7 @@ static void str_append(Port *p, const void *data, size_t len) {
     if (p->u.str.len + len + 1 >= p->u.str.cap) {
         size_t cap = p->u.str.cap < 16 ? 16 : p->u.str.cap;
         while (p->u.str.len + len + 1 >= cap) cap *= 2;
-        char *nb = (char *)gc_alloc_raw_pinned_atomic(cap);
+        char *nb = (char *)gc_alloc_atomic(cap);
         memcpy(nb, p->u.str.buf, p->u.str.len);
         p->u.str.buf = nb;
         p->u.str.cap = cap;
@@ -456,7 +456,7 @@ void port_close(val_t v) {
 val_t port_open_input_bytevector(const uint8_t *data, uint32_t len) {
     val_t v = make_port(PORT_INPUT | PORT_BINARY | PORT_STRING);
     Port *p = as_port(v);
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
+    p->u.str.buf = (char *)gc_alloc_atomic((size_t)len + 1);   /* len may be UINT32_MAX */
     memcpy(p->u.str.buf, data, len);
     p->u.str.buf[len] = '\0';
     p->u.str.pos = 0;
@@ -469,7 +469,7 @@ val_t port_open_output_bytevector(void) {
     val_t v = make_port(PORT_OUTPUT | PORT_BINARY | PORT_STRING);
     Port *p = as_port(v);
     p->u.str.cap = 64;
-    p->u.str.buf = (char *)gc_alloc_raw_pinned_atomic(64);
+    p->u.str.buf = (char *)gc_alloc_atomic(64);
     p->u.str.buf[0] = '\0';
     p->u.str.pos = 0;
     p->u.str.len = 0;

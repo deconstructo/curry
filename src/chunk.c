@@ -133,7 +133,7 @@ const char *opcode_name[OP_COUNT] = {
 /* ── Chunk allocation ────────────────────────────────────────────────── */
 
 Chunk *chunk_new(void) {
-    Chunk *c = (Chunk *)gc_alloc_pinned(sizeof(Chunk));
+    Chunk *c = (Chunk *)gc_alloc(sizeof(Chunk));
     c->hdr.type   = T_CHUNK; c->hdr.flags = 0; c->hdr.fwd = 0;
     c->code       = NULL; c->code_len = 0; c->code_cap = 0; c->max_label = -1;
     c->constants  = NULL; c->const_len = 0; c->const_cap = 0;
@@ -206,7 +206,7 @@ int chunk_local_debug_add(Chunk *c, val_t name, int slot, int start_pc) {
         int cap = c->local_debug_cap < 8 ? 8 : c->local_debug_cap * 2;
         /* holds val_t names — allocate traced+pinned like glob_cache */
         LocalDebugEntry *ne =
-            (LocalDebugEntry *)gc_alloc_raw_pinned((size_t)cap * sizeof(LocalDebugEntry));
+            (LocalDebugEntry *)gc_alloc((size_t)cap * sizeof(LocalDebugEntry));
         if (c->local_debug)
             memcpy(ne, c->local_debug,
                    (size_t)c->local_debug_len * sizeof(LocalDebugEntry));
@@ -254,7 +254,7 @@ int chunk_add_const(Chunk *c, val_t v) {
         c->const_cap = cap;
         /* grow glob_cache parallel to constants — use gc_alloc (not atomic) so
          * Boehm GC traces the interior val_t* slot pointers */
-        GlobCacheEntry *new_gc = (GlobCacheEntry *)gc_alloc_raw_pinned((size_t)cap * sizeof(GlobCacheEntry));
+        GlobCacheEntry *new_gc = (GlobCacheEntry *)gc_alloc((size_t)cap * sizeof(GlobCacheEntry));
         if (c->glob_cache)
             memcpy(new_gc, c->glob_cache, (size_t)c->const_len * sizeof(GlobCacheEntry));
         memset(new_gc + c->const_len, 0,
@@ -262,7 +262,7 @@ int chunk_add_const(Chunk *c, val_t v) {
         c->glob_cache = new_gc;
         /* Grow module_form_cache the same way, parallel to constants --
          * see chunk.h's Chunk::module_form_cache comment. */
-        val_t *new_tc = (val_t *)gc_alloc_raw_pinned((size_t)cap * sizeof(val_t));
+        val_t *new_tc = (val_t *)gc_alloc((size_t)cap * sizeof(val_t));
         if (c->module_form_cache)
             memcpy(new_tc, c->module_form_cache, (size_t)c->const_len * sizeof(val_t));
         memset(new_tc + c->const_len, 0, (size_t)(cap - c->const_len) * sizeof(val_t));
