@@ -1,6 +1,6 @@
 # Rebuilding curry's core for 2.0 (target design, 2026-12-25)
 
-Status: **phase 0 draft for Scáth.** Nothing in the core has changed. Section 9 (the benchmark gate) is built; everything else is a design. Section 11 lists the decisions that are needed before phase 1 starts.
+Status: **phase 0 draft for Scáth.** Nothing in the core has changed. Section 9 (the benchmark gate) is built; everything else is a design. Section 11 lists the decisions that are needed before phase 1 starts; D1 and D2 were decided on 2026-12-25 (option B for both).
 
 ## 0. What this note is
 
@@ -121,7 +121,7 @@ The kinds of work, from the architecture note, still apply: calls and fixnum ari
 
 Today: `val_t` is a 64-bit word with a 2-bit tag (`src/value.h`): heap pointer, 62-bit fixnum, character, other immediates. Every heap object, a pair included, starts with a 16-byte `Hdr` (`type`, `flags`, and `fwd`, unused since October). Testing whether a value is a pair or a flonum reads memory.
 
-Target (D1, option B recommended): **more tag bits, and the commonest types recognised from the value alone.** Objects are 16-byte aligned (the collector's size classes are multiples of 16), so 4 low bits are free. A layout to start from:
+Target (D1, option B, decided 2026-12-25): **more tag bits, and the commonest types recognised from the value alone.** Objects are 16-byte aligned (the collector's size classes are multiples of 16), so 4 low bits are free. A layout to start from:
 
 | Low bits | Meaning |
 |---|---|
@@ -134,7 +134,7 @@ Target (D1, option B recommended): **more tag bits, and the commonest types reco
 | `1011` | character |
 | `1111` | other immediate (`#t`, `#f`, `'()`, ...) |
 
-This is a sketch for D1, not a decision. A tagged value on a stack points inside its object, which the conservative marker already treats as a pointer to the object (interior pointers, section 5.6 of the step 4 draft), so tagging does not weaken stack scanning. What it buys:
+The exact layout below is a sketch, to be fixed in phase 1 step 4. A tagged value on a stack points inside its object, which the conservative marker already treats as a pointer to the object (interior pointers, section 5.6 of the step 4 draft), so tagging does not weaken stack scanning. What it buys:
 - `pair?`, `flonum?`, `fixnum?` and `procedure?` (for closures) are a mask and a compare, with no memory read. In native code, `car` after a `pair?` test needs no further check.
 - Pairs are 16 bytes and flonums 16 bytes (today 48 under Boehm, 32 with the own collector of the step 4 draft).
 - Every other type keeps a header, reduced to 8 bytes (`type` and `flags`).
@@ -201,7 +201,7 @@ Continuations in 2.0 keep today's VM-frame copying (complete since 2026-12-20). 
 
 Today about half the C modules use only the public `include/curry.h` (an opaque `curry_val`, constructors, predicates, accessors) and half include internal headers (`object.h`, `vm.h`, `eval.h`, `gc.h`). Every layout change in this note breaks the second half.
 
-Target (D2, option B recommended): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x.
+Target (D2, option B, decided 2026-12-25): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x.
 
 ### 6.8 Packages and modules
 
@@ -283,11 +283,13 @@ Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–
 - *B. 4 low tag bits, headerless pairs and flonums in typed segments (Chez's approach; section 6.1).* For: the type tests that dominate list and float code need no memory read; pairs and flonums 16 bytes; flonums unboxed in compiled loops by the compiler. Against: every place that tests a type by reading `Hdr.type` for pairs and flonums changes (mostly behind macros already); fixnums become 63 or 62 bits depending on the layout chosen.
 - *C. NaN-boxing (Kaappi's approach).* For: no flonum ever allocates, in every tier, with no compiler work. Against: fixnums shrink to 48 bits or so, so exact integer code (the CAS, sexagesimal arithmetic, rationals) promotes to bignums much sooner; a pointer has only 48 bits; tags for pairs must live in the high bits.
 - *Assessment: B.* It gives most of C's float gain in compiled code without narrowing fixnums, which the exact-arithmetic side of curry uses heavily. Kaappi's float results (section 10) are the test of this: if Kaappi native is far ahead of curry on `fibfp`, `sumfp`, `nbody`, `mbrot` and `fft` only because of NaN-boxing, the assessment should be revisited before phase 1.
+- **Decided 2026-12-25 (Scáth): B.** Section 10's float results are still reported against it; the decision stands unless Scáth reopens it.
 
 **D2. The C interface for modules.**
 - *A. Modules may keep including internal headers.* For: no work now. Against: every layout change breaks them again; packages cannot promise compatibility.
 - *B. `curry.h` only, extended, with an interface version (section 6.7).* For: the core can change in 2.x without breaking modules; native packages get a stable target. Against: 13 in-tree modules (counted 2026-12-25: f64vector, future, json, jupyter, lsp, mcp, neo4j, plplot, profiling, qt6, rpi, sync, typedvec) move to `curry.h`; `curry.h` grows.
 - *Assessment: B,* done in phase 1, before the layout changes, so that the layout change touches only `src/`.
+- **Decided 2026-12-25 (Scáth): B.**
 
 **D3. The macro expander.**
 - *A. Keep the renaming expander and fix its bugs one by one.* For: least work. Against: the cross-library hygiene gap stays; Akkadian names stay a run-time matter.
