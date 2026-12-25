@@ -18,7 +18,7 @@
  * docs/reference/gc.md.
  *
  * Hooks kept for that future collector (all cheap no-ops under Boehm):
- *   - gc_wb_slot / gc_wb_slot_atomic_relaxed / GC_WB: the write barrier.
+ *   - gc_wb_slot / gc_wb_slot_atomic_relaxed / GC_WB / gc_wb_memmove: the write barrier.
  *     Keep routing pointer stores into existing objects through these.
  *   - gc_thread_park / gc_thread_unpark: brackets around blocking
  *     calls, for per-thread handshakes. (The per-instruction safe-point poll
@@ -40,6 +40,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>    /* memmove, for gc_wb_memmove */
 #include <pthread.h>
 #ifndef __cplusplus
 #include <stdatomic.h> /* C++ TUs (qt6.cpp) that include this header never
@@ -234,6 +235,19 @@ static inline void gc_wb_slot(val_t *slot, val_t newval) {
 
 #define GC_WB(obj, field, newval) \
     do { val_t _gc_v = (newval); gc_wb_slot((val_t *)&(obj)->field, _gc_v); } while(0)
+
+/*
+ * gc_wb_memmove(dst, src, n): memmove n bytes into object memory that holds
+ * references (val_t or other pointers), with the barrier for every slot
+ * overwritten: vector-copy! and other copies into an object that already
+ * existed. One call, not a barrier then a copy, because a snapshot barrier
+ * must see the old values before they go. Filling in an object just
+ * allocated, with nothing that can allocate in between, may use plain
+ * memcpy, as with single stores.
+ */
+static inline void gc_wb_memmove(void *dst, const void *src, size_t n) {
+    memmove(dst, src, n);
+}
 
 /* Scratch memory (see above), scanned for values. Today the same as gc_alloc. */
 static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }

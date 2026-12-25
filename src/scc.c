@@ -771,8 +771,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
         c->glob_cache = (GlobCacheEntry *)gc_alloc((size_t)c->const_len * sizeof(GlobCacheEntry));
         c->module_form_cache = (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t));
         if (!c->glob_cache || !c->module_form_cache) return false;
-        memset(c->glob_cache, 0, (size_t)c->const_len * sizeof(GlobCacheEntry));
-        memset(c->module_form_cache, 0, (size_t)c->const_len * sizeof(val_t));
+        /* No memset: gc_alloc returns zeroed memory (gc.h). */
     }
 
     /* Local-variable debug table (v3+) */

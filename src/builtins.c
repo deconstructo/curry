@@ -1743,7 +1743,7 @@ static val_t prim_vector_copy_bang(int ac, val_t *av, void *ud) {
     if (iat < 0 || iat > (intptr_t)to->len || iat + (intptr_t)n > (intptr_t)to->len)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "vector-copy!: at/length out of range");
     uint32_t at = (uint32_t)iat;
-    memmove(to->data + at, from->data + s, n * sizeof(val_t));
+    gc_wb_memmove(to->data + at, from->data + s, n * sizeof(val_t));
     return V_VOID;
 }
 static val_t prim_vector_map(int ac, val_t *av, void *ud) {

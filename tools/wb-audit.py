@@ -20,7 +20,7 @@ return values, pointer fields, globals and out-parameters. Not followed:
 memcpy of a struct that holds pointers, and pointers loaded from memory
 other than a local array of pointers; those give U. A function whose
 address is taken has callers that cannot all be seen: its parameters give U,
-except the JIT's helpers in JIT_HELPERS.
+except the helpers in UNSEEN_CALLERS.
 
 Exit status 1 if a store breaks the rule, if scratch memory is stored in an
 object's field, or if a store is U; 2 if a file did not parse.
@@ -207,7 +207,11 @@ seen = set()
 parse_failed = []
 
 LIBC_SAFE = {'memcpy', 'memmove', 'memset', 'strlen', 'strcmp', 'strncmp', 'memcmp', 'abort',
-             '__builtin_expect', '__builtin_unreachable', '__assert_rtn', 'assert'}
+             '__builtin_expect', '__builtin_unreachable', '__assert_rtn', 'assert',
+             # what macOS's headers turn memcpy and friends into (_FORTIFY_SOURCE)
+             '__builtin___memcpy_chk', '__builtin___memmove_chk', '__builtin___memset_chk',
+             '__builtin_object_size', '__builtin_dynamic_object_size',
+             '__builtin_memcpy', '__builtin_memmove', '__builtin_memset'}
 _noalloc = {}
 
 
@@ -278,6 +282,8 @@ def owner_raw(base):
 #
 # origin(e) gives the set of places the pointer value e can point into:
 #   object   object memory (gc_alloc, gc_alloc_atomic, gc_realloc, a field of an object)
+#   atomic   gc_alloc_atomic, or a field of an object that holds no references
+#            (a string's characters): no barrier needed
 #   scratch  gc_alloc_scratch
 #   stack    a C local, alloca
 #   root     a global or static, uncollectable memory
@@ -297,15 +303,19 @@ ADDR_TAKEN = set()  # functions whose address is taken: their callers are not al
 FN_REFS = {}        # fn usr -> (refs, calls) in the files read
 
 SCRATCH_ALLOC = {'gc_alloc_scratch'}
-OBJECT_ALLOC = {'gc_alloc', 'gc_alloc_atomic', 'gc_realloc'}
+OBJECT_ALLOC = {'gc_alloc', 'gc_realloc'}
+ATOMIC_ALLOC = {'gc_alloc_atomic'}
 ROOT_ALLOC = {'gc_alloc_uncollectable'}
 STACK_ALLOC = {'alloca', '__builtin_alloca'}
 NONGC_ALLOC = {'malloc', 'calloc', 'realloc', 'mmap', 'strdup', 'strndup', 'aligned_alloc'}
-# Called from the code the JIT generates (src/llvm/bcjit.cpp, registered in
-# src/llvm/jit.cpp), so they have no C callers to read: their pointer
-# parameters point into the VM stack.
-JIT_HELPERS = {'bcjit_leave', 'bcjit_self_tail', 'bcjit_box_local', 'bcjit_call',
-               'bcjit_closure', 'bcjit_fix_free', 'curry_jit_apply_arr'}
+# Functions whose callers the tool cannot read, and whose pointer parameters
+# point outside the collector's heap:
+# - called from the code the JIT generates (src/llvm/bcjit.cpp, registered in
+#   src/llvm/jit.cpp): pointers into the VM stack;
+# - called by libffi (src/ffi.c, closure_trampoline): libffi's own buffers.
+UNSEEN_CALLERS = {'bcjit_leave', 'bcjit_self_tail', 'bcjit_box_local', 'bcjit_call',
+                  'bcjit_closure', 'bcjit_fix_free', 'curry_jit_apply_arr',
+                  'closure_trampoline'}
 
 
 _uop = ci.conf.lib.clang_getCursorUnaryOperatorKind   # libclang 17 and later
@@ -451,6 +461,8 @@ def origin(e, fi, seen=frozenset()):
             return {'scratch'}
         if name in OBJECT_ALLOC:
             return {'object'}
+        if name in ATOMIC_ALLOC:
+            return {'atomic'}
         if name in ROOT_ALLOC:
             return {'root'}
         if name in STACK_ALLOC:
@@ -499,6 +511,8 @@ def origin(e, fi, seen=frozenset()):
             return origin_addr(e, fi, seen)
         if d is None:
             return {'unknown'}
+        if d.location.file is None or not in_repo(d.location.file.name):
+            return {'nongc'}     # a field of a struct from a system or library header
         return {('F', d.get_usr())}
     if k == K.ARRAY_SUBSCRIPT_EXPR:
         b = strip(list(e.get_children())[0])
@@ -547,6 +561,9 @@ def origin_addr(lv, fi, seen=frozenset()):
         if is_ptr(strip(b).type) or is_ptr(b.type):
             pt = raw_pointee(strip(b).type) or raw_pointee(b.type)
             if is_object_struct(pt):
+                d = lv.referenced
+                if d is not None and d.kind == K.FIELD_DECL and not holds_ref(d.type):
+                    return {'atomic'}
                 return {'object'}
             return origin(b, fi, seen)
         return origin_addr(b, fi, seen)
@@ -647,6 +664,79 @@ def init_list_flows(c, fi):
         i += 1
 
 
+BULK_FUNCS = {'memcpy', 'memmove', 'memset', '__builtin_memcpy', '__builtin_memmove', '__builtin_memset',
+              '__builtin___memcpy_chk', '__builtin___memmove_chk', '__builtin___memset_chk'}
+BULK_STORES = []
+_holds = {}
+
+
+def dest_type(e):
+    """The pointee type of a memcpy destination, before its cast to void * (not canonical,
+    so that val_t is still val_t)."""
+    e = strip(e)
+    while e.kind in (K.CSTYLE_CAST_EXPR, K.UNEXPOSED_EXPR, K.PAREN_EXPR, K.CXX_STATIC_CAST_EXPR,
+                     K.CXX_REINTERPRET_CAST_EXPR):
+        ch = list(e.get_children())
+        if not ch:
+            break
+        e = strip(ch[-1])
+    t = e.type
+    if is_array(t):
+        return t.get_array_element_type()
+    p = raw_pointee(t)
+    return p if p is not None else t
+
+
+def bulk_root(e):
+    """The expression a bulk destination is reached from: p in as_vector(p)->items + i, &p->a[i]."""
+    for _ in range(12):
+        e = strip(e)
+        k = e.kind
+        if k in (K.CSTYLE_CAST_EXPR, K.PAREN_EXPR, K.UNEXPOSED_EXPR, K.CXX_STATIC_CAST_EXPR,
+                 K.CXX_REINTERPRET_CAST_EXPR):
+            ch = list(e.get_children())
+            if not ch:
+                return e
+            e = ch[-1]
+        elif k == K.BINARY_OPERATOR:
+            ch = [x for x in e.get_children() if is_ptr(x.type) or is_array(x.type)]
+            if not ch:
+                return e
+            e = ch[0]
+        elif k == K.UNARY_OPERATOR and uop(e) == ADDR_OF:
+            e = list(e.get_children())[0]
+        elif k in (K.MEMBER_REF_EXPR, K.ARRAY_SUBSCRIPT_EXPR):
+            ch = list(e.get_children())
+            if not ch:
+                return e
+            e = ch[0]
+        else:
+            return e
+    return e
+
+
+def holds_ref(t):
+    """True if memory of type t can hold a reference the collector follows: a val_t or any
+    pointer, or a struct or array with one. void (an untyped destination) counts, since
+    it cannot be told."""
+    if is_val_t(t) or t.spelling.replace('const ', '').strip() == 'val_t':
+        return True
+    c = t.get_canonical()
+    if c.kind in (ci.TypeKind.VOID, ci.TypeKind.POINTER):
+        return True
+    if is_array(c):
+        return holds_ref(t.get_array_element_type() if is_array(t) else c.get_array_element_type())
+    if c.kind == ci.TypeKind.RECORD:
+        key = c.spelling
+        if key not in _holds:
+            _holds[key] = False          # recursion guard
+            decl = c.get_declaration()
+            decl = decl.get_definition() or decl
+            _holds[key] = any(f.kind == K.FIELD_DECL and holds_ref(f.type) for f in decl.get_children())
+        return _holds[key]
+    return False
+
+
 OBJECT_FIELD_STORES = []   # (where, text, atoms): pointers stored in an object's field
 
 
@@ -664,8 +754,8 @@ def resolve(atoms):
             continue
         seen.add(a)
         if a[0] == 'A':
-            if a[1].split('@F@')[-1].split('#')[0] in JIT_HELPERS:
-                out.add('nongc')     # the VM stack
+            if a[1].split('@F@')[-1].split('#')[0] in UNSEEN_CALLERS:
+                out.add('nongc')
             else:
                 r, n = FN_REFS.get(a[1], (0, 0))
                 if r > n:            # address taken: callers not all known
@@ -724,6 +814,48 @@ def analyse_function(fn, tufile):
                     if lp.extent.start.offset <= off < lp.extent.end.offset and not callee_noalloc(c):
                         return False, 'loop call ' + c.spelling
         return True, ''
+
+    # member paths assigned in this function: text of p->f -> [(start, end, alloc?)]
+    mdefs = {}
+    for c in nodes:
+        if c.kind == K.BINARY_OPERATOR:
+            try:
+                if c.binary_operator.name != 'Assign':
+                    continue
+            except Exception:
+                continue
+            l, r = list(c.get_children())
+            if strip(l).kind == K.MEMBER_REF_EXPR:
+                mdefs.setdefault(text(strip(l)), []).append((c.extent.start.offset, c.extent.end.offset, has_alloc(r)))
+
+    def fresh_member(dest, store):
+        """dest is p->f (after casts), and p->f was just set to a new allocation."""
+        d = strip(dest)
+        while d.kind in (K.CSTYLE_CAST_EXPR, K.PAREN_EXPR, K.UNEXPOSED_EXPR):
+            ch = list(d.get_children())
+            if not ch:
+                break
+            d = strip(ch[-1])
+        if d.kind != K.MEMBER_REF_EXPR:
+            return False
+        s0, s1 = store.extent.start.offset, store.extent.end.offset
+        ds = [x for x in mdefs.get(text(d), []) if x[0] < s0]
+        if not ds:
+            return False
+        dd = max(ds)
+        if not dd[2]:
+            return False
+        return all(callee_noalloc(c) for off, c in calls if dd[1] <= off < s1)
+
+    for c in nodes:
+        if c.kind == K.CALL_EXPR and c.spelling in BULK_FUNCS and c.location.file and in_repo(c.location.file.name):
+            args = list(c.get_arguments())
+            if args and holds_ref(dest_type(args[0])):
+                isfresh, _ = fresh(bulk_root(args[0]), c)
+                if not isfresh:
+                    isfresh = fresh_member(args[0], c)
+                BULK_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
+                                    fn.spelling, c.spelling, text(c)[:110], origin(args[0], fi), isfresh))
 
     for node in nodes:
         if node.kind not in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR):
@@ -817,7 +949,7 @@ for ent in cc:
 results = [r for r in results if r['file'] not in SKIP_FILES]
 if opt.dump_sym:
     json.dump({repr(k): sorted(map(repr, v)) for k, v in SYM.items()}, open(opt.dump_sym, 'w'), indent=0)
-SAFE = {'scratch', 'stack', 'root', 'nongc'}
+SAFE = {'scratch', 'stack', 'root', 'nongc', 'atomic'}
 for r in results:
     mem = resolve(r.pop('atoms'))
     r['mem'] = sorted(mem)
@@ -845,10 +977,26 @@ for k, t, atoms in OBJECT_FIELD_STORES:
 for r in sorted((r for r in results if r['cat'] == 'U' and not r['fresh']), key=lambda r: (r['file'], r['line'])):
     print('%s:%d: cannot tell what memory this store writes (%s): %s = %s'
           % (r['file'], r['line'], ' '.join(r['mem']), r['lhs'] or '(macro)', r['rhs']))
+seen_b = set()
+bad_bulk = 0
+for k, fname, callee, t, atoms, isfresh in sorted(BULK_STORES, key=lambda b: b[0]):
+    if k in seen_b or k[0] in SKIP_FILES or isfresh:
+        continue
+    seen_b.add(k)
+    mem = resolve(atoms)
+    if mem <= SAFE:
+        continue
+    bad_bulk += 1
+    if 'object' in mem:
+        print('%s:%d: %s into object memory without the write barrier (use gc_wb_memmove)' % (k[0], k[1], callee))
+    else:
+        print('%s:%d: %s: cannot tell what memory it writes (%s)' % (k[0], k[1], callee, ' '.join(sorted(map(str, mem)))))
 n = {c: sum(1 for r in results if r['cat'] == c and not r['fresh']) for c in 'HOSU'}
 print('wb-audit: %d stores through a pointer; %d into object memory without the barrier; '
-      '%d into scratch, stack or root memory; %d not classified'
-      % (len(results), n['H'] + n['O'], n['S'], n['U']), file=sys.stderr)
+      '%d into scratch, stack or root memory; %d not classified; '
+      '%d bulk copies into memory that holds references, %d of them wrong or not known'
+      % (len(results), n['H'] + n['O'], n['S'], n['U'], len({b[0] for b in BULK_STORES}), bad_bulk),
+      file=sys.stderr)
 if parse_failed:
     sys.exit(2)
-sys.exit(1 if bad or seen_sio or n['U'] else 0)
+sys.exit(1 if bad or seen_sio or n['U'] or bad_bulk else 0)

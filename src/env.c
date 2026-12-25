@@ -253,9 +253,11 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
 static void frame_grow(EnvFrame *f) {
     bool g = frame_is_global(f);
     uint32_t new_cap = f->cap * 2;
+    /* Each copy straight after its allocation: filling in new memory needs
+     * no barrier only while nothing that can allocate runs in between. */
     val_t *ns = (val_t *)gc_alloc(new_cap * sizeof(val_t));
-    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(ns, f->syms, f->size * sizeof(val_t));
+    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(nv, f->vals, f->size * sizeof(val_t));
     g_store_valptr(&f->syms, ns, g);
     g_store_valptr(&f->vals, nv, g);

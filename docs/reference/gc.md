@@ -309,9 +309,14 @@ configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. For every store of a
 following the pointer's values through locals, arguments, return values,
 pointer fields, globals and out-parameters, in every file. It fails on a store
 into object memory that bypasses the barrier, on scratch memory stored in an
-object's field, and on a store whose memory it cannot tell. Helpers called
-from the JIT's generated code are listed in the tool (`JIT_HELPERS`), since
-they have no C callers to read.
+object's field, and on a store whose memory it cannot tell. Functions whose
+callers it cannot read (the JIT's helpers, libffi's callback trampoline) are
+listed in the tool (`UNSEEN_CALLERS`).
+
+A `memcpy`, `memmove` or `memset` into object memory that holds references
+(`val_t` or other pointers) must use `gc_wb_memmove(dst, src, n)` instead,
+unless it fills in memory just allocated with nothing that can allocate in
+between. The checker fails on one that does not.
 
 ### Blocking calls
 
