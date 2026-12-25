@@ -191,7 +191,7 @@ static val_t prim_sym_expr_list(int ac, val_t *av, void *ud) {
     (void)ac;
     int n = scm_list_length(av[1]);
     if (n < 0) scm_raise(V_FALSE, "sym-expr: the operands are not a list");
-    val_t *items = (val_t *)gc_alloc(sizeof(val_t) * (size_t)(n + 1));
+    val_t *items = (val_t *)gc_alloc_scratch(sizeof(val_t) * (size_t)(n + 1));
     items[0] = av[0];
     val_t p = av[1];
     for (int i = 1; i <= n; i++, p = vcdr(p)) items[i] = list_next_car(p, "%sym-expr-list");
@@ -786,8 +786,8 @@ static val_t prim_make_surreal(int ac, val_t *av, void *ud) {
     if (n == 0) return SUR_ZERO;
     val_t p;
 
-    val_t *exps   = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
-    val_t *coeffs = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *exps   = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
+    val_t *coeffs = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     p = lst;
     for (int i = 0; i < n; i++) {
         if (!vis_pair(p)) scm_raise(V_FALSE, "make-surreal: the list changed while it was read");
@@ -900,7 +900,7 @@ typedef struct { double a, b, val, err; } QInterval;
  * The error estimate of the pieces that were given up on is added to *unconverged. */
 static double quad_run(const QuadCtx *q, double a, double b, double tol, int budget,
                        double *unconverged, int *evals_out) {
-    QInterval *stk = (QInterval *)gc_alloc(QUAD_STACK_MAX * sizeof(QInterval));
+    QInterval *stk = (QInterval *)gc_alloc_scratch(QUAD_STACK_MAX * sizeof(QInterval));
     int top = 0;
     double err0;
     double v0 = gk15(q, a, b, &err0);
@@ -1072,8 +1072,8 @@ static val_t ad_derivative(val_t fval, long scale, val_t x, val_t f) {
      * integer k >= 0 (the factors of the outer levels), shifted up by scale. At the outer level
      * (scale 1) that is the coefficient of w^-1. Terms with fractional or smaller exponents are
      * higher order in e. */
-    val_t *exps = (val_t *)gc_alloc((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
-    val_t *cs   = (val_t *)gc_alloc((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
+    val_t *exps = (val_t *)gc_alloc_scratch((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
+    val_t *cs   = (val_t *)gc_alloc_scratch((size_t)(sv->nterms ? sv->nterms : 1) * sizeof(val_t));
     int n = 0;
     for (int i = 0; i < sv->nterms; i++) {
         val_t e = sv->data[2*i], c = sv->data[2*i+1];
@@ -1194,7 +1194,7 @@ static val_t list_to_tuple(val_t lst, int type, const char *who) {
     int n = scm_list_length(lst);
     if (n < 0) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a proper list", who);
     val_t small[256];
-    val_t *buf = n <= 256 ? small : (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *buf = n <= 256 ? small : (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     uint32_t k = 0;
     for (val_t p = lst; vis_pair(p) && k < (uint32_t)n; p = vcdr(p)) buf[k++] = vcar(p);
     return num_make_tuple(type, k, buf);
@@ -1245,16 +1245,16 @@ static val_t partial_fn_call(int argc, val_t *argv, void *ud) {
 
         /* Build a replacement tuple where each slot becomes sym-vars.
          * slot_syms[k] is either a single sym-var or a sym-tuple. */
-        val_t *slot_syms = (val_t *)gc_alloc(n * sizeof(val_t));
+        val_t *slot_syms = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
         /* diff_vars[j] are the sym-vars we differentiate w.r.t. (slot i's vars) */
         uint32_t m_i = vis_tuple(tup->data[(uint32_t)i])
                        ? as_tuple(tup->data[(uint32_t)i])->len : 1;
-        val_t *diff_vars = (val_t *)gc_alloc(m_i * sizeof(val_t));
+        val_t *diff_vars = (val_t *)gc_alloc_scratch(m_i * sizeof(val_t));
 
         for (uint32_t k = 0; k < n; k++) {
             if (vis_tuple(tup->data[k])) {
                 Tuple *inner = as_tuple(tup->data[k]);
-                val_t *isyms = (val_t *)gc_alloc(inner->len * sizeof(val_t));
+                val_t *isyms = (val_t *)gc_alloc_scratch(inner->len * sizeof(val_t));
                 for (uint32_t j = 0; j < inner->len; j++) {
                     char buf[64];
                     snprintf(buf, sizeof(buf), "_∂p%u_%u_%d", k, j, ctr);
@@ -1292,7 +1292,7 @@ static val_t partial_fn_call(int argc, val_t *argv, void *ud) {
 
         if (vis_tuple(tup->data[(uint32_t)i])) {
             /* Multi-DOF: return a tuple of partial derivatives */
-            val_t *diffs = (val_t *)gc_alloc(m_i * sizeof(val_t));
+            val_t *diffs = (val_t *)gc_alloc_scratch(m_i * sizeof(val_t));
             for (uint32_t j = 0; j < m_i; j++) {
                 val_t dj = sx_diff(expr, diff_vars[j]);
                 SUBST_ALL_SLOTS(dj);
@@ -1320,7 +1320,7 @@ static val_t partial_fn_call(int argc, val_t *argv, void *ud) {
     val_t var = sx_make_var(sym_intern_cstr(buf));
 
     /* Build arg list with argv[i] replaced by fresh sym-var */
-    val_t *args2 = (val_t *)gc_alloc((size_t)argc * sizeof(val_t));
+    val_t *args2 = (val_t *)gc_alloc_scratch((size_t)argc * sizeof(val_t));
     for (int j = 0; j < argc; j++) args2[j] = argv[j];
     val_t orig  = args2[(uint32_t)i];
     args2[(uint32_t)i] = var;

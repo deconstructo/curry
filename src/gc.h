@@ -211,11 +211,16 @@ void   gc_reset_boehm_stats(void);
  *   object just allocated, when nothing that can allocate runs between the
  *   allocation and the store, the right-hand side included.
  *
- *   Scratch memory: from gc_alloc_scratch. Short-lived working memory of the
- *   compiler, the reader and the algebra code (an IR arena, an array of terms
- *   being collected). It is never promoted: a minor collection scans it if it
- *   is reachable. Stores into it need no barrier. Do not keep it for long, or
- *   store it in an object: every minor collection pays for it.
+ *   Scratch memory: from gc_alloc_scratch and CURRY_NEW_SCRATCH. Short-lived
+ *   working memory of the compiler, the reader and the algebra code (an IR
+ *   arena, an array of terms being collected). It is never promoted: a minor
+ *   collection scans it if it is reachable. Stores into it need no barrier.
+ *   A pointer to scratch memory may be kept only in a root (the stack, a C
+ *   local or global, the VM struct) or in other scratch memory, never in
+ *   object memory: a minor collection does not trace through old objects, so
+ *   it would not find scratch memory reachable only from one, and could free
+ *   the young objects it holds. Memory that an object, a continuation or a
+ *   long-lived structure points to is object memory.
  *
  * Stores into the VM stack, C locals and static or uncollectable roots need
  * no barrier. tools/wb-audit.py lists stores that break the rule.
@@ -229,6 +234,7 @@ static inline void gc_wb_slot(val_t *slot, val_t newval) {
 
 /* Scratch memory (see above), scanned for values. Today the same as gc_alloc. */
 static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }
+#define CURRY_NEW_SCRATCH(T)      ((T *)gc_alloc_scratch(sizeof(T)))
 
 /*
  * gc_wb_slot_atomic_relaxed: the same barrier for a slot that another thread

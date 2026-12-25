@@ -287,11 +287,16 @@ kinds, and the rule depends on the kind:
   allocate runs between the allocation and the store, the right-hand side
   included. `e->message = make_string(...)` after `e` was allocated is not
   such a store: the call can allocate.
-- **Scratch memory**: from `gc_alloc_scratch`. Short-lived working memory of
-  the compiler, the reader and the algebra code. It is never promoted, so a
-  minor collection scans it if it is reachable, and stores into it need no
-  barrier. Do not keep it long or store it in an object: every minor
-  collection pays for live scratch memory.
+- **Scratch memory**: from `gc_alloc_scratch` and `CURRY_NEW_SCRATCH`.
+  Short-lived working memory of the compiler, the reader and the algebra
+  code. It is never promoted, so a minor collection scans it if it is
+  reachable, and stores into it need no barrier. A pointer to scratch memory
+  may be kept only in a root (the stack, a C local or global, the VM struct)
+  or in other scratch memory, **never in object memory**: a minor collection
+  does not trace through old objects, so it would not find scratch memory
+  reachable only from one, and could free the young objects it holds. Memory
+  that an object, a continuation or a long-lived structure points to (a
+  dynamic-wind frame, a work item on the pool's queues) is object memory.
 
 Stores into the VM stack, C locals and static or uncollectable roots need no
 barrier.

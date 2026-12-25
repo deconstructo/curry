@@ -367,8 +367,8 @@ static int grow_cap(int cap, int count, int max) {
 static void ensure_local_capacity(Compiler *c) {
     if (c->local_count < c->local_cap) return;
     int n = grow_cap(c->local_cap, c->local_count, MAX_LOCALS);
-    Local *l = (Local *)gc_alloc((size_t)n * sizeof(Local));
-    KnownLambda *k = (KnownLambda *)gc_alloc((size_t)n * sizeof(KnownLambda));
+    Local *l = (Local *)gc_alloc_scratch((size_t)n * sizeof(Local));
+    KnownLambda *k = (KnownLambda *)gc_alloc_scratch((size_t)n * sizeof(KnownLambda));
     if (c->local_cap) {
         memcpy(l, c->locals, (size_t)c->local_cap * sizeof(Local));
         memcpy(k, c->known, (size_t)c->local_cap * sizeof(KnownLambda));
@@ -379,7 +379,7 @@ static void ensure_local_capacity(Compiler *c) {
 static void ensure_upval_capacity(Compiler *c) {
     if (c->upval_count < c->upval_cap) return;
     int n = grow_cap(c->upval_cap, c->upval_count, MAX_UPVALS);
-    UpvalDesc *u = (UpvalDesc *)gc_alloc((size_t)n * sizeof(UpvalDesc));
+    UpvalDesc *u = (UpvalDesc *)gc_alloc_scratch((size_t)n * sizeof(UpvalDesc));
     if (c->upval_cap) memcpy(u, c->upvals, (size_t)c->upval_cap * sizeof(UpvalDesc));
     c->upvals = u;  c->upval_cap = n;
 }
@@ -387,7 +387,7 @@ static void ensure_upval_capacity(Compiler *c) {
 static void ensure_syntax_local_capacity(Compiler *c) {
     if (c->syntax_local_count < c->syntax_local_cap) return;
     int n = grow_cap(c->syntax_local_cap, c->syntax_local_count, MAX_SYNTAX_LOCALS);
-    SyntaxLocal *s = (SyntaxLocal *)gc_alloc((size_t)n * sizeof(SyntaxLocal));
+    SyntaxLocal *s = (SyntaxLocal *)gc_alloc_scratch((size_t)n * sizeof(SyntaxLocal));
     if (c->syntax_local_cap) memcpy(s, c->syntax_locals, (size_t)c->syntax_local_cap * sizeof(SyntaxLocal));
     c->syntax_locals = s;  c->syntax_local_cap = n;
 }
@@ -1725,7 +1725,7 @@ IRNode *compiler_ir_lower_for_jit(val_t expr, IRArena **out_arena) {
  * stack scan for the lifetime of ONE C stack frame -- wrong here, since
  * the session outlives the call that created it. */
 Compiler *compiler_ir_session_new_root(const char *name, IRArena **out_arena) {
-    Compiler *c = CURRY_NEW(Compiler);
+    Compiler *c = CURRY_NEW_SCRATCH(Compiler);
     init_compiler(c, NULL, name);
     *out_arena = c->ir_arena;
     return c;
@@ -1743,7 +1743,7 @@ Compiler *compiler_ir_session_new_root(const char *name, IRArena **out_arena) {
  * an outer scope, so a nested lambda's own body must chain to its
  * parent's session Compiler to see macros defined above it. */
 Compiler *compiler_ir_session_new_child(Compiler *parent, const char *name) {
-    Compiler *c = CURRY_NEW(Compiler);
+    Compiler *c = CURRY_NEW_SCRATCH(Compiler);
     init_compiler(c, parent, name);
     return c;
 }
@@ -1872,7 +1872,7 @@ void box_bind(Compiler *c, int slot) {
         uint8_t *nf = (uint8_t *)gc_alloc_atomic((size_t)ncap);
         memset(nf, 0, (size_t)ncap);
         if (s->flags) memcpy(nf, s->flags, (size_t)s->cap);
-        Chunk **no = (Chunk **)gc_alloc((size_t)ncap * sizeof(Chunk *));
+        Chunk **no = (Chunk **)gc_alloc_scratch((size_t)ncap * sizeof(Chunk *));
         if (s->owner) memcpy(no, s->owner, (size_t)s->cap * sizeof(Chunk *));
         s->flags = nf; s->owner = no; s->cap = ncap;
     }
@@ -1951,8 +1951,8 @@ void box_cte_record(val_t expr, val_t v) {
     if (!s || s->plan || !s->log) return;
     if (s->log->n == s->log->cap) {
         int ncap = s->log->cap ? s->log->cap * 2 : 8;
-        val_t *ne = (val_t *)gc_alloc((size_t)ncap * sizeof(val_t));
-        val_t *nv = (val_t *)gc_alloc((size_t)ncap * sizeof(val_t));
+        val_t *ne = (val_t *)gc_alloc_scratch((size_t)ncap * sizeof(val_t));
+        val_t *nv = (val_t *)gc_alloc_scratch((size_t)ncap * sizeof(val_t));
         if (s->log->n) {
             memcpy(ne, s->log->e, (size_t)s->log->n * sizeof(val_t));
             memcpy(nv, s->log->v, (size_t)s->log->n * sizeof(val_t));

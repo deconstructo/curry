@@ -204,7 +204,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
           while (vis_pair(p)) { rev = rp_cons(vcar(p), rev); p = vcdr(p); }
           ctor_fields = rev; }
 
-        spec->bindings = (RecordBinding *)gc_alloc(
+        spec->bindings = (RecordBinding *)gc_alloc_scratch(
             (size_t)(3 + 2 * (int)nfields) * sizeof(RecordBinding));
         int n = 0;
 
@@ -325,7 +325,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     val_t ctor_fields = vcdr(ctor_form);
 
     spec->parent = V_FALSE;
-    spec->bindings = (RecordBinding *)gc_alloc(
+    spec->bindings = (RecordBinding *)gc_alloc_scratch(
         (size_t)(2 + 2 * (int)nfields) * sizeof(RecordBinding));
     int n = 0;
 

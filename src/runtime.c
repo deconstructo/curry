@@ -432,7 +432,7 @@ void wind_rewind(WindFrame *target, int nt) {
         scm_raise_code(EC_STACK_OVERFLOW, "full continuation: an after thunk was skipped for lack of C stack");
     int n = nt - lc;
     if (n == 0) return;
-    WindFrame **path = (WindFrame **)gc_alloc((size_t)n * sizeof(WindFrame *));
+    WindFrame **path = (WindFrame **)gc_alloc_scratch((size_t)n * sizeof(WindFrame *));
     WindFrame *f = target;
     for (int i = n - 1; i >= 0; i--, f = f->prev) path[i] = f;
     /* oldest first; each before thunk runs with the frames outside it linked */
@@ -816,7 +816,7 @@ val_t expand_qq(val_t form, val_t env, int depth) {
  *      >64-arg call that raises inside a guard). GC allocation has no
  *      such window: nothing needs to free it, so nothing can forget to. */
 static val_t *args_to_arr(val_t args, int n, val_t *inline_buf, int inline_cap) {
-    val_t *arr = (n <= inline_cap) ? inline_buf : (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *arr = (n <= inline_cap) ? inline_buf : (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     /* Fewer than n: another thread shortened the list since it was counted,
      * and the rest of arr (C stack, for inline_buf) would be pushed (#892). */
     if (list_to_arr(args, arr, n) < n)

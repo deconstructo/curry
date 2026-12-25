@@ -207,8 +207,8 @@ static void uf_put(UfMap *m, val_t k, val_t v) {
     if (2 * (m->n + 1) > m->cap) {            /* keep it at most half full */
         UfMap old = *m;
         m->cap = old.cap * 2; m->n = 0;
-        m->key = gc_alloc(m->cap * sizeof(val_t));
-        m->val = gc_alloc(m->cap * sizeof(val_t));
+        m->key = gc_alloc_scratch(m->cap * sizeof(val_t));
+        m->val = gc_alloc_scratch(m->cap * sizeof(val_t));
         for (size_t i = 0; i < old.cap; i++)
             if (old.key[i]) { size_t s2 = uf_slot(m, old.key[i]); m->key[s2] = old.key[i]; m->val[s2] = old.val[i]; m->n++; }
     }
@@ -251,7 +251,7 @@ static int equal_walk(val_t a, val_t b, UfMap *m) {
 #define PUSH_FRAME(fa, fb, len)                                          \
     do {                                                                 \
         if (sp == cap) {                                                 \
-            EqFrame *grown = gc_alloc(2 * cap * sizeof(EqFrame));        \
+            EqFrame *grown = gc_alloc_scratch(2 * cap * sizeof(EqFrame)); \
             memcpy(grown, stack, cap * sizeof(EqFrame));                 \
             stack = grown; cap *= 2;                                     \
         }                                                                \
@@ -311,8 +311,8 @@ bool scm_equal(val_t a, val_t b) {
     r = equal_walk(a, b, NULL);
     if (r >= 0) return r;
     UfMap m = { .cap = 1024, .n = 0 };
-    m.key = gc_alloc(m.cap * sizeof(val_t));
-    m.val = gc_alloc(m.cap * sizeof(val_t));
+    m.key = gc_alloc_scratch(m.cap * sizeof(val_t));
+    m.val = gc_alloc_scratch(m.cap * sizeof(val_t));
     return equal_walk(a, b, &m);
 }
 

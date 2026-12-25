@@ -725,7 +725,7 @@ void ir_emit(Compiler *c, IRNode *n) {
          * emitted, one form at a time) here rather than during ir_lower:
          * this is the point where the real child Compiler this body
          * belongs to finally exists. */
-        Compiler *child = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
+        Compiler *child = CURRY_NEW_SCRATCH(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
         init_compiler(child, c, n->as.lambda.name);
 
         int arity = compile_params(child, n->as.lambda.params);
@@ -870,7 +870,7 @@ void ir_emit(Compiler *c, IRNode *n) {
              * so a reference to loop_name0 within an init expression
              * can never resolve to this named-let's own about-to-be-
              * created self-reference. */
-            Compiler *outer = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
+            Compiler *outer = CURRY_NEW_SCRATCH(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
             init_compiler(outer, c, as_sym(loop_name0)->data);
             /* Its params are forwarded raw (OP_LOAD_LOCAL below), so they
              * get no box; they are shadowed by the loop lambda's own params,

@@ -731,7 +731,7 @@ static size_t map_index(const Map *m, uint64_t key) {
 static MapSlot *map_slot(Map *m, uint64_t key, bool *added) {
     if (2 * (m->len + 1) > m->cap) {
         Map big = { NULL, m->len, m->cap ? m->cap * 2 : 16 };
-        big.v = (MapSlot *)gc_alloc(big.cap * sizeof(MapSlot));
+        big.v = (MapSlot *)gc_alloc_scratch(big.cap * sizeof(MapSlot));
         memset(big.v, 0, big.cap * sizeof(MapSlot));
         for (size_t i = 0; i < m->cap; i++)
             if (m->v[i].key) big.v[map_index(&big, m->v[i].key)] = m->v[i];
@@ -814,7 +814,7 @@ static void patch_queue(Patch *p, val_t v) {
     if (!added) return;
     if (p->len == p->cap) {
         size_t cap = p->cap ? p->cap * 2 : 64;
-        val_t *nv = (val_t *)gc_alloc(cap * sizeof(val_t));
+        val_t *nv = (val_t *)gc_alloc_scratch(cap * sizeof(val_t));
         if (p->len) memcpy(nv, p->v, p->len * sizeof(val_t));
         p->v = nv; p->cap = cap;
     }

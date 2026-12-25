@@ -690,8 +690,8 @@ static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
             val_t form = import_local_name(forms[k], spec, filter);
             if (form == V_FALSE || frame_lookup(f, form)) continue;
             if (!set.keys) {
-                set.keys = (val_t *)gc_alloc(sizeof(val_t) * cap);
-                set.vals = (val_t *)gc_alloc(sizeof(val_t) * cap);
+                set.keys = (val_t *)gc_alloc_scratch(sizeof(val_t) * cap);
+                set.vals = (val_t *)gc_alloc_scratch(sizeof(val_t) * cap);
                 set.cap = cap;
                 set.shift = 64 - bits;
             }
@@ -777,7 +777,7 @@ val_t modules_import(val_t spec, val_t env) {
         pthread_rwlock_unlock(&module_registry_lock);
 
         val_t *export_syms = export_count
-            ? (val_t *)gc_alloc(sizeof(val_t) * (size_t)export_count) : NULL;
+            ? (val_t *)gc_alloc_scratch(sizeof(val_t) * (size_t)export_count) : NULL;
 
         pthread_rwlock_rdlock(&module_registry_lock);
         int export_n = 0;

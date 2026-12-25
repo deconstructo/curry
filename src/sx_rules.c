@@ -164,7 +164,7 @@ val_t sx_rule_try(val_t expr) {
     if (count == 0) return V_VOID;
 
     int cap = count + count / 4 + 8;
-    SxRuleSnap *snap = (SxRuleSnap *)gc_alloc(sizeof(SxRuleSnap) * (size_t)cap);
+    SxRuleSnap *snap = (SxRuleSnap *)gc_alloc_scratch(sizeof(SxRuleSnap) * (size_t)cap);
 
     pthread_rwlock_rdlock(&rtab_lock);
     start = slot_for(op);
@@ -251,7 +251,7 @@ val_t sx_rules_list(val_t op_filter) {
      * than overflowing, since list-rules is inherently a best-effort
      * snapshot of a table other actors may be mutating concurrently. */
     int cap = count + count / 4 + 8;
-    SxRuleDesc *buf = (SxRuleDesc *)gc_alloc(sizeof(SxRuleDesc) * (size_t)cap);
+    SxRuleDesc *buf = (SxRuleDesc *)gc_alloc_scratch(sizeof(SxRuleDesc) * (size_t)cap);
 
     pthread_rwlock_rdlock(&rtab_lock);
     int n = 0;

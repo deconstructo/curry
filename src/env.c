@@ -467,8 +467,8 @@ static void frame_copy_global(val_t *dst, val_t *src, uint32_t n) {
 uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals) {
     if (!frame_is_global(f)) {
         uint32_t n = f->size;
-        val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
-        val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
+        val_t *syms = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
+        val_t *vals = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
         memcpy(syms, f->syms, n * sizeof(val_t));
         memcpy(vals, f->vals, n * sizeof(val_t));
         *out_syms = syms; *out_vals = vals;
@@ -480,8 +480,8 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
         uint32_t n = g_load_u32(&f->size, true);
         val_t *fsyms = g_load_valptr(&f->syms, true);
         val_t *fvals = g_load_valptr(&f->vals, true);
-        val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
-        val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
+        val_t *syms = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
+        val_t *vals = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
         frame_copy_global(syms, fsyms, n);
         frame_copy_global(vals, fvals, n);
         uint32_t v2 = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
@@ -491,8 +491,8 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
     }
     pthread_mutex_lock(&g_global_frame_lock);
     uint32_t n = f->size;
-    val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
+    val_t *syms = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
     memcpy(syms, f->syms, n * sizeof(val_t));
     memcpy(vals, f->vals, n * sizeof(val_t));
     pthread_mutex_unlock(&g_global_frame_lock);
