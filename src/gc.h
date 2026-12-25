@@ -4,7 +4,13 @@
 /*
  * Garbage collector interface for Curry Scheme.
  *
- * The collector is Boehm GC (conservative, non-moving, thread-safe). Objects
+ * The collector is chosen when curry is built (-DCURRY_GC): Boehm GC today
+ * (src/gc_boehm.h, src/gc_boehm.c), curry's own collector later
+ * (docs/thoughts/own-collector-design-2026-12-26.md). Both are conservative,
+ * non-moving and thread-safe. This header is the only way into either: the
+ * gc_boundary test checks that nothing else uses the collector directly.
+ *
+ * Under both, objects
  * never move, so a pointer to a heap object stays valid for as long as the
  * object is reachable, and C code may hold Scheme values in local variables,
  * in heap structs allocated with gc_alloc*, or in globals without any extra
@@ -36,8 +42,6 @@
  * Scheme values, and gc_unregister_thread() from its exit path.
  */
 
-#define GC_THREADS
-#include <gc/gc.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -106,21 +110,27 @@ void gc_stress_tick(void);
 #define GC_STRESS_POINT() ((void)0)
 #endif
 
-static inline void *gc_alloc(size_t n)                   { GC_STRESS_POINT(); return GC_MALLOC(n); }
-static inline void *gc_alloc_atomic(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
-static inline void *gc_realloc(void *p, size_t n)       { GC_STRESS_POINT(); return GC_REALLOC(p, n); }
-/* Never collected, and scanned for pointers: a root that lives until
- * gc_free (the VM struct, symbol table buckets, global environments). */
-static inline void *gc_alloc_uncollectable(size_t n)    { GC_STRESS_POINT(); return GC_MALLOC_UNCOLLECTABLE(n); }
-/* Explicit free, for memory curry knows is dead (optional for collected
- * memory, required for gc_alloc_uncollectable memory). */
-static inline void  gc_free(void *p)                     { GC_FREE(p); }
-static inline void  gc_collect(void)                     { GC_gcollect(); }
-
-/* A pointer the collector must not see as a reference (so it does not keep
- * its target alive), and the way back. */
-static inline void *gc_hide_pointer(void *p)   { return (void *)GC_HIDE_POINTER(p); }
-static inline void *gc_reveal_pointer(void *h) { return (void *)GC_REVEAL_POINTER((GC_hidden_pointer)h); }
+/*
+ * The backend header defines, inline:
+ *   void *gc_alloc(size_t n);
+ *   void *gc_alloc_atomic(size_t n);
+ *   void *gc_realloc(void *p, size_t n);
+ *   void *gc_alloc_uncollectable(size_t n);  never collected, and scanned for
+ *       pointers: a root that lives until gc_free (the VM struct, symbol
+ *       table buckets, global environments);
+ *   void  gc_free(void *p);                  explicit free, for memory curry
+ *       knows is dead (optional for collected memory, required for
+ *       gc_alloc_uncollectable memory);
+ *   void  gc_collect(void);
+ *   void *gc_hide_pointer(void *p);          a pointer the collector must not
+ *   void *gc_reveal_pointer(void *h);        see as a reference, and back;
+ *   void *gc_alloc_scratch(size_t n);        scratch memory (below).
+ */
+#if defined(CURRY_GC_OWN)
+#error "CURRY_GC=own: the collector is not built yet (docs/thoughts/own-collector-design-2026-12-26.md, section 8)"
+#else
+#include "gc_boehm.h"
+#endif
 
 /* Run fn(arg) holding the collector's allocation lock, so no collection
  * starts meanwhile. fn must not allocate. */
@@ -194,7 +204,7 @@ extern _Atomic uint64_t gc_stat_stw_total_ns;
 extern _Atomic uint64_t gc_stat_stw_max_ns;
 #endif
 size_t gc_get_stw_ring(uint64_t *out);
-void   gc_reset_boehm_stats(void);
+void   gc_reset_stats(void);
 
 /* ── Write barrier ────────────────────────────────────────────────────────── */
 
@@ -268,8 +278,7 @@ static inline void gc_wb_ptr_slot(void *slot, const void *newval) {
     do { (void)sizeof((lv) = (newval)); gc_wb_ptr_slot(&(lv), (newval)); } while (0)
 #define GC_WB_PTR(obj, field, newval) GC_WB_PTR_AT((obj)->field, newval)
 
-/* Scratch memory (see above), scanned for values. Today the same as gc_alloc. */
-static inline void *gc_alloc_scratch(size_t n)           { return gc_alloc(n); }
+/* Scratch memory (see above): gc_alloc_scratch is defined by the backend. */
 #define CURRY_NEW_SCRATCH(T)      ((T *)gc_alloc_scratch(sizeof(T)))
 
 /*

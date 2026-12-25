@@ -3076,7 +3076,7 @@ static val_t prim_gc_stats(int ac, val_t *av, void *ud) {
 static val_t prim_gc_stats_reset(int ac, val_t *av, void *ud) {
     (void)ac;(void)av;(void)ud;
     atomic_store_explicit(&gc_stat_major_count, 0, memory_order_relaxed);
-    gc_reset_boehm_stats();
+    gc_reset_stats();
     return V_VOID;
 }
 

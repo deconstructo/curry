@@ -88,6 +88,17 @@ if(NOT "$ENV{PKG_CONFIG_PATH}" STREQUAL "")
 else()
   set(ENV{PKG_CONFIG_PATH} "/usr/local/lib/pkgconfig")
 endif()
+# The garbage collector, behind src/gc.h. Boehm GC is the only one that can
+# be built yet; curry's own collector will be CURRY_GC=own
+# (docs/thoughts/own-collector-design-2026-12-26.md, section 8).
+set(CURRY_GC "boehm" CACHE STRING "Garbage collector: boehm (own: not built yet)")
+set_property(CACHE CURRY_GC PROPERTY STRINGS boehm own)
+if(NOT CURRY_GC STREQUAL "boehm")
+  message(FATAL_ERROR "CURRY_GC=${CURRY_GC}: only CURRY_GC=boehm can be built yet "
+                      "(docs/thoughts/own-collector-design-2026-12-26.md, section 8)")
+endif()
+message(STATUS "Garbage collector: ${CURRY_GC}")
+
 pkg_check_modules(GC QUIET bdw-gc)
 
 if(NOT GC_FOUND)
@@ -127,6 +138,7 @@ find_path(READLINE_INCLUDE NAMES readline/readline.h)
 
 set(CORE_SOURCES
   src/gc.c
+  src/gc_boehm.c     # the CURRY_GC=boehm backend
   src/editor_assist.c
   src/chunk.c
   src/ir.c

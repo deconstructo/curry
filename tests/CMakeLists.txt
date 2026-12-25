@@ -876,7 +876,7 @@ if(install_testable)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
 endif()
 
-# Only src/gc.c and src/gc.h may use Boehm GC directly, so that the 2.0
+# Only the Boehm backend (src/gc_boehm.[ch]) may use Boehm GC directly, so the 2.0
 # collector can replace it behind src/gc.h (core-rebuild-2026-12-25.md,
 # phase 1). Needs no build: it reads the sources.
 find_package(Python3 COMPONENTS Interpreter)
