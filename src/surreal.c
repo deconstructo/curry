@@ -156,8 +156,8 @@ val_t sur_add(val_t a, val_t b) {
     if (nb == 0) return a;
 
     int cap = na + nb;
-    val_t *exps   = (val_t *)gc_alloc_raw_pinned((size_t)cap * sizeof(val_t));
-    val_t *coeffs = (val_t *)gc_alloc_raw_pinned((size_t)cap * sizeof(val_t));
+    val_t *exps   = (val_t *)gc_alloc((size_t)cap * sizeof(val_t));
+    val_t *coeffs = (val_t *)gc_alloc((size_t)cap * sizeof(val_t));
     int n = 0, i = 0, j = 0;
 
     while (i < na && j < nb) {
@@ -219,8 +219,8 @@ val_t sur_mul(val_t a, val_t b) {
                   "(%d x %d = %lld cross-terms, limit %d)",
                   na, nb, (long long)nc64, SUR_MAX_PRODUCT_TERMS);
     int nc = (int)nc64;
-    val_t *exps   = (val_t *)gc_alloc_raw_pinned((size_t)nc * sizeof(val_t));
-    val_t *coeffs = (val_t *)gc_alloc_raw_pinned((size_t)nc * sizeof(val_t));
+    val_t *exps   = (val_t *)gc_alloc((size_t)nc * sizeof(val_t));
+    val_t *coeffs = (val_t *)gc_alloc((size_t)nc * sizeof(val_t));
 
     int n = 0;
     for (int i = 0; i < na; i++) {
@@ -241,8 +241,8 @@ val_t sur_div(val_t a, val_t b) {
     if (sb->nterms == 0)
         scm_raise_code(EC_DIVISION_BY_ZERO, "surreal division by zero");
 
-    val_t *qexps   = (val_t *)gc_alloc_raw_pinned(MAX_TERMS * sizeof(val_t));
-    val_t *qcoeffs = (val_t *)gc_alloc_raw_pinned(MAX_TERMS * sizeof(val_t));
+    val_t *qexps   = (val_t *)gc_alloc(MAX_TERMS * sizeof(val_t));
+    val_t *qcoeffs = (val_t *)gc_alloc(MAX_TERMS * sizeof(val_t));
     int qn = 0;
 
     /* A divisor of one term divides each term of the dividend, exactly. The long division below

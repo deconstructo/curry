@@ -199,7 +199,7 @@ static void frame_build_hash(EnvFrame *f) {
     /* hcap = smallest power-of-2 >= size * 2 (≤ 75% load) */
     uint32_t hcap = 4;
     while (hcap < f->size * 2) hcap <<= 1;
-    uint32_t *hidx = (uint32_t *)gc_alloc_raw_pinned_atomic(hcap * sizeof(uint32_t));
+    uint32_t *hidx = (uint32_t *)gc_alloc_atomic(hcap * sizeof(uint32_t));
     memset(hidx, 0xFF, hcap * sizeof(uint32_t)); /* UINT32_MAX = empty */
     for (uint32_t i = 0; i < f->size; i++)
         hash_insert(hidx, hcap, f->syms, i, false); /* fresh array, not yet published */
@@ -219,7 +219,7 @@ static void frame_hash_rehash(EnvFrame *f) {
         return;
     }
     /* Need larger table */
-    uint32_t *hidx = (uint32_t *)gc_alloc_raw_pinned_atomic(hcap * sizeof(uint32_t));
+    uint32_t *hidx = (uint32_t *)gc_alloc_atomic(hcap * sizeof(uint32_t));
     memset(hidx, 0xFF, hcap * sizeof(uint32_t));
     for (uint32_t i = 0; i < f->size; i++)
         hash_insert(hidx, hcap, f->syms, i, false); /* fresh array, not yet published */
@@ -230,13 +230,13 @@ static void frame_hash_rehash(EnvFrame *f) {
 /* ---- Frame ---- */
 
 EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
-    EnvFrame *f = CURRY_NEW_PINNED(EnvFrame);
+    EnvFrame *f = CURRY_NEW(EnvFrame);
     f->hdr.type  = T_ENV;
     f->hdr.flags = 0;
     f->size   = 0;
     f->cap    = cap ? cap : 8;
-    f->syms   = (val_t *)gc_alloc_raw_pinned(f->cap * sizeof(val_t));
-    f->vals   = (val_t *)gc_alloc_raw_pinned(f->cap * sizeof(val_t));
+    f->syms   = (val_t *)gc_alloc(f->cap * sizeof(val_t));
+    f->vals   = (val_t *)gc_alloc(f->cap * sizeof(val_t));
     f->parent = parent;
     f->hidx   = NULL;
     f->hcap   = 0;
@@ -254,8 +254,8 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
 static void frame_grow(EnvFrame *f) {
     bool g = frame_is_global(f);
     uint32_t new_cap = f->cap * 2;
-    val_t *ns = (val_t *)gc_alloc_raw_pinned(new_cap * sizeof(val_t));
-    val_t *nv = (val_t *)gc_alloc_raw_pinned(new_cap * sizeof(val_t));
+    val_t *ns = (val_t *)gc_alloc(new_cap * sizeof(val_t));
+    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(ns, f->syms, f->size * sizeof(val_t));
     memcpy(nv, f->vals, f->size * sizeof(val_t));
     g_store_valptr(&f->syms, ns, g);
@@ -468,8 +468,8 @@ static void frame_copy_global(val_t *dst, val_t *src, uint32_t n) {
 uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals) {
     if (!frame_is_global(f)) {
         uint32_t n = f->size;
-        val_t *syms = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
-        val_t *vals = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
+        val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
+        val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
         memcpy(syms, f->syms, n * sizeof(val_t));
         memcpy(vals, f->vals, n * sizeof(val_t));
         *out_syms = syms; *out_vals = vals;
@@ -481,8 +481,8 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
         uint32_t n = g_load_u32(&f->size, true);
         val_t *fsyms = g_load_valptr(&f->syms, true);
         val_t *fvals = g_load_valptr(&f->vals, true);
-        val_t *syms = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
-        val_t *vals = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
+        val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
+        val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
         frame_copy_global(syms, fsyms, n);
         frame_copy_global(vals, fvals, n);
         uint32_t v2 = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
@@ -492,8 +492,8 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
     }
     pthread_mutex_lock(&g_global_frame_lock);
     uint32_t n = f->size;
-    val_t *syms = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc_raw_pinned(n * sizeof(val_t));
+    val_t *syms = (val_t *)gc_alloc(n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc(n * sizeof(val_t));
     memcpy(syms, f->syms, n * sizeof(val_t));
     memcpy(vals, f->vals, n * sizeof(val_t));
     pthread_mutex_unlock(&g_global_frame_lock);

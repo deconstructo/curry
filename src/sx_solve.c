@@ -41,7 +41,7 @@ bool sx_is_equation(val_t e) {
 }
 
 val_t sx_make_equation(val_t lhs, val_t rhs) {
-    val_t *args = (val_t *)gc_alloc_raw_pinned(2 * sizeof(val_t));
+    val_t *args = (val_t *)gc_alloc(2 * sizeof(val_t));
     args[0] = lhs;
     args[1] = rhs;
     return sx_simplify(sx_make_expr(SX_EQ, 2, args));
@@ -299,7 +299,7 @@ val_t sx_eliminate(val_t eqs, val_t var) {
     if (n < 1)
         scm_raise(V_FALSE, "eliminate: the first argument must be a non-empty list of equations");
 
-    val_t *list = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+    val_t *list = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
     int k = -1;
     val_t p = eqs;
     for (int i = 0; i < n; i++, p = vcdr(p)) {

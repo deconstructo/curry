@@ -605,7 +605,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         return true;
     }
     case CTAG_PAIR: {
-        Pair *p = (Pair *)gc_alloc_obj(sizeof(Pair));
+        Pair *p = (Pair *)gc_alloc(sizeof(Pair));
         p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = V_NIL; p->cdr = V_NIL;
         *out = vptr(p);
@@ -619,7 +619,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         uint32_t len;
         if (!ru32(f, &len)) return false;
         if (!scc_fits(f, len, 1)) return false;   /* #518: each element is at least a tag byte */
-        Vector *vec = (Vector *)gc_alloc_obj(sizeof(Vector) + (size_t)len * sizeof(val_t));
+        Vector *vec = (Vector *)gc_alloc(sizeof(Vector) + (size_t)len * sizeof(val_t));
         if (!vec) return false;
         vec->hdr.type = T_VECTOR; vec->hdr.flags = 0; vec->len = len;
         *out = vptr(vec);
@@ -654,7 +654,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         uint32_t nfields;
         if (!ru32(f, &nfields)) return false;
         if (!scc_fits(f, nfields, 1)) return false;   /* #518 */
-        RecordType *rtd = (RecordType *)gc_alloc_pinned(
+        RecordType *rtd = (RecordType *)gc_alloc(
             sizeof(RecordType) + (size_t)nfields * sizeof(val_t));
         if (!rtd) return false;
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
@@ -663,8 +663,8 @@ static bool read_const_body(FILE *f, val_t *out) {
         /* #518: set up as record_type.c does, so a forged type has no NULL
          * accessor or mutator table for %rtd-set-accessor! to write through. */
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
-        rtd->accessors = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
-        rtd->mutators  = (val_t *)gc_alloc_raw_pinned((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        rtd->accessors = (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        rtd->mutators  = (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t));
         if (!rtd->accessors || !rtd->mutators) return false;
         for (uint32_t i = 0; i < nfields; i++) {
             rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE;
@@ -729,7 +729,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
         if (fread(nbuf, 1, nlen, f) != nlen) { free(nbuf); return false; }
         nbuf[nlen] = '\0';
         /* Store in GC-managed memory so the pointer stays valid. */
-        char *gc_name = (char *)gc_alloc_raw_pinned_atomic(nlen + 1);
+        char *gc_name = (char *)gc_alloc_atomic(nlen + 1);
         memcpy(gc_name, nbuf, nlen + 1);
         free(nbuf);
         c->name = gc_name;
@@ -743,14 +743,14 @@ static bool read_chunk(FILE *f, Chunk *c) {
     c->code_cap = c->code_len;
     /* Pointer-free GC memory, like the compiler's own GC_REALLOC'd code
      * buffers (chunk.c's chunk_reserve). */
-    c->code = (uint8_t *)gc_alloc_raw_pinned_atomic((size_t)c->code_len + 1);
+    c->code = (uint8_t *)gc_alloc_atomic((size_t)c->code_len + 1);
     if (!c->code) return false;
     if (c->code_len && fread(c->code, 1, (size_t)c->code_len, f) != (size_t)c->code_len)
         return false;
 
     /* Lines */
     c->line_cap = c->code_len;
-    c->lines = (int *)gc_alloc_raw_pinned((size_t)c->code_len * sizeof(int));
+    c->lines = (int *)gc_alloc((size_t)c->code_len * sizeof(int));
     if (c->code_len && !c->lines) return false;
     for (int i = 0; i < c->code_len; i++)
         if (!ri32(f, &c->lines[i])) return false;
@@ -760,7 +760,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (c->const_len < 0) return false;
     if (!scc_fits(f, (uint64_t)c->const_len, 1)) return false;   /* #518 */
     c->const_cap = c->const_len;
-    c->constants = (val_t *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(val_t));
+    c->constants = (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t));
     if (c->const_len && !c->constants) return false;
     for (int i = 0; i < c->const_len; i++)
         if (!read_const(f, &c->constants[i])) return false;
@@ -768,8 +768,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
      * from the cache had none, so every global load, global call and open-coded
      * primitive did a full environment lookup, every time. Zeroed: filled lazily. */
     if (c->const_len) {
-        c->glob_cache = (GlobCacheEntry *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(GlobCacheEntry));
-        c->module_form_cache = (val_t *)gc_alloc_raw_pinned((size_t)c->const_len * sizeof(val_t));
+        c->glob_cache = (GlobCacheEntry *)gc_alloc((size_t)c->const_len * sizeof(GlobCacheEntry));
+        c->module_form_cache = (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t));
         if (!c->glob_cache || !c->module_form_cache) return false;
         memset(c->glob_cache, 0, (size_t)c->const_len * sizeof(GlobCacheEntry));
         memset(c->module_form_cache, 0, (size_t)c->const_len * sizeof(val_t));
@@ -782,7 +782,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     c->local_debug_cap = c->local_debug_len;
     if (c->local_debug_len) {
         c->local_debug = (LocalDebugEntry *)
-            gc_alloc_raw_pinned((size_t)c->local_debug_len * sizeof(LocalDebugEntry));
+            gc_alloc((size_t)c->local_debug_len * sizeof(LocalDebugEntry));
         if (!c->local_debug) return false;
         for (int i = 0; i < c->local_debug_len; i++) {
             LocalDebugEntry *e = &c->local_debug[i];
@@ -804,7 +804,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (!rb(f, &have_upnames)) return false;
     if (have_upnames) {
         c->upval_names = (val_t *)
-            gc_alloc_raw_pinned((size_t)c->upval_count * sizeof(val_t));
+            gc_alloc((size_t)c->upval_count * sizeof(val_t));
         if (c->upval_count && !c->upval_names) return false;
         for (int i = 0; i < c->upval_count; i++) {
             uint32_t len;

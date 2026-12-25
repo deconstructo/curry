@@ -169,14 +169,14 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         }
 
         uint32_t nfields = (uint32_t)rp_list_length(field_list);
-        RecordType *rtd = (RecordType *)gc_alloc_pinned(
+        RecordType *rtd = (RecordType *)gc_alloc(
             sizeof(RecordType) + nfields * sizeof(val_t));
         rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
         rtd->name = name_sym; rtd->nfields = nfields;
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
         rtd->parent = V_FALSE; rtd->nparent = 0;
-        rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
-        rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
+        rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
+        rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
         for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
 
         val_t fs = field_list; uint32_t fi = 0;
@@ -204,7 +204,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
           while (vis_pair(p)) { rev = rp_cons(vcar(p), rev); p = vcdr(p); }
           ctor_fields = rev; }
 
-        spec->bindings = (RecordBinding *)gc_alloc_raw_pinned(
+        spec->bindings = (RecordBinding *)gc_alloc(
             (size_t)(3 + 2 * (int)nfields) * sizeof(RecordBinding));
         int n = 0;
 
@@ -305,13 +305,13 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
                             "define-record-type: ill-formed field spec");
 
     uint32_t nfields = (uint32_t)rp_list_length(field_specs);
-    RecordType *rtd = (RecordType *)gc_alloc_pinned(sizeof(RecordType) + nfields * sizeof(val_t));
+    RecordType *rtd = (RecordType *)gc_alloc(sizeof(RecordType) + nfields * sizeof(val_t));
     rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
     rtd->name = name_sym; rtd->nfields = nfields;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
     rtd->parent = V_FALSE; rtd->nparent = 0;
-    rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
-    rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
+    rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
+    rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
     for (uint32_t k = 0; k < nfields; k++) { rtd->accessors[k] = V_FALSE; rtd->mutators[k] = V_FALSE; }
     val_t fs = field_specs; uint32_t fi = 0;
     while (vis_pair(fs)) { rtd->field_names[fi++] = vcar(vcar(fs)); fs = vcdr(fs); }
@@ -325,7 +325,7 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
     val_t ctor_fields = vcdr(ctor_form);
 
     spec->parent = V_FALSE;
-    spec->bindings = (RecordBinding *)gc_alloc_raw_pinned(
+    spec->bindings = (RecordBinding *)gc_alloc(
         (size_t)(2 + 2 * (int)nfields) * sizeof(RecordBinding));
     int n = 0;
 

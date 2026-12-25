@@ -41,7 +41,7 @@
 /* ---- Registration helper ---- */
 
 void defprim(val_t env, const char *name, PrimFn fn, int min, int max) {
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type  = T_PRIMITIVE; p->hdr.flags = 0;
     p->name      = name;
     p->min_args  = min; p->max_args = max;
@@ -417,7 +417,7 @@ val_t prim_equal(int ac, val_t *av, void *ud) {
  * this exact function pointer for Tier 2.5 open-coding. */
 val_t prim_cons(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    Pair *p = (Pair *)gc_alloc_obj(sizeof(Pair));
+    Pair *p = (Pair *)gc_alloc(sizeof(Pair));
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = av[0]; p->cdr = av[1];
     return vptr(p);
@@ -1026,7 +1026,7 @@ static val_t prim_string(int ac, val_t *av, void *ud) {
  * store, so a reader on another thread sees the old string or the new one,
  * never a mix of the two (#633). */
 static StrExt *strext_new(uint32_t len) {
-    StrExt *e = (StrExt *)gc_alloc_raw_pinned_atomic(sizeof(StrExt) + (size_t)len + 1);
+    StrExt *e = (StrExt *)gc_alloc_atomic(sizeof(StrExt) + (size_t)len + 1);
     e->len = len;
     e->data[len] = '\0';
     return e;
@@ -1903,7 +1903,7 @@ static val_t prim_truncate_div(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t q = num_quotient(av[0], av[1]);
     val_t r = num_remainder(av[0], av[1]);
-    Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + 2*sizeof(val_t));
+    Values *mv = (Values *)gc_alloc(sizeof(Values) + 2*sizeof(val_t));
     mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = 2;
     mv->vals[0] = q; mv->vals[1] = r;
     return vptr(mv);
@@ -1996,7 +1996,7 @@ static val_t prim_exact_integer_sqrt(int ac, val_t *av, void *ud) {
         while (s > 0 && s * s > k) s--;
         while ((s+1)*(s+1) <= k) s++;
         intptr_t r = k - s * s;
-        Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + 2*sizeof(val_t));
+        Values *mv = (Values *)gc_alloc(sizeof(Values) + 2*sizeof(val_t));
         mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = 2;
         mv->vals[0] = vfix(s); mv->vals[1] = vfix(r);
         return vptr(mv);
@@ -2010,7 +2010,7 @@ static val_t prim_exact_integer_sqrt(int ac, val_t *av, void *ud) {
         val_t vs = make_big_from_mpz(s);
         val_t vr = make_big_from_mpz(r);
         mpz_clear(s); mpz_clear(r);
-        Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + 2*sizeof(val_t));
+        Values *mv = (Values *)gc_alloc(sizeof(Values) + 2*sizeof(val_t));
         mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = 2;
         mv->vals[0] = vs; mv->vals[1] = vr;
         return vptr(mv);
@@ -2776,12 +2776,12 @@ val_t prim_call_cc(int ac, val_t *av, void *ud) {
         vm->pend_cc_sp = NULL; vm->pend_cc = V_FALSE; vm->pend_cc_why = NULL;
     }
     if (!cont) {
-        cont = CURRY_NEW_PINNED(Continuation);
+        cont = CURRY_NEW(Continuation);
         cont->hdr.type = T_CONTINUATION; cont->hdr.flags = why_prim ? CONT_NOCOPY_PRIM : 0;
         cont->result   = V_VOID;
         cont->nocopy_why = why;
     }
-    cont->jmpbuf   = gc_alloc_raw_pinned(sizeof(jmp_buf));
+    cont->jmpbuf   = gc_alloc(sizeof(jmp_buf));
     int saved_fc   = vm->frame_count;
     val_t *saved_sp = vm->sp;
     /* Mirrors SCM_PROTECT's own save/restore (eval.h) and eval_call_cc's
@@ -2906,7 +2906,7 @@ static val_t prim_record_ctor(int ac, val_t *av, void *ud) {
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%record-ctor: not a record type");
     RecordType *rtd = vunptr(RecordType, av[0]);
     uint32_t n = rtd->nfields;
-    Record *r = (Record *)gc_alloc_obj(sizeof(Record) + n * sizeof(val_t));
+    Record *r = (Record *)gc_alloc(sizeof(Record) + n * sizeof(val_t));
     r->hdr.type=T_RECORD; r->hdr.flags=0;
     r->rtd = rtd;
     for (uint32_t i=0; i<n && (int)(i+1)<ac; i++) r->fields[i] = av[i+1];
@@ -2932,7 +2932,7 @@ static val_t prim_record_ctor_apply(int ac, val_t *av, void *ud) {
         scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS,
                        "make-%s: expected %u arguments (the parent's fields, then its own), got %d",
                        vis_symbol(rtd->name) ? sym_cstr(rtd->name) : "?", rtd->nfields, given);
-    Record *r = (Record *)gc_alloc_obj(sizeof(Record) + rtd->nfields * sizeof(val_t));
+    Record *r = (Record *)gc_alloc(sizeof(Record) + rtd->nfields * sizeof(val_t));
     r->hdr.type = T_RECORD; r->hdr.flags = 0;
     r->rtd = rtd;
     val_t l = av[1];
@@ -3120,14 +3120,14 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     if ((uint64_t)len + nparent > UINT32_MAX)
         scm_raise(V_FALSE, "%%make-record-type: too many fields");
     uint32_t nfields = (uint32_t)len + nparent;
-    RecordType *rtd = (RecordType *)gc_alloc_pinned(
+    RecordType *rtd = (RecordType *)gc_alloc(
         sizeof(RecordType) + nfields * sizeof(val_t));
     rtd->hdr.type = T_RECORD_TYPE; rtd->hdr.flags = 0;
     rtd->name = name; rtd->nfields = nfields;
     rtd->parent = parent ? av[2] : V_FALSE; rtd->nparent = nparent;
     rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
-    rtd->accessors = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
-    rtd->mutators  = (val_t *)gc_alloc_raw_pinned(nfields * sizeof(val_t));
+    rtd->accessors = (val_t *)gc_alloc(nfields * sizeof(val_t));
+    rtd->mutators  = (val_t *)gc_alloc(nfields * sizeof(val_t));
     for (uint32_t i = 0; i < nfields; i++) { rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE; }
     for (uint32_t i = 0; i < nparent; i++) rtd->field_names[i] = parent->field_names[i];
     val_t f = av[1];
@@ -3206,7 +3206,7 @@ static val_t prim_object_size(int ac, val_t *av, void *ud) {
 
 static val_t prim_values(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==1) return av[0];
-    Values *mv=(Values *)gc_alloc_obj(sizeof(Values)+(size_t)ac*sizeof(val_t));
+    Values *mv=(Values *)gc_alloc(sizeof(Values)+(size_t)ac*sizeof(val_t));
     mv->hdr.type=T_VALUES; mv->hdr.flags=0; mv->count=(uint32_t)ac;
     for(int i=0;i<ac;i++) mv->vals[i]=av[i];
     return vptr(mv);
@@ -3257,7 +3257,7 @@ static val_t prim_features(int ac, val_t *av, void *ud) {
 static val_t prim_floor_div(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t q=num_floor_quotient(av[0],av[1]), r2=num_floor_remainder(av[0],av[1]);
-    Values *mv=(Values *)gc_alloc_obj(sizeof(Values)+2*sizeof(val_t));
+    Values *mv=(Values *)gc_alloc(sizeof(Values)+2*sizeof(val_t));
     mv->hdr.type=T_VALUES; mv->hdr.flags=0; mv->count=2; mv->vals[0]=q; mv->vals[1]=r2;
     return vptr(mv);
 }

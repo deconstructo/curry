@@ -334,7 +334,7 @@ static void test_guard(void) {
  * in a debug build. */
 static void test_constant_pool_limit(void) {
     Chunk *ch = chunk_new();
-    ch->constants = (val_t *)gc_alloc_raw_pinned(CHUNK_MAX_CONSTS * sizeof(val_t));
+    ch->constants = (val_t *)gc_alloc(CHUNK_MAX_CONSTS * sizeof(val_t));
     for (int i = 0; i < CHUNK_MAX_CONSTS; i++) ch->constants[i] = V_VOID;
     ch->const_len = ch->const_cap = CHUNK_MAX_CONSTS;
 

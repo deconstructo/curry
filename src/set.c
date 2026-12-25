@@ -544,7 +544,7 @@ static uint32_t rehash_cap(uint32_t cap, uint32_t live) {
 
 static void set_rehash(Set *s) {
     uint32_t new_cap = rehash_cap(s->cap, s->size);
-    val_t *new_bkt   = (val_t *)gc_alloc_raw_pinned(new_cap * sizeof(val_t));
+    val_t *new_bkt   = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     for (uint32_t i = 0; i < new_cap; i++) new_bkt[i] = EMPTY_SLOT;
     uint32_t mask = new_cap - 1;
     for (uint32_t i = 0; i < s->cap; i++) {
@@ -707,8 +707,8 @@ val_t set_sym_diff(val_t a, val_t b) {
 
 static void hash_rehash(Hashtable *h) {
     uint32_t new_cap = rehash_cap(h->cap, h->size);
-    val_t *nk = (val_t *)gc_alloc_raw_pinned(new_cap * sizeof(val_t));
-    val_t *nv = (val_t *)gc_alloc_raw_pinned(new_cap * sizeof(val_t));
+    val_t *nk = (val_t *)gc_alloc(new_cap * sizeof(val_t));
+    val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     for (uint32_t i = 0; i < new_cap; i++) { nk[i]=EMPTY_SLOT; nv[i]=V_VOID; }
     uint32_t mask = new_cap - 1;
     for (uint32_t i = 0; i < h->cap; i++) {

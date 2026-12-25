@@ -246,8 +246,8 @@ static bool sr_match_list(val_t pat_rest, val_t form_rest, val_t literals,
             int npv = scm_list_length(pvlist);
 
             /* Allocate accumulator arrays (in-order, built by prepend then reverse) */
-            val_t *pnames = npv > 0 ? gc_alloc_raw_pinned((size_t)npv * sizeof(val_t)) : NULL;
-            val_t *paccs  = npv > 0 ? gc_alloc_raw_pinned((size_t)npv * sizeof(val_t)) : NULL;
+            val_t *pnames = npv > 0 ? gc_alloc((size_t)npv * sizeof(val_t)) : NULL;
+            val_t *paccs  = npv > 0 ? gc_alloc((size_t)npv * sizeof(val_t)) : NULL;
             int pi = 0;
             for (val_t pv = pvlist; vis_pair(pv); pv = vcdr(pv), pi++) {
                 pnames[pi] = vcar(pv);
@@ -1373,7 +1373,7 @@ static val_t sr_compile_fn(int ac, val_t *av, void *ud) {
     }
     compiled = scm_reverse(compiled);
 
-    SyntaxRulesData *sr = gc_alloc_raw_pinned(sizeof(SyntaxRulesData));
+    SyntaxRulesData *sr = gc_alloc(sizeof(SyntaxRulesData));
     sr->literals = literals;
     sr->rules    = compiled;
     sr->ellipsis = ellipsis;
@@ -1386,7 +1386,7 @@ static val_t sr_compile_fn(int ac, val_t *av, void *ud) {
     sr->local_macros = sr_get_current_local_macros();
     sr->local_vars   = sr_get_current_local_vars();
 
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name     = "syntax-rules-transformer";
     p->min_args = 1; p->max_args = 1;
@@ -1441,7 +1441,7 @@ val_t sr_rebuild_syntax_env(val_t literals, val_t rules, val_t ellipsis, val_t d
     if (!vis_symbol(ellipsis))
         scm_raise(V_FALSE, "%%rebuild-syntax-rules: ellipsis must be a symbol");
 
-    SyntaxRulesData *sr = gc_alloc_raw_pinned(sizeof(SyntaxRulesData));
+    SyntaxRulesData *sr = gc_alloc(sizeof(SyntaxRulesData));
     sr->literals = literals;
     sr->rules    = rules;
     sr->ellipsis = ellipsis;
@@ -1465,7 +1465,7 @@ val_t sr_rebuild_syntax_env(val_t literals, val_t rules, val_t ellipsis, val_t d
     sr->local_macros = V_NIL;
     sr->local_vars   = V_NIL;
 
-    Primitive *p = CURRY_NEW_PINNED(Primitive);
+    Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name     = "syntax-rules-transformer";
     p->min_args = 1; p->max_args = 1;
@@ -1527,7 +1527,7 @@ void syntax_rules_register(val_t env) {
      * sr_compile_fn, which returns a T_PRIMITIVE transformer.  That primitive
      * self-evaluates (non-pair heap object), so define-syntax receives it
      * directly and wraps it in its own T_SYNTAX struct. */
-    Primitive *compile_prim = CURRY_NEW_PINNED(Primitive);
+    Primitive *compile_prim = CURRY_NEW(Primitive);
     compile_prim->hdr.type = T_PRIMITIVE; compile_prim->hdr.flags = 0;
     compile_prim->name     = "syntax-rules-compile";
     compile_prim->min_args = 1; compile_prim->max_args = 1;
@@ -1540,7 +1540,7 @@ void syntax_rules_register(val_t env) {
 
     env_define(env, sym_intern_cstr("syntax-rules"), vptr(syn));
 
-    Primitive *rebuild_prim = CURRY_NEW_PINNED(Primitive);
+    Primitive *rebuild_prim = CURRY_NEW(Primitive);
     rebuild_prim->hdr.type = T_PRIMITIVE; rebuild_prim->hdr.flags = 0;
     rebuild_prim->name     = "%rebuild-syntax-rules";
     rebuild_prim->min_args = 3; rebuild_prim->max_args = 4;

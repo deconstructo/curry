@@ -30,86 +30,72 @@
 #include <string.h>
 #include <pthread.h>
 
-/*
- * GC classification for moving collectors (see docs/archive/gc-moving-design.md §3).
- * No current collector moves objects; the tags record which types could
- * move under a future one:
- *
- *   GC:MOVE  — may live in the nursery/semispace; only referenced via val_t.
- *   GC:PIN   — always in Boehm; raw C pointer from outside GC, or OS resource,
- *              or GMP/MPFR internal pointer.  Address never changes.
- *   GC:PIN val_t: <fields>  — pinned AND contains val_t fields that point into
- *              the moveable heap; scan_pinned_object() MUST handle this type.
- *
- * Every type must be assigned to exactly one class.  When in doubt, PIN.
- * Allocation macros must match: CURRY_NEW → MOVE, CURRY_NEW_PINNED → PIN.
- */
 
 /* ---- Object type tags ---- */
 typedef enum {
-    T_PAIR          =  1,  /* GC:MOVE */
-    T_VECTOR        =  2,  /* GC:MOVE */
-    T_STRING        =  3,  /* GC:MOVE */
-    T_SYMBOL        =  4,  /* GC:PIN  — interned; pointer equality is identity */
-    T_FLONUM        =  5,  /* GC:MOVE */
-    T_BIGNUM        =  6,  /* GC:PIN  — GMP mpz_t internal limb pointer */
-    T_RATIONAL      =  7,  /* GC:PIN  — GMP mpq_t internal limb pointer */
-    T_COMPLEX       =  8,  /* GC:MOVE */
-    T_QUATERNION    =  9,  /* GC:MOVE */
-    T_OCTONION      = 10,  /* GC:MOVE */
-    T_BYTEVECTOR    = 11,  /* GC:MOVE */
-    T_PORT          = 12,  /* GC:PIN  — OS file descriptor */
+    T_PAIR          =  1,
+    T_VECTOR        =  2,
+    T_STRING        =  3,
+    T_SYMBOL        =  4,  /* interned; pointer equality is identity */
+    T_FLONUM        =  5,
+    T_BIGNUM        =  6,  /* GMP mpz_t internal limb pointer */
+    T_RATIONAL      =  7,  /* GMP mpq_t internal limb pointer */
+    T_COMPLEX       =  8,
+    T_QUATERNION    =  9,
+    T_OCTONION      = 10,
+    T_BYTEVECTOR    = 11,
+    T_PORT          = 12,  /* OS file descriptor */
     T_CLOSURE       = 13,  /* unused since the tree-walker was deleted (B2); the number stays reserved */
-    T_PRIMITIVE     = 14,  /* GC:PIN  — function pointer, no heap data */
-    T_CONTINUATION  = 15,  /* GC:PIN val_t: result — setjmp buffer cannot move */
-    T_ACTOR         = 16,  /* GC:PIN val_t: closure, name — POSIX thread reference */
-    T_MAILBOX       = 17,  /* GC:PIN val_t: q.msgs[] — mutex/condvar inside */
-    T_SET           = 18,  /* GC:MOVE — buckets[] is GC_MALLOC, scanned in place */
-    T_HASHTABLE     = 19,  /* GC:MOVE — keys[]/vals[] are GC_MALLOC, scanned in place */
-    T_RECORD_TYPE   = 20,  /* GC:PIN — Record.rtd is a raw C ptr; must not move */
-    T_RECORD        = 21,  /* GC:MOVE */
-    T_MODULE        = 22,  /* GC:PIN val_t: name, exports — module registry holds raw Module* */
-    T_ENV           = 23,  /* GC:PIN val_t: vals[] — eval.c holds raw EnvFrame* */
-    T_VALUES        = 24,  /* GC:MOVE */
-    T_SYNTAX        = 25,  /* GC:MOVE */
-    T_ERROR         = 26,  /* GC:MOVE */
-    T_PROMISE       = 27,  /* GC:MOVE */
-    T_PARAMETER     = 28,  /* GC:MOVE — dynamic parameter (make-parameter) */
-    T_SYMVAR        = 29,  /* GC:MOVE — symbolic unknown (a variable in an expression) */
-    T_SYMEXPR       = 30,  /* GC:MOVE — symbolic compound expression */
-    T_QUANTUM       = 31,  /* GC:MOVE — quantum superposition of values */
-    T_SURREAL       = 32,  /* GC:MOVE — surreal number (Hahn-series form) */
-    T_MULTIVECTOR   = 33,  /* GC:MOVE — Clifford algebra element in Cl(p,q,r) */
-    T_TRACED        = 34,  /* GC:MOVE — procedure wrapped with trace instrumentation */
-    T_MATRIX        = 35,  /* GC:MOVE — 2D matrix of doubles (row-major) */
-    T_TENSOR        = 36,  /* GC:MOVE — N-dimensional tensor of doubles (row-major) */
-    T_F64VEC        = 37,  /* GC:MOVE — typed flat double[] */
-    T_SYMFN         = 38,  /* GC:MOVE — symbolic unknown function */
-    T_UP            = 39,  /* GC:MOVE — contravariant up-tuple */
-    T_DOWN          = 40,  /* GC:MOVE — covariant down-tuple */
-    T_BCCLOSURE     = 41,  /* GC:PIN val_t: jit_val — vm.c frames hold raw BcClosure* */
-    T_TVAR          = 42,  /* GC:PIN val_t: value — mutex/condvar inside */
-    T_CHANNEL       = 43,  /* GC:PIN val_t: buf[] — mutex/condvar inside */
-    T_JITCLOSURE    = 44,  /* GC:PIN  — JIT native code page cannot move */
-    T_SPINOR        = 45,  /* GC:MOVE — Weyl/Dirac/Majorana spinor */
-    T_CONDITION     = 46,  /* GC:MOVE — CL-style condition object */
-    T_RESTART       = 47,  /* GC:MOVE — named restart */
-    T_CPTR          = 48,  /* GC:MOVE — opaque user void* (not a GC pointer) */
-    T_FOREIGN_LIB   = 49,  /* GC:PIN val_t: path — dlopen handle inside */
-    T_FOREIGN_FN    = 50,  /* GC:PIN val_t: arg_tags, ret_tag — libffi CIF inside */
-    T_MPFR          = 51,  /* GC:PIN  — MPFR mpfr_t internal pointer */
-    T_INTERVAL      = 52,  /* GC:MOVE — lo/hi are val_t (the MPFR values they point to are pinned) */
-    T_CHUNK         = 53,  /* GC:PIN val_t: constants[], src_lambda — BcClosure.chunk is raw ptr */
+    T_PRIMITIVE     = 14,  /* function pointer, no heap data */
+    T_CONTINUATION  = 15,  /* holds a setjmp buffer */
+    T_ACTOR         = 16,  /* POSIX thread reference */
+    T_MAILBOX       = 17,  /* mutex/condvar inside */
+    T_SET           = 18,  /* buckets[] is GC_MALLOC, scanned in place */
+    T_HASHTABLE     = 19,  /* keys[]/vals[] are GC_MALLOC, scanned in place */
+    T_RECORD_TYPE   = 20,  /* Record.rtd is a raw C pointer to it */
+    T_RECORD        = 21,
+    T_MODULE        = 22,  /* module registry holds raw Module* */
+    T_ENV           = 23,  /* eval.c holds raw EnvFrame* */
+    T_VALUES        = 24,
+    T_SYNTAX        = 25,
+    T_ERROR         = 26,
+    T_PROMISE       = 27,
+    T_PARAMETER     = 28,  /* dynamic parameter (make-parameter) */
+    T_SYMVAR        = 29,  /* symbolic unknown (a variable in an expression) */
+    T_SYMEXPR       = 30,  /* symbolic compound expression */
+    T_QUANTUM       = 31,  /* quantum superposition of values */
+    T_SURREAL       = 32,  /* surreal number (Hahn-series form) */
+    T_MULTIVECTOR   = 33,  /* Clifford algebra element in Cl(p,q,r) */
+    T_TRACED        = 34,  /* procedure wrapped with trace instrumentation */
+    T_MATRIX        = 35,  /* 2D matrix of doubles (row-major) */
+    T_TENSOR        = 36,  /* N-dimensional tensor of doubles (row-major) */
+    T_F64VEC        = 37,  /* typed flat double[] */
+    T_SYMFN         = 38,  /* symbolic unknown function */
+    T_UP            = 39,  /* contravariant up-tuple */
+    T_DOWN          = 40,  /* covariant down-tuple */
+    T_BCCLOSURE     = 41,  /* vm.c frames hold raw BcClosure* */
+    T_TVAR          = 42,  /* mutex/condvar inside */
+    T_CHANNEL       = 43,  /* mutex/condvar inside */
+    T_JITCLOSURE    = 44,  /* JIT native code page cannot move */
+    T_SPINOR        = 45,  /* Weyl/Dirac/Majorana spinor */
+    T_CONDITION     = 46,  /* CL-style condition object */
+    T_RESTART       = 47,  /* named restart */
+    T_CPTR          = 48,  /* opaque user void* (not a GC pointer) */
+    T_FOREIGN_LIB   = 49,  /* dlopen handle inside */
+    T_FOREIGN_FN    = 50,  /* libffi CIF inside */
+    T_MPFR          = 51,  /* MPFR mpfr_t internal pointer */
+    T_INTERVAL      = 52,  /* lo/hi are val_t (MPFR values) */
+    T_CHUNK         = 53,  /* BcClosure.chunk is raw ptr */
     /* 54 was T_UPVALUE, removed with flat closures (2026-12); free for reuse */
-    T_TYPEDVEC      = 55,  /* GC:MOVE — SRFI-4 typed vector (u8/s8/u16/s16/u32/s32/u64/s64/f32/f64);
+    T_TYPEDVEC      = 55,  /* SRFI-4 typed vector (u8/s8/u16/s16/u32/s32/u64/s64/f32/f64);
                                one shared struct for all 9 kinds, not 9 separate types -- see
                                TV_KIND_* in object.h and modules/typedvec/typedvec.c. Distinct
                                from the existing T_F64VEC (a separate, math/BLAS-flavored
                                module with its own different operation set) -- deliberately not
                                unified with it, to avoid destabilizing that already-shipped API. */
-    T_FOREIGN_CALLBACK = 56, /* GC:PIN val_t: proc, arg_tags, ret_tag — libffi closure inside */
-    T_FFI_STRUCT_TYPE  = 57, /* GC:PIN val_t: field_tags — libffi struct ffi_type inside */
-    T_SYNTAX_OBJ       = 58, /* GC:MOVE val_t: name — an identifier introduced by a syntax-case template (src/syntax_case.c) */
+    T_FOREIGN_CALLBACK = 56, /* libffi closure inside */
+    T_FFI_STRUCT_TYPE  = 57, /* libffi struct ffi_type inside */
+    T_SYNTAX_OBJ       = 58, /* an identifier introduced by a syntax-case template (src/syntax_case.c) */
 } ObjType;
 
 /*
@@ -779,9 +765,8 @@ typedef struct {
  * whether that's still true. `freed` guards against a double
  * ffi_closure_free.
  *
- * GC:PIN alone (CURRY_NEW_PINNED) only means non-moving under a future
- * moving collector -- under Boehm it's an ORDINARY COLLECTIBLE allocation
- * (gc_alloc_pinned is GC_MALLOC; see gc.h). It does NOT make this struct immortal, and nothing
+ * CURRY_NEW is an ORDINARY COLLECTIBLE allocation (gc_alloc is
+ * GC_MALLOC; see gc.h). It does NOT make this struct immortal, and nothing
  * outside curry's own GC-managed heap keeps a bare C function pointer
  * (the only thing handed to the C library) reachable from Boehm's
  * perspective. `gc_root_slot` closes that gap explicitly: it points at a

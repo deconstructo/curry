@@ -575,7 +575,7 @@ static inline void vm_maybe_jit(BcClosure *cl) {
 /* ── BcClosure allocation ────────────────────────────────────────────── */
 
 BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
-    BcClosure *cl = (BcClosure *)gc_alloc_pinned(
+    BcClosure *cl = (BcClosure *)gc_alloc(
         sizeof(BcClosure) + (size_t)nupvals * sizeof(val_t));
     cl->hdr.type    = T_BCCLOSURE;
     cl->hdr.flags   = 0;
@@ -909,7 +909,7 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     }
     vm->last_cap = fc;
     vm->cap_low  = vm->frame_count;
-    Continuation *k = CURRY_NEW_PINNED(Continuation);
+    Continuation *k = CURRY_NEW(Continuation);
     k->hdr.type = T_CONTINUATION; k->hdr.flags = 0;
     k->jmpbuf = NULL; k->result = V_VOID; k->full = fc;
     return vptr(k);
@@ -1419,7 +1419,7 @@ static inline val_t open_coded_binary2(Chunk *chunk, uint8_t ci, val_t a, val_t 
 
 /* A box for an assigned, captured variable (#448): a pair used as a cell. */
 static inline val_t vm_make_box(val_t v) {
-    Pair *p = (Pair *)gc_alloc_obj(sizeof(Pair));
+    Pair *p = (Pair *)gc_alloc(sizeof(Pair));
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = v; p->cdr = V_NIL;
     return vptr(p);
@@ -1495,7 +1495,7 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
 static inline val_t open_coded_cons(Chunk *chunk, uint8_t ci, val_t a, val_t b) {
     val_t current = load_global_cached(chunk, ci);
     if (__builtin_expect(vis_prim(current) && as_prim(current)->fn == prim_cons, 1)) {
-        Pair *p = (Pair *)gc_alloc_obj(sizeof(Pair));
+        Pair *p = (Pair *)gc_alloc(sizeof(Pair));
         p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = a; p->cdr = b;
         return vptr(p);
@@ -2614,7 +2614,7 @@ retry_tailg:
              * it was applied as ONE argument, so
              * (call-with-values (lambda () (values)) (lambda () ...))
              * failed with "too many arguments (got 1, need 0)". */
-            Values *mv = (Values *)gc_alloc_obj(sizeof(Values) + (size_t)n * sizeof(val_t));
+            Values *mv = (Values *)gc_alloc(sizeof(Values) + (size_t)n * sizeof(val_t));
             mv->hdr.type = T_VALUES; mv->hdr.flags = 0; mv->count = n;
             val_t *base = vm->sp - n;
             for (int i = 0; i < (int)n; i++) mv->vals[i] = base[i];

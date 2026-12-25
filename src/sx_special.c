@@ -548,7 +548,7 @@ val_t sx_laurent(val_t expr, val_t var, val_t point, int n) {
         single_arr[0] = series_result; nraw = 1; raw_terms = single_arr;
     }
 
-    val_t *terms = (val_t *)gc_alloc_raw_pinned(
+    val_t *terms = (val_t *)gc_alloc(
         (size_t)(nraw) * sizeof(val_t));
     int nterms = 0;
 
@@ -579,7 +579,7 @@ val_t sx_puiseux(val_t expr, val_t var, val_t point, int n, int denom) {
     val_t g   = sx_simplify(sx_substitute(expr, var, sub));
 
     int taylor_n = n * denom;
-    val_t *terms = (val_t *)gc_alloc_raw_pinned(
+    val_t *terms = (val_t *)gc_alloc(
         (size_t)(taylor_n + 1) * sizeof(val_t));
     int nterms = 0;
     val_t fk = g, fact = Q(1);

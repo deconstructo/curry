@@ -36,7 +36,7 @@ static bool  qone(val_t v)  { return num_is_one(v); }
 
 /* Allocate a zeroed coefficient array of length n+1 (degree n). */
 static val_t *poly_alloc(int n) {
-    val_t *c = (val_t *)gc_alloc_raw_pinned((size_t)(n + 1) * sizeof(val_t));
+    val_t *c = (val_t *)gc_alloc((size_t)(n + 1) * sizeof(val_t));
     for (int i = 0; i <= n; i++) c[i] = Q(0);
     return c;
 }
@@ -563,7 +563,7 @@ static val_t *int_divisors(long n, int *count) {
     int cnt = 0;
     for (long i = 1; i * i <= n; i++)
         if (n % i == 0) cnt += (i * i == n) ? 1 : 2;
-    val_t *divs = (val_t *)gc_alloc_raw_pinned((size_t)(2 * cnt) * sizeof(val_t));
+    val_t *divs = (val_t *)gc_alloc((size_t)(2 * cnt) * sizeof(val_t));
     int k = 0;
     for (long i = 1; i * i <= n; i++) {
         if (n % i == 0) {
@@ -581,8 +581,8 @@ static val_t *int_divisors(long n, int *count) {
  */
 static val_t kronecker_find_factor(val_t *p, int dp, val_t var, int fd) {
     int npts = fd + 1;
-    val_t *xs = (val_t *)gc_alloc_raw_pinned((size_t)npts * sizeof(val_t));
-    val_t *ys = (val_t *)gc_alloc_raw_pinned((size_t)npts * sizeof(val_t));
+    val_t *xs = (val_t *)gc_alloc((size_t)npts * sizeof(val_t));
+    val_t *ys = (val_t *)gc_alloc((size_t)npts * sizeof(val_t));
 
     /* Choose evaluation points 0, 1, -1, 2, -2, ... */
     for (int i = 0; i < npts; i++) {
@@ -592,8 +592,8 @@ static val_t kronecker_find_factor(val_t *p, int dp, val_t var, int fd) {
 
     /* Build sets of candidate y-values: divisors of each y_i */
     /* For each combination of divisors (one per point), try Lagrange interpolation */
-    int *div_counts = (int *)gc_alloc_raw_pinned_atomic((size_t)npts * sizeof(int));
-    val_t **divisors = (val_t **)gc_alloc_raw_pinned((size_t)npts * sizeof(val_t *));
+    int *div_counts = (int *)gc_alloc_atomic((size_t)npts * sizeof(int));
+    val_t **divisors = (val_t **)gc_alloc((size_t)npts * sizeof(val_t *));
     for (int i = 0; i < npts; i++) {
         if (!vis_fixnum(ys[i]))
             return Q(1); /* not a machine integer — can't do Kronecker */
@@ -617,7 +617,7 @@ static val_t kronecker_find_factor(val_t *p, int dp, val_t var, int fd) {
     }
 
     /* Try all combinations (limited to avoid combinatorial explosion) */
-    int *idx = (int *)gc_alloc_raw_pinned_atomic((size_t)npts * sizeof(int));
+    int *idx = (int *)gc_alloc_atomic((size_t)npts * sizeof(int));
     memset(idx, 0, (size_t)npts * sizeof(int));
 
     int max_tries = 1;
@@ -625,7 +625,7 @@ static val_t kronecker_find_factor(val_t *p, int dp, val_t var, int fd) {
     if (max_tries > 4096) max_tries = 4096; /* safety limit */
 
     for (int attempt = 0; attempt < max_tries; attempt++) {
-        val_t *cand_ys = (val_t *)gc_alloc_raw_pinned((size_t)npts * sizeof(val_t));
+        val_t *cand_ys = (val_t *)gc_alloc((size_t)npts * sizeof(val_t));
         for (int i = 0; i < npts; i++) cand_ys[i] = divisors[i][idx[i]];
 
         int cd;
@@ -841,11 +841,11 @@ static bool pf_decompose(val_t num_expr, val_t den_expr, val_t var,
     val_t flist = sx_poly_factor(poly_to_expr(cd, dd, var), var);
     int nf = 0;
     for (val_t l = flist; vis_pair(l); l = vcdr(l)) nf++;
-    val_t **F = (val_t **)gc_alloc_raw_pinned((size_t)(nf + 1) * sizeof(val_t *));
-    val_t **G = (val_t **)gc_alloc_raw_pinned((size_t)(nf + 1) * sizeof(val_t *));
-    int *dF = (int *)gc_alloc_raw_pinned_atomic((size_t)(nf + 1) * sizeof(int));
-    int *dG = (int *)gc_alloc_raw_pinned_atomic((size_t)(nf + 1) * sizeof(int));
-    long *M = (long *)gc_alloc_raw_pinned_atomic((size_t)(nf + 1) * sizeof(long));
+    val_t **F = (val_t **)gc_alloc((size_t)(nf + 1) * sizeof(val_t *));
+    val_t **G = (val_t **)gc_alloc((size_t)(nf + 1) * sizeof(val_t *));
+    int *dF = (int *)gc_alloc_atomic((size_t)(nf + 1) * sizeof(int));
+    int *dG = (int *)gc_alloc_atomic((size_t)(nf + 1) * sizeof(int));
+    long *M = (long *)gc_alloc_atomic((size_t)(nf + 1) * sizeof(long));
     int n = 0;
     val_t *P = poly_alloc(0); P[0] = Q(1); int dP = 0;
     for (val_t l = flist; vis_pair(l); l = vcdr(l)) {
@@ -871,7 +871,7 @@ static bool pf_decompose(val_t num_expr, val_t den_expr, val_t var,
     val_t k = kq[0];
     for (int i = 0; i <= drn; i++) rn[i] = num_div(rn[i], k);
 
-    PfTerm *terms = (PfTerm *)gc_alloc_raw_pinned((size_t)(dd + 1) * sizeof(PfTerm));
+    PfTerm *terms = (PfTerm *)gc_alloc((size_t)(dd + 1) * sizeof(PfTerm));
     int nt = 0;
     for (int i = 0; i < n; i++) {
         val_t *E, *er; int dE, der;
@@ -1079,9 +1079,9 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
 
     /* Build augmented matrix [A | b]. Each item is an equation (= lhs rhs) or
      * an expression meaning expr = 0. */
-    val_t **mat = (val_t **)gc_alloc_raw_pinned((size_t)m * sizeof(val_t *));
+    val_t **mat = (val_t **)gc_alloc((size_t)m * sizeof(val_t *));
     for (int i = 0; i < m; i++) {
-        mat[i] = (val_t *)gc_alloc_raw_pinned((size_t)(n + 1) * sizeof(val_t));
+        mat[i] = (val_t *)gc_alloc((size_t)(n + 1) * sizeof(val_t));
         for (int j = 0; j <= n; j++) mat[i][j] = Q(0);
     }
 
@@ -1122,9 +1122,9 @@ val_t sx_solve_system(val_t eqs, val_t vars) {
         if (m != n || n > SYS_SYMBOLIC_MAX) return V_FALSE;
         val_t det = sys_det(mat, n, 0, 0);
         if (sys_zero(det)) return V_FALSE;
-        val_t **t = (val_t **)gc_alloc_raw_pinned((size_t)n * sizeof(val_t *));
+        val_t **t = (val_t **)gc_alloc((size_t)n * sizeof(val_t *));
         for (int i = 0; i < n; i++) {
-            t[i] = (val_t *)gc_alloc_raw_pinned((size_t)n * sizeof(val_t));
+            t[i] = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
             for (int j = 0; j < n; j++) t[i][j] = mat[i][j];
         }
         val_t out = V_NIL;
@@ -1226,7 +1226,7 @@ static void gb_spend_on(Gb *gb, val_t c) {
 
 static GbPoly gb_alloc(int n) {
     if (n > GB_TERMS) gb_too_large();
-    GbPoly p = { (GbTerm *)gc_alloc_raw_pinned((size_t)(n ? n : 1) * sizeof(GbTerm)), n };
+    GbPoly p = { (GbTerm *)gc_alloc((size_t)(n ? n : 1) * sizeof(GbTerm)), n };
     memset(p.t, 0, (size_t)(n ? n : 1) * sizeof(GbTerm));
     return p;
 }
@@ -1394,7 +1394,7 @@ static GbPoly gb_reduce(Gb *gb, GbPoly f, const GbPoly *G, const bool *live, int
 }
 
 static val_t gb_to_expr(const Gb *gb, GbPoly p) {
-    val_t *terms = (val_t *)gc_alloc_raw_pinned((size_t)p.n * sizeof(val_t));
+    val_t *terms = (val_t *)gc_alloc((size_t)p.n * sizeof(val_t));
     for (int i = 0; i < p.n; i++) {
         val_t c = gb->inexact ? num_make_float(num_to_double(p.t[i].c)) : p.t[i].c;
         val_t m = V_VOID;
@@ -1410,7 +1410,7 @@ static val_t gb_to_expr(const Gb *gb, GbPoly p) {
 }
 
 val_t sx_groebner(val_t polys, val_t vars_list) {
-    Gb gb = { (val_t *)gc_alloc_raw_pinned(GB_VARS * sizeof(val_t)), 0, false, 0 };
+    Gb gb = { (val_t *)gc_alloc(GB_VARS * sizeof(val_t)), 0, false, 0 };
     for (val_t v = vars_list; vis_pair(v); v = vcdr(v)) {
         if (gb.nvars == GB_VARS) scm_raise(V_FALSE, "groebner: at most %d variables", GB_VARS);
         if (!vis_symvar(vcar(v))) scm_raise(V_FALSE, "groebner: not a symbolic variable");
@@ -1420,7 +1420,7 @@ val_t sx_groebner(val_t polys, val_t vars_list) {
 
     if (scm_list_length(polys) < 0) scm_raise(V_FALSE, "groebner: the polynomials must be a list");
 
-    GbPoly *G = (GbPoly *)gc_alloc_raw_pinned(GB_BASIS * sizeof(GbPoly));
+    GbPoly *G = (GbPoly *)gc_alloc(GB_BASIS * sizeof(GbPoly));
     int ng = 0;
     for (val_t p = polys; vis_pair(p); p = vcdr(p)) {
         GbPoly f = gb_from_expr(&gb, vcar(p));
@@ -1458,7 +1458,7 @@ val_t sx_groebner(val_t polys, val_t vars_list) {
         for (int j = 0; j < ng; j++)
             if (i != j && live[j] && gb_divides(G[j], G[i].t[0].d)) { live[i] = false; break; }
 
-    GbTerm *order = (GbTerm *)gc_alloc_raw_pinned(GB_BASIS * sizeof(GbTerm));
+    GbTerm *order = (GbTerm *)gc_alloc(GB_BASIS * sizeof(GbTerm));
     int n = 0;
     for (int i = 0; i < ng; i++) {
         if (!live[i]) continue;
@@ -1504,7 +1504,7 @@ static val_t replace_in(val_t e, val_t *from, val_t *to, int n) {
     }
     if (!vis_symexpr(e)) return e;
     SymExpr *se = as_symexpr(e);
-    val_t *args = (val_t *)gc_alloc_raw_pinned((size_t)se->nargs * sizeof(val_t));
+    val_t *args = (val_t *)gc_alloc((size_t)se->nargs * sizeof(val_t));
     bool changed = false;
     for (uint32_t i = 0; i < se->nargs; i++) {
         args[i] = replace_in(se->args[i], from, to, n);
@@ -1531,9 +1531,9 @@ void sx_unknowns_hide(SxUnknowns *u, val_t *exprs, int nexprs, val_t *unknowns) 
                                "not a sum, product or power");
         if (u->n == UNKNOWNS_MAX) scm_raise(V_FALSE, "too many unknowns");
         if (!u->from) {
-            u->from = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
-            u->to   = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
-            u->orig = (val_t *)gc_alloc_raw_pinned(UNKNOWNS_MAX * sizeof(val_t));
+            u->from = (val_t *)gc_alloc(UNKNOWNS_MAX * sizeof(val_t));
+            u->to   = (val_t *)gc_alloc(UNKNOWNS_MAX * sizeof(val_t));
+            u->orig = (val_t *)gc_alloc(UNKNOWNS_MAX * sizeof(val_t));
         }
         char name[32];
         snprintf(name, sizeof name, " unknown%d", u->n);   /* no source symbol begins with a space unbarred */

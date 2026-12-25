@@ -172,7 +172,7 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
         }
         /* The function takes its closure as an argument, so one
          * T_JITCLOSURE without captures serves every closure of the chunk. */
-        JitClosure *jc = (JitClosure *)gc_alloc_pinned(sizeof(JitClosure));
+        JitClosure *jc = (JitClosure *)gc_alloc(sizeof(JitClosure));
         jc->hdr.type  = T_JITCLOSURE;
         jc->hdr.flags = JITC_BYTECODE;
         jc->hdr.fwd   = 0;
