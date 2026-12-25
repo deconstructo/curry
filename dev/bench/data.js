@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798098273967,
+  "lastUpdate": 1798191419795,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -37845,6 +37845,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 70.078,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "deconstructo",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "38c4c4e2948883cbd364dddf6a0f0e6d05047843",
+          "message": "Merge pull request #949 from deconstructo/fix/846-record-field-names-vector\n\nr6rs: record-type-field-names returns a vector of the type's own fields",
+          "timestamp": "2026-12-25T20:36:15+11:00",
+          "tree_id": "680f321ad1eecc4d88d24ad493b4e5b9d4f7f3e8",
+          "url": "https://github.com/deconstructo/curry/commit/38c4c4e2948883cbd364dddf6a0f0e6d05047843"
+        },
+        "date": 1798191417753,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 15.177,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 4.676,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 135.495,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 130.727,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 51.34,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 70.123,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 60.612,
             "unit": "ms"
           }
         ]
