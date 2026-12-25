@@ -111,7 +111,7 @@ Measured 2026-12-25, `main` at 1ed20143, Release with `BUILD_LLVM=ON` and `BUILD
 
 This corrects `flat-closures-2026-12-21.md` section 7.2, which gives 8.37×: that figure was divided by the upstream `results.Chez` file, which was measured on another machine (#941). The saved results of that run give 11.9×.
 
-Kaappi on the same machine and suite: section 10.
+Kaappi on the same machine and suite: section 10 (about 3× slower than curry overall, up to 7× faster on calls with fixnums).
 
 The kinds of work, from the architecture note, still apply: calls and fixnum arithmetic about 15×, allocation about 14×, floating point about 10×, `call/cc` about 120×, the C-side work (bignums, strings, the reader) near Chez.
 
@@ -272,9 +272,22 @@ The gate already shows one result that 2.0 must change: `alias-akkadian` takes 7
 
 ## 10. Kaappi on the same machine
 
-*To be filled in when the run of 2026-12-25 completes: r7rs-benchmarks, Kaappi 0.27.1 (ReleaseSafe, as shipped) native and VM, against local Chez and curry.*
+Measured 2026-12-25: r7rs-benchmarks, one run each, from the internal disk. Kaappi 0.27.1 at e911ed7b, built with Zig 0.16.0 as ReleaseSafe (the build its releases use), native (`kaappi compile`) and VM. Curry `main` 1ed20143, Release, LLVM and FFI on. Divided by local Chez 10.4.1.
 
-Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–49 s, Kaappi VM 175 s. Kaappi native crashed on `fibc` (`call/cc`).
+**Geometric mean over the 48 benchmarks that all three finished: curry 9.98×, Kaappi native 27.8×, Kaappi VM 36.8× Chez.**
+
+Kaappi native did not finish 8 benchmarks (`compiler`, `dynamic`, `equal`, `mazefun`, `scheme`: compile errors; `fibc`, `maze`, `parsing`: crashes); the VM did not finish 2 (`ack`, `parsing`: crashes). Curry finished all 57.
+
+| Group | Benchmarks (curry / Kaappi native, × Chez) | Reading |
+|---|---|---|
+| Calls with fixnums, known procedures | `fib` 14.5 / 2.4, `tak` 14.2 / 5.3, `ack` 48.0 / 7.0, `tail` 5.0 / 1.2, `ntakl` 13.1 / 12.5, `ctak` 110 / 81 | Kaappi native wins, by up to 7×: direct calls with guaranteed tail calls and inline fixnum operations. This is W1 and W3 of the architecture note, and phase 3's target. |
+| Allocation, lists, vectors | `nqueens` 10.7 / 59.9, `destruc` 11.5 / 88.8, `puzzle` 13.9 / 92.2, `array1` 5.0 / 30.2, `sum` 6.1 / 80.2 | Curry is 4–13× faster. Kaappi's native times are close to its VM times here: its compiler handles only part of these programs. |
+| Floating point | `fibfp` 9.3 / 11.0, `sumfp` 8.7 / 18.6, `mbrot` 4.5 / 11.3, `fft` 6.9 / 14.5, `pnpoly` 7.3 / 22.7, `ray` 11.1 / 13.3 | Curry is faster on every one, although Kaappi never allocates a flonum (NaN-boxing). NaN-boxing alone does not win; unboxing in the compiler (D1 = B, phase 3) is the route. D1 stands. |
+| Bignums, strings, I/O | `pi` 0.9 / 214, `chudnovsky` 3.1 / 154, `string` 0.4 / 8.3, `read1` 5.1 / 4.1, `cat` 12.6 / 11.6 | GMP keeps curry at or ahead of Chez; Kaappi's own bignums are far behind. |
+
+ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 55.9 s (28% faster). The ReleaseFast build had no runtime library for native compiling, so native code was not compared; the conclusions do not change.
+
+**What this means for the plan.** Kaappi is a source of designs, not a speed target: its native call path shows what phase 3 should do for call-heavy code, and its collector's debugging tools are worth copying (section 7). Its overall speed is about 3× behind curry's, and curry's own target remains Chez.
 
 ## 11. Decisions for Scáth
 
@@ -283,7 +296,7 @@ Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–
 - *B. 4 low tag bits, headerless pairs and flonums in typed segments (Chez's approach; section 6.1).* For: the type tests that dominate list and float code need no memory read; pairs and flonums 16 bytes; flonums unboxed in compiled loops by the compiler. Against: every place that tests a type by reading `Hdr.type` for pairs and flonums changes (mostly behind macros already); fixnums become 63 or 62 bits depending on the layout chosen.
 - *C. NaN-boxing (Kaappi's approach).* For: no flonum ever allocates, in every tier, with no compiler work. Against: fixnums shrink to 48 bits or so, so exact integer code (the CAS, sexagesimal arithmetic, rationals) promotes to bignums much sooner; a pointer has only 48 bits; tags for pairs must live in the high bits.
 - *Assessment: B.* It gives most of C's float gain in compiled code without narrowing fixnums, which the exact-arithmetic side of curry uses heavily. Kaappi's float results (section 10) are the test of this: if Kaappi native is far ahead of curry on `fibfp`, `sumfp`, `nbody`, `mbrot` and `fft` only because of NaN-boxing, the assessment should be revisited before phase 1.
-- **Decided 2026-12-25 (Scáth): B.** Section 10's float results are still reported against it; the decision stands unless Scáth reopens it.
+- **Decided 2026-12-25 (Scáth): B.** Section 10 supports it: curry is already faster than Kaappi native on every float benchmark, so nothing there argues for NaN-boxing.
 
 **D2. The C interface for modules.**
 - *A. Modules may keep including internal headers.* For: no work now. Against: every layout change breaks them again; packages cannot promise compatibility.
