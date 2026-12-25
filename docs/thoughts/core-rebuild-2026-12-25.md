@@ -147,7 +147,7 @@ Generic arithmetic becomes: two fixnums, inline with an overflow check; two flon
 
 ### 6.2 Objects and memory
 
-The collector is the one in `step4-own-collector-design-2026-12-22.md`, with two changes that follow from 6.1:
+The collector is the one in `step4-own-collector-design-2026-12-22.md`, revised for step 3 in `own-collector-design-2026-12-26.md`, with two changes that follow from 6.1:
 - **Typed segments.** A segment holds one size class and one kind; for pairs and flonums the kind is the type, so they need no header. The conservative marker learns an object's type from its segment.
 - **No `fwd`, no `GC_FORWARDED`, no move/pin classes.** The collector never moves objects, so the `GC:MOVE`/`GC:PIN` comments in `src/object.h`, `CURRY_NEW_PINNED` (44 uses) and the forwarding word all go.
 
