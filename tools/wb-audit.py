@@ -608,10 +608,10 @@ def record_flows(fn, nodes, fi):
             elif ls.kind == K.MEMBER_REF_EXPR and ls.referenced is not None:
                 o = origin(r, fi)
                 add_sym(('F', ls.referenced.get_usr()), o)
-                if 'scratch' in o:
-                    owner = list(ls.get_children())
-                    if owner and is_object_struct(raw_pointee(strip(owner[0]).type) or raw_pointee(owner[0].type)):
-                        SCRATCH_IN_OBJECT.append((c, text(c)[:100]))
+                owner = list(ls.get_children())
+                if owner and is_object_struct(raw_pointee(strip(owner[0]).type) or raw_pointee(owner[0].type)):
+                    OBJECT_FIELD_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
+                                                text(c)[:100], o))
             elif ls.kind == K.DECL_REF_EXPR and ls.referenced is not None and not is_local_var(ls.referenced) \
                     and ls.referenced.kind == K.VAR_DECL:
                 add_sym(('G', ls.referenced.get_usr()), origin(r, fi))
@@ -647,7 +647,7 @@ def init_list_flows(c, fi):
         i += 1
 
 
-SCRATCH_IN_OBJECT = []
+OBJECT_FIELD_STORES = []   # (where, text, atoms): pointers stored in an object's field
 
 
 def resolve(atoms):
@@ -837,12 +837,11 @@ for r in bad:
     print('%s:%d: store into %s without the write barrier: %s = %s'
           % (r['file'], r['line'], where, r['lhs'] or '(macro)', r['rhs']))
 seen_sio = set()
-for c, t in SCRATCH_IN_OBJECT:
-    k = (c.location.file.name, c.location.line)
-    if k in seen_sio:
+for k, t, atoms in OBJECT_FIELD_STORES:
+    if k in seen_sio or k[0] in SKIP_FILES or 'scratch' not in resolve(atoms):
         continue
     seen_sio.add(k)
-    print('%s:%d: scratch memory stored in an object: %s' % (os.path.relpath(k[0], root), k[1], t))
+    print('%s:%d: scratch memory stored in an object: %s' % (k[0], k[1], t))
 for r in sorted((r for r in results if r['cat'] == 'U' and not r['fresh']), key=lambda r: (r['file'], r['line'])):
     print('%s:%d: cannot tell what memory this store writes (%s): %s = %s'
           % (r['file'], r['line'], ' '.join(r['mem']), r['lhs'] or '(macro)', r['rhs']))
