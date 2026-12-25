@@ -201,7 +201,7 @@ Continuations in 2.0 keep today's VM-frame copying (complete since 2026-12-20). 
 
 Today about half the C modules use only the public `include/curry.h` (an opaque `curry_val`, constructors, predicates, accessors) and half include internal headers (`object.h`, `vm.h`, `eval.h`, `gc.h`). Every layout change in this note breaks the second half.
 
-Target (D2, option B, decided 2026-12-25): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x.
+Target (D2, option B, decided 2026-12-25): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x. What the modules use today, and what `curry.h` must add: `phase1-module-interface-survey-2026-12-25.md`.
 
 ### 6.8 Packages and modules
 
