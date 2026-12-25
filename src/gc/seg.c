@@ -64,22 +64,29 @@ SegDesc *seg_lookup(uintptr_t a) {
     return atomic_load_explicit(&l2[(a >> SEG_SHIFT) & (L2_N - 1)], memory_order_acquire);
 }
 
-/* Enter d (or NULL) for every segment of [base, base + span). Caller holds
- * seg_lock. False if a second-level array cannot be mapped; entries set so
- * far stay, and the caller removes them. */
-static bool table_set(uintptr_t base, size_t span, SegDesc *d) {
+/* Map the second-level arrays that [base, base + span) needs. Caller holds
+ * seg_lock. False if one cannot be mapped; the ones mapped stay (they are
+ * never freed, and an empty one is harmless). Done before table_set, so that
+ * a segment is never entered in part and then withdrawn while a lock-free
+ * seg_lookup may have seen it. */
+static bool table_reserve(uintptr_t base, size_t span) {
     for (uintptr_t s = base; s < base + span; s += SEG_SIZE) {
         size_t i1 = s >> (SEG_SHIFT + L2_BITS);
-        SegEntry *l2 = atomic_load_explicit(&seg_l1[i1], memory_order_relaxed);
-        if (!l2) {
-            if (!d) continue;
-            l2 = map_zero(L2_N * sizeof(SegEntry));
-            if (!l2) return false;
-            atomic_store_explicit(&seg_l1[i1], l2, memory_order_release);
-        }
-        atomic_store_explicit(&l2[(s >> SEG_SHIFT) & (L2_N - 1)], d, memory_order_release);
+        if (atomic_load_explicit(&seg_l1[i1], memory_order_relaxed)) continue;
+        SegEntry *l2 = map_zero(L2_N * sizeof(SegEntry));
+        if (!l2) return false;
+        atomic_store_explicit(&seg_l1[i1], l2, memory_order_release);
     }
     return true;
+}
+
+/* Enter d (or NULL) for every segment of [base, base + span). Caller holds
+ * seg_lock, and table_reserve succeeded for the range when it was entered. */
+static void table_set(uintptr_t base, size_t span, SegDesc *d) {
+    for (uintptr_t s = base; s < base + span; s += SEG_SIZE) {
+        SegEntry *l2 = atomic_load_explicit(&seg_l1[s >> (SEG_SHIFT + L2_BITS)], memory_order_relaxed);
+        if (l2) atomic_store_explicit(&l2[(s >> SEG_SHIFT) & (L2_N - 1)], d, memory_order_release);
+    }
 }
 
 /* ── Size classes ───────────────────────────────────────────────────────── */
@@ -113,7 +120,7 @@ unsigned seg_class_for(size_t n)    { return class_of[(n + SEG_ALIGN - 1) / SEG_
 /* ── Init ───────────────────────────────────────────────────────────────── */
 
 static pthread_once_t seg_once = PTHREAD_ONCE_INIT;
-static bool seg_ok;
+static bool seg_ok;       /* set once by seg_init_once; read after seg_init */
 
 static void seg_init_once(void) {
     long page = sysconf(_SC_PAGESIZE);
@@ -132,10 +139,14 @@ bool seg_init(void) {
 /* ── Segments ───────────────────────────────────────────────────────────── */
 
 static SegDesc *seg_new(SegKind kind, size_t span, size_t obj_size, unsigned cls) {
+    if (!seg_ok) return NULL;                     /* seg_init not done, or failed */
     SegDesc *d = calloc(1, sizeof *d);
     if (!d) return NULL;
     void *mem = map_aligned(span);
     if (!mem) { free(d); return NULL; }
+    /* The table covers 48-bit addresses; a kernel with larger ones (5-level
+     * paging, 52-bit arm64) may return memory above them if asked to. */
+    if (((uintptr_t)mem + span - 1) >> SEG_ADDR_BITS) { munmap(mem, span); free(d); return NULL; }
     d->base     = (uintptr_t)mem;
     d->span     = span;
     d->obj_size = obj_size;
@@ -149,8 +160,8 @@ static SegDesc *seg_new(SegKind kind, size_t span, size_t obj_size, unsigned cls
         d->recip = (uint32_t)((((uint64_t)1 << 32) + obj_size - 1) / obj_size);
     }
     pthread_mutex_lock(&seg_lock);
-    bool ok = table_set(d->base, span, d);
-    if (!ok) table_set(d->base, span, NULL);
+    bool ok = table_reserve(d->base, span);
+    if (ok) table_set(d->base, span, d);
     pthread_mutex_unlock(&seg_lock);
     if (!ok) { munmap(mem, span); free(d); return NULL; }
     return d;

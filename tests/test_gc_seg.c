@@ -227,6 +227,10 @@ static void test_threads(void) {
 }
 
 int main(void) {
+    /* Before seg_init: nothing is made, nothing is found, nothing crashes. */
+    CHECK(seg_new_large(SEG_OBJECT, 100000) == NULL, "seg_new_large before seg_init");
+    CHECK(seg_new_small(SEG_OBJECT, 0) == NULL, "seg_new_small before seg_init");
+    CHECK(seg_lookup((uintptr_t)&failures) == NULL, "seg_lookup before seg_init");
     if (!seg_init()) {
         fprintf(stderr, "seg_init failed\n");
         return 1;
