@@ -1512,7 +1512,8 @@ static val_t prim_map_seq(int ac, val_t *av, void *ud) {
     val_t proc = av[0];
     int nlists = ac - 1;
     /* A copy: av may be another object's array (apply_arr gets a values
-     * object's vals from call-with-values), and the loop advances the lists. */
+     * object's vals from call-with-values), and the loop advances the lists
+     * (#951). */
     val_t *lists = gc_alloc_scratch((size_t)nlists * sizeof(val_t));
     memcpy(lists, av + 1, (size_t)nlists * sizeof(val_t));
     val_t result = V_NIL;

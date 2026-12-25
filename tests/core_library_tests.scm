@@ -66,6 +66,7 @@
 ;; map/par over several lists and for-each/par advance their own copy of the
 ;; lists: called through apply, av can be a values object's array, which must
 ;; stay as it was (call-with-values passed as a procedure gives it that array).
+;; Issue #951.
 (let* ((keep #f)
        (thunk (lambda () (let ((x (values + '(1 2 3) '(10 20 30)))) (set! keep x) x)))
        (cwv call-with-values))
