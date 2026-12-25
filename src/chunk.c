@@ -160,7 +160,7 @@ Chunk *chunk_new(void) {
 
 void chunk_set_source_name_recursive(Chunk *c, const char *name) {
     if (!c || c->source_name == name) return; /* already stamped: avoid re-walking */
-    c->source_name = name;
+    GC_WB_PTR(c, source_name, name);
     for (int i = 0; i < c->const_len; i++) {
         val_t v = c->constants[i];
         if (vis_type(v, T_CHUNK))
@@ -174,8 +174,8 @@ static void ensure_code(Chunk *c, int need) {
     if (c->code_len + need <= c->code_cap) return;
     int cap = c->code_cap < 8 ? 8 : c->code_cap * 2;
     while (cap < c->code_len + need) cap *= 2;
-    c->code  = gc_realloc(c->code,  (size_t)cap);
-    c->lines = gc_realloc(c->lines, (size_t)cap * sizeof(int));
+    GC_WB_PTR(c, code, gc_realloc(c->code,  (size_t)cap));
+    GC_WB_PTR(c, lines, gc_realloc(c->lines, (size_t)cap * sizeof(int)));
     c->code_cap = cap; c->line_cap = cap;
 }
 
@@ -210,7 +210,7 @@ int chunk_local_debug_add(Chunk *c, val_t name, int slot, int start_pc) {
         if (c->local_debug)
             memcpy(ne, c->local_debug,
                    (size_t)c->local_debug_len * sizeof(LocalDebugEntry));
-        c->local_debug = ne;
+        GC_WB_PTR(c, local_debug, ne);
         c->local_debug_cap = cap;
     }
     int idx = c->local_debug_len++;
@@ -250,7 +250,7 @@ int chunk_add_const(Chunk *c, val_t v) {
         scm_raise(V_FALSE, "compiler limit: too many distinct constants in one chunk (max %d)", CHUNK_MAX_CONSTS);
     if (c->const_len == c->const_cap) {
         int cap = c->const_cap < 8 ? 8 : c->const_cap * 2;
-        c->constants = gc_realloc(c->constants, (size_t)cap * sizeof(val_t));
+        GC_WB_PTR(c, constants, gc_realloc(c->constants, (size_t)cap * sizeof(val_t)));
         c->const_cap = cap;
         /* grow glob_cache parallel to constants — use gc_alloc (not atomic) so
          * Boehm GC traces the interior val_t* slot pointers */
@@ -259,14 +259,14 @@ int chunk_add_const(Chunk *c, val_t v) {
             memcpy(new_gc, c->glob_cache, (size_t)c->const_len * sizeof(GlobCacheEntry));
         memset(new_gc + c->const_len, 0,
                (size_t)(cap - c->const_len) * sizeof(GlobCacheEntry));
-        c->glob_cache = new_gc;
+        GC_WB_PTR(c, glob_cache, new_gc);
         /* Grow module_form_cache the same way, parallel to constants --
          * see chunk.h's Chunk::module_form_cache comment. */
         val_t *new_tc = (val_t *)gc_alloc((size_t)cap * sizeof(val_t));
         if (c->module_form_cache)
             memcpy(new_tc, c->module_form_cache, (size_t)c->const_len * sizeof(val_t));
         memset(new_tc + c->const_len, 0, (size_t)(cap - c->const_len) * sizeof(val_t));
-        c->module_form_cache = new_tc;
+        GC_WB_PTR(c, module_form_cache, new_tc);
     }
     int idx = c->const_len++;
     gc_wb_slot(&c->constants[idx], v);

@@ -860,10 +860,10 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
     fc->nframes  = nframes;
     fc->nslots   = (int)(end - vm->stack);
     fc->handlers = vm->handler_count;
-    fc->hsnap    = (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo));
+    GC_WB_PTR(fc, hsnap, (VmHandlerInfo *)gc_alloc((size_t)(fc->handlers ? fc->handlers : 1) * sizeof(VmHandlerInfo)));
     memcpy(fc->hsnap, vm->handler_stack, (size_t)fc->handlers * sizeof(VmHandlerInfo));
     fc->ctl      = ctl_depth_noescape();
-    fc->wind     = current_wind;
+    GC_WB_PTR(fc, wind, current_wind);
     fc->nwind    = wind_length(current_wind);
     fc->ret      = ret;
     /* Share what has not run since the last capture. Frames below cap_low-1
@@ -892,12 +892,12 @@ static val_t __attribute__((noinline)) full_cont_capture(int argc, bool has_call
         CallFrame *f = &vm->frames[sf];
         ss = (int)(f->slots - vm->stack) - ((f->flags & FRAME_CALLEE_SLOT) ? 1 : 0);
     }
-    fc->parent   = parent;
+    GC_WB_PTR(fc, parent, parent);
     fc->sf       = sf;
     fc->ss       = ss;
     fc->depth    = parent ? parent->depth + 1 : 0;
-    fc->frames   = (CallFrame *)gc_alloc((size_t)(nframes - sf ? nframes - sf : 1) * sizeof(CallFrame));
-    fc->stack    = (val_t *)gc_alloc((size_t)(fc->nslots - ss ? fc->nslots - ss : 1) * sizeof(val_t));
+    GC_WB_PTR(fc, frames, (CallFrame *)gc_alloc((size_t)(nframes - sf ? nframes - sf : 1) * sizeof(CallFrame)));
+    GC_WB_PTR(fc, stack, (val_t *)gc_alloc((size_t)(fc->nslots - ss ? fc->nslots - ss : 1) * sizeof(val_t)));
     memcpy(fc->stack, vm->stack + ss, (size_t)(fc->nslots - ss) * sizeof(val_t));
     for (int i = sf; i < nframes; i++) {
         fc->frames[i - sf] = vm->frames[i];

@@ -663,8 +663,8 @@ static bool read_const_body(FILE *f, val_t *out) {
         /* #518: set up as record_type.c does, so a forged type has no NULL
          * accessor or mutator table for %rtd-set-accessor! to write through. */
         rtd->constructor = V_FALSE; rtd->predicate = V_FALSE;
-        rtd->accessors = (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t));
-        rtd->mutators  = (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t));
+        GC_WB_PTR(rtd, accessors, (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t)));
+        GC_WB_PTR(rtd, mutators, (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t)));
         if (!rtd->accessors || !rtd->mutators) return false;
         for (uint32_t i = 0; i < nfields; i++) {
             gc_wb_slot(&rtd->accessors[i], V_FALSE); gc_wb_slot(&rtd->mutators[i], V_FALSE);
@@ -732,7 +732,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
         char *gc_name = (char *)gc_alloc_atomic(nlen + 1);
         memcpy(gc_name, nbuf, nlen + 1);
         free(nbuf);
-        c->name = gc_name;
+        GC_WB_PTR(c, name, gc_name);
     }
 
     /* Code */
@@ -743,14 +743,14 @@ static bool read_chunk(FILE *f, Chunk *c) {
     c->code_cap = c->code_len;
     /* Pointer-free GC memory, like the compiler's own GC_REALLOC'd code
      * buffers (chunk.c's chunk_reserve). */
-    c->code = (uint8_t *)gc_alloc_atomic((size_t)c->code_len + 1);
+    GC_WB_PTR(c, code, (uint8_t *)gc_alloc_atomic((size_t)c->code_len + 1));
     if (!c->code) return false;
     if (c->code_len && fread(c->code, 1, (size_t)c->code_len, f) != (size_t)c->code_len)
         return false;
 
     /* Lines */
     c->line_cap = c->code_len;
-    c->lines = (int *)gc_alloc((size_t)c->code_len * sizeof(int));
+    GC_WB_PTR(c, lines, (int *)gc_alloc((size_t)c->code_len * sizeof(int)));
     if (c->code_len && !c->lines) return false;
     for (int i = 0; i < c->code_len; i++)
         if (!ri32(f, &c->lines[i])) return false;
@@ -760,7 +760,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (c->const_len < 0) return false;
     if (!scc_fits(f, (uint64_t)c->const_len, 1)) return false;   /* #518 */
     c->const_cap = c->const_len;
-    c->constants = (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t));
+    GC_WB_PTR(c, constants, (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t)));
     if (c->const_len && !c->constants) return false;
     for (int i = 0; i < c->const_len; i++)
         if (!read_const(f, &c->constants[i])) return false;
@@ -768,8 +768,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
      * from the cache had none, so every global load, global call and open-coded
      * primitive did a full environment lookup, every time. Zeroed: filled lazily. */
     if (c->const_len) {
-        c->glob_cache = (GlobCacheEntry *)gc_alloc((size_t)c->const_len * sizeof(GlobCacheEntry));
-        c->module_form_cache = (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t));
+        GC_WB_PTR(c, glob_cache, (GlobCacheEntry *)gc_alloc((size_t)c->const_len * sizeof(GlobCacheEntry)));
+        GC_WB_PTR(c, module_form_cache, (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t)));
         if (!c->glob_cache || !c->module_form_cache) return false;
         /* No memset: gc_alloc returns zeroed memory (gc.h). */
     }
@@ -780,8 +780,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
     if (!scc_fits(f, (uint64_t)c->local_debug_len, 16)) return false;   /* #518: name length, slot, two pcs */
     c->local_debug_cap = c->local_debug_len;
     if (c->local_debug_len) {
-        c->local_debug = (LocalDebugEntry *)
-            gc_alloc((size_t)c->local_debug_len * sizeof(LocalDebugEntry));
+        GC_WB_PTR(c, local_debug, (LocalDebugEntry *)
+            gc_alloc((size_t)c->local_debug_len * sizeof(LocalDebugEntry)));
         if (!c->local_debug) return false;
         for (int i = 0; i < c->local_debug_len; i++) {
             LocalDebugEntry *e = &c->local_debug[i];
@@ -802,8 +802,8 @@ static bool read_chunk(FILE *f, Chunk *c) {
     uint8_t have_upnames;
     if (!rb(f, &have_upnames)) return false;
     if (have_upnames) {
-        c->upval_names = (val_t *)
-            gc_alloc((size_t)c->upval_count * sizeof(val_t));
+        GC_WB_PTR(c, upval_names, (val_t *)
+            gc_alloc((size_t)c->upval_count * sizeof(val_t)));
         if (c->upval_count && !c->upval_names) return false;
         for (int i = 0; i < c->upval_count; i++) {
             uint32_t len;
@@ -1552,7 +1552,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     if (!chunks && n_chunks > 0) goto done;
 
     for (uint32_t i = 0; i < n_chunks; i++) {
-        chunks[i] = chunk_new();
+        GC_WB_PTR_AT(chunks[i], chunk_new());
         scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
         if (!read_chunk(f, chunks[i])) { n = (int)i; goto done; }
         /* #518: main.c runs a top-level chunk in a closure with no upvalues */

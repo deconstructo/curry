@@ -318,6 +318,15 @@ A `memcpy`, `memmove` or `memset` into object memory that holds references
 unless it fills in memory just allocated with nothing that can allocate in
 between. The checker fails on one that does not.
 
+A pointer that is not a `val_t` (an owned array, a `Chunk *`, a link to
+another structure) is stored into object memory with `GC_WB_PTR(obj, field,
+p)` or `GC_WB_PTR_AT(lvalue, p)`, under the same exception. This applies only
+to a field that can hold a pointer into the collected heap. A field that only
+ever holds other pointers (a `FILE *`, a Qt object, a libffi type) needs no
+barrier; the checker decides from everything assigned to the field anywhere.
+If a heap pointer is later stored into such a field, every store into it
+needs the barrier from then on, and the checker says so.
+
 ### Blocking calls
 
 ```c
@@ -343,10 +352,9 @@ from the discussion that led to removing the generational backend (see
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that
    finds stores that bypass it. Started: the rule above, and
    `tools/wb-audit.py`, which classifies every store of a `val_t` through a
-   pointer and finds none into object memory without the barrier. Still to
-   do: the stores the tool does not see (the JIT's generated code, `memcpy`
-   and `memmove` into objects, stores of pointers other than `val_t`, struct
-   assignment).
+   pointer, other pointers and bulk copies included, and finds none into
+   object memory without the barrier. Still to do: the stores the tool does
+   not see (the JIT's generated code, struct assignment).
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;

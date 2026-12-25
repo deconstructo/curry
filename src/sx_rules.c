@@ -107,7 +107,7 @@ void sx_rule_add(val_t pattern, val_t pvars,
     } else {
         SxRule *tail = *chain;
         while (tail->next) tail = tail->next;
-        tail->next = r;
+        GC_WB_PTR(tail, next, r);
     }
     pthread_rwlock_unlock(&rtab_lock);
 
@@ -309,7 +309,7 @@ void sx_rules_clear(val_t ruleset) {
             SxRule  *cur  = rtab[i].head;
             while (cur) {
                 if (cur->ruleset == ruleset) {
-                    *prev = cur->next;
+                    GC_WB_PTR_AT(*prev, cur->next);
                     cur   = *prev;
                     unlinked_any = true;
                 } else {

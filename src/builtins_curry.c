@@ -305,8 +305,8 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
     int n = (ac - 1) / 2;
     SavedBindings *sb = gc_alloc(sizeof(SavedBindings));
     sb->n   = n;
-    sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
-    sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    GC_WB_PTR(sb, obj, gc_alloc((size_t)(n ? n : 1) * sizeof(val_t)));
+    GC_WB_PTR(sb, old, gc_alloc((size_t)(n ? n : 1) * sizeof(val_t)));
     val_t *newv = gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
     /* Old values and converted new values first, then set them all: a
      * converter that raises leaves nothing changed. */
@@ -368,8 +368,8 @@ static val_t prim_with_assumptions(int ac, val_t *av, void *ud) {
     }
     SavedBindings *sb = gc_alloc(sizeof(SavedBindings));
     sb->n   = n;
-    sb->obj = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
-    sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+    GC_WB_PTR(sb, obj, gc_alloc((size_t)(n ? n : 1) * sizeof(val_t)));
+    GC_WB_PTR(sb, old, gc_alloc((size_t)(n ? n : 1) * sizeof(val_t)));
     for (int i = 0; i < n; i++) {
         val_t v = av[1 + 2*i];
         gc_wb_slot(&sb->obj[i], v);

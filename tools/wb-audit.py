@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """tools/wb-audit.py -- check the write-barrier rule (src/gc.h, "Write barrier").
 
-Lists every C/C++ store of a val_t through a pointer, using libclang on the
-compile commands of a build, and decides what memory each one writes:
+Lists every C/C++ store of a val_t or another pointer through a pointer, and
+every memcpy/memmove/memset into memory that can hold references, using
+libclang on the compile commands of a build, and decides what memory each one
+writes:
 
   H  a heap object (a struct whose first field is `Hdr hdr`), a struct in
      OBJECT_STRUCTS, or an array field of either.
@@ -11,8 +13,12 @@ compile commands of a build, and decides what memory each one writes:
   S  scratch, stack or root memory: no barrier needed.
   U  could not tell.
 
-H and O stores must use GC_WB / gc_wb_slot, unless they fill in an object
-allocated in the same function with nothing that can allocate in between.
+H and O stores must use GC_WB / gc_wb_slot (a val_t), GC_WB_PTR /
+GC_WB_PTR_AT (another pointer) or gc_wb_memmove (a copy), unless they fill in
+memory allocated in the same function with nothing that can allocate in
+between. A pointer store needs the barrier only if the field can hold a
+pointer into the collected heap, judged from everything assigned to it (N:
+the field never does).
 
 Where a pointer points is found by following its values: through local
 variables, arguments (to every call of a function, in every file),
@@ -31,7 +37,7 @@ found through LIBCLANG (the .dylib/.so), else `llvm-config --libdir`.
 
 Usage: tools/wb-audit.py BUILD_DIR [--json FILE] [--dump-sym FILE]
 """
-import argparse, ctypes, json, os, shlex, subprocess, sys
+import argparse, ctypes, json, os, re, shlex, subprocess, sys
 
 
 def find_llvm():
@@ -293,12 +299,20 @@ def owner_raw(base):
 # is read: ('A', fn, i) the arguments passed to parameter i, ('R', fn) what fn
 # returns, ('F', field) what is assigned to a pointer field, ('G', var) to a
 # global, ('O', fn, i) what fn stores through its pointer-to-pointer parameter i
-# (an out-parameter, as in vm_exn_state_save(&fc, &sp)).
+# (an out-parameter, as in vm_exn_state_save(&fc, &sp)), ('P', fn, i) what
+# *param holds on entry, for such a parameter, ('FE', field) what is stored
+# into the elements of an array a pointer field points to.
 
 ADDR_OF, DEREF = 5, 6
 INCDEC = (1, 2, 3, 4)
 
 SYM = {}            # symbol -> set of atoms (concrete or symbolic)
+DEFINED = set()     # functions defined in the files read
+# Functions that call a function they are given with an argument they are
+# given: (index of the function, index of its argument).
+# The pointer barrier: a call to one is the assignment *slot = value.
+PTR_BARRIERS = {'gc_wb_ptr_slot', 'gc_wb_ptr_slot_atomic_relaxed'}
+CALLBACK_RUNNERS = {'gc_with_alloc_lock': (0, 1), 'pthread_create': (2, 3), 'wind_push_cleanup': (0, 1)}
 ADDR_TAKEN = set()  # functions whose address is taken: their callers are not all known
 FN_REFS = {}        # fn usr -> (refs, calls) in the files read
 
@@ -452,6 +466,8 @@ def origin(e, fi, seen=frozenset()):
         if op == 'Assign':
             return origin(ch[1], fi, seen)
         return {'unknown'}
+    if k == K.CXX_NEW_EXPR:
+        return {'nongc'}
     if k == K.CONDITIONAL_OPERATOR:
         ch = list(e.get_children())
         return origin(ch[1], fi, seen) | origin(ch[2], fi, seen)
@@ -474,6 +490,10 @@ def origin(e, fi, seen=frozenset()):
         d = e.referenced
         if d is None:
             return {'unknown'}
+        df = d.get_definition()
+        decl_file = (df or d).location.file
+        if df is None and (decl_file is None or not in_repo(decl_file.name)):
+            return {'nongc'}     # a library function: only gc_* allocate in the collector's heap
         return {('R', d.get_usr())}
     if k == K.DECL_REF_EXPR:
         d = e.referenced
@@ -516,6 +536,11 @@ def origin(e, fi, seen=frozenset()):
         return {('F', d.get_usr())}
     if k == K.ARRAY_SUBSCRIPT_EXPR:
         b = strip(list(e.get_children())[0])
+        if b.kind == K.MEMBER_REF_EXPR and b.referenced is not None:
+            return {('FE', b.referenced.get_usr())}
+        if b.kind == K.DECL_REF_EXPR and b.referenced is not None and b.referenced.kind == K.VAR_DECL \
+                and not is_local_var(b.referenced):
+            return {('G', b.referenced.get_usr())}
         if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced):
             u = ('elem', b.referenced.get_usr())
             if u in seen:
@@ -529,8 +554,36 @@ def origin(e, fi, seen=frozenset()):
 
 
 def load_origin(p, fi, seen):
-    """*p, where *p is a pointer: only known for a local array of pointers."""
+    """*p, where *p is a pointer: known for a local array of pointers, and for a
+    pointer-to-pointer parameter (what the callers' variables hold, and what is
+    stored through it)."""
     b = strip(p)
+    while b.kind in (K.CSTYLE_CAST_EXPR, K.CXX_STATIC_CAST_EXPR, K.CXX_REINTERPRET_CAST_EXPR):
+        ch = list(b.get_children())
+        if not ch:
+            break
+        b = strip(ch[-1])
+    if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced) \
+            and not is_array(b.referenced.type):
+        # a local pointer-to-pointer: what each &X assigned to it holds
+        u = ('load', b.referenced.get_usr())
+        if u in seen:
+            return set()
+        ds = fi.defs.get(b.referenced.get_usr(), [])
+        if not ds or b.referenced.get_usr() in fi.addr:
+            return {'unknown'}
+        out = set()
+        for r in ds:
+            r = strip(r)
+            if r.kind == K.UNARY_OPERATOR and uop(r) == ADDR_OF:
+                out |= value_of(list(r.get_children())[0], fi, seen | {u})
+            else:
+                out.add('unknown')
+        return out
+    if b.kind == K.DECL_REF_EXPR and b.referenced is not None and b.referenced.kind == K.PARM_DECL:
+        i = fi.params.get(b.referenced.get_usr())
+        if i is not None:
+            return {('P', fi.usr, i), ('O', fi.usr, i)}
     if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced):
         u = ('elem', b.referenced.get_usr())
         if u in seen:
@@ -539,6 +592,18 @@ def load_origin(p, fi, seen):
         for r in fi.elems.get(u[1], []):
             out |= origin(r, fi, seen | {u})
         return out or {'unknown'}
+    return {'unknown'}
+
+
+def value_of(lv, fi, seen):
+    """The atoms the pointer stored in the l-value lv can be."""
+    lv = strip(lv)
+    if lv.kind in (K.DECL_REF_EXPR, K.MEMBER_REF_EXPR):
+        return origin(lv, fi, seen)
+    if lv.kind == K.ARRAY_SUBSCRIPT_EXPR:
+        return origin(lv, fi, seen)
+    if lv.kind == K.UNARY_OPERATOR and uop(lv) == DEREF:
+        return load_origin(list(lv.get_children())[0], fi, seen)
     return {'unknown'}
 
 
@@ -582,9 +647,59 @@ def origin_addr(lv, fi, seen=frozenset()):
     return {'unknown'}
 
 
+def flow_assign(l, r, fi, c):
+    """The flows of the pointer assignment l = r (c: the statement, for messages)."""
+    ls = strip(l)
+    if ls.kind == K.UNARY_OPERATOR and uop(ls) == DEREF:
+        pp = strip(list(ls.get_children())[0])
+        if pp.kind == K.DECL_REF_EXPR and pp.referenced is not None and pp.referenced.kind == K.PARM_DECL:
+            i = fi.params.get(pp.referenced.get_usr())
+            if i is not None:
+                add_sym(('O', fi.usr, i), origin(r, fi))
+    elif ls.kind == K.ARRAY_SUBSCRIPT_EXPR:
+        b = strip(list(ls.get_children())[0])
+        if b.kind == K.MEMBER_REF_EXPR and b.referenced is not None:
+            add_sym(('FE', b.referenced.get_usr()), origin(r, fi))
+        elif b.kind == K.DECL_REF_EXPR and b.referenced is not None and b.referenced.kind == K.VAR_DECL \
+                and not is_local_var(b.referenced):
+            add_sym(('G', b.referenced.get_usr()), origin(r, fi))
+    elif ls.kind == K.MEMBER_REF_EXPR and ls.referenced is not None:
+        o = origin(r, fi)
+        add_sym(('F', ls.referenced.get_usr()), o)
+        rr = strip(r)
+        while rr.kind in (K.CSTYLE_CAST_EXPR,) and list(rr.get_children()):
+            rr = strip(list(rr.get_children())[-1])
+        if rr.kind == K.DECL_REF_EXPR and rr.referenced is not None and is_local_var(rr.referenced):
+            # a local array handed to the field: its elements become the field's
+            el = set()
+            for x in fi.elems.get(rr.referenced.get_usr(), []):
+                el |= origin(x, fi)
+            add_sym(('FE', ls.referenced.get_usr()), el)
+        owner = list(ls.get_children())
+        if owner and is_object_struct(raw_pointee(strip(owner[0]).type) or raw_pointee(owner[0].type)):
+            OBJECT_FIELD_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
+                                        text(c)[:100], o))
+    elif ls.kind == K.DECL_REF_EXPR and ls.referenced is not None and not is_local_var(ls.referenced) \
+            and ls.referenced.kind == K.VAR_DECL:
+        add_sym(('G', ls.referenced.get_usr()), origin(r, fi))
+
+
 def record_flows(fn, nodes, fi):
     """Arguments, return values, and pointer stores into fields and globals: the symbolic edges."""
     for c in nodes:
+        if c.kind == K.CALL_EXPR and c.spelling in PTR_BARRIERS:
+            args = list(c.get_arguments())
+            if len(args) == 2:
+                a0 = strip(args[0])
+                while a0.kind in (K.CSTYLE_CAST_EXPR,) and list(a0.get_children()):
+                    a0 = strip(list(a0.get_children())[-1])
+                if a0.kind == K.UNARY_OPERATOR and uop(a0) == ADDR_OF:
+                    flow_assign(list(a0.get_children())[0], args[1], fi, c)
+                elif a0.kind == K.DECL_REF_EXPR and a0.referenced is not None and a0.referenced.kind == K.PARM_DECL:
+                    i = fi.params.get(a0.referenced.get_usr())
+                    if i is not None:
+                        add_sym(('O', fi.usr, i), origin(args[1], fi))
+            continue
         if c.kind == K.CALL_EXPR:
             d = c.referenced
             if d is None or d.kind not in (K.FUNCTION_DECL, K.CXX_METHOD):
@@ -592,12 +707,38 @@ def record_flows(fn, nodes, fi):
             u = d.get_usr()
             r, n = FN_REFS.get(u, (0, 0))
             FN_REFS[u] = (r, n + 1)
+            if c.spelling in CALLBACK_RUNNERS:
+                args = list(c.get_arguments())
+                fi_, ai = CALLBACK_RUNNERS[c.spelling]
+                if len(args) > max(fi_, ai):
+                    f = strip(args[fi_])
+                    while f.kind in (K.CSTYLE_CAST_EXPR, K.UNARY_OPERATOR) and list(f.get_children()):
+                        f = strip(list(f.get_children())[-1])
+                    if f.kind == K.DECL_REF_EXPR and f.referenced is not None and f.referenced.kind == K.FUNCTION_DECL:
+                        fu = f.referenced.get_usr()
+                        add_sym(('A', fu, 0), origin(args[ai], fi))
+                        x = strip(args[ai])
+                        if x.kind == K.UNARY_OPERATOR and uop(x) == ADDR_OF:
+                            y = strip(list(x.get_children())[0])
+                            if is_ptr(y.type):
+                                add_sym(('P', fu, 0), origin(y, fi))
+                        r2, n2 = FN_REFS.get(fu, (0, 0))
+                        FN_REFS[fu] = (r2, n2 + 1)     # this reference is a call
             for i, a in enumerate(c.get_arguments()):
                 if is_ptr(a.type) or is_array(a.type):
                     add_sym(('A', u, i), origin(a, fi))
             for i, a, x in out_param_args(c):
                 if x.kind == K.MEMBER_REF_EXPR and x.referenced is not None and is_ptr(x.type):
                     add_sym(('F', x.referenced.get_usr()), {('O', u, i)})
+                if is_ptr(x.type):
+                    # what the callee finds at *param: the variable's or field's own values
+                    add_sym(('P', u, i), origin(x, fi))
+            for i, a in enumerate(c.get_arguments()):
+                ta = a.type.get_canonical()
+                if ta.kind == ci.TypeKind.POINTER and ta.get_pointee().get_canonical().kind == ci.TypeKind.POINTER:
+                    sa = strip(a)
+                    if not (sa.kind == K.UNARY_OPERATOR and uop(sa) == ADDR_OF):
+                        add_sym(('P', u, i), {'unknown'})   # a pointer-to-pointer passed on: not followed
         elif c.kind == K.DECL_REF_EXPR and c.referenced is not None and c.referenced.kind == K.FUNCTION_DECL:
             u = c.referenced.get_usr()
             r, n = FN_REFS.get(u, (0, 0))
@@ -613,25 +754,8 @@ def record_flows(fn, nodes, fi):
             except Exception:
                 continue
             l, r = list(c.get_children())
-            if not is_ptr(l.type):
-                continue
-            ls = strip(l)
-            if ls.kind == K.UNARY_OPERATOR and uop(ls) == DEREF:
-                pp = strip(list(ls.get_children())[0])
-                if pp.kind == K.DECL_REF_EXPR and pp.referenced is not None and pp.referenced.kind == K.PARM_DECL:
-                    i = fi.params.get(pp.referenced.get_usr())
-                    if i is not None:
-                        add_sym(('O', fi.usr, i), origin(r, fi))
-            elif ls.kind == K.MEMBER_REF_EXPR and ls.referenced is not None:
-                o = origin(r, fi)
-                add_sym(('F', ls.referenced.get_usr()), o)
-                owner = list(ls.get_children())
-                if owner and is_object_struct(raw_pointee(strip(owner[0]).type) or raw_pointee(owner[0].type)):
-                    OBJECT_FIELD_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
-                                                text(c)[:100], o))
-            elif ls.kind == K.DECL_REF_EXPR and ls.referenced is not None and not is_local_var(ls.referenced) \
-                    and ls.referenced.kind == K.VAR_DECL:
-                add_sym(('G', ls.referenced.get_usr()), origin(r, fi))
+            if is_ptr(l.type):
+                flow_assign(l, r, fi, c)
         elif c.kind == K.INIT_LIST_EXPR and c.type.get_canonical().kind == ci.TypeKind.RECORD:
             init_list_flows(c, fi)
         elif c.kind == K.VAR_DECL and not is_local_var(c) and is_ptr(c.type):
@@ -763,6 +887,12 @@ def resolve(atoms):
             if a not in SYM:
                 continue
         if a not in SYM:
+            if a[0] == 'O':
+                # nothing stored through it: nothing, if the function is ours;
+                # a library function stores only its own memory
+                if a[1] not in DEFINED:
+                    out.add('nongc')
+                continue
             out.add('unknown')
             continue
         todo.extend(SYM[a])
@@ -770,6 +900,7 @@ def resolve(atoms):
 
 
 def analyse_function(fn, tufile):
+    DEFINED.add(fn.get_usr())
     nodes = list(fn.walk_preorder())
     fi = scan_function(fn, nodes)
     record_flows(fn, nodes, fi)
@@ -817,7 +948,30 @@ def analyse_function(fn, tufile):
 
     # member paths assigned in this function: text of p->f -> [(start, end, alloc?)]
     mdefs = {}
+
+    def mkey(x):
+        """p->f by identity (the field, and the variable p), not by its text: inside a
+        macro expansion a cursor's tokens are the whole macro call."""
+        x = strip(x)
+        ch = list(x.get_children())
+        b = strip(ch[0]) if ch else None
+        while b is not None and b.kind in (K.CSTYLE_CAST_EXPR, K.PAREN_EXPR) and list(b.get_children()):
+            b = strip(list(b.get_children())[-1])
+        f = x.referenced.get_usr() if x.referenced is not None else text(x)
+        if b is not None and b.kind == K.DECL_REF_EXPR and b.referenced is not None:
+            return (f, b.referenced.get_usr())
+        return (f, re.sub(r'[()\s]', '', text(x)))
+
     for c in nodes:
+        if c.kind == K.CALL_EXPR and c.spelling in PTR_BARRIERS:
+            args = list(c.get_arguments())
+            if len(args) == 2:
+                a0 = strip(args[0])
+                if a0.kind == K.UNARY_OPERATOR and uop(a0) == ADDR_OF:
+                    lv = strip(list(a0.get_children())[0])
+                    if lv.kind == K.MEMBER_REF_EXPR:
+                        mdefs.setdefault(mkey(lv), []).append(
+                            (c.extent.start.offset, c.extent.end.offset, has_alloc(args[1])))
         if c.kind == K.BINARY_OPERATOR:
             try:
                 if c.binary_operator.name != 'Assign':
@@ -826,7 +980,7 @@ def analyse_function(fn, tufile):
                 continue
             l, r = list(c.get_children())
             if strip(l).kind == K.MEMBER_REF_EXPR:
-                mdefs.setdefault(text(strip(l)), []).append((c.extent.start.offset, c.extent.end.offset, has_alloc(r)))
+                mdefs.setdefault(mkey(strip(l)), []).append((c.extent.start.offset, c.extent.end.offset, has_alloc(r)))
 
     def fresh_member(dest, store):
         """dest is p->f (after casts), and p->f was just set to a new allocation."""
@@ -839,7 +993,7 @@ def analyse_function(fn, tufile):
         if d.kind != K.MEMBER_REF_EXPR:
             return False
         s0, s1 = store.extent.start.offset, store.extent.end.offset
-        ds = [x for x in mdefs.get(text(d), []) if x[0] < s0]
+        ds = [x for x in mdefs.get(mkey(d), []) if x[0] < s0]
         if not ds:
             return False
         dd = max(ds)
@@ -857,8 +1011,13 @@ def analyse_function(fn, tufile):
                 BULK_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
                                     fn.spelling, c.spelling, text(c)[:110], origin(args[0], fi), isfresh))
 
+    # sizeof (and alignof) operands are never run: GC_WB_PTR checks types that way
+    unevaluated = [(x.extent.start.offset, x.extent.end.offset) for x in nodes if x.kind == K.CXX_UNARY_EXPR]
+
     for node in nodes:
         if node.kind not in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR):
+            continue
+        if any(a <= node.extent.start.offset < b for a, b in unevaluated):
             continue
         if node.kind == K.BINARY_OPERATOR:
             try:
@@ -870,8 +1029,11 @@ def analyse_function(fn, tufile):
         if len(ch) != 2:
             continue
         lhs, rhs = ch
+        isptr = False
         if not is_val_t(lhs.type):
-            continue
+            if not is_ptr(lhs.type):
+                continue
+            isptr = True
         key = (node.location.file.name, node.location.line, node.location.column)
         if key in seen or not in_repo(key[0]):
             continue
@@ -898,7 +1060,13 @@ def analyse_function(fn, tufile):
             cat, tname = 'P', pt.spelling
         isfresh, why = fresh(objptr, node)
         atoms = origin_addr(lhs, fi) if cat != 'H' else {'object'}
+        lf = strip(lhs)
+        field = ('F', lf.referenced.get_usr()) if (isptr and lf.kind == K.MEMBER_REF_EXPR
+                                                   and lf.referenced is not None) else None
         results.append({
+            'ptr': isptr,
+            'field': field,
+            'val': origin(rhs, fi) if isptr else None,
             'atoms': atoms,
             'file': os.path.relpath(key[0], root), 'line': key[1], 'col': key[2],
             'func': fn.spelling, 'cat': cat, 'fresh': isfresh, 'why': why, 'deref': kind,
@@ -950,7 +1118,23 @@ results = [r for r in results if r['file'] not in SKIP_FILES]
 if opt.dump_sym:
     json.dump({repr(k): sorted(map(repr, v)) for k, v in SYM.items()}, open(opt.dump_sym, 'w'), indent=0)
 SAFE = {'scratch', 'stack', 'root', 'nongc', 'atomic'}
+HEAP = {'object', 'atomic', 'scratch', 'unknown'}
 for r in results:
+    if r['ptr']:
+        # A pointer store needs the barrier only if the field can hold a pointer
+        # into the collected heap: what this store writes, or anything else
+        # assigned to the field anywhere.
+        held = resolve(r.pop('val'))
+        f = r.pop('field')
+        if f is not None:
+            held |= resolve({f})
+        r['held'] = sorted(held)
+        if not (held & HEAP):
+            r['cat'] = 'N'      # the field never holds a heap pointer
+            r.pop('atoms')
+            continue
+    else:
+        r.pop('field'); r.pop('val')
     mem = resolve(r.pop('atoms'))
     r['mem'] = sorted(mem)
     if r['cat'] == 'H':

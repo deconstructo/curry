@@ -85,7 +85,7 @@ static void registry_insert(val_t name, Module *mod) {
     e->name   = name;
     e->module = mod;
     pthread_rwlock_wrlock(&module_registry_lock);
-    e->next   = registry;
+    GC_WB_PTR(e, next, registry);
     registry  = e;
     pthread_rwlock_unlock(&module_registry_lock);
 }

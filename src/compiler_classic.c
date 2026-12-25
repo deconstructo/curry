@@ -94,7 +94,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
     /* Preserve source AST and upvalue names for tiered JIT hot-swap. */
     GC_WB(ch, src_lambda, kw_cons(S_LAMBDA, scm_cons(params, body)));
     if (c->upval_count > 0) {
-        ch->upval_names = (val_t *)gc_alloc((size_t)c->upval_count * sizeof(val_t));
+        GC_WB_PTR(ch, upval_names, (val_t *)gc_alloc((size_t)c->upval_count * sizeof(val_t)));
         for (int i = 0; i < c->upval_count; i++)
             gc_wb_slot(&ch->upval_names[i], c->upvals[i].name);
     }

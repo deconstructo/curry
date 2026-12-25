@@ -91,7 +91,7 @@ static Mailbox *mailbox_new(void) {
     pthread_cond_init(&m->cond, NULL);
     m->q.cap  = 8;
     m->q.head = m->q.tail = 0;
-    m->q.msgs = (val_t *)gc_alloc(8 * sizeof(val_t));
+    GC_WB_PTR_AT(m->q.msgs, (val_t *)gc_alloc(8 * sizeof(val_t)));
     return m;
 }
 
@@ -112,7 +112,7 @@ static void mailbox_push(Mailbox *m, val_t msg, Actor *target) {
         val_t *new_msgs = (val_t *)gc_alloc(new_cap * sizeof(val_t));
         size_t i = 0, j = m->q.head;
         while (j != m->q.tail) { new_msgs[i++] = m->q.msgs[j]; j = (j + 1) % m->q.cap; }
-        m->q.msgs = new_msgs;
+        GC_WB_PTR_AT(m->q.msgs, new_msgs);
         m->q.head = 0; m->q.tail = i;
         m->q.cap  = new_cap;
         next = (m->q.tail + 1) % m->q.cap;
@@ -218,9 +218,9 @@ static Actor *main_actor_get(void) {
     a->hdr.type  = T_ACTOR;
     a->hdr.flags = 0;
     a->id        = 0;
-    a->mailbox   = mailbox_new();
+    GC_WB_PTR(a, mailbox, mailbox_new());
     GC_WB(a, closure, V_FALSE);
-    a->parent    = NULL;
+    GC_WB_PTR(a, parent, NULL);
     GC_WB(a, name, sym_intern_cstr("main"));
     a->alive     = true;
     a->thread    = pthread_self();
@@ -352,9 +352,9 @@ val_t actor_spawn(val_t closure, val_t args) {
     a->hdr.type  = T_ACTOR;
     a->hdr.flags = 0;
     a->id        = atomic_fetch_add(&next_actor_id, 1);
-    a->mailbox   = mailbox_new();
+    GC_WB_PTR(a, mailbox, mailbox_new());
     GC_WB(a, closure, closure);
-    a->parent    = current_actor;
+    GC_WB_PTR(a, parent, current_actor);
     GC_WB(a, name, V_FALSE);
     a->alive     = true;
     pthread_mutex_init(&a->lock, NULL);

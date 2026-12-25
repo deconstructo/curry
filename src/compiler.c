@@ -145,8 +145,8 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->scope_depth = 0;
     c->upvals = NULL;  c->upval_cap = 0;  c->upval_count = 0;
     c->syntax_locals = NULL;  c->syntax_local_cap = 0;  c->syntax_local_count = 0;
-    c->chunk->name = name;
-    c->chunk->source_name = g_compile_source_name;
+    GC_WB_PTR(c->chunk, name, name);
+    GC_WB_PTR(c->chunk, source_name, g_compile_source_name);
     GC_WB(c->chunk, target_env, g_compile_target_env);
     c->self_tail_name     = g_compile_self_tail_name;
     c->self_tail_mutated  = g_compile_self_tail_mutated;

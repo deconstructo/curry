@@ -554,7 +554,7 @@ static void set_rehash(Set *s) {
         while (new_bkt[idx] != EMPTY_SLOT) idx = (idx + 1) & mask;
         gc_wb_slot(&new_bkt[idx], e);
     }
-    s->buckets = new_bkt;
+    GC_WB_PTR(s, buckets, new_bkt);
     s->cap = new_cap;
     s->used = s->size;
 }
@@ -717,7 +717,7 @@ static void hash_rehash(Hashtable *h) {
         while (nk[idx] != EMPTY_SLOT) idx = (idx + 1) & mask;
         gc_wb_slot(&nk[idx], h->keys[i]); gc_wb_slot(&nv[idx], h->vals[i]);
     }
-    h->keys = nk; h->vals = nv; h->cap = new_cap;
+    GC_WB_PTR(h, keys, nk); GC_WB_PTR(h, vals, nv); h->cap = new_cap;
     h->used = h->size;
 }
 
