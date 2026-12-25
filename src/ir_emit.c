@@ -786,13 +786,13 @@ void ir_emit(Compiler *c, IRNode *n) {
 
         /* Preserve source AST and upvalue names for tiered JIT hot-swap --
          * matches compile_lambda exactly. */
-        ch->src_lambda = kw_cons(S_LAMBDA,
-                              scm_cons(n->as.lambda.params, n->as.lambda.body));
+        GC_WB(ch, src_lambda, kw_cons(S_LAMBDA,
+                              scm_cons(n->as.lambda.params, n->as.lambda.body)));
         if (child->upval_count > 0) {
             ch->upval_names = (val_t *)gc_alloc(
                                   (size_t)child->upval_count * sizeof(val_t));
             for (int i = 0; i < child->upval_count; i++)
-                ch->upval_names[i] = child->upvals[i].name;
+                gc_wb_slot(&ch->upval_names[i], child->upvals[i].name);
         }
 
         /* In parent: emit OP_CLOSURE followed by upvalue descriptors --

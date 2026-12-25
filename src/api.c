@@ -222,7 +222,7 @@ curry_val curry_make_vector(uint32_t len, curry_val fill) {
 uint32_t  curry_vector_length_unchecked(curry_val v)          { return as_vec(v)->len; }
 curry_val curry_vector_ref_unchecked(curry_val v, uint32_t i) { return as_vec(v)->data[i]; }
 void      curry_vector_set_unchecked(curry_val v, uint32_t i, curry_val val) {
-    as_vec(v)->data[i] = val;
+    gc_wb_slot(&as_vec(v)->data[i], val);
 }
 uint32_t curry_vector_length(curry_val v) {
     API_WANT(vis_vector(v), "curry_vector_length", "a vector");
@@ -236,7 +236,7 @@ curry_val curry_vector_ref(curry_val v, uint32_t i) {
 void curry_vector_set(curry_val v, uint32_t i, curry_val val) {
     API_WANT(vis_vector(v), "curry_vector_set", "a vector");
     API_INDEX(i, as_vec(v)->len, "curry_vector_set");
-    as_vec(v)->data[i] = val;
+    gc_wb_slot(&as_vec(v)->data[i], val);
 }
 
 /* ---- Bytevector ---- */

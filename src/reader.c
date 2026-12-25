@@ -765,7 +765,7 @@ static val_t label_value(val_t v) {
     val_t d = v;
     while (is_placeholder(d) && as_pair(d)->cdr != V_UNDEF) d = as_pair(d)->cdr;
     while (v != d && is_placeholder(v)) {
-        val_t next = as_pair(v)->cdr; as_pair(v)->cdr = d; v = next;
+        val_t next = as_pair(v)->cdr; GC_WB(as_pair(v), cdr, d); v = next;
     }
     return d;
 }
@@ -800,7 +800,7 @@ static val_t read_label(val_t port, int first_digit) {
     /* #1=#0# names another label's datum, which may not be complete yet; a
      * chain that leads back here names nothing. */
     if (label_value(datum) == vptr(ph)) read_error("datum label refers only to itself");
-    ph->cdr = datum;
+    GC_WB(ph, cdr, datum);
     return datum;
 }
 
@@ -939,7 +939,7 @@ static val_t read_list_elements(val_t port, int close_ch, bool allow_dot) {
                     read_error("expected closing paren after dot");
                 skip_whitespace(port);
                 if (next_char(port) != close_ch) read_error("expected closing paren after dot");
-                last->cdr = cdr;
+                GC_WB(last, cdr, cdr);
                 return result;
             }
             /* a symbol or number starting with '.', built here because the
@@ -957,7 +957,7 @@ static val_t read_list_elements(val_t port, int close_ch, bool allow_dot) {
         Pair *p = CURRY_NEW(Pair);
         p->hdr.type = T_PAIR; p->hdr.flags = (uint32_t)elem_line;
         p->car = item; p->cdr = V_NIL;
-        if (last) last->cdr = vptr(p); else result = vptr(p);
+        if (last) GC_WB(last, cdr, vptr(p)); else result = vptr(p);
         last = p;
     }
 }

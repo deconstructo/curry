@@ -34,6 +34,7 @@
 #include "symbol.h"
 #include "builtins.h"
 #include "sampler.h"
+#include "gc.h"
 #include <string.h>
 
 static void sync_scheme_binding(int level) {
@@ -88,7 +89,7 @@ static val_t prim_profiler_report_top(int argc, val_t *argv, void *ud) {
         if (vis_nil(result)) {
             result = tail = entry;
         } else {
-            as_pair(tail)->cdr = entry;
+            GC_WB(as_pair(tail), cdr, entry);
             tail = entry;
         }
         count++;

@@ -637,11 +637,11 @@ static val_t make_error(val_t kind, val_t code, const char *msg) {
     String *s = (String *)gc_alloc_atomic(sizeof(String) + len + 1);
     s->hdr.type=T_STRING; s->hdr.flags=0; s->ilen=len; s->hash=0; s->orig_cap=len; s->ext=NULL;
     memcpy(s->data, full, len+1);
-    e->message   = vptr(s);
-    e->irritants = V_NIL;
-    e->kind      = vis_symbol(kind) ? kind : S_ERROR;
-    e->backtrace = vm_capture_backtrace();
-    e->code      = code;
+    GC_WB(e, message, vptr(s));
+    GC_WB(e, irritants, V_NIL);
+    GC_WB(e, kind, vis_symbol(kind) ? kind : S_ERROR);
+    GC_WB(e, backtrace, vm_capture_backtrace());
+    GC_WB(e, code, code);
     return vptr(e);
 }
 

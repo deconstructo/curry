@@ -155,7 +155,7 @@ What the draft already settles, and this note keeps: segments of 64 KB to start,
 
 In 2.x, without interface changes: generations by mark bits (a minor collection stops at old objects; a remembered set fed by a write barrier and a scan at promotion, one flag per object so that a container is recorded once); then concurrent marking of the old generation with a snapshot barrier; then handshakes.
 
-The write barrier is needed from the first generational step. It is not an interface change if every store into a heap object already goes through `GC_WB`/`gc_wb_slot` or a primitive. **Phase 1 audits that** (it was plan step 2 in October), so that 2.x needs no new rule for C modules.
+The write barrier is needed from the first generational step. It is not an interface change if every store into a heap object already goes through `GC_WB`/`gc_wb_slot` or a primitive. **Phase 1 audits that** (it was plan step 2 in October), so that 2.x needs no new rule for C modules. The rule, with object and scratch memory, is D8.
 
 ### 6.3 Front end
 
@@ -329,6 +329,11 @@ ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 5
 **D6. Continuations:** segmented stacks in 2.0 (phase 4), with VM-frame copying until then. **Decided 2026-12-25 (Scáth),** changed from the first draft's "segmented stacks in 2.x": they change no interface, but `call/cc` is the largest gap to Chez and speed is the goal.
 
 **D7. The order of phases** (section 12): as proposed, or the front end first? *Recommended: as proposed.*
+
+**D8. The write-barrier rule** (raised by the phase 1 audit, `write-barrier-audit-2026-12-25.md`). About 580 of the 937 stores through a pointer go into headerless `gc_alloc` memory: compiler and IR state, record specs, algebra scratch arrays.
+- *A. A barrier on every store into collected memory.* For: one rule with no exceptions. Against: about 700 edits, mostly in the compiler and the CAS; every new C function must remember it.
+- *B. Objects only, plus a scratch kind.* Object memory (`gc_alloc`, `CURRY_NEW*`, and arrays that belong to an object) needs the barrier on every store after the object is filled in. Scratch memory (`gc_alloc_scratch`: short-lived working memory) is never promoted, is scanned by every minor collection while reachable, and needs no barrier. For: about 100 stores to fix; the rule matches how the IR arena already works. Against: minor collections scan live scratch memory; the scratch allocation sites must be found and moved.
+- **Decided 2026-12-25 (Scáth): B.** The rule is in `src/gc.h` and `docs/reference/gc.md`; `tools/wb-audit.py` checks it.
 
 ## 12. Phases
 

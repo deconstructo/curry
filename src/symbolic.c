@@ -139,7 +139,7 @@ val_t sx_make_expr(val_t op, int nargs, val_t *args) {
     memset(e->op_deps, 0, sizeof(e->op_deps));
     memset(e->var_deps, 0, sizeof(e->var_deps));
     e->max_gen = 0;
-    for (int i = 0; i < nargs; i++) e->args[i] = args[i];
+    for (int i = 0; i < nargs; i++) gc_wb_slot(&e->args[i], args[i]);
     return vptr(e);
 }
 
@@ -2084,10 +2084,10 @@ static val_t sx_diff_symfn_idx(val_t fn, int idx) {
     SymFn  *d    = CURRY_NEW(SymFn);
     d->hdr.type  = T_SYMFN;
     d->hdr.flags = 0;
-    d->name      = sym_intern_cstr(buf);
-    d->params    = sf->params;
-    d->parent    = fn;
-    d->d_param   = V_FALSE;
+    GC_WB(d, name, sym_intern_cstr(buf));
+    GC_WB(d, params, sf->params);
+    GC_WB(d, parent, fn);
+    GC_WB(d, d_param, V_FALSE);
     return vptr(d);
 }
 
@@ -5118,8 +5118,8 @@ static val_t sx_laplace_fn(val_t fn, val_t t_var, val_t s_var) {
         val_t p = vcar(old_params);
         Pair *cell = CURRY_NEW(Pair);
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
-        cell->car = sx_same_var(p, t_var) ? s_var : p;
-        cell->cdr = V_NIL;
+        GC_WB(cell, car, sx_same_var(p, t_var) ? s_var : p);
+        GC_WB(cell, cdr, V_NIL);
         *tail = vptr(cell); tail = &cell->cdr;
         old_params = vcdr(old_params);
     }
@@ -5444,8 +5444,8 @@ static val_t sx_fourier_fn(val_t fn, val_t t_var, val_t w_var) {
         val_t p = vcar(old_params);
         Pair *cell = CURRY_NEW(Pair);
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
-        cell->car = sx_same_var(p, t_var) ? w_var : p;
-        cell->cdr = V_NIL;
+        GC_WB(cell, car, sx_same_var(p, t_var) ? w_var : p);
+        GC_WB(cell, cdr, V_NIL);
         *tail = vptr(cell); tail = &cell->cdr;
         old_params = vcdr(old_params);
     }

@@ -274,9 +274,33 @@ gc_wb_slot_atomic_relaxed(&slot, val);   /* atomic store, for slots read
                                             without a lock by other threads */
 ```
 
-Today these are plain stores. Keep using them for every store of a pointer
-into an object that already exists: a concurrent collector needs a barrier
-on exactly these stores (see [Future work](#future-work)).
+Today these are plain stores; a generational or concurrent collector adds
+its work here (see [Future work](#future-work)). Collected memory is of two
+kinds, and the rule depends on the kind:
+
+- **Object memory**: everything from `gc_alloc`, `gc_alloc_atomic` and
+  `CURRY_NEW*`, including an array that belongs to an object (a hash table's
+  keys, a record type's accessors). Every store of a value into it goes
+  through `GC_WB` or `gc_wb_slot`, whatever the value: an immediate such as
+  `V_FALSE` too, because a snapshot barrier logs the value overwritten. The
+  one exception is filling in an object just allocated, when nothing that can
+  allocate runs between the allocation and the store, the right-hand side
+  included. `e->message = make_string(...)` after `e` was allocated is not
+  such a store: the call can allocate.
+- **Scratch memory**: from `gc_alloc_scratch`. Short-lived working memory of
+  the compiler, the reader and the algebra code. It is never promoted, so a
+  minor collection scans it if it is reachable, and stores into it need no
+  barrier. Do not keep it long or store it in an object: every minor
+  collection pays for live scratch memory.
+
+Stores into the VM stack, C locals and static or uncollectable roots need no
+barrier.
+
+`tools/wb-audit.py BUILD_DIR` checks the rule with libclang, from a build
+configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. It fails on a store
+into an object that bypasses the barrier. Stores into other structs and
+through a bare `val_t *` are counted but not yet classified: that needs the
+scratch allocations moved to `gc_alloc_scratch` first.
 
 ### Blocking calls
 
@@ -301,7 +325,11 @@ from the discussion that led to removing the generational backend (see
 
 1. **Write-barrier audit and checker.** Route every pointer store into an
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that
-   finds stores that bypass it.
+   finds stores that bypass it. Started: the rule above, and
+   `tools/wb-audit.py`, which finds no store into an object without the
+   barrier. Still to do: move scratch allocations to `gc_alloc_scratch`, and
+   the stores the tool does not see (the JIT's generated code, `memcpy` and
+   `memmove` into objects, stores of pointers other than `val_t`).
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;

@@ -612,7 +612,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         /* Read car and cdr after setting *out so GC can find the pair */
         val_t car, cdr;
         if (!read_const(f, &car) || !read_const(f, &cdr)) return false;
-        p->car = car; p->cdr = cdr;
+        GC_WB(p, car, car); GC_WB(p, cdr, cdr);
         return true;
     }
     case CTAG_VECTOR: {
@@ -626,7 +626,7 @@ static bool read_const_body(FILE *f, val_t *out) {
         for (uint32_t i = 0; i < len; i++) {
             val_t elem;
             if (!read_const(f, &elem)) return false;
-            vec->data[i] = elem;
+            gc_wb_slot(&vec->data[i], elem);
         }
         return true;
     }
@@ -667,8 +667,8 @@ static bool read_const_body(FILE *f, val_t *out) {
         rtd->mutators  = (val_t *)gc_alloc((size_t)nfields * sizeof(val_t) + sizeof(val_t));
         if (!rtd->accessors || !rtd->mutators) return false;
         for (uint32_t i = 0; i < nfields; i++) {
-            rtd->accessors[i] = V_FALSE; rtd->mutators[i] = V_FALSE;
-            rtd->field_names[i] = V_FALSE;
+            gc_wb_slot(&rtd->accessors[i], V_FALSE); gc_wb_slot(&rtd->mutators[i], V_FALSE);
+            gc_wb_slot(&rtd->field_names[i], V_FALSE);
         }
         *out = vptr(rtd);   /* published before the reads below, so the GC sees it */
         if (!vis_symbol(name)) return false;
@@ -810,7 +810,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
             uint32_t len;
             char *buf = rstr(f, &len);
             if (!buf) return false;
-            c->upval_names[i] = sym_intern(buf, len);
+            gc_wb_slot(&c->upval_names[i], sym_intern(buf, len));
             free(buf);
         }
     }

@@ -311,7 +311,7 @@ val_t ffi_make_fn(val_t lib_val, const char *c_name, val_t ret_tag, val_t arg_ta
     ff->cif        = cif;
     ff->cif_atypes = atypes;
     ff->arg_tags   = tags_keep(tags, nargs);
-    ff->ret_tag    = ret_tag;
+    GC_WB(ff, ret_tag, ret_tag);
     ff->nargs      = nargs;
     ff->variadic   = false;
     ff->name       = name_keep(c_name);
@@ -388,7 +388,7 @@ val_t ffi_make_fn_variadic(val_t lib_val, const char *c_name, val_t ret_tag, val
     ff->cif        = cif;
     ff->cif_atypes = atypes;
     ff->arg_tags   = tags_keep(tags, nfixed);
-    ff->ret_tag    = ret_tag;
+    GC_WB(ff, ret_tag, ret_tag);
     ff->nargs      = nfixed;
     ff->variadic   = true;
     ff->name       = name_keep(c_name);
@@ -810,7 +810,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
     fc->cif_atypes = atypes;
     fc->proc      = proc;
     fc->arg_tags  = tags_keep(tags, nargs);
-    fc->ret_tag   = ret_tag;
+    GC_WB(fc, ret_tag, ret_tag);
     fc->nargs     = nargs;
     fc->freed     = false;
     fc->gc_root_slot = NULL;
@@ -1048,7 +1048,7 @@ static val_t prim_ffi_load(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_string(av[0])) scm_raise(V_FALSE, "%%ffi-load: path must be a string");
     val_t lib = ffi_load_library(str_data(as_str(av[0])));
-    as_foreignlib(lib)->path = av[0];
+    GC_WB(as_foreignlib(lib), path, av[0]);
     return lib;
 }
 static val_t prim_ffi_make_fn(int ac, val_t *av, void *ud) {
