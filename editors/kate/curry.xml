@@ -745,6 +745,7 @@
       <item>record-type-field-names</item>
       <item>record-type-mutators</item>
       <item>record-type-name</item>
+      <item>record-type-parent</item>
       <item>record-type-predicate</item>
       <item>record-type?</item>
       <item>record?</item>
