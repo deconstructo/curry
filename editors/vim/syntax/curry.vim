@@ -97,26 +97,26 @@ syn keyword curryBuiltin procedure-name procedure? profiling-report profiling-re
 syn keyword curryBuiltin quantum? quaternion* quaternion+ quaternion->mv quaternion-conjugate quaternion-inverse quaternion-norm quaternion-normalize quaternion-rotate-vector quaternion-w quaternion-x quaternion-y
 syn keyword curryBuiltin quaternion-z quaternion? quit quotient raise raise-continuable random-integer random-real random-source->random-integer random-source->random-real random-source-pseudo-randomize! random-source-randomize!
 syn keyword curryBuiltin random-source-state-ref random-source-state-set! random-source? rational? rationalize read read-bytevector read-bytevector! read-char read-error? read-line read-string
-syn keyword curryBuiltin read-u8 real-part real? receive record-rtd record-type-accessors record-type-constructor record-type-field-names record-type-mutators record-type-name record-type-predicate record-type?
-syn keyword curryBuiltin record? reduce reduce/seq ref remainder restart-description restart-name restart? retry reverse round scheme-report-environment
-syn keyword curryBuiltin sec self send! series set->list set-add! set-adjoin set-adjoin! set-any? set-car! set-cdr! set-copy
-syn keyword curryBuiltin set-count set-delete set-delete! set-difference set-empty? set-every? set-filter set-filter! set-find set-fold set-for-each set-intersection
-syn keyword curryBuiltin set-map set-map-parallel-threshold! set-member? set-size set-subset? set-symmetric-difference set-union set=? set? sign simplify sin
-syn keyword curryBuiltin sinh smooth? solve solve-system spawn spherical-harmonic spinor+ spinor- spinor->list spinor-adjoint spinor-conjugate spinor-inner
-syn keyword curryBuiltin spinor-kind spinor-ncomp spinor-ref spinor-scale spinor-set! spinor-transform spinor? sqrt square squarefree? stirling1 stirling2
-syn keyword curryBuiltin string string->list string->number string->symbol string->utf8 string->vector string-append string-ci<=? string-ci<? string-ci=? string-ci>=? string-ci>?
-syn keyword curryBuiltin string-contains string-copy string-copy! string-downcase string-fill! string-foldcase string-for-each string-length string-map string-ref string-set! string-upcase
-syn keyword curryBuiltin string<=? string<? string=? string>=? string>? string? substitute substring sum-divisors superpose surreal->number surreal-birthday
-syn keyword curryBuiltin surreal-epsilon-part surreal-finite? surreal-infinite? surreal-infinitesimal? surreal-nterms surreal-omega-part surreal-real-part surreal-terms surreal? sym->infix sym->latex sym->markdown
-syn keyword curryBuiltin sym->string sym-assumption? sym-diff sym-expr sym-expr-arg sym-expr-nargs sym-expr-op sym-expr? sym-fn sym-fn-name sym-fn? sym-var
-syn keyword curryBuiltin sym-var-name sym-var? sym< sym<= sym> sym>= symbol->string symbol=? symbol? symbolic? syntax->datum syntax-violation
-syn keyword curryBuiltin system tan tanh tensor+ tensor- tensor->list tensor->matrix tensor-contract tensor-copy tensor-einsum tensor-map tensor-ndim
-syn keyword curryBuiltin tensor-outer tensor-ref tensor-reshape tensor-scale tensor-set! tensor-shape tensor-size tensor-transpose tensor? textual-port? totient trace
-syn keyword curryBuiltin traced? trigsimp truncate truncate-quotient truncate-remainder truncate/ tuple->list tuple? tvar-read tvar-write! tvar? type-of
-syn keyword curryBuiltin u8-ready? unicode-property-ranges unspecified? untrace up up? utf8->string values vec-laplacian vec3-project-batch vector vector->list
-syn keyword curryBuiltin vector->string vector-append vector-copy vector-copy! vector-fill! vector-for-each vector-length vector-map vector-ref vector-set! vector? void
-syn keyword curryBuiltin wirtinger-d wirtinger-dbar with-exception-handler with-input-from-file with-output-to-file with-output-to-string write write-bytevector write-char write-shared write-simple write-string
-syn keyword curryBuiltin write-u8 zero?
+syn keyword curryBuiltin read-u8 real-part real? receive record-rtd record-type-accessors record-type-constructor record-type-field-names record-type-mutators record-type-name record-type-parent record-type-predicate
+syn keyword curryBuiltin record-type? record? reduce reduce/seq ref remainder restart-description restart-name restart? retry reverse round
+syn keyword curryBuiltin scheme-report-environment sec self send! series set->list set-add! set-adjoin set-adjoin! set-any? set-car! set-cdr!
+syn keyword curryBuiltin set-copy set-count set-delete set-delete! set-difference set-empty? set-every? set-filter set-filter! set-find set-fold set-for-each
+syn keyword curryBuiltin set-intersection set-map set-map-parallel-threshold! set-member? set-size set-subset? set-symmetric-difference set-union set=? set? sign simplify
+syn keyword curryBuiltin sin sinh smooth? solve solve-system spawn spherical-harmonic spinor+ spinor- spinor->list spinor-adjoint spinor-conjugate
+syn keyword curryBuiltin spinor-inner spinor-kind spinor-ncomp spinor-ref spinor-scale spinor-set! spinor-transform spinor? sqrt square squarefree? stirling1
+syn keyword curryBuiltin stirling2 string string->list string->number string->symbol string->utf8 string->vector string-append string-ci<=? string-ci<? string-ci=? string-ci>=?
+syn keyword curryBuiltin string-ci>? string-contains string-copy string-copy! string-downcase string-fill! string-foldcase string-for-each string-length string-map string-ref string-set!
+syn keyword curryBuiltin string-upcase string<=? string<? string=? string>=? string>? string? substitute substring sum-divisors superpose surreal->number
+syn keyword curryBuiltin surreal-birthday surreal-epsilon-part surreal-finite? surreal-infinite? surreal-infinitesimal? surreal-nterms surreal-omega-part surreal-real-part surreal-terms surreal? sym->infix sym->latex
+syn keyword curryBuiltin sym->markdown sym->string sym-assumption? sym-diff sym-expr sym-expr-arg sym-expr-nargs sym-expr-op sym-expr? sym-fn sym-fn-name sym-fn?
+syn keyword curryBuiltin sym-var sym-var-name sym-var? sym< sym<= sym> sym>= symbol->string symbol=? symbol? symbolic? syntax->datum
+syn keyword curryBuiltin syntax-violation system tan tanh tensor+ tensor- tensor->list tensor->matrix tensor-contract tensor-copy tensor-einsum tensor-map
+syn keyword curryBuiltin tensor-ndim tensor-outer tensor-ref tensor-reshape tensor-scale tensor-set! tensor-shape tensor-size tensor-transpose tensor? textual-port? totient
+syn keyword curryBuiltin trace traced? trigsimp truncate truncate-quotient truncate-remainder truncate/ tuple->list tuple? tvar-read tvar-write! tvar?
+syn keyword curryBuiltin type-of u8-ready? unicode-property-ranges unspecified? untrace up up? utf8->string values vec-laplacian vec3-project-batch vector
+syn keyword curryBuiltin vector->list vector->string vector-append vector-copy vector-copy! vector-fill! vector-for-each vector-length vector-map vector-ref vector-set! vector?
+syn keyword curryBuiltin void wirtinger-d wirtinger-dbar with-exception-handler with-input-from-file with-output-to-file with-output-to-string write write-bytevector write-char write-shared write-simple
+syn keyword curryBuiltin write-string write-u8 zero?
 syn match curryBuiltin /\%(^\|[[:space:]()\[\]'`\",;]\)\@<=\%(display\|∂\|∫\)\%([[:space:]()\[\]'`\",;]\|$\)\@=/
 
 " ---- Akkadian / cuneiform synonyms -----------------------------

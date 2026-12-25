@@ -322,10 +322,20 @@
 
     (define (%record-properties object)
       (let* ((rtd (record-rtd object))
-             (names (record-type-field-names rtd)))
+             (names (%all-field-names rtd)))
         (append
           (list (list 'record-rtd rtd))
           (%rtd-field-properties names (lambda (i) (%record-field-ref object i))))))
+
+    ;; Every field name, the parent's first: the order the record stores
+    ;; them in, and the order of record-type-accessors. R6RS's
+    ;; record-type-field-names gives only the type's own fields, as a vector.
+    (define (%all-field-names rtd)
+      (let loop ((rtd rtd) (acc '()))
+        (if rtd
+            (loop (record-type-parent rtd)
+                  (append (vector->list (record-type-field-names rtd)) acc))
+            acc)))
 
     ;; %record-ref isn't exported by (scheme base) -- it's an internal
     ;; primitive define-record-type's own codegen uses (record_type.c) --
@@ -348,7 +358,7 @@
     (define (%rtd-properties rtd)
       (append
         (list (list 'rtd-name (record-type-name rtd))
-              (list 'rtd-field-names (record-type-field-names rtd)))
+              (list 'rtd-field-names (%all-field-names rtd)))
         (%omit 'rtd-constructor (record-type-constructor rtd))
         (%omit 'rtd-predicate   (record-type-predicate rtd))
         (list (list 'rtd-accessors (record-type-accessors rtd))

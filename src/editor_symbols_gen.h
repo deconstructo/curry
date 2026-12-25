@@ -670,6 +670,7 @@ static const LspSym lsp_builtins[] = {
     {"record-type-field-names", "builtin procedure"},
     {"record-type-mutators", "builtin procedure"},
     {"record-type-name", "builtin procedure"},
+    {"record-type-parent", "builtin procedure"},
     {"record-type-predicate", "builtin procedure"},
     {"record-type?", "builtin procedure"},
     {"record?", "builtin procedure"},
@@ -893,7 +894,7 @@ static const LspSym lsp_builtins[] = {
     {"∂", "builtin procedure"},
     {"∫", "builtin procedure"},
 };
-static const int lsp_builtins_n = 809;
+static const int lsp_builtins_n = 810;
 
 static const LspSyn lsp_akk_forms[] = {
     {"šakānum", "define", "special form"},
