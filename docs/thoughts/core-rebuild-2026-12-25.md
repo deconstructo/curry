@@ -68,6 +68,8 @@ The second column is most of the speed work. 2.0 needs only the first column, pl
 
 ## 4. What other runtimes teach
 
+**The rule (Scáth, 2026-12-25): keep whatever is faster.** Each part is chosen by measurement, whether it is curry's existing code or another runtime's design. Where curry is already faster (its stack VM against Kaappi's register VM; GMP bignums), curry's part stays.
+
 Summarised from the conversation of 2026-12-25 and the sources in section 13. Each line says what curry takes and what it leaves.
 
 **Chez Scheme.**
