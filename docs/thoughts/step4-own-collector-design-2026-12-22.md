@@ -2,6 +2,8 @@
 
 Status: **first draft for Scáth.** Nothing is built. Section 12 lists the decisions that are needed before any code is written.
 
+**Revised 2026-12-26** by `own-collector-design-2026-12-26.md` for phase 1, step 3 of the core rebuild. Where the two differ, the revision wins; this draft is kept unchanged as the record.
+
 Background: `step4-allocation-across-cores-2026-12-22.md`. On 10 cores, code that allocates runs at most 1.5× faster than on one, because each thread refills its free list from Boehm's global allocation lock once per 4 KB heap block. Larger heap blocks helped (2.1×) but Boehm does not support blocks larger than a page, so on Linux they abort (section 2.6 there). Scáth chose option C on 2026-12-22: a collector of our own.
 
 ## 1. What this replaces, and what it does not

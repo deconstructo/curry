@@ -147,7 +147,7 @@ Generic arithmetic becomes: two fixnums, inline with an overflow check; two flon
 
 ### 6.2 Objects and memory
 
-The collector is the one in `step4-own-collector-design-2026-12-22.md`, with two changes that follow from 6.1:
+The collector is the one in `step4-own-collector-design-2026-12-22.md`, revised for step 3 in `own-collector-design-2026-12-26.md`, with two changes that follow from 6.1:
 - **Typed segments.** A segment holds one size class and one kind; for pairs and flonums the kind is the type, so they need no header. The conservative marker learns an object's type from its segment.
 - **No `fwd`, no `GC_FORWARDED`, no move/pin classes.** The collector never moves objects, so the `GC:MOVE`/`GC:PIN` comments in `src/object.h`, `CURRY_NEW_PINNED` (44 uses) and the forwarding word all go.
 
@@ -323,6 +323,7 @@ ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 5
 3. try Whippet first, or write our own? *Recommended:* write our own, because typed segments (6.2) need control of the segment format; Whippet's design is a reference.
 4. scan only curry's own images for global data? *Recommended: yes.*
 5. Boehm's future: *recommended:* removed in 2.0. 2.0 is the version where a removal is allowed; keeping it as an option means keeping two collectors and the move/pin distinction.
+- **Decided 2026-12-26 (Scáth): all five as recommended,** with the reasons updated in `own-collector-design-2026-12-26.md` section 10: skip option B; S2; our own collector, Whippet as a reference; scan only curry's own images; Boehm removed in 2.0. Decided at the same time, from that note: scratch memory, pairs and flonums in segments of their own from step 3 (C1, C2); no extra byte per object (C3); bump allocation within free runs (C4).
 
 **D5. What stays a C entry into Scheme** (section 6.5): the list there, or fewer? *Recommended: that list.*
 
@@ -339,7 +340,7 @@ ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 5
 
 Each phase: PRs into `pre-2.0`, the gate on every PR, the end-of-phase checks of section 9, and the deletions of section 7.
 
-**Phase 0 (this note).** The target design and the benchmark gate. Exit: Scáth's decisions D1–D7.
+**Phase 0 (this note).** The target design and the benchmark gate. Exit: Scáth's decisions D1–D7 (D1, D2, D4, D6 and D8 decided; D3, D5 and D7 open).
 
 **Phase 1. Values, objects and memory.**
 1. `gc.h` as the only way into the collector (no behaviour change, on Boehm). The write-barrier audit.
