@@ -219,9 +219,9 @@ static Actor *main_actor_get(void) {
     a->hdr.flags = 0;
     a->id        = 0;
     a->mailbox   = mailbox_new();
-    a->closure   = V_FALSE;
+    GC_WB(a, closure, V_FALSE);
     a->parent    = NULL;
-    a->name      = sym_intern_cstr("main");
+    GC_WB(a, name, sym_intern_cstr("main"));
     a->alive     = true;
     a->thread    = pthread_self();
     pthread_mutex_init(&a->lock, NULL);
@@ -353,9 +353,9 @@ val_t actor_spawn(val_t closure, val_t args) {
     a->hdr.flags = 0;
     a->id        = atomic_fetch_add(&next_actor_id, 1);
     a->mailbox   = mailbox_new();
-    a->closure   = closure;
+    GC_WB(a, closure, closure);
     a->parent    = current_actor;
-    a->name      = V_FALSE;
+    GC_WB(a, name, V_FALSE);
     a->alive     = true;
     pthread_mutex_init(&a->lock, NULL);
     atomic_init(&a->msgs_received, 0);

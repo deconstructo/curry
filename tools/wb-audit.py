@@ -76,6 +76,13 @@ if sys.platform == 'darwin':
         pass
 
 ALLOC_FUNCS = {'gc_alloc', 'gc_alloc_atomic', 'gc_alloc_scratch', 'gc_realloc'}
+# Structs without a header that are object memory (src/gc.h, "Write barrier"):
+# long-lived, or reachable from an object. Stores into them, and into their
+# array fields, follow the object rule.
+OBJECT_STRUCTS = {'EnvFrame', 'Actor', 'Mailbox', 'WindFrame', 'SavedBindings', 'FullCont',
+                  'VmHandlerInfo', 'SyntaxRulesData', 'PartialFn', 'DCapture', 'SxRule',
+                  'ModuleEntry', 'CurryVM', 'WorkItem', 'WorkPool', 'WSDeque',
+                  'GlobCacheEntry', 'LocalDebugEntry'}
 # The barrier itself and the allocator are allowed to store.
 SKIP_FILES = ('src/gc.h', 'src/gc.c')
 
@@ -86,7 +93,7 @@ def in_repo(f):
 
 def strip(c):
     """Skip parens and implicit casts."""
-    while c.kind in (K.PAREN_EXPR, K.UNEXPOSED_EXPR) or (c.kind == K.CSTYLE_CAST_EXPR and False):
+    while c.kind in (K.PAREN_EXPR, K.UNEXPOSED_EXPR):
         ch = list(c.get_children())
         if len(ch) != 1:
             break
@@ -155,17 +162,32 @@ def describe_lhs(lhs):
             return first, c
 
 
+def type_names(*ts):
+    names = set()
+    for t in ts:
+        if t is None:
+            continue
+        for x in (t, t.get_canonical()):
+            for n in (x.spelling, x.get_declaration().spelling):
+                n = n.replace('const ', '').replace('struct ', '').strip()
+                if n:
+                    names.add(n)
+    return names
+
+
+def raw_pointee(t):
+    while t.kind in (ci.TypeKind.TYPEDEF, ci.TypeKind.ELABORATED) and t.get_canonical().kind == ci.TypeKind.POINTER:
+        t = t.get_canonical()
+    if t.kind == ci.TypeKind.POINTER:
+        return t.get_pointee()
+    return None
+
+
 def pointee(t):
     t = t.get_canonical()
     if t.kind == ci.TypeKind.POINTER:
         return t.get_pointee().get_canonical()
     return t
-
-
-def calls_in(c):
-    for d in c.walk_preorder():
-        if d.kind == K.CALL_EXPR:
-            yield d
 
 
 results = []
@@ -231,6 +253,15 @@ def owner_struct(base):
     return None, None
 
 
+def owner_raw(base):
+    b = strip(base)
+    if b.kind == K.MEMBER_REF_EXPR:
+        ch = list(b.get_children())
+        if ch:
+            return raw_pointee(strip(ch[0]).type) or raw_pointee(ch[0].type)
+    return None
+
+
 def analyse_function(fn, tufile):
     nodes = list(fn.walk_preorder())
     calls = [(c.extent.start.offset, c) for c in nodes if c.kind == K.CALL_EXPR]
@@ -259,7 +290,6 @@ def analyse_function(fn, tufile):
         if v is None or v.kind != K.VAR_DECL:
             return False, 'no local'
         s0, s1 = store.extent.start.offset, store.extent.end.offset
-        ds = [d for d in defs.get(v.get_usr(), []) if d[1] <= s0 or (d[0] <= s0 and d[1] >= s1 and False)]
         ds = [d for d in defs.get(v.get_usr(), []) if d[0] < s0]
         if not ds:
             return False, 'no def'
@@ -308,8 +338,11 @@ def analyse_function(fn, tufile):
             if st is None:
                 objptr = base
         if st is not None:
-            cat = 'H' if struct_has_hdr(st) else 'C'
-            tname = st.spelling + ('' if st is pt else ' (field array)')
+            raw = raw_pointee(strip(base).type) if st is pt else owner_raw(base)
+            names = type_names(st, raw)
+            cat = 'H' if struct_has_hdr(st) or names & OBJECT_STRUCTS else 'C'
+            nm = sorted(names & OBJECT_STRUCTS) or [st.spelling]
+            tname = nm[0] + ('' if st is pt else ' (field array)')
         else:
             cat, tname = 'P', pt.spelling
         isfresh, why = fresh(objptr, node)

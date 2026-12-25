@@ -1382,9 +1382,9 @@ static val_t sr_compile_fn(int ac, val_t *av, void *ud) {
      * compile_time_eval's existing "GLOBAL_ENV only" constraint for a
      * compiled define-syntax's transformer-expr. */
     val_t cur_env = sr_get_current_env();
-    sr->def_env = (cur_env == V_FALSE) ? GLOBAL_ENV : cur_env;
-    sr->local_macros = sr_get_current_local_macros();
-    sr->local_vars   = sr_get_current_local_vars();
+    GC_WB(sr, def_env, (cur_env == V_FALSE) ? GLOBAL_ENV : cur_env);
+    GC_WB(sr, local_macros, sr_get_current_local_macros());
+    GC_WB(sr, local_vars, sr_get_current_local_vars());
 
     Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;

@@ -214,7 +214,7 @@ int chunk_local_debug_add(Chunk *c, val_t name, int slot, int start_pc) {
         c->local_debug_cap = cap;
     }
     int idx = c->local_debug_len++;
-    c->local_debug[idx].name     = name;
+    gc_wb_slot(&c->local_debug[idx].name, name);
     c->local_debug[idx].slot     = (uint16_t)slot;
     c->local_debug[idx].start_pc = start_pc;
     c->local_debug[idx].end_pc   = -1;

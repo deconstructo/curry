@@ -789,7 +789,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
             uint32_t len;
             char *buf = rstr(f, &len);
             if (!buf) return false;
-            e->name = sym_intern(buf, len);
+            GC_WB(e, name, sym_intern(buf, len));
             free(buf);
             uint32_t slot;
             if (!ru32(f, &slot)) return false;

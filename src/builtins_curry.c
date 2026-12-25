@@ -312,13 +312,13 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
      * converter that raises leaves nothing changed. */
     for (int i = 0; i < n; i++) {
         val_t p = av[1 + 2*i], v = av[2 + 2*i];
-        sb->obj[i] = p;
+        gc_wb_slot(&sb->obj[i], p);
         if (vis_param(p)) {
             Parameter *pp = as_param(p);
-            sb->old[i] = V_FALSE;   /* restored by putting the binding list back */
+            gc_wb_slot(&sb->old[i], V_FALSE);   /* restored by putting the binding list back */
             newv[i] = vis_false(pp->converter) ? v : apply(pp->converter, scm_cons(v, V_NIL));
         } else {
-            sb->old[i] = apply(p, V_NIL);
+            gc_wb_slot(&sb->old[i], apply(p, V_NIL));
             newv[i] = v;
         }
     }
@@ -326,7 +326,7 @@ static val_t prim_parameterize(int ac, val_t *av, void *ud) {
      * parameter object may raise as it is set, and the ones set before it
      * must still be restored. */
     sb->n = 0;
-    sb->params = vm ? vm->param_bindings : V_NIL;
+    GC_WB(sb, params, vm ? vm->param_bindings : V_NIL);
     WindFrame *wf = wind_push_cleanup(restore_parameters, sb);
     for (int i = 0; i < n; i++) {
         if (vis_param(sb->obj[i])) {
@@ -372,8 +372,8 @@ static val_t prim_with_assumptions(int ac, val_t *av, void *ud) {
     sb->old = gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
     for (int i = 0; i < n; i++) {
         val_t v = av[1 + 2*i];
-        sb->obj[i] = v;
-        sb->old[i] = vis_symvar(v) ? vfix((intptr_t)as_symvar(v)->hdr.flags) : vfix(0);
+        gc_wb_slot(&sb->obj[i], v);
+        gc_wb_slot(&sb->old[i], vis_symvar(v) ? vfix((intptr_t)as_symvar(v)->hdr.flags) : vfix(0));
     }
     for (int i = 0; i < n; i++) {
         val_t v = av[1 + 2*i];
@@ -2747,7 +2747,7 @@ static val_t prim_actor_stats(int ac, val_t *av, void *ud) {
 static val_t prim_actor_set_name(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (!vis_actor(av[0])) return V_VOID;
-    as_actor(av[0])->name = av[1];
+    GC_WB(as_actor(av[0]), name, av[1]);
     return V_VOID;
 }
 
