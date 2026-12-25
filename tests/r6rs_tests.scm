@@ -190,6 +190,31 @@
                           (interaction-environment))))
        'raised)
 
+;;; ---- (rnrs records inspection) (#846) ----
+;;; record-type-field-names gives a vector of the type's own fields, without
+;;; the parent's.
+
+(define-record-type pt846 (fields x y))
+(check "inspection: record-type-field-names is a vector"
+       (record-type-field-names (record-rtd (make-pt846 1 2))) '#(x y))
+(check "inspection: field names of a type with a parent are its own only"
+       (record-type-field-names (record-rtd kid542-v)) '#(y))
+(check "inspection: field names of the parent"
+       (record-type-field-names (record-rtd (make-par542 1 2))) '#(x z))
+(check "inspection: field names of a grandchild"
+       (record-type-field-names (record-rtd (make-grand542 1 2 3 4))) '#(x))
+(check "inspection: record-type-parent of a child is the parent's rtd"
+       (eq? (record-type-parent (record-rtd kid542-v))
+            (record-rtd (make-par542 1 2)))
+       #t)
+(check "inspection: record-type-parent without a parent is #f"
+       (record-type-parent (record-rtd (make-pt846 1 2))) #f)
+(check "inspection: record-type-parent rejects a non-rtd"
+       (raises542 (lambda () (record-type-parent 42))) 'raised)
+(check "inspection: field names of a type without fields"
+       (let () (define-record-type e846 (fields)) (record-type-field-names (record-rtd (make-e846))))
+       '#())
+
 ;;; ---- Summary ----
 
 (newline)

@@ -4,6 +4,7 @@
  * Each procedure names its R6RS library. See the list of files in builtins.h.
  */
 #include "builtins_internal.h"
+#include "gc.h"
 
 /* port-position: exact byte offset into the port's own backing store.
  * String/bytevector ports (PORT_STRING) track this via TWO different
@@ -68,14 +69,24 @@ static val_t prim_record_type_name(int ac, val_t *av, void *ud) {
     return vunptr(RecordType, av[0])->name;
 }
 
+/* As R6RS says: a vector of the type's own field names, without the
+ * parent's (#846). field_names holds the parent's fields first. */
 static val_t prim_record_type_field_names(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-field-names: not a record type");
     RecordType *rtd = vunptr(RecordType, av[0]);
-    val_t list = V_NIL;
-    for (uint32_t i = rtd->nfields; i > 0; i--)
-        list = scm_cons(rtd->field_names[i - 1], list);
-    return list;
+    uint32_t n = rtd->nfields - rtd->nparent;
+    Vector *v = CURRY_NEW_FLEX(Vector, n);
+    v->hdr.type = T_VECTOR; v->hdr.flags = 0; v->len = n;
+    for (uint32_t i = 0; i < n; i++) v->data[i] = rtd->field_names[rtd->nparent + i];
+    return vptr(v);
+}
+
+/* The parent record type, or #f. */
+static val_t prim_record_type_parent(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    if (!vis_rtd(av[0])) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "record-type-parent: not a record type");
+    return vunptr(RecordType, av[0])->parent;
 }
 
 /* ---- (rnrs arithmetic bitwise) ----
@@ -204,12 +215,12 @@ void builtins_r6rs_register(val_t env) {
 
     /* (rnrs lists): fold-left is Scheme (src/core.scm). */
 
-    /* (rnrs records inspection). record-type-field-names returns a list;
-     * R6RS says a vector (#846). */
+    /* (rnrs records inspection) */
     DEF("record?",              prim_record_p,               1,1);
     DEF("record-rtd",           prim_record_rtd,             1,1);
     DEF("record-type-name",     prim_record_type_name,       1,1);
     DEF("record-type-field-names", prim_record_type_field_names, 1,1);
+    DEF("record-type-parent",   prim_record_type_parent,     1,1);
 
     /* (rnrs arithmetic bitwise). bitwise-not, -and, -ior and -xor are R7RS-large
      * too, so they are in builtins_r7rs.c. */

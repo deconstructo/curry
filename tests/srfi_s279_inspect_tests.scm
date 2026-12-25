@@ -295,7 +295,7 @@
 (check "record-type?: #t for an rtd" (record-type? (record-rtd pt)) #t)
 (check "record-type?: #f for a non-rtd" (record-type? pt) #f)
 (check "record-type-name" (record-type-name (record-rtd pt)) '<point>)
-(check "record-type-field-names" (record-type-field-names (record-rtd pt)) '(x y))
+(check "record-type-field-names" (record-type-field-names (record-rtd pt)) '#(x y))
 
 ;; record-type-constructor/-predicate/-accessors/-mutators: the four
 ;; "record-related procedures" (SRFI-279's own phrase) as real,
@@ -330,6 +330,17 @@
     (map procedure? (cadr (assoc 'rtd-accessors p))) '(#t #t))
   (check "record-type: rtd-mutators is (#f #f) for an all-immutable record"
     (cadr (assoc 'rtd-mutators p)) '(#f #f)))
+
+;; A record type with a parent (#846): the properties list every field, the
+;; parent's first, although record-type-field-names gives only the type's own.
+(define-record-type pnt846 (fields x y))
+(define-record-type pnt3d846 (parent pnt846) (fields z))
+(let* ((r (make-pnt3d846 1 2 3)) (p (inspect-properties r)))
+  (has "record with parent: parent field x" p 'x 1)
+  (has "record with parent: parent field y" p 'y 2)
+  (has "record with parent: own field z" p 'z 3)
+  (has "record-type with parent: rtd-field-names lists all fields" (inspect-properties (record-rtd r))
+       'rtd-field-names '(x y z)))
 
 ;; A record type with a mutable field: rtd-mutators must mix real
 ;; procedures and #f in the right positions, not omit or reorder.
