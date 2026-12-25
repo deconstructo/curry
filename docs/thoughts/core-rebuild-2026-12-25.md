@@ -56,7 +56,7 @@ Semantic versioning allows breaking changes only at 2.0. So: **every change that
 |---|---|
 | Value representation (D1) | Concurrent marking |
 | Object layout: no `fwd`, headerless pairs (D1) | Per-thread handshakes instead of a global pause |
-| The C interface for modules (D2) | Segmented stacks for cheap `call/cc` capture |
+| The C interface for modules (D2) | |
 | The `.scc` format (it changes with every layout change anyway) | Parallel marking |
 | The macro expander, if it changes any expansion (D3) | More inlining, register allocation, unboxing |
 | Redefinition rule for compilation units (decided 2026-12-22) | Precise scanning of curry's own objects |
@@ -65,6 +65,8 @@ Semantic versioning allows breaking changes only at 2.0. So: **every change that
 | The embedding API (`CurryVMState`, GC roots) | Hot reload of libraries |
 
 The second column is most of the speed work. 2.0 needs only the first column, plus enough of the second to meet the performance promise.
+
+**In 2.0 by choice, though it breaks no interface: segmented stacks** (D6, changed 2026-12-25). `call/cc` is curry's worst group (about 110× Chez), and speed is the goal.
 
 ## 4. What other runtimes teach
 
@@ -79,7 +81,7 @@ Summarised from the conversation of 2026-12-25 and the sources in section 13. Ea
 - *A copying generational collector.* **Not taken:** it needs exact roots and it moves objects; curry's C code relies on neither (the generational backend was removed in October for this reason, `../archive/generational-gc-removal.md`).
 - *cp0 inlining, closure optimisation, a compiler that sees a library or program as one unit.* **Taken** (sections 6.3, 6.4).
 - *C as a leaf: primitives that take procedures, or save and restore state, are written in Scheme.* **Taken** (section 6.5).
-- *Segmented stacks for continuations (Hieb, Dybvig, Bruggeman 1990).* **Taken, in 2.x** (D6).
+- *Segmented stacks for continuations (Hieb, Dybvig, Bruggeman 1990).* **Taken, in 2.0** (D6).
 - *Cooperative safe points: threads meet at known points for a collection.* **Taken** (S2 in the step 4 draft).
 
 **Kaappi** (Zig, 2026; read 2026-12-25 at e911ed7b).
@@ -162,7 +164,7 @@ Today: the reader, then macro expansion interleaved with compilation, in two com
 Target:
 1. **Reader** (unchanged).
 2. **Expander**: one expander, hygienic across libraries, that produces fully expanded core forms. `syntax-rules` is defined on top of it. Akkadian and cuneiform names, for special forms *and* procedures, are resolved here, to the binding they name: an Akkadian call to `+` is then the same call as the English one (today it is not, #940).
-3. **High IR**: the core forms with every variable resolved to a binding (local, unit-level, imported, or global for the REPL), every library a **compilation unit**. Passes: inlining (cp0-style, within a unit), constant folding, assignment conversion (boxing of assigned captured variables, which exists), closure conversion (flat closures, which exist).
+3. **High IR**: the core forms with every variable resolved to a binding (local, unit-level, imported, or global for the REPL), every library a **compilation unit**. Passes: inlining (cp0-style, within a unit), constant folding, assignment conversion (boxing of assigned captured variables, which exists), closure conversion (flat closures, which exist), and **type recovery** (as Chez's `cptypes`): within a procedure, a type test or a check that an earlier test or operation already proved is removed, for example the second `pair?` on the same value, or the fixnum check after `fixnum?`.
 4. **Low IR**: closure-converted, A-normal form, allocation explicit, safe points placed (loop heads and procedure entries).
 5. Two back ends from the low IR (6.4).
 
@@ -190,7 +192,7 @@ What remains a C entry into Scheme, by design, and stays a barrier to re-enterin
 - `atomically` (decided 2026-12-19);
 - FFI callbacks (C code that calls a Scheme procedure).
 
-Continuations in 2.0 keep today's VM-frame copying (complete since 2026-12-20). Segmented stacks, which make capture cost independent of stack depth, come in 2.x (D6).
+Continuations move to **segmented stacks** in 2.0 (D6): the stack is a chain of segments, and capturing a continuation splits the chain at the current frame instead of copying frames, so its cost no longer depends on stack depth (Hieb, Dybvig and Bruggeman, 1990). Until phase 4 delivers them, today's VM-frame copying (complete since 2026-12-20) stays.
 
 ### 6.6 Threads
 
@@ -268,7 +270,10 @@ A PR that fails the gate either is fixed, or says in its description which bench
 - the whole r7rs-benchmarks suite from `/Users/yvain/bench` (the geometric mean against local Chez must not rise);
 - `tests/bench_blackhole.scm` at 1, 2, 4 and 10 threads (scaling must not fall; phase 1 must raise it);
 - peak resident memory on `bench_wide` and the black hole benchmark (must not rise by more than 10% without a reason written down);
-- the gate on Linux (Docker or the Fedora machine) as well as macOS.
+- the gate on Linux (Docker or the Fedora machine) as well as macOS;
+- **a breakdown of the remaining gap to Chez by group** (calls, allocation, floating point, `call/cc`, C-side work), with the sampler's profile of the slowest benchmark of each group, so that the next phase starts from the largest measured cost, not a guess.
+
+**The Chez baseline** is Chez Scheme 10.4.1 on the same machine at its default optimisation level, as the r7rs-benchmarks harness runs it (`results.ChezLocal`, from the architecture note's run of 2026-12-20). Chez's unsafe mode (`optimize-level 3`) is never the comparison: curry checks types and so does the baseline.
 
 The gate already shows one result that 2.0 must change: `alias-akkadian` takes 76 ms where `alias-english` takes 44 ms (#940). After phase 2 the two must be equal.
 
@@ -321,7 +326,7 @@ ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 5
 
 **D5. What stays a C entry into Scheme** (section 6.5): the list there, or fewer? *Recommended: that list.*
 
-**D6. Continuations:** VM-frame copying in 2.0 and segmented stacks in 2.x? *Recommended: yes.* Segmented stacks change no interface.
+**D6. Continuations:** segmented stacks in 2.0 (phase 4), with VM-frame copying until then. **Decided 2026-12-25 (Scáth),** changed from the first draft's "segmented stacks in 2.x": they change no interface, but `call/cc` is the largest gap to Chez and speed is the goal.
 
 **D7. The order of phases** (section 12): as proposed, or the front end first? *Recommended: as proposed.*
 
@@ -343,13 +348,13 @@ Exit: the gate against 1.x, black hole scaling at least 2.1× at 10 threads (wha
 2. Compilation units and the high IR as the only path; `compiler_classic.c` deleted.
 Exit: R7RS and library tests pass; #863, #862, #866, #883, #782 and #940 closed; `alias-akkadian` equal to `alias-english`.
 
-**Phase 3. Back ends.** The low IR; the VM generated from it; native code per procedure with inline fast paths and safe points; `bcjit.cpp` and `gc_strategy.cpp` deleted.
-Exit: the call-heavy and float groups of r7rs-benchmarks at least 3× faster than at the start (a target, to be revised with phase 2's numbers).
+**Phase 3. Back ends.** The low IR; the VM generated from it; native code per procedure with inline fast paths, **inline allocation** (a bump of the thread's segment pointer and a limit check, the collector called only when the segment is full) and **inline safe-point checks** (a load and a branch, no call); `bcjit.cpp` and `gc_strategy.cpp` deleted.
+Exit: the call-heavy and float groups of r7rs-benchmarks at least 3× faster than at the start (a target, to be revised with phase 2's numbers); allocation and safe points inline in native code, with no call on the fast path.
 
-**Phase 4. Control.** Tiers 2–4 of the audit into Scheme; nested `vm_run` gone from the normal path.
-Exit: no `CTL_REENTRY`; the remaining barriers are exactly D5's list.
+**Phase 4. Control.** Tiers 2–4 of the audit into Scheme; nested `vm_run` gone from the normal path; segmented stacks (D6).
+Exit: no `CTL_REENTRY`; the remaining barriers are exactly D5's list; `ctak` and `fibc` within 5× of Chez.
 
-**2.0 release.** Then 2.x: generations, concurrent marking, handshakes, segmented stacks, ahead-of-time packages, reload.
+**2.0 release.** Then 2.x: generations, concurrent marking, handshakes, ahead-of-time packages, reload.
 
 No time estimates yet. Phase 1 step 3 and phase 3 are the large ones.
 
