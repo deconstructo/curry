@@ -60,6 +60,7 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE_TIMEOUT = 600   # seconds for one benchmark file; a normal one takes under 60
 TMP = os.environ.get("TMPDIR", tempfile.gettempdir()).rstrip("/")
 SUITES = {"ci": ["bench_ci.scm"], "wide": ["bench_wide.scm"],
           "numeric": ["bench_numeric.scm", "bench_tower.scm"],
@@ -115,7 +116,9 @@ def build(ref, flags, build_type):
             ["-D" + f for f in flags]
     print("building %s (%s) ..." % (label, bdir), flush=True)
     run(cmake)
-    run(["cmake", "--build", bdir, "--target", "curry", "-j", str(os.cpu_count() or 4)])
+    # All targets, not only curry: bench_numeric.scm imports the C module
+    # (curry f64vector), which lands in <build>/mods.
+    run(["cmake", "--build", bdir, "-j", str(os.cpu_count() or 4)])
     if not os.path.exists(exe):
         sys.exit("no binary at " + exe)
     # The binary looks for modules under <build>/../lib, which is only right for
@@ -124,7 +127,8 @@ def build(ref, flags, build_type):
     if not os.path.isdir(modpath):
         print("warning: %s has no %s; imports will fail for this version" % (label, modpath),
               file=sys.stderr)
-    env = dict(os.environ, CURRY_MODULE_PATH=modpath)
+    mods = os.path.join(bdir, "mods")
+    env = dict(os.environ, CURRY_MODULE_PATH=modpath + (":" + mods if os.path.isdir(mods) else ""))
     return label, exe, env
 
 
@@ -136,7 +140,15 @@ def run_suite(exe, env, files, only, outdir):
         cmd = [exe, "--clear-cache", os.path.join(REPO, "tests", f), "--out", out]
         if only and f in ("bench_wide.scm", "bench_numeric.scm", "bench_tower.scm"):
             cmd += ["--only", only]
-        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        # A run can hang for ever in Boehm (#798); count it as failed.
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+                               timeout=SUITE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            print("  warning: %s timed out after %d s under %s" % (f, SUITE_TIMEOUT, exe), file=sys.stderr)
+            if os.path.exists(out):
+                os.remove(out)
+            continue
         if r.returncode != 0 or not os.path.exists(out):
             print("  warning: %s failed under %s" % (f, exe), file=sys.stderr)
             continue
