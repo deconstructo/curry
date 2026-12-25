@@ -1040,7 +1040,7 @@ static StrExt *strext_new(uint32_t len) {
  * first, so the buffer is already protected when it becomes visible. */
 static void str_ext_noop(void *obj, void *client) { (void)obj; (void)client; }
 static void str_publish(String *s, StrExt *e) {
-    GC_register_finalizer_no_order(s, str_ext_noop, e, NULL, NULL);
+    gc_finalizer_unordered(s, str_ext_noop, e);
     __atomic_store_n(&s->ext, e, __ATOMIC_RELEASE);
 }
 
@@ -1422,7 +1422,7 @@ static val_t prim_string_fill_bang(int ac, val_t *av, void *ud) {
 static val_t string_case_map_bytes(const char *data, size_t len, int mode) {
     val_t in = port_open_input_string(data, len);
     size_t cap = len + 1, n = 0;
-    uint32_t *cps = GC_MALLOC_ATOMIC(cap * sizeof(uint32_t));
+    uint32_t *cps = gc_alloc_atomic(cap * sizeof(uint32_t));
     int cp;
     while ((cp = port_read_char(in)) != -1) cps[n++] = (uint32_t)cp;
     val_t out = port_open_output_string();

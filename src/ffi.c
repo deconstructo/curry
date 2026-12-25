@@ -663,7 +663,7 @@ static void ffi_vm_destructor(void *p) {
      * explicitly; it must be unregistered before it exits, or a later
      * collection tries to stop a thread that no longer exists. A thread
      * Boehm created itself is unregistered by Boehm before this runs. */
-    if (GC_thread_is_registered()) GC_unregister_my_thread();
+    gc_unregister_foreign_thread();
 }
 static void ffi_vm_key_init(void) { pthread_key_create(&ffi_vm_key, ffi_vm_destructor); }
 static void ffi_free_vm_at_thread_exit(void) {
@@ -838,7 +838,7 @@ val_t ffi_make_callback(val_t proc, val_t ret_tag, val_t arg_tags) {
      * whether anything on the Scheme side still references the
      * <foreign-callback> value. gc_register_root_val stores vptr(fc) into
      * the slot and registers it in one locked critical section. */
-    val_t *root_slot = (val_t *)GC_MALLOC_UNCOLLECTABLE(sizeof(val_t));
+    val_t *root_slot = (val_t *)gc_alloc_uncollectable(sizeof(val_t));
     gc_register_root_val(root_slot, vptr(fc));
     fc->gc_root_slot = root_slot;
 
@@ -876,7 +876,7 @@ val_t ffi_callback_free(val_t cb_val) {
      * vm_free()'s identical GC_FREE-after-GC_MALLOC_UNCOLLECTABLE pattern
      * for the per-thread VM struct. */
     gc_unregister_root(fc->gc_root_slot);
-    GC_FREE(fc->gc_root_slot);
+    gc_free(fc->gc_root_slot);
     fc->freed = true;
     return V_VOID;
 }

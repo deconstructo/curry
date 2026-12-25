@@ -518,7 +518,7 @@ static bool form_name_overridable(val_t name) {
 }
 
 typedef struct { val_t env; val_t name; } ShadowEntry;
-static ShadowEntry *g_shadow_entries;   /* GC_MALLOC_UNCOLLECTABLE: keeps the envs alive */
+static ShadowEntry *g_shadow_entries;   /* gc_alloc_uncollectable: keeps the envs alive */
 static int g_shadow_count, g_shadow_cap;
 static pthread_mutex_t g_shadow_lock = PTHREAD_MUTEX_INITIALIZER;
 #define SHADOW_MAX 4096
@@ -539,10 +539,10 @@ void compiler_note_defined_name(val_t target_env, val_t name) {
     if (g_shadow_count < SHADOW_MAX) {
         if (g_shadow_count == g_shadow_cap) {
             int ncap = g_shadow_cap ? g_shadow_cap * 2 : 16;
-            ShadowEntry *n = (ShadowEntry *)GC_MALLOC_UNCOLLECTABLE((size_t)ncap * sizeof(ShadowEntry));
+            ShadowEntry *n = (ShadowEntry *)gc_alloc_uncollectable((size_t)ncap * sizeof(ShadowEntry));
             if (n) {
                 if (g_shadow_count) memcpy(n, g_shadow_entries, (size_t)g_shadow_count * sizeof(ShadowEntry));
-                if (g_shadow_entries) GC_FREE(g_shadow_entries);
+                if (g_shadow_entries) gc_free(g_shadow_entries);
                 g_shadow_entries = n;
                 g_shadow_cap = ncap;
             }

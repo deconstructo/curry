@@ -210,7 +210,6 @@
 #include <pthread.h>
 #include "object.h"
 #include "gc.h"
-#include <gc/gc_mark.h>
 #include "numeric.h"
 #include "symbol.h"
 #include "env.h"
@@ -297,8 +296,7 @@ val_t vm_capture_backtrace(void) {
  */
 #define VM_GC_SLACK 16
 
-static VM *g_vm_list = NULL;          /* guarded by Boehm's allocation lock */
-static GC_push_other_roots_proc g_prev_push_other_roots = NULL;
+static VM *g_vm_list = NULL;          /* guarded by the collector's allocation lock */
 
 static void vm_push_roots(void) {
     for (VM *v = g_vm_list; v; v = v->gc_next) {
@@ -307,17 +305,15 @@ static void vm_push_roots(void) {
         val_t *top = v->sp + VM_GC_SLACK;
         val_t *cap = v->stack + v->stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD;
         if (top > cap) top = cap;
-        if (v->sp >= v->stack) GC_push_all(v->stack, top);
+        if (v->sp >= v->stack) gc_push_range(v->stack, top);
         int nf = v->frame_count + 1;
         if (nf > v->frames_soft + VM_RELAX_FRAMES) nf = v->frames_soft + VM_RELAX_FRAMES;
-        if (nf > 0) GC_push_all(v->frames, v->frames + nf);
+        if (nf > 0) gc_push_range(v->frames, v->frames + nf);
     }
-    if (g_prev_push_other_roots) g_prev_push_other_roots();
 }
 
 static void vm_install_push_roots(void) {
-    g_prev_push_other_roots = GC_get_push_other_roots();
-    GC_set_push_other_roots(vm_push_roots);
+    gc_add_root_pusher(vm_push_roots);
 }
 
 static void *vm_list_add(void *p) {
@@ -381,7 +377,7 @@ void vm_init(void) {
     /* Use GC_MALLOC_UNCOLLECTABLE so Boehm GC never frees the VM struct even
      * though the only reference is a CURRY_THREAD_LOCAL pointer (TLS is not scanned
      * as a GC root).  GC still scans the struct's interior for live val_t refs. */
-    vm = (VM *)GC_MALLOC_UNCOLLECTABLE(sizeof(VM));
+    vm = (VM *)gc_alloc_uncollectable(sizeof(VM));
 
     /* Full size first; where address space is limited (Linux with strict
      * overcommit ignores MAP_NORESERVE and charges the whole reservation;
@@ -411,7 +407,7 @@ void vm_init(void) {
     vm->sr_local_macros = V_NIL;   /* #600 */
     vm->sr_local_vars   = V_NIL;
     vm->param_bindings  = V_NIL;   /* #504 */
-    GC_call_with_alloc_lock(vm_list_add, vm);
+    gc_with_alloc_lock(vm_list_add, vm);
     sampler_register_vm(vm);
 }
 
@@ -446,10 +442,10 @@ val_t vm_param_snapshot(void) {
 void vm_free_vm(VM *v) {
     if (!v) return;
     sampler_unregister_vm(v);   /* before the frames are unmapped */
-    GC_call_with_alloc_lock(vm_list_remove, v);
+    gc_with_alloc_lock(vm_list_remove, v);
     munmap(v->stack,  vm_stack_bytes(v->stack_soft));
     munmap(v->frames, vm_frames_bytes(v->frames_soft));
-    GC_FREE(v);
+    gc_free(v);
 }
 
 void vm_free(void) {
@@ -3079,7 +3075,7 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
             JitClosure *jc = as_jitclos(cl->jit_val);
             uint64_t *third = (jc->hdr.flags & JITC_BYTECODE) ? (uint64_t *)cl : (uint64_t *)jc->caps;
             *depth += 2;
-            val_t r = (val_t)((jit_fn_t)GC_REVEAL_POINTER(jc->fn))(argc, (uint64_t *)args, third);
+            val_t r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))(argc, (uint64_t *)args, third);
             *depth -= 2;
             return r;
         }

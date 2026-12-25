@@ -51,10 +51,8 @@
 #include <linux/spi/spidev.h>
 #include <linux/videodev2.h>
 #include <linux/watchdog.h>
-#define GC_THREADS
-#include <gc/gc.h>
 #include "eval.h"       /* SCM_PROTECT */
-#include "gc.h"         /* gc_register_thread */
+#include "gc.h"         /* gc_register_thread, gc_add_roots, gc_alloc */
 #include "vm.h"         /* vm_init, vm_free: a watcher thread runs Scheme code */
 #include "numeric.h"    /* num_make_bignum_str */
 #include "object.h"     /* vis_error, vis_condition */
@@ -225,7 +223,7 @@ static curry_val fn_gpio_wait_edge(int ac, curry_val *av, void *ud) {
 
 typedef struct {
     GpioLine          *line;
-    curry_val          callback; /* Scheme proc — kept alive via GC_add_roots below */
+    curry_val          callback; /* Scheme proc — kept alive via gc_add_roots below */
     int                pipe_rd;
     int                pipe_wr;
     pthread_t          thread;
@@ -331,11 +329,11 @@ static curry_val fn_gpio_watch(int ac, curry_val *av, void *ud) {
     w->active   = 1;
 
     /* Keep w->callback alive: GC scans the memory range [w, w+sizeof(*w)). */
-    GC_add_roots(w, (char *)w + sizeof(*w));
+    gc_add_roots(w, (char *)w + sizeof(*w));
 
     int err = pthread_create(&w->thread, NULL, watcher_thread_fn, w);
     if (err != 0) {
-        GC_remove_roots(w, (char *)w + sizeof(*w));
+        gc_remove_roots(w, (char *)w + sizeof(*w));
         close(pipefds[0]); close(pipefds[1]); free(w);
         gpio_unclaim(line);
         curry_error("gpio-watch: pthread_create: %s", strerror(err));
@@ -359,7 +357,7 @@ static curry_val fn_gpio_unwatch(int ac, curry_val *av, void *ud) {
     (void)write(w->pipe_wr, "x", 1);   /* wake the poll */
     pthread_join(w->thread, NULL);
     gpio_unclaim(w->line);
-    GC_remove_roots(w, (char *)w + sizeof(*w));
+    gc_remove_roots(w, (char *)w + sizeof(*w));
     close(w->pipe_rd);
     close(w->pipe_wr);
     free(w);
@@ -752,7 +750,7 @@ static void camera_release(Camera *cam) {
     for (int i = 0; i < n; i++)
         if (cam->bufs[i].start) munmap(cam->bufs[i].start, cam->bufs[i].length);
     close(fd);
-    GC_FREE(cam->root);
+    gc_free(cam->root);
     cam->root = NULL;
 }
 
@@ -847,10 +845,10 @@ static curry_val fn_camera_open(int ac, curry_val *av, void *ud) {
 
     /* Drivers raise the count to their own minimum, so it is not bounded by the
      * CAM_N_BUFS asked for (#891). */
-    Camera *cam = GC_MALLOC(sizeof(Camera) + req.count * sizeof(V4LBuf));
-    Camera **root = GC_MALLOC_UNCOLLECTABLE(sizeof *root);
+    Camera *cam = gc_alloc(sizeof(Camera) + req.count * sizeof(V4LBuf));
+    Camera **root = gc_alloc_uncollectable(sizeof *root);
     if (!cam || !root) {
-        if (root) GC_FREE(root);
+        if (root) gc_free(root);
         close(fd);
         curry_error("camera-open: out of memory");
     }

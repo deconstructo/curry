@@ -3057,8 +3057,8 @@ static val_t prim_gc_stats(int ac, val_t *av, void *ud) {
     APAIR("major-max-ns",     ALOAD(gc_stat_major_max_ns));
     APAIR("major-total-ns",   ALOAD(gc_stat_major_total_ns));
     APAIR("major-count",      ALOAD(gc_stat_major_count));
-    APAIR("incremental",      GC_is_incremental_mode() ? V_TRUE : V_FALSE);
-    APAIR("parallel-markers", vfix((intptr_t)GC_get_parallel() + 1));
+    APAIR("incremental",      gc_is_incremental() ? V_TRUE : V_FALSE);
+    APAIR("parallel-markers", vfix((intptr_t)gc_parallel_markers() + 1));
     APAIR("free-bytes",       vfix((intptr_t)gc_free_bytes()));
     APAIR("heap-size",        vfix((intptr_t)gc_heap_size()));
 #undef ALOAD

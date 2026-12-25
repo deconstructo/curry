@@ -57,7 +57,7 @@ val_t mpfr_make(mpfr_prec_t prec) {
     m->hdr.type  = T_MPFR;
     m->hdr.flags = 0;
     mpfr_init2(m->x, prec);
-    GC_register_finalizer_no_order(m, mpfr_finalize, NULL, NULL, NULL);
+    gc_finalizer_unordered(m, mpfr_finalize, NULL);
     return vptr(m);
 }
 
