@@ -63,6 +63,17 @@
 (check "map/par equals map/seq" (map/par sq long) (map/seq sq long))
 (check "map/par, two elements" (map/par sq '(3 4)) '(9 16))
 (check "map/par, one element and none" (list (map/par sq '(3)) (map/par sq '())) '((9) ()))
+;; map/par over several lists and for-each/par advance their own copy of the
+;; lists: called through apply, av can be a values object's array, which must
+;; stay as it was (call-with-values passed as a procedure gives it that array).
+;; Issue #951.
+(let* ((keep #f)
+       (thunk (lambda () (let ((x (values + '(1 2 3) '(10 20 30)))) (set! keep x) x)))
+       (cwv call-with-values))
+  (check "map/par over two lists, through call-with-values as a procedure" (cwv thunk map/par) '(11 22 33))
+  (check "... leaves the values object as it was" (cwv (lambda () keep) list) (list + '(1 2 3) '(10 20 30)))
+  (cwv thunk for-each/par)
+  (check "for-each/par over two lists leaves it as it was too" (cwv (lambda () keep) list) (list + '(1 2 3) '(10 20 30))))
 (check "map/par over several lists is sequential" (map/par + '(1 2) '(10 20)) '(11 22))
 (check "map/par inside a worker is sequential"
        (map/par (lambda (x) (apply + (map/par sq (range 10)))) (range 20))

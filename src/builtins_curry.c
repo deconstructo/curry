@@ -1511,7 +1511,11 @@ static val_t prim_map_seq(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
     int nlists = ac - 1;
-    val_t *lists = av + 1;
+    /* A copy: av may be another object's array (apply_arr gets a values
+     * object's vals from call-with-values), and the loop advances the lists
+     * (#951). */
+    val_t *lists = gc_alloc((size_t)nlists * sizeof(val_t));
+    memcpy(lists, av + 1, (size_t)nlists * sizeof(val_t));
     val_t result = V_NIL;
     scm_check_list_args("map", nlists, lists);
     for (;;) {
@@ -1719,7 +1723,10 @@ static val_t prim_for_each_par(int ac, val_t *av, void *ud) {
     (void)ud;
     val_t proc = av[0];
     if (ac != 2) {
-        int nlists = ac - 1; val_t *lists = av + 1;
+        int nlists = ac - 1;
+        /* A copy, as in prim_map_seq: av may be another object's array. */
+        val_t *lists = gc_alloc((size_t)nlists * sizeof(val_t));
+        memcpy(lists, av + 1, (size_t)nlists * sizeof(val_t));
         scm_check_list_args("for-each/par", nlists, lists);
         for (;;) {
             if (scm_list_args_done("for-each/par", nlists, lists)) return V_VOID;
