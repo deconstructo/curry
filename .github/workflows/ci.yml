@@ -2,11 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "pre-2.0" ]
   pull_request:
-    branches: [ "main" ]
-  # macOS runners are scarce, so the macOS jobs run on pushes to main and nightly, not on
-  # pull requests (see MACOS_SKIPPED below).
+    branches: [ "main", "pre-2.0" ]
+  # pre-2.0 is the long-lived branch for the 2.0 core rebuild
+  # (docs/thoughts/core-rebuild-2026-12-25.md); it must stay green as main does.
+  # macOS runners are scarce, so the macOS jobs run on pushes to main or pre-2.0 and
+  # nightly, not on pull requests (see MACOS_SKIPPED below).
   schedule:
     - cron: "17 3 * * *"
 
