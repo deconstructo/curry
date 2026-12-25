@@ -1,6 +1,6 @@
 # The own collector: design for phase 1, step 3 (2026-12-26)
 
-Status: **draft for Scáth.** Nothing is built. Section 10 lists the decisions needed before code is written.
+Status: **decided 2026-12-26.** Scáth accepted every recommendation of section 10 (D4.1–D4.5 and C1–C4). Nothing is built yet; section 8 is the plan.
 
 ## 0. What this note is
 
@@ -190,6 +190,8 @@ Every item below is either part of this step or explicitly left for later.
 7. **Unchanged:** objects never move; C code may keep values in local variables; `gc_alloc` returns zeroed memory; finalizers run on their own thread, in no order; the rules for thread-local storage and `malloc` memory.
 
 ## 10. Decisions for Scáth
+
+**Decided 2026-12-26 (Scáth): every recommendation below,** D4.1–D4.5 and C1–C4.
 
 From the draft, as D4 in the core-rebuild plan:
 
