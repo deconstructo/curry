@@ -1,6 +1,6 @@
 # Rebuilding curry's core for 2.0 (target design, 2026-12-25)
 
-Status: **phase 0 draft for Scáth.** Nothing in the core has changed. Section 9 (the benchmark gate) is built; everything else is a design. Section 11 lists the decisions that are needed before phase 1 starts.
+Status: **phase 0 draft for Scáth.** Nothing in the core has changed. Section 9 (the benchmark gate) is built; everything else is a design. Section 11 lists the decisions that are needed before phase 1 starts; D1 and D2 were decided on 2026-12-25 (option B for both).
 
 ## 0. What this note is
 
@@ -56,7 +56,7 @@ Semantic versioning allows breaking changes only at 2.0. So: **every change that
 |---|---|
 | Value representation (D1) | Concurrent marking |
 | Object layout: no `fwd`, headerless pairs (D1) | Per-thread handshakes instead of a global pause |
-| The C interface for modules (D2) | Segmented stacks for cheap `call/cc` capture |
+| The C interface for modules (D2) | |
 | The `.scc` format (it changes with every layout change anyway) | Parallel marking |
 | The macro expander, if it changes any expansion (D3) | More inlining, register allocation, unboxing |
 | Redefinition rule for compilation units (decided 2026-12-22) | Precise scanning of curry's own objects |
@@ -66,7 +66,11 @@ Semantic versioning allows breaking changes only at 2.0. So: **every change that
 
 The second column is most of the speed work. 2.0 needs only the first column, plus enough of the second to meet the performance promise.
 
+**In 2.0 by choice, though it breaks no interface: segmented stacks** (D6, changed 2026-12-25). `call/cc` is curry's worst group (about 110× Chez), and speed is the goal.
+
 ## 4. What other runtimes teach
+
+**The rule (Scáth, 2026-12-25): keep whatever is faster.** Each part is chosen by measurement, whether it is curry's existing code or another runtime's design. Where curry is already faster (its stack VM against Kaappi's register VM; GMP bignums), curry's part stays.
 
 Summarised from the conversation of 2026-12-25 and the sources in section 13. Each line says what curry takes and what it leaves.
 
@@ -77,7 +81,7 @@ Summarised from the conversation of 2026-12-25 and the sources in section 13. Ea
 - *A copying generational collector.* **Not taken:** it needs exact roots and it moves objects; curry's C code relies on neither (the generational backend was removed in October for this reason, `../archive/generational-gc-removal.md`).
 - *cp0 inlining, closure optimisation, a compiler that sees a library or program as one unit.* **Taken** (sections 6.3, 6.4).
 - *C as a leaf: primitives that take procedures, or save and restore state, are written in Scheme.* **Taken** (section 6.5).
-- *Segmented stacks for continuations (Hieb, Dybvig, Bruggeman 1990).* **Taken, in 2.x** (D6).
+- *Segmented stacks for continuations (Hieb, Dybvig, Bruggeman 1990).* **Taken, in 2.0** (D6).
 - *Cooperative safe points: threads meet at known points for a collection.* **Taken** (S2 in the step 4 draft).
 
 **Kaappi** (Zig, 2026; read 2026-12-25 at e911ed7b).
@@ -111,7 +115,7 @@ Measured 2026-12-25, `main` at 1ed20143, Release with `BUILD_LLVM=ON` and `BUILD
 
 This corrects `flat-closures-2026-12-21.md` section 7.2, which gives 8.37×: that figure was divided by the upstream `results.Chez` file, which was measured on another machine (#941). The saved results of that run give 11.9×.
 
-Kaappi on the same machine and suite: section 10.
+Kaappi on the same machine and suite: section 10 (about 3× slower than curry overall, up to 7× faster on calls with fixnums).
 
 The kinds of work, from the architecture note, still apply: calls and fixnum arithmetic about 15×, allocation about 14×, floating point about 10×, `call/cc` about 120×, the C-side work (bignums, strings, the reader) near Chez.
 
@@ -121,7 +125,7 @@ The kinds of work, from the architecture note, still apply: calls and fixnum ari
 
 Today: `val_t` is a 64-bit word with a 2-bit tag (`src/value.h`): heap pointer, 62-bit fixnum, character, other immediates. Every heap object, a pair included, starts with a 16-byte `Hdr` (`type`, `flags`, and `fwd`, unused since October). Testing whether a value is a pair or a flonum reads memory.
 
-Target (D1, option B recommended): **more tag bits, and the commonest types recognised from the value alone.** Objects are 16-byte aligned (the collector's size classes are multiples of 16), so 4 low bits are free. A layout to start from:
+Target (D1, option B, decided 2026-12-25): **more tag bits, and the commonest types recognised from the value alone.** Objects are 16-byte aligned (the collector's size classes are multiples of 16), so 4 low bits are free. A layout to start from:
 
 | Low bits | Meaning |
 |---|---|
@@ -134,7 +138,7 @@ Target (D1, option B recommended): **more tag bits, and the commonest types reco
 | `1011` | character |
 | `1111` | other immediate (`#t`, `#f`, `'()`, ...) |
 
-This is a sketch for D1, not a decision. A tagged value on a stack points inside its object, which the conservative marker already treats as a pointer to the object (interior pointers, section 5.6 of the step 4 draft), so tagging does not weaken stack scanning. What it buys:
+The exact layout below is a sketch, to be fixed in phase 1 step 4. A tagged value on a stack points inside its object, which the conservative marker already treats as a pointer to the object (interior pointers, section 5.6 of the step 4 draft), so tagging does not weaken stack scanning. What it buys:
 - `pair?`, `flonum?`, `fixnum?` and `procedure?` (for closures) are a mask and a compare, with no memory read. In native code, `car` after a `pair?` test needs no further check.
 - Pairs are 16 bytes and flonums 16 bytes (today 48 under Boehm, 32 with the own collector of the step 4 draft).
 - Every other type keeps a header, reduced to 8 bytes (`type` and `flags`).
@@ -160,7 +164,7 @@ Today: the reader, then macro expansion interleaved with compilation, in two com
 Target:
 1. **Reader** (unchanged).
 2. **Expander**: one expander, hygienic across libraries, that produces fully expanded core forms. `syntax-rules` is defined on top of it. Akkadian and cuneiform names, for special forms *and* procedures, are resolved here, to the binding they name: an Akkadian call to `+` is then the same call as the English one (today it is not, #940).
-3. **High IR**: the core forms with every variable resolved to a binding (local, unit-level, imported, or global for the REPL), every library a **compilation unit**. Passes: inlining (cp0-style, within a unit), constant folding, assignment conversion (boxing of assigned captured variables, which exists), closure conversion (flat closures, which exist).
+3. **High IR**: the core forms with every variable resolved to a binding (local, unit-level, imported, or global for the REPL), every library a **compilation unit**. Passes: inlining (cp0-style, within a unit), constant folding, assignment conversion (boxing of assigned captured variables, which exists), closure conversion (flat closures, which exist), and **type recovery** (as Chez's `cptypes`): within a procedure, a type test or a check that an earlier test or operation already proved is removed, for example the second `pair?` on the same value, or the fixnum check after `fixnum?`.
 4. **Low IR**: closure-converted, A-normal form, allocation explicit, safe points placed (loop heads and procedure entries).
 5. Two back ends from the low IR (6.4).
 
@@ -188,7 +192,7 @@ What remains a C entry into Scheme, by design, and stays a barrier to re-enterin
 - `atomically` (decided 2026-12-19);
 - FFI callbacks (C code that calls a Scheme procedure).
 
-Continuations in 2.0 keep today's VM-frame copying (complete since 2026-12-20). Segmented stacks, which make capture cost independent of stack depth, come in 2.x (D6).
+Continuations move to **segmented stacks** in 2.0 (D6): the stack is a chain of segments, and capturing a continuation splits the chain at the current frame instead of copying frames, so its cost no longer depends on stack depth (Hieb, Dybvig and Bruggeman, 1990). Until phase 4 delivers them, today's VM-frame copying (complete since 2026-12-20) stays.
 
 ### 6.6 Threads
 
@@ -201,7 +205,7 @@ Continuations in 2.0 keep today's VM-frame copying (complete since 2026-12-20). 
 
 Today about half the C modules use only the public `include/curry.h` (an opaque `curry_val`, constructors, predicates, accessors) and half include internal headers (`object.h`, `vm.h`, `eval.h`, `gc.h`). Every layout change in this note breaks the second half.
 
-Target (D2, option B recommended): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x.
+Target (D2, option B, decided 2026-12-25): **modules use `curry.h` only.** It grows what the second half needs (allocation of module-owned objects with a type tag and a finalizer, registering a root, parking a thread around a blocking call, raising errors with the Akkadian preamble), and carries an interface version that the loader checks. Internal headers are for `src/` only. This is also what native packages need: a package compiled against `curry.h` 2.0 keeps loading in 2.x. What the modules use today, and what `curry.h` must add: `phase1-module-interface-survey-2026-12-25.md`.
 
 ### 6.8 Packages and modules
 
@@ -266,15 +270,31 @@ A PR that fails the gate either is fixed, or says in its description which bench
 - the whole r7rs-benchmarks suite from `/Users/yvain/bench` (the geometric mean against local Chez must not rise);
 - `tests/bench_blackhole.scm` at 1, 2, 4 and 10 threads (scaling must not fall; phase 1 must raise it);
 - peak resident memory on `bench_wide` and the black hole benchmark (must not rise by more than 10% without a reason written down);
-- the gate on Linux (Docker or the Fedora machine) as well as macOS.
+- the gate on Linux (Docker or the Fedora machine) as well as macOS;
+- **a breakdown of the remaining gap to Chez by group** (calls, allocation, floating point, `call/cc`, C-side work), with the sampler's profile of the slowest benchmark of each group, so that the next phase starts from the largest measured cost, not a guess.
+
+**The Chez baseline** is Chez Scheme 10.4.1 on the same machine at its default optimisation level, as the r7rs-benchmarks harness runs it (`results.ChezLocal`, from the architecture note's run of 2026-12-20). Chez's unsafe mode (`optimize-level 3`) is never the comparison: curry checks types and so does the baseline.
 
 The gate already shows one result that 2.0 must change: `alias-akkadian` takes 76 ms where `alias-english` takes 44 ms (#940). After phase 2 the two must be equal.
 
 ## 10. Kaappi on the same machine
 
-*To be filled in when the run of 2026-12-25 completes: r7rs-benchmarks, Kaappi 0.27.1 (ReleaseSafe, as shipped) native and VM, against local Chez and curry.*
+Measured 2026-12-25: r7rs-benchmarks, one run each, from the internal disk. Kaappi 0.27.1 at e911ed7b, built with Zig 0.16.0 as ReleaseSafe (the build its releases use), native (`kaappi compile`) and VM. Curry `main` 1ed20143, Release, LLVM and FFI on. Divided by local Chez 10.4.1.
 
-Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–49 s, Kaappi VM 175 s. Kaappi native crashed on `fibc` (`call/cc`).
+**Geometric mean over the 48 benchmarks that all three finished: curry 9.98×, Kaappi native 27.8×, Kaappi VM 36.8× Chez.**
+
+Kaappi native did not finish 8 benchmarks (`compiler`, `dynamic`, `equal`, `mazefun`, `scheme`: compile errors; `fibc`, `maze`, `parsing`: crashes); the VM did not finish 2 (`ack`, `parsing`: crashes). Curry finished all 57.
+
+| Group | Benchmarks (curry / Kaappi native, × Chez) | Reading |
+|---|---|---|
+| Calls with fixnums, known procedures | `fib` 14.5 / 2.4, `tak` 14.2 / 5.3, `ack` 48.0 / 7.0, `tail` 5.0 / 1.2, `ntakl` 13.1 / 12.5, `ctak` 110 / 81 | Kaappi native wins, by up to 7×: direct calls with guaranteed tail calls and inline fixnum operations. This is W1 and W3 of the architecture note, and phase 3's target. |
+| Allocation, lists, vectors | `nqueens` 10.7 / 59.9, `destruc` 11.5 / 88.8, `puzzle` 13.9 / 92.2, `array1` 5.0 / 30.2, `sum` 6.1 / 80.2 | Curry is 4–13× faster. Kaappi's native times are close to its VM times here: its compiler handles only part of these programs. |
+| Floating point | `fibfp` 9.3 / 11.0, `sumfp` 8.7 / 18.6, `mbrot` 4.5 / 11.3, `fft` 6.9 / 14.5, `pnpoly` 7.3 / 22.7, `ray` 11.1 / 13.3 | Curry is faster on every one, although Kaappi never allocates a flonum (NaN-boxing). NaN-boxing alone does not win; unboxing in the compiler (D1 = B, phase 3) is the route. D1 stands. |
+| Bignums, strings, I/O | `pi` 0.9 / 214, `chudnovsky` 3.1 / 154, `string` 0.4 / 8.3, `read1` 5.1 / 4.1, `cat` 12.6 / 11.6 | GMP keeps curry at or ahead of Chez; Kaappi's own bignums are far behind. |
+
+ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 55.9 s (28% faster). The ReleaseFast build had no runtime library for native compiling, so native code was not compared; the conclusions do not change.
+
+**What this means for the plan.** Kaappi is a source of designs, not a speed target: its native call path shows what phase 3 should do for call-heavy code, and its collector's debugging tools are worth copying (section 7). Its overall speed is about 3× behind curry's, and curry's own target remains Chez.
 
 ## 11. Decisions for Scáth
 
@@ -283,11 +303,13 @@ Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–
 - *B. 4 low tag bits, headerless pairs and flonums in typed segments (Chez's approach; section 6.1).* For: the type tests that dominate list and float code need no memory read; pairs and flonums 16 bytes; flonums unboxed in compiled loops by the compiler. Against: every place that tests a type by reading `Hdr.type` for pairs and flonums changes (mostly behind macros already); fixnums become 63 or 62 bits depending on the layout chosen.
 - *C. NaN-boxing (Kaappi's approach).* For: no flonum ever allocates, in every tier, with no compiler work. Against: fixnums shrink to 48 bits or so, so exact integer code (the CAS, sexagesimal arithmetic, rationals) promotes to bignums much sooner; a pointer has only 48 bits; tags for pairs must live in the high bits.
 - *Assessment: B.* It gives most of C's float gain in compiled code without narrowing fixnums, which the exact-arithmetic side of curry uses heavily. Kaappi's float results (section 10) are the test of this: if Kaappi native is far ahead of curry on `fibfp`, `sumfp`, `nbody`, `mbrot` and `fft` only because of NaN-boxing, the assessment should be revisited before phase 1.
+- **Decided 2026-12-25 (Scáth): B.** Section 10 supports it: curry is already faster than Kaappi native on every float benchmark, so nothing there argues for NaN-boxing.
 
 **D2. The C interface for modules.**
 - *A. Modules may keep including internal headers.* For: no work now. Against: every layout change breaks them again; packages cannot promise compatibility.
 - *B. `curry.h` only, extended, with an interface version (section 6.7).* For: the core can change in 2.x without breaking modules; native packages get a stable target. Against: 13 in-tree modules (counted 2026-12-25: f64vector, future, json, jupyter, lsp, mcp, neo4j, plplot, profiling, qt6, rpi, sync, typedvec) move to `curry.h`; `curry.h` grows.
 - *Assessment: B,* done in phase 1, before the layout changes, so that the layout change touches only `src/`.
+- **Decided 2026-12-25 (Scáth): B.**
 
 **D3. The macro expander.**
 - *A. Keep the renaming expander and fix its bugs one by one.* For: least work. Against: the cross-library hygiene gap stays; Akkadian names stay a run-time matter.
@@ -304,7 +326,7 @@ Known so far: `fib` (5 × fib(40)) Chez 2.71 s, Kaappi native 6.5 s, curry 40–
 
 **D5. What stays a C entry into Scheme** (section 6.5): the list there, or fewer? *Recommended: that list.*
 
-**D6. Continuations:** VM-frame copying in 2.0 and segmented stacks in 2.x? *Recommended: yes.* Segmented stacks change no interface.
+**D6. Continuations:** segmented stacks in 2.0 (phase 4), with VM-frame copying until then. **Decided 2026-12-25 (Scáth),** changed from the first draft's "segmented stacks in 2.x": they change no interface, but `call/cc` is the largest gap to Chez and speed is the goal.
 
 **D7. The order of phases** (section 12): as proposed, or the front end first? *Recommended: as proposed.*
 
@@ -326,13 +348,13 @@ Exit: the gate against 1.x, black hole scaling at least 2.1× at 10 threads (wha
 2. Compilation units and the high IR as the only path; `compiler_classic.c` deleted.
 Exit: R7RS and library tests pass; #863, #862, #866, #883, #782 and #940 closed; `alias-akkadian` equal to `alias-english`.
 
-**Phase 3. Back ends.** The low IR; the VM generated from it; native code per procedure with inline fast paths and safe points; `bcjit.cpp` and `gc_strategy.cpp` deleted.
-Exit: the call-heavy and float groups of r7rs-benchmarks at least 3× faster than at the start (a target, to be revised with phase 2's numbers).
+**Phase 3. Back ends.** The low IR; the VM generated from it; native code per procedure with inline fast paths, **inline allocation** (a bump of the thread's segment pointer and a limit check, the collector called only when the segment is full) and **inline safe-point checks** (a load and a branch, no call); `bcjit.cpp` and `gc_strategy.cpp` deleted.
+Exit: the call-heavy and float groups of r7rs-benchmarks at least 3× faster than at the start (a target, to be revised with phase 2's numbers); allocation and safe points inline in native code, with no call on the fast path.
 
-**Phase 4. Control.** Tiers 2–4 of the audit into Scheme; nested `vm_run` gone from the normal path.
-Exit: no `CTL_REENTRY`; the remaining barriers are exactly D5's list.
+**Phase 4. Control.** Tiers 2–4 of the audit into Scheme; nested `vm_run` gone from the normal path; segmented stacks (D6).
+Exit: no `CTL_REENTRY`; the remaining barriers are exactly D5's list; `ctak` and `fibc` within 5× of Chez.
 
-**2.0 release.** Then 2.x: generations, concurrent marking, handshakes, segmented stacks, ahead-of-time packages, reload.
+**2.0 release.** Then 2.x: generations, concurrent marking, handshakes, ahead-of-time packages, reload.
 
 No time estimates yet. Phase 1 step 3 and phase 3 are the large ones.
 
