@@ -71,7 +71,8 @@ To classify them the tool learnt more ways a pointer travels: loads through a po
 
 **Struct copies.** An assignment that copies a whole struct holding references (`fc->frames[i] = vm->frames[i]`) is checked like a bulk copy, by the memory it writes. 23 of them; one was wrong: `full_cont_capture` filled the continuation's frame array after allocating its stack copy. Each array is now filled straight after its own allocation. Indexed stores into an array a member path was just set to (`fc->frames[i]` after `fc->frames = gc_alloc(...)`) count as filling in new memory, as bulk copies already did.
 
-## Still to do (part 3)
+**The JIT.** `src/llvm/bcjit.cpp` is the only code that builds IR at run time, and it emits three kinds of store: VM stack slots, `vm->sp` and the current frame's `ip`. None is object memory. Every change to an object goes through a C helper (`bcjit_cons`, `bcjit_store_global`, ...), which the tool checks. A comment by those stores says so, for later changes. (`src/llvm/curry_llvm.cpp` lets Scheme programs build their own IR; that is outside this rule.)
 
-1. The JIT: stores in LLVM IR emitted by `src/llvm/bcjit.cpp` and `jit.cpp` into objects. The tool reads C, not the IR the JIT builds.
-2. `modules/rpi/rpi.c` and `modules/vecdb/vecdb.cpp`, checked by hand or in a build that compiles them.
+**Modules not built on macOS.** Checked by hand. `modules/vecdb/vecdb.cpp` keeps its data in a C++ `std::map` of `std::vector<float>`: no Scheme values, not the collected heap. `modules/rpi/rpi.c`: the camera's fields are filled straight after allocation and hold only uncollectable or `mmap` pointers; a GPIO watcher keeps its Scheme callback in `malloc` memory registered with `gc_add_roots`, so it is a root. No change needed.
+
+Part 3 is done. Every store the C code makes into object memory goes through the barrier, or fills in memory just allocated, and `tools/wb-audit.py` checks it. The barrier functions are still plain stores: the collector that gives them work is the next step (D8's purpose, and step 3 of phase 1).

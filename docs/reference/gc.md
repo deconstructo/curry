@@ -354,7 +354,8 @@ from the discussion that led to removing the generational backend (see
    `tools/wb-audit.py`, which classifies every store of a `val_t` through a
    pointer, other pointers and bulk copies included, and finds none into
    object memory without the barrier; struct copies are checked like bulk
-   copies. Still to do: the stores the JIT's generated code makes.
+   copies. The JIT's generated code stores only into the VM stack and the
+   VM's frames; object stores go through C helpers. Done (2026-12-26).
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;
