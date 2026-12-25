@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that only src/gc.c and src/gc.h talk to the garbage collector.
+"""Check that only src/gc.h and the backend files talk to the garbage collector.
 
 Phase 1 of the 2.0 core rebuild (docs/thoughts/core-rebuild-2026-12-25.md)
 replaces Boehm GC with curry's own collector behind src/gc.h. That works
@@ -14,8 +14,10 @@ import re
 import sys
 
 ALLOWED = {
-    "src/gc.c",
-    "src/gc.h",
+    # The Boehm backend. gc.c, gc.h and gc_backend.h are not listed: they
+    # must work with any backend.
+    "src/gc_boehm.c",
+    "src/gc_boehm.h",
     # LLVM's GC strategy registry, not Boehm; deleted in phase 3.
     "src/llvm/gc_strategy.cpp",
     "src/llvm/gc_strategy.h",
@@ -82,7 +84,7 @@ def main():
                     for m in BOEHM.finditer(line):
                         bad.append("%s:%d: %s" % (rel, i, m.group(0)))
     if bad:
-        print("Boehm GC used outside src/gc.c and src/gc.h; use the gc_* "
+        print("Boehm GC used outside the Boehm backend (src/gc_boehm.[ch]); use the gc_* "
               "functions of src/gc.h instead:")
         for b in bad:
             print("  " + b)

@@ -240,9 +240,18 @@ exits.
 
 ### Only through gc.h
 
-No file except `src/gc.c` and `src/gc.h` may call Boehm GC or include its
-headers; the `gc_boundary` test (`tools/check-gc-boundary.py`) fails if one
-does. This is what lets the 2.0 collector replace Boehm behind `gc.h`
+The collector is chosen when curry is built, with `-DCURRY_GC` (only
+`boehm` today; `own` once curry's collector exists,
+`docs/thoughts/own-collector-design-2026-12-26.md`). `src/gc.h` is the
+interface and includes the backend's inline part (`src/gc_boehm.h`);
+`src/gc.c` holds what does not depend on the backend (statistics, stress
+mode, registered roots, root pushers), and `src/gc_boehm.c` the rest. They
+meet in `src/gc_backend.h`.
+
+No file except `src/gc_boehm.c` and `src/gc_boehm.h` may call Boehm GC or
+include its headers, not even `gc.c` and `gc.h`; the `gc_boundary` test
+(`tools/check-gc-boundary.py`) fails if one does. This is what lets the
+2.0 collector replace Boehm behind `gc.h`
 (`docs/thoughts/core-rebuild-2026-12-25.md`). What `gc.h` offers besides
 allocation and roots:
 
