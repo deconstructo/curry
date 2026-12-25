@@ -470,8 +470,8 @@ val_t ffi_call_fn(val_t ff_val, val_t args) {
     uint8_t  fixed_ret[FFI_ARG_BUF] = {0};
     uint8_t *storage = fixed_storage;
     uint8_t *ret_buf = fixed_ret;
-    if (any_oversized)          storage = gc_alloc(total);
-    if (ret_size > FFI_ARG_BUF) ret_buf = gc_alloc(ret_size);   /* zeroed */
+    if (any_oversized)          storage = gc_alloc_scratch(total);
+    if (ret_size > FFI_ARG_BUF) ret_buf = gc_alloc_scratch(ret_size);   /* zeroed */
 
     void *ptrs[FFI_MAX_ARGS];
     size_t off = 0;

@@ -56,7 +56,7 @@ static PLFLT **list_to_plflt2d(curry_val lst, int *out_nx, int *out_ny) {
     int ny = plot_list_length(lst);
     if (ny == 0) { *out_nx = *out_ny = 0; return NULL; }
     int nx = plot_list_length(curry_car(lst));
-    PLFLT **arr = gc_alloc((size_t)ny * sizeof(PLFLT *));
+    PLFLT **arr = gc_alloc_scratch((size_t)ny * sizeof(PLFLT *));
     int i = 0;
     for (curry_val row = lst; curry_is_pair(row) && i < ny; row = curry_cdr(row), i++) {
         int len = plot_list_length(curry_car(row));

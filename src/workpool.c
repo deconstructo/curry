@@ -139,8 +139,8 @@ static void execute_item(WorkItem *item) {
         switch (item->kind) {
         case WORK_MAP:
             for (int i = item->start; i < item->end; i++) {
-                item->results[i] = apply(item->fn,
-                                         scm_cons(item->elems[i], V_NIL));
+                gc_wb_slot(&item->results[i], apply(item->fn,
+                                         scm_cons(item->elems[i], V_NIL)));
             }
             break;
         case WORK_FOREACH:
@@ -157,7 +157,7 @@ static void execute_item(WorkItem *item) {
                 acc = apply(item->fn,
                             scm_cons(acc, scm_cons(item->elems[i], V_NIL)));
             }
-            item->result = acc;
+            GC_WB(item, result, acc);
             break;
         }
         }
@@ -167,7 +167,7 @@ static void execute_item(WorkItem *item) {
         jit_depth_restore(h.saved_jit_depth);
         vm_exn_state_restore(saved_fc, saved_sp);
         item->error = true;
-        item->exn   = h.exn;
+        GC_WB(item, exn, h.exn);
     }
     vm->param_bindings = saved_params;
 

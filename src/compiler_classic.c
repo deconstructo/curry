@@ -79,7 +79,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
         g_compile_self_tail_name = V_FALSE; g_compile_self_tail_mutated = false;
         scm_raise(V_FALSE, "lambda: malformed body (not a proper list)");
     }
-    Compiler *c = CURRY_NEW(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
+    Compiler *c = CURRY_NEW_SCRATCH(Compiler);  /* heap: a Compiler is ~20 KB; see #304 */
     init_compiler(c, parent, name);
 
     int arity = compile_params(c, params);
@@ -1069,7 +1069,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
         while (vis_pair(params)) { fwd = scm_cons(vcar(params), fwd); params = vcdr(params); }
 
         /* Outer wrapper, now with arity = argc instead of 0 */
-        Compiler *outer = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
+        Compiler *outer = CURRY_NEW_SCRATCH(Compiler);  /* heap, see compile_lambda / #304 */
         init_compiler(outer, c, as_sym(loop_name)->data);
         /* Its params are forwarded raw, see below, so they get no box; the
          * loop name gets one if the body set!s it (gap G2/G3, flat closures;
@@ -1202,7 +1202,7 @@ static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
 
     /* Wrap in a zero-arg lambda to get a clean frame, so slot 0 = first
        letrec binding regardless of what is already on the caller's stack. */
-    Compiler *lc = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
+    Compiler *lc = CURRY_NEW_SCRATCH(Compiler);  /* heap, see compile_lambda / #304 */
     init_compiler(lc, c, "<letrec>");
     lc->chunk->arity = 0;
 
@@ -1607,7 +1607,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
         }
 
         val_t cc = scm_cons(test, cond_body);
-        *cond_tail = scm_cons(cc, V_NIL);
+        gc_wb_slot(cond_tail, scm_cons(cc, V_NIL));
         cond_tail  = &as_pair(*cond_tail)->cdr;
     }
 
@@ -1702,7 +1702,7 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) nv++;
     check_call_argc(nv);
 
-    Compiler *lc = CURRY_NEW(Compiler);  /* heap, see compile_lambda / #304 */
+    Compiler *lc = CURRY_NEW_SCRATCH(Compiler);  /* heap, see compile_lambda / #304 */
     init_compiler(lc, c, "<do>");
     lc->chunk->arity = nv;
     Compiler *d = lc;       /* alias so the rest of the function is readable */
@@ -1958,7 +1958,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
      * 64, and clauses past the 64th were silently dropped). */
     val_t cond_list = V_NIL, *cond_tail = &cond_list;
     val_t case_list = V_NIL, *case_tail = &case_list;
-#define GUARD_APPEND(tail_, v_) do { *(tail_) = scm_cons((v_), V_NIL); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
+#define GUARD_APPEND(tail_, v_) do { gc_wb_slot((tail_), scm_cons((v_), V_NIL)); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
     /* (%guard-eq %sel i): the dispatch on the picked clause is a cond on the
      * index, not a case, so each clause costs one fixnum constant (shared
      * with its (set! %sel i)) instead of a quoted datum list of its own. */

@@ -50,8 +50,8 @@ val_t quantum_from_pairs(val_t pair_list) {
     if (n == 0) scm_raise(V_FALSE, "superpose: empty state list");
     val_t p;
 
-    val_t *amps = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *amps = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
 
     p = pair_list;
     for (int i = 0; i < n; i++) {
@@ -91,8 +91,8 @@ val_t quantum_uniform(val_t value_list) {
     val_t p;
 
     double amp = 1.0 / sqrt((double)n);
-    val_t *amps = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *amps = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     p = value_list;
     for (int i = 0; i < n; i++) {
         if (!vis_pair(p)) scm_raise(V_FALSE, "quantum-uniform: the list changed while it was read");
@@ -123,8 +123,8 @@ val_t quantum_map_fn(val_t q, val_t (*fn)(val_t, void *), void *ud) {
      * here for a state that is itself a quantum value, nested deeply. */
     check_c_stack_depth("quantum");
     Quantum *qv = as_quantum(q);
-    val_t *amps = (val_t *)gc_alloc((size_t)qv->n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc((size_t)qv->n * sizeof(val_t));
+    val_t *amps = (val_t *)gc_alloc_scratch((size_t)qv->n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc_scratch((size_t)qv->n * sizeof(val_t));
     for (int i = 0; i < qv->n; i++) {
         amps[i] = qv->data[2*i];
         vals[i] = fn(qv->data[2*i+1], ud);
@@ -151,8 +151,8 @@ val_t quantum_superpose(val_t a, val_t b) {
     int na = qa->n, nb = qb->n, n = na + nb;
     /* Scale each by 1/√2 to maintain normalization */
     double scale = 1.0 / sqrt(2.0);
-    val_t *amps = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
-    val_t *vals = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *amps = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
+    val_t *vals = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     for (int i = 0; i < na; i++) {
         amps[i] = num_mul(qa->data[2*i], num_make_float(scale));
         vals[i] = qa->data[2*i+1];

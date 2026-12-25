@@ -531,9 +531,9 @@ static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     val_t lst = av[0], r = V_NIL, *tail = &r;
     while (vis_pair(lst)) {
         Pair *p = CURRY_NEW(Pair); p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=vcar(lst); p->cdr=V_NIL;
-        *tail = vptr(p); tail = &p->cdr; lst = vcdr(lst);
+        gc_wb_slot(tail, vptr(p)); tail = &p->cdr; lst = vcdr(lst);
     }
-    *tail = lst; return r;
+    gc_wb_slot(tail, lst); return r;
 }
 
 /* R7RS 6.4: the optional third argument is the comparison, called as
@@ -1923,7 +1923,7 @@ static bool is_real_number(val_t v) {
 /* Simplest rational in [lo, hi]; 0 < lo <= hi, both exact. */
 static val_t simplest_rational_positive(val_t lo, val_t hi) {
     size_t cap = 16, n = 0;
-    val_t *terms = (val_t *)gc_alloc(cap * sizeof(val_t));
+    val_t *terms = (val_t *)gc_alloc_scratch(cap * sizeof(val_t));
     for (;;) {
         val_t fl = num_floor(lo);
         val_t term;
@@ -1937,7 +1937,7 @@ static val_t simplest_rational_positive(val_t lo, val_t hi) {
             done = false;
         }
         if (n == cap) {
-            val_t *bigger = (val_t *)gc_alloc(cap * 2 * sizeof(val_t));
+            val_t *bigger = (val_t *)gc_alloc_scratch(cap * 2 * sizeof(val_t));
             memcpy(bigger, terms, n * sizeof(val_t));
             terms = bigger; cap *= 2;
         }
@@ -3070,7 +3070,7 @@ static val_t prim_indexed_pairs(int ac, val_t *av, void *ud) {
     }
     if (!vis_nil(fast)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%indexed-pairs: not a proper list");
     if (n == 0) return V_NIL;
-    val_t *entries = (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *entries = (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     uint32_t i = 0;
     /* i < n as well as vis_pair(p): pass 1 fixes the trip count at n, but
      * nothing prevents lst from being a still-mutable, shared pair chain

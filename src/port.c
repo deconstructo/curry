@@ -950,9 +950,9 @@ typedef struct {
 } WSharedMap;
 
 static WSharedMap *ws_new(void) {
-    WSharedMap *m = (WSharedMap *)gc_alloc(sizeof(WSharedMap));
+    WSharedMap *m = (WSharedMap *)gc_alloc_scratch(sizeof(WSharedMap));
     m->cap = WSHARED_CAP_INIT;
-    m->entries = (WSharedEntry *)gc_alloc(m->cap * sizeof(WSharedEntry));
+    m->entries = (WSharedEntry *)gc_alloc_scratch(m->cap * sizeof(WSharedEntry));
     memset(m->entries, 0, (size_t)m->cap * sizeof(WSharedEntry));
     m->count = 0;
     m->next_label = 0;
@@ -974,7 +974,7 @@ static WSharedEntry *ws_insert(WSharedMap *m, val_t key) {
         int old_cap = m->cap;
         WSharedEntry *old = m->entries;
         m->cap *= 2;
-        m->entries = (WSharedEntry *)gc_alloc(m->cap * sizeof(WSharedEntry));
+        m->entries = (WSharedEntry *)gc_alloc_scratch(m->cap * sizeof(WSharedEntry));
         memset(m->entries, 0, (size_t)m->cap * sizeof(WSharedEntry));
         for (int i = 0; i < old_cap; i++) {
             if (old[i].key) {

@@ -42,7 +42,7 @@ static IRArenaBlock *ir_arena_block_new(size_t min_cap) {
      * parameter list built for a `let`), so the collector must scan the
      * block. In malloc memory such a list was collected and its cells reused
      * during the compile, which renamed a variable (#570). */
-    IRArenaBlock *b = (IRArenaBlock *)gc_alloc(sizeof(IRArenaBlock) + cap);
+    IRArenaBlock *b = (IRArenaBlock *)gc_alloc_scratch(sizeof(IRArenaBlock) + cap);
     if (!b) { fprintf(stderr, "ir: out of memory\n"); abort(); }
     b->next = NULL;
     b->used = 0;
@@ -54,7 +54,7 @@ IRArena *ir_arena_new(void) {
     /* Collected memory too: the root Compiler on the C stack keeps it alive,
      * and an arena abandoned by a continuation escape out of a macro
      * transformer is reclaimed. */
-    IRArena *a = (IRArena *)gc_alloc(sizeof(IRArena));
+    IRArena *a = (IRArena *)gc_alloc_scratch(sizeof(IRArena));
     if (!a) { fprintf(stderr, "ir: out of memory\n"); abort(); }
     a->head = ir_arena_block_new(IR_ARENA_INITIAL_BLOCK);
     a->inline_budget = IR_ARENA_DEFAULT_INLINE_BUDGET;

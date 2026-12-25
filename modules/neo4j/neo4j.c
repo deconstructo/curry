@@ -408,7 +408,7 @@ static curry_val ps_read_list(PSCur *c, size_t n) {
     /* GC memory, which Boehm scans: in malloc'd memory the elements decoded
      * so far were invisible to it, and a collection during the rest of the
      * list freed them and reused their memory (wrong elements, no error). */
-    curry_val *elems = gc_alloc((n ? n : 1) * sizeof(curry_val));
+    curry_val *elems = gc_alloc_scratch((n ? n : 1) * sizeof(curry_val));
     if (!elems) curry_error("neo4j: out of memory");
     for (size_t i = 0; i < n; i++) elems[i] = ps_decode(c);
     curry_val lst = curry_nil();

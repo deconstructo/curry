@@ -2,25 +2,36 @@
 """tools/wb-audit.py -- check the write-barrier rule (src/gc.h, "Write barrier").
 
 Lists every C/C++ store of a val_t through a pointer, using libclang on the
-compile commands of a build, and sorts each one:
+compile commands of a build, and decides what memory each one writes:
 
-  H  into a heap object (a struct whose first field is `Hdr hdr`, or an array
-     field of one). Must use GC_WB / gc_wb_slot, unless it fills in an object
-     allocated in the same function with nothing that can allocate in between.
-  C  into another struct reached through a pointer (compiler, VM, IR state).
-  P  through a bare val_t * (the VM stack, an out-parameter, a scratch array).
+  H  a heap object (a struct whose first field is `Hdr hdr`), a struct in
+     OBJECT_STRUCTS, or an array field of either.
+  O  object memory reached through another pointer (a pair's cdr through a
+     tail pointer, an out-parameter that points into an object).
+  S  scratch, stack or root memory: no barrier needed.
+  U  could not tell.
 
-Exit status 1 if any H store breaks the rule. C and P are summarised only:
-whether they need the barrier depends on whether their memory is scratch
-(gc_alloc_scratch), which this tool does not trace yet.
+H and O stores must use GC_WB / gc_wb_slot, unless they fill in an object
+allocated in the same function with nothing that can allocate in between.
+
+Where a pointer points is found by following its values: through local
+variables, arguments (to every call of a function, in every file),
+return values, pointer fields, globals and out-parameters. Not followed:
+memcpy of a struct that holds pointers, and pointers loaded from memory
+other than a local array of pointers; those give U. A function whose
+address is taken has callers that cannot all be seen: its parameters give U,
+except the JIT's helpers in JIT_HELPERS.
+
+Exit status 1 if a store breaks the rule, if scratch memory is stored in an
+object's field, or if a store is U; 2 if a file did not parse.
 
 Needs a build configured with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON, and
 libclang with its Python bindings (Homebrew's llvm has both). The library is
 found through LIBCLANG (the .dylib/.so), else `llvm-config --libdir`.
 
-Usage: tools/wb-audit.py BUILD_DIR [--json FILE] [--all]
+Usage: tools/wb-audit.py BUILD_DIR [--json FILE] [--dump-sym FILE]
 """
-import argparse, glob, json, os, shlex, subprocess, sys
+import argparse, ctypes, json, os, shlex, subprocess, sys
 
 
 def find_llvm():
@@ -53,7 +64,7 @@ def find_llvm():
 ap = argparse.ArgumentParser(description='Check the write-barrier rule.')
 ap.add_argument('build')
 ap.add_argument('--json', help='write every store found, with its class, to this file')
-ap.add_argument('--all', action='store_true', help='also list the C and P stores')
+ap.add_argument('--dump-sym', help='write the symbolic flow table (for debugging the tool) to this file')
 opt = ap.parse_args()
 
 LIB, RESDIR = find_llvm()
@@ -76,6 +87,13 @@ if sys.platform == 'darwin':
         pass
 
 ALLOC_FUNCS = {'gc_alloc', 'gc_alloc_atomic', 'gc_alloc_scratch', 'gc_realloc'}
+# Structs without a header that are object memory (src/gc.h, "Write barrier"):
+# long-lived, or reachable from an object. Stores into them, and into their
+# array fields, follow the object rule.
+OBJECT_STRUCTS = {'EnvFrame', 'Actor', 'Mailbox', 'WindFrame', 'SavedBindings', 'FullCont',
+                  'VmHandlerInfo', 'SyntaxRulesData', 'PartialFn', 'DCapture', 'SxRule',
+                  'ModuleEntry', 'CurryVM', 'WorkItem', 'WorkPool', 'WSDeque',
+                  'GlobCacheEntry', 'LocalDebugEntry', 'ActorStart'}
 # The barrier itself and the allocator are allowed to store.
 SKIP_FILES = ('src/gc.h', 'src/gc.c')
 
@@ -86,7 +104,7 @@ def in_repo(f):
 
 def strip(c):
     """Skip parens and implicit casts."""
-    while c.kind in (K.PAREN_EXPR, K.UNEXPOSED_EXPR) or (c.kind == K.CSTYLE_CAST_EXPR and False):
+    while c.kind in (K.PAREN_EXPR, K.UNEXPOSED_EXPR):
         ch = list(c.get_children())
         if len(ch) != 1:
             break
@@ -107,6 +125,7 @@ def struct_has_hdr(t):
     """t: a record type. True if its first field is `Hdr hdr` (a heap object)."""
     t = t.get_canonical()
     decl = t.get_declaration()
+    decl = decl.get_definition() or decl   # a forward declaration has no fields
     for f in decl.get_children():
         if f.kind == K.FIELD_DECL:
             return f.type.get_canonical().spelling in ('Hdr', 'struct Hdr')
@@ -155,17 +174,32 @@ def describe_lhs(lhs):
             return first, c
 
 
+def type_names(*ts):
+    names = set()
+    for t in ts:
+        if t is None:
+            continue
+        for x in (t, t.get_canonical()):
+            for n in (x.spelling, x.get_declaration().spelling):
+                n = n.replace('const ', '').replace('struct ', '').strip()
+                if n:
+                    names.add(n)
+    return names
+
+
+def raw_pointee(t):
+    while t.kind in (ci.TypeKind.TYPEDEF, ci.TypeKind.ELABORATED) and t.get_canonical().kind == ci.TypeKind.POINTER:
+        t = t.get_canonical()
+    if t.kind == ci.TypeKind.POINTER:
+        return t.get_pointee()
+    return None
+
+
 def pointee(t):
     t = t.get_canonical()
     if t.kind == ci.TypeKind.POINTER:
         return t.get_pointee().get_canonical()
     return t
-
-
-def calls_in(c):
-    for d in c.walk_preorder():
-        if d.kind == K.CALL_EXPR:
-            yield d
 
 
 results = []
@@ -231,8 +265,424 @@ def owner_struct(base):
     return None, None
 
 
+def owner_raw(base):
+    b = strip(base)
+    if b.kind == K.MEMBER_REF_EXPR:
+        ch = list(b.get_children())
+        if ch:
+            return raw_pointee(strip(ch[0]).type) or raw_pointee(ch[0].type)
+    return None
+
+
+# ── Where a pointer's memory comes from ─────────────────────────────────────
+#
+# origin(e) gives the set of places the pointer value e can point into:
+#   object   object memory (gc_alloc, gc_alloc_atomic, gc_realloc, a field of an object)
+#   scratch  gc_alloc_scratch
+#   stack    a C local, alloca
+#   root     a global or static, uncollectable memory
+#   nongc    malloc, mmap (the VM stack): not the collector's heap
+#   unknown  could not tell
+# Values that depend on another function or file stay symbolic until every file
+# is read: ('A', fn, i) the arguments passed to parameter i, ('R', fn) what fn
+# returns, ('F', field) what is assigned to a pointer field, ('G', var) to a
+# global, ('O', fn, i) what fn stores through its pointer-to-pointer parameter i
+# (an out-parameter, as in vm_exn_state_save(&fc, &sp)).
+
+ADDR_OF, DEREF = 5, 6
+INCDEC = (1, 2, 3, 4)
+
+SYM = {}            # symbol -> set of atoms (concrete or symbolic)
+ADDR_TAKEN = set()  # functions whose address is taken: their callers are not all known
+FN_REFS = {}        # fn usr -> (refs, calls) in the files read
+
+SCRATCH_ALLOC = {'gc_alloc_scratch'}
+OBJECT_ALLOC = {'gc_alloc', 'gc_alloc_atomic', 'gc_realloc'}
+ROOT_ALLOC = {'gc_alloc_uncollectable'}
+STACK_ALLOC = {'alloca', '__builtin_alloca'}
+NONGC_ALLOC = {'malloc', 'calloc', 'realloc', 'mmap', 'strdup', 'strndup', 'aligned_alloc'}
+# Called from the code the JIT generates (src/llvm/bcjit.cpp, registered in
+# src/llvm/jit.cpp), so they have no C callers to read: their pointer
+# parameters point into the VM stack.
+JIT_HELPERS = {'bcjit_leave', 'bcjit_self_tail', 'bcjit_box_local', 'bcjit_call',
+               'bcjit_closure', 'bcjit_fix_free', 'curry_jit_apply_arr'}
+
+
+_uop = ci.conf.lib.clang_getCursorUnaryOperatorKind   # libclang 17 and later
+_uop.argtypes = [ci.Cursor]
+_uop.restype = ctypes.c_uint
+
+
+def uop(c):
+    return _uop(c)
+
+
+def add_sym(key, atoms):
+    SYM.setdefault(key, set()).update(atoms)
+
+
+def is_ptr(t):
+    return t.get_canonical().kind == ci.TypeKind.POINTER
+
+
+def is_array(t):
+    return t.get_canonical().kind in (ci.TypeKind.CONSTANTARRAY, ci.TypeKind.INCOMPLETEARRAY,
+                                      ci.TypeKind.VARIABLEARRAY, ci.TypeKind.DEPENDENTSIZEDARRAY)
+
+
+def is_object_struct(t):
+    """t: the pointee or record type. A heap object, or a struct in OBJECT_STRUCTS."""
+    if t is None:
+        return False
+    c = t.get_canonical()
+    if c.kind != ci.TypeKind.RECORD:
+        return False
+    return struct_has_hdr(c) or bool(type_names(t) & OBJECT_STRUCTS)
+
+
+def is_local_var(d):
+    return (d is not None and d.kind == K.VAR_DECL and d.semantic_parent is not None
+            and d.semantic_parent.kind in (K.FUNCTION_DECL, K.CXX_METHOD, K.CONSTRUCTOR)
+            and d.storage_class != ci.StorageClass.STATIC)
+
+
+class FnInfo:
+    def __init__(self, fn):
+        self.usr = fn.get_usr()
+        self.defs = {}       # local var usr -> [rhs]
+        self.elems = {}      # local var usr -> [rhs] stored into its elements
+        self.addr = set()    # local vars whose address is taken, other than as an out-parameter
+        self.symdefs = {}    # local var usr -> atoms it gets through an out-parameter
+        self.params = {a.get_usr(): i for i, a in enumerate(fn.get_arguments())}
+
+
+def out_param_args(call):
+    """(i, the & expression's operand) for each argument of call written &x."""
+    for i, a in enumerate(call.get_arguments()):
+        a = strip(a)
+        while a.kind in (K.CSTYLE_CAST_EXPR, K.PAREN_EXPR):
+            a = strip(list(a.get_children())[-1])
+        if a.kind == K.UNARY_OPERATOR and uop(a) == ADDR_OF:
+            yield i, a, strip(list(a.get_children())[0])
+
+
+def scan_function(fn, nodes):
+    fi = FnInfo(fn)
+    outs = set()
+    for c in nodes:
+        if c.kind == K.CALL_EXPR and c.referenced is not None:
+            for i, a, x in out_param_args(c):
+                if x.kind == K.DECL_REF_EXPR and x.referenced is not None and is_local_var(x.referenced) \
+                        and is_ptr(x.type):
+                    fi.symdefs.setdefault(x.referenced.get_usr(), set()).add(('O', c.referenced.get_usr(), i))
+                    outs.add(a.extent.start.offset)
+    for c in nodes:
+        if c.kind == K.VAR_DECL:
+            init = [x for x in c.get_children() if x.kind != K.TYPE_REF]
+            if init and is_local_var(c):
+                fi.defs.setdefault(c.get_usr(), []).append(init[-1])
+        elif c.kind == K.UNARY_OPERATOR and uop(c) == ADDR_OF and c.extent.start.offset not in outs:
+            ch = list(c.get_children())
+            if ch:
+                x = strip(ch[0])
+                if x.kind == K.DECL_REF_EXPR and x.referenced is not None:
+                    fi.addr.add(x.referenced.get_usr())
+        elif c.kind == K.BINARY_OPERATOR:
+            try:
+                op = c.binary_operator.name
+            except Exception:
+                continue
+            if op != 'Assign':
+                continue
+            l, r = list(c.get_children())
+            ls = strip(l)
+            if ls.kind == K.DECL_REF_EXPR and ls.referenced is not None and is_local_var(ls.referenced):
+                fi.defs.setdefault(ls.referenced.get_usr(), []).append(r)
+            elif ls.kind == K.ARRAY_SUBSCRIPT_EXPR and is_ptr(l.type):
+                b = strip(list(ls.get_children())[0])
+                if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced):
+                    fi.elems.setdefault(b.referenced.get_usr(), []).append(r)
+    return fi
+
+
+def origin(e, fi, seen=frozenset()):
+    """The atoms e (a pointer value) can point into."""
+    e = strip(e)
+    k = e.kind
+    if k in (K.CSTYLE_CAST_EXPR, K.CXX_STATIC_CAST_EXPR, K.CXX_REINTERPRET_CAST_EXPR,
+             K.CXX_CONST_CAST_EXPR, K.PAREN_EXPR, K.UNEXPOSED_EXPR, K.CXX_FUNCTIONAL_CAST_EXPR):
+        ch = list(e.get_children())
+        return origin(ch[-1], fi, seen) if ch else {'unknown'}
+    if k in (K.INTEGER_LITERAL, K.GNU_NULL_EXPR, K.CXX_NULL_PTR_LITERAL_EXPR):
+        return set()                      # NULL points nowhere
+    if k == K.STRING_LITERAL:
+        return {'root'}
+    if k == K.UNARY_OPERATOR:
+        ch = list(e.get_children())
+        if not ch:
+            return {'unknown'}
+        o = uop(e)
+        if o == ADDR_OF:
+            return origin_addr(ch[0], fi, seen)
+        if o in INCDEC:
+            return origin(ch[0], fi, seen)
+        if o == DEREF:
+            return load_origin(ch[0], fi, seen)
+        return {'unknown'}
+    if k == K.BINARY_OPERATOR:
+        ch = list(e.get_children())
+        try:
+            op = e.binary_operator.name
+        except Exception:
+            op = ''
+        if op in ('Add', 'Sub'):
+            return set().union(*(origin(x, fi, seen) for x in ch if is_ptr(x.type) or is_array(x.type)))
+        if op == 'Comma':
+            return origin(ch[-1], fi, seen)
+        if op == 'Assign':
+            return origin(ch[1], fi, seen)
+        return {'unknown'}
+    if k == K.CONDITIONAL_OPERATOR:
+        ch = list(e.get_children())
+        return origin(ch[1], fi, seen) | origin(ch[2], fi, seen)
+    if k == K.CALL_EXPR:
+        name = e.spelling
+        if name in SCRATCH_ALLOC:
+            return {'scratch'}
+        if name in OBJECT_ALLOC:
+            return {'object'}
+        if name in ROOT_ALLOC:
+            return {'root'}
+        if name in STACK_ALLOC:
+            return {'stack'}
+        if name in NONGC_ALLOC:
+            return {'nongc'}
+        if is_object_struct(raw_pointee(e.type)):
+            return {'object'}
+        d = e.referenced
+        if d is None:
+            return {'unknown'}
+        return {('R', d.get_usr())}
+    if k == K.DECL_REF_EXPR:
+        d = e.referenced
+        if d is None:
+            return {'unknown'}
+        if is_array(d.type):
+            return origin_addr(e, fi, seen)
+        if d.kind == K.PARM_DECL:
+            u = d.get_usr()
+            i = fi.params.get(u)
+            if i is None:
+                return {'unknown'}
+            return {('A', fi.usr, i)}
+        if d.kind == K.VAR_DECL:
+            u = d.get_usr()
+            if not is_local_var(d):
+                return {('G', u)}
+            if u in seen:
+                return set()
+            out = set(fi.symdefs.get(u, ()))
+            if u in fi.addr:
+                out.add('unknown')
+            ds = fi.defs.get(u) or []
+            if not ds and not out:
+                return {'unknown'}
+            for r in ds:
+                out |= origin(r, fi, seen | {u})
+            return out
+        if d.kind == K.FUNCTION_DECL:
+            return {'root'}
+        return {'unknown'}
+    if k == K.MEMBER_REF_EXPR:
+        d = e.referenced
+        if d is not None and is_array(d.type):
+            return origin_addr(e, fi, seen)
+        if d is None:
+            return {'unknown'}
+        return {('F', d.get_usr())}
+    if k == K.ARRAY_SUBSCRIPT_EXPR:
+        b = strip(list(e.get_children())[0])
+        if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced):
+            u = ('elem', b.referenced.get_usr())
+            if u in seen:
+                return set()
+            out = set()
+            for r in fi.elems.get(u[1], []):
+                out |= origin(r, fi, seen | {u})
+            return out or {'unknown'}
+        return {'unknown'}
+    return {'unknown'}
+
+
+def load_origin(p, fi, seen):
+    """*p, where *p is a pointer: only known for a local array of pointers."""
+    b = strip(p)
+    if b.kind == K.DECL_REF_EXPR and b.referenced is not None and is_local_var(b.referenced):
+        u = ('elem', b.referenced.get_usr())
+        if u in seen:
+            return set()
+        out = set()
+        for r in fi.elems.get(u[1], []):
+            out |= origin(r, fi, seen | {u})
+        return out or {'unknown'}
+    return {'unknown'}
+
+
+def origin_addr(lv, fi, seen=frozenset()):
+    """The atoms the address of the l-value lv points into."""
+    lv = strip(lv)
+    k = lv.kind
+    if k == K.DECL_REF_EXPR:
+        d = lv.referenced
+        if d is None:
+            return {'unknown'}
+        if d.kind == K.PARM_DECL or is_local_var(d):
+            return {'stack'}
+        return {'root'}
+    if k == K.MEMBER_REF_EXPR:
+        ch = list(lv.get_children())
+        if not ch:
+            return {'unknown'}
+        b = ch[0]
+        if is_ptr(strip(b).type) or is_ptr(b.type):
+            pt = raw_pointee(strip(b).type) or raw_pointee(b.type)
+            if is_object_struct(pt):
+                return {'object'}
+            return origin(b, fi, seen)
+        return origin_addr(b, fi, seen)
+    if k == K.ARRAY_SUBSCRIPT_EXPR:
+        b = list(lv.get_children())[0]
+        sb = strip(b)
+        if is_ptr(sb.type):
+            return origin(b, fi, seen)
+        return origin_addr(sb, fi, seen)
+    if k == K.UNARY_OPERATOR and uop(lv) == DEREF:
+        ch = list(lv.get_children())
+        return origin(ch[0], fi, seen) if ch else {'unknown'}
+    if k in (K.CSTYLE_CAST_EXPR, K.PAREN_EXPR, K.UNEXPOSED_EXPR):
+        ch = list(lv.get_children())
+        return origin_addr(ch[-1], fi, seen) if ch else {'unknown'}
+    return {'unknown'}
+
+
+def record_flows(fn, nodes, fi):
+    """Arguments, return values, and pointer stores into fields and globals: the symbolic edges."""
+    for c in nodes:
+        if c.kind == K.CALL_EXPR:
+            d = c.referenced
+            if d is None or d.kind not in (K.FUNCTION_DECL, K.CXX_METHOD):
+                continue
+            u = d.get_usr()
+            r, n = FN_REFS.get(u, (0, 0))
+            FN_REFS[u] = (r, n + 1)
+            for i, a in enumerate(c.get_arguments()):
+                if is_ptr(a.type) or is_array(a.type):
+                    add_sym(('A', u, i), origin(a, fi))
+            for i, a, x in out_param_args(c):
+                if x.kind == K.MEMBER_REF_EXPR and x.referenced is not None and is_ptr(x.type):
+                    add_sym(('F', x.referenced.get_usr()), {('O', u, i)})
+        elif c.kind == K.DECL_REF_EXPR and c.referenced is not None and c.referenced.kind == K.FUNCTION_DECL:
+            u = c.referenced.get_usr()
+            r, n = FN_REFS.get(u, (0, 0))
+            FN_REFS[u] = (r + 1, n)
+        elif c.kind == K.RETURN_STMT:
+            ch = list(c.get_children())
+            if ch and is_ptr(ch[0].type):
+                add_sym(('R', fi.usr), origin(ch[0], fi))
+        elif c.kind == K.BINARY_OPERATOR:
+            try:
+                if c.binary_operator.name != 'Assign':
+                    continue
+            except Exception:
+                continue
+            l, r = list(c.get_children())
+            if not is_ptr(l.type):
+                continue
+            ls = strip(l)
+            if ls.kind == K.UNARY_OPERATOR and uop(ls) == DEREF:
+                pp = strip(list(ls.get_children())[0])
+                if pp.kind == K.DECL_REF_EXPR and pp.referenced is not None and pp.referenced.kind == K.PARM_DECL:
+                    i = fi.params.get(pp.referenced.get_usr())
+                    if i is not None:
+                        add_sym(('O', fi.usr, i), origin(r, fi))
+            elif ls.kind == K.MEMBER_REF_EXPR and ls.referenced is not None:
+                o = origin(r, fi)
+                add_sym(('F', ls.referenced.get_usr()), o)
+                owner = list(ls.get_children())
+                if owner and is_object_struct(raw_pointee(strip(owner[0]).type) or raw_pointee(owner[0].type)):
+                    OBJECT_FIELD_STORES.append(((os.path.relpath(c.location.file.name, root), c.location.line),
+                                                text(c)[:100], o))
+            elif ls.kind == K.DECL_REF_EXPR and ls.referenced is not None and not is_local_var(ls.referenced) \
+                    and ls.referenced.kind == K.VAR_DECL:
+                add_sym(('G', ls.referenced.get_usr()), origin(r, fi))
+        elif c.kind == K.INIT_LIST_EXPR and c.type.get_canonical().kind == ci.TypeKind.RECORD:
+            init_list_flows(c, fi)
+        elif c.kind == K.VAR_DECL and not is_local_var(c) and is_ptr(c.type):
+            init = [x for x in c.get_children() if x.kind != K.TYPE_REF]
+            if init:
+                add_sym(('G', c.get_usr()), origin(init[-1], fi))
+
+
+def init_list_flows(c, fi):
+    """{ a, b } and { .f = a }: each value flows into its field."""
+    decl = c.type.get_canonical().get_declaration()
+    decl = decl.get_definition() or decl
+    fields = [f for f in decl.get_children() if f.kind == K.FIELD_DECL]
+    byname = {f.spelling: i for i, f in enumerate(fields)}
+    i = 0
+    for x in c.get_children():
+        toks = [t.spelling for t in x.get_tokens()]
+        val = x
+        if toks and toks[0] in ('.', '['):
+            if toks[0] == '.' and len(toks) > 2 and toks[2] == '=' and toks[1] in byname:
+                i = byname[toks[1]]
+                val = list(x.get_children())[-1]
+            else:                       # a nested or array designator: give up on this list
+                for f in fields:
+                    if is_ptr(f.type):
+                        add_sym(('F', f.get_usr()), {'unknown'})
+                return
+        if i < len(fields) and is_ptr(fields[i].type):
+            add_sym(('F', fields[i].get_usr()), origin(val, fi))
+        i += 1
+
+
+OBJECT_FIELD_STORES = []   # (where, text, atoms): pointers stored in an object's field
+
+
+def resolve(atoms):
+    """Follow symbolic atoms to the concrete places they can reach."""
+    out = set()
+    todo = list(atoms)
+    seen = set()
+    while todo:
+        a = todo.pop()
+        if isinstance(a, str):
+            out.add(a)
+            continue
+        if a in seen:
+            continue
+        seen.add(a)
+        if a[0] == 'A':
+            if a[1].split('@F@')[-1].split('#')[0] in JIT_HELPERS:
+                out.add('nongc')     # the VM stack
+            else:
+                r, n = FN_REFS.get(a[1], (0, 0))
+                if r > n:            # address taken: callers not all known
+                    out.add('unknown')
+            if a not in SYM:
+                continue
+        if a not in SYM:
+            out.add('unknown')
+            continue
+        todo.extend(SYM[a])
+    return out
+
+
 def analyse_function(fn, tufile):
     nodes = list(fn.walk_preorder())
+    fi = scan_function(fn, nodes)
+    record_flows(fn, nodes, fi)
     calls = [(c.extent.start.offset, c) for c in nodes if c.kind == K.CALL_EXPR]
     loops = [c for c in nodes if c.kind in (K.FOR_STMT, K.WHILE_STMT, K.DO_STMT)]
     # definitions of local variables: var usr -> [(start, end, alloc?)]
@@ -259,7 +709,6 @@ def analyse_function(fn, tufile):
         if v is None or v.kind != K.VAR_DECL:
             return False, 'no local'
         s0, s1 = store.extent.start.offset, store.extent.end.offset
-        ds = [d for d in defs.get(v.get_usr(), []) if d[1] <= s0 or (d[0] <= s0 and d[1] >= s1 and False)]
         ds = [d for d in defs.get(v.get_usr(), []) if d[0] < s0]
         if not ds:
             return False, 'no def'
@@ -308,12 +757,17 @@ def analyse_function(fn, tufile):
             if st is None:
                 objptr = base
         if st is not None:
-            cat = 'H' if struct_has_hdr(st) else 'C'
-            tname = st.spelling + ('' if st is pt else ' (field array)')
+            raw = raw_pointee(strip(base).type) if st is pt else owner_raw(base)
+            names = type_names(st, raw)
+            cat = 'H' if struct_has_hdr(st) or names & OBJECT_STRUCTS else 'C'
+            nm = sorted(names & OBJECT_STRUCTS) or [st.spelling]
+            tname = nm[0] + ('' if st is pt else ' (field array)')
         else:
             cat, tname = 'P', pt.spelling
         isfresh, why = fresh(objptr, node)
+        atoms = origin_addr(lhs, fi) if cat != 'H' else {'object'}
         results.append({
+            'atoms': atoms,
             'file': os.path.relpath(key[0], root), 'line': key[1], 'col': key[2],
             'func': fn.spelling, 'cat': cat, 'fresh': isfresh, 'why': why, 'deref': kind,
             'type': tname, 'base': text(base)[:80], 'lhs': text(lhs)[:100], 'rhs': text(rhs)[:80],
@@ -361,19 +815,40 @@ for ent in cc:
 
 
 results = [r for r in results if r['file'] not in SKIP_FILES]
+if opt.dump_sym:
+    json.dump({repr(k): sorted(map(repr, v)) for k, v in SYM.items()}, open(opt.dump_sym, 'w'), indent=0)
+SAFE = {'scratch', 'stack', 'root', 'nongc'}
+for r in results:
+    mem = resolve(r.pop('atoms'))
+    r['mem'] = sorted(mem)
+    if r['cat'] == 'H':
+        continue
+    if 'object' in mem:
+        r['cat'] = 'O'          # a pointer into object memory
+    elif mem <= SAFE:
+        r['cat'] = 'S'          # scratch, stack or root memory: no barrier needed
+    else:
+        r['cat'] = 'U'          # could not tell
 if opt.json:
     json.dump(results, open(opt.json, 'w'), indent=0)
-bad = sorted((r for r in results if r['cat'] == 'H' and not r['fresh']), key=lambda r: (r['file'], r['line']))
+bad = sorted((r for r in results if r['cat'] in 'HO' and not r['fresh']), key=lambda r: (r['file'], r['line']))
 for r in bad:
+    where = r['type'] if r['cat'] == 'H' else 'object memory through %s' % r['base']
     print('%s:%d: store into %s without the write barrier: %s = %s'
-          % (r['file'], r['line'], r['type'], r['lhs'] or '(macro)', r['rhs']))
-if opt.all:
-    for r in sorted((r for r in results if r['cat'] in 'CP' and not r['fresh']), key=lambda r: (r['file'], r['line'])):
-        print('%s:%d: [%s] %s = %s' % (r['file'], r['line'], r['cat'], r['lhs'] or '(macro)', r['rhs']))
-n = {c: sum(1 for r in results if r['cat'] == c and not r['fresh']) for c in 'HCP'}
-print('wb-audit: %d stores through a pointer; %d into objects without the barrier; '
-      '%d into other structs and %d through a val_t * not classified yet'
-      % (len(results), n['H'], n['C'], n['P']), file=sys.stderr)
+          % (r['file'], r['line'], where, r['lhs'] or '(macro)', r['rhs']))
+seen_sio = set()
+for k, t, atoms in OBJECT_FIELD_STORES:
+    if k in seen_sio or k[0] in SKIP_FILES or 'scratch' not in resolve(atoms):
+        continue
+    seen_sio.add(k)
+    print('%s:%d: scratch memory stored in an object: %s' % (k[0], k[1], t))
+for r in sorted((r for r in results if r['cat'] == 'U' and not r['fresh']), key=lambda r: (r['file'], r['line'])):
+    print('%s:%d: cannot tell what memory this store writes (%s): %s = %s'
+          % (r['file'], r['line'], ' '.join(r['mem']), r['lhs'] or '(macro)', r['rhs']))
+n = {c: sum(1 for r in results if r['cat'] == c and not r['fresh']) for c in 'HOSU'}
+print('wb-audit: %d stores through a pointer; %d into object memory without the barrier; '
+      '%d into scratch, stack or root memory; %d not classified'
+      % (len(results), n['H'] + n['O'], n['S'], n['U']), file=sys.stderr)
 if parse_failed:
     sys.exit(2)
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad or seen_sio or n['U'] else 0)

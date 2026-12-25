@@ -207,8 +207,8 @@ static void uf_put(UfMap *m, val_t k, val_t v) {
     if (2 * (m->n + 1) > m->cap) {            /* keep it at most half full */
         UfMap old = *m;
         m->cap = old.cap * 2; m->n = 0;
-        m->key = gc_alloc(m->cap * sizeof(val_t));
-        m->val = gc_alloc(m->cap * sizeof(val_t));
+        m->key = gc_alloc_scratch(m->cap * sizeof(val_t));
+        m->val = gc_alloc_scratch(m->cap * sizeof(val_t));
         for (size_t i = 0; i < old.cap; i++)
             if (old.key[i]) { size_t s2 = uf_slot(m, old.key[i]); m->key[s2] = old.key[i]; m->val[s2] = old.val[i]; m->n++; }
     }
@@ -251,7 +251,7 @@ static int equal_walk(val_t a, val_t b, UfMap *m) {
 #define PUSH_FRAME(fa, fb, len)                                          \
     do {                                                                 \
         if (sp == cap) {                                                 \
-            EqFrame *grown = gc_alloc(2 * cap * sizeof(EqFrame));        \
+            EqFrame *grown = gc_alloc_scratch(2 * cap * sizeof(EqFrame)); \
             memcpy(grown, stack, cap * sizeof(EqFrame));                 \
             stack = grown; cap *= 2;                                     \
         }                                                                \
@@ -311,8 +311,8 @@ bool scm_equal(val_t a, val_t b) {
     r = equal_walk(a, b, NULL);
     if (r >= 0) return r;
     UfMap m = { .cap = 1024, .n = 0 };
-    m.key = gc_alloc(m.cap * sizeof(val_t));
-    m.val = gc_alloc(m.cap * sizeof(val_t));
+    m.key = gc_alloc_scratch(m.cap * sizeof(val_t));
+    m.val = gc_alloc_scratch(m.cap * sizeof(val_t));
     return equal_walk(a, b, &m);
 }
 
@@ -552,7 +552,7 @@ static void set_rehash(Set *s) {
         if (e == EMPTY_SLOT || e == DEAD_SLOT) continue;
         uint32_t idx = val_hash(e, s->cmp) & mask;
         while (new_bkt[idx] != EMPTY_SLOT) idx = (idx + 1) & mask;
-        new_bkt[idx] = e;
+        gc_wb_slot(&new_bkt[idx], e);
     }
     s->buckets = new_bkt;
     s->cap = new_cap;
@@ -709,13 +709,13 @@ static void hash_rehash(Hashtable *h) {
     uint32_t new_cap = rehash_cap(h->cap, h->size);
     val_t *nk = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
-    for (uint32_t i = 0; i < new_cap; i++) { nk[i]=EMPTY_SLOT; nv[i]=V_VOID; }
+    for (uint32_t i = 0; i < new_cap; i++) { gc_wb_slot(&nk[i], EMPTY_SLOT); gc_wb_slot(&nv[i], V_VOID); }
     uint32_t mask = new_cap - 1;
     for (uint32_t i = 0; i < h->cap; i++) {
         if (h->keys[i] == EMPTY_SLOT || h->keys[i] == DEAD_SLOT) continue;
         uint32_t idx = val_hash(h->keys[i], h->cmp) & mask;
         while (nk[idx] != EMPTY_SLOT) idx = (idx + 1) & mask;
-        nk[idx] = h->keys[i]; nv[idx] = h->vals[i];
+        gc_wb_slot(&nk[idx], h->keys[i]); gc_wb_slot(&nv[idx], h->vals[i]);
     }
     h->keys = nk; h->vals = nv; h->cap = new_cap;
     h->used = h->size;

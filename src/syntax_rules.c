@@ -246,8 +246,8 @@ static bool sr_match_list(val_t pat_rest, val_t form_rest, val_t literals,
             int npv = scm_list_length(pvlist);
 
             /* Allocate accumulator arrays (in-order, built by prepend then reverse) */
-            val_t *pnames = npv > 0 ? gc_alloc((size_t)npv * sizeof(val_t)) : NULL;
-            val_t *paccs  = npv > 0 ? gc_alloc((size_t)npv * sizeof(val_t)) : NULL;
+            val_t *pnames = npv > 0 ? gc_alloc_scratch((size_t)npv * sizeof(val_t)) : NULL;
+            val_t *paccs  = npv > 0 ? gc_alloc_scratch((size_t)npv * sizeof(val_t)) : NULL;
             int pi = 0;
             for (val_t pv = pvlist; vis_pair(pv); pv = vcdr(pv), pi++) {
                 pnames[pi] = vcar(pv);
@@ -1382,9 +1382,9 @@ static val_t sr_compile_fn(int ac, val_t *av, void *ud) {
      * compile_time_eval's existing "GLOBAL_ENV only" constraint for a
      * compiled define-syntax's transformer-expr. */
     val_t cur_env = sr_get_current_env();
-    sr->def_env = (cur_env == V_FALSE) ? GLOBAL_ENV : cur_env;
-    sr->local_macros = sr_get_current_local_macros();
-    sr->local_vars   = sr_get_current_local_vars();
+    GC_WB(sr, def_env, (cur_env == V_FALSE) ? GLOBAL_ENV : cur_env);
+    GC_WB(sr, local_macros, sr_get_current_local_macros());
+    GC_WB(sr, local_vars, sr_get_current_local_vars());
 
     Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;

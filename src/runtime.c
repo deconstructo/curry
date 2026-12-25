@@ -432,7 +432,7 @@ void wind_rewind(WindFrame *target, int nt) {
         scm_raise_code(EC_STACK_OVERFLOW, "full continuation: an after thunk was skipped for lack of C stack");
     int n = nt - lc;
     if (n == 0) return;
-    WindFrame **path = (WindFrame **)gc_alloc((size_t)n * sizeof(WindFrame *));
+    WindFrame **path = (WindFrame **)gc_alloc_scratch((size_t)n * sizeof(WindFrame *));
     WindFrame *f = target;
     for (int i = n - 1; i >= 0; i--, f = f->prev) path[i] = f;
     /* oldest first; each before thunk runs with the frames outside it linked */
@@ -576,7 +576,7 @@ static void raise_unwind(val_t exn) {
     int ti = ctl_find_catch();
     if (ti >= 0) {
         ExnHandler *h = ctl_stack.recs[ti].p;
-        h->exn = exn;
+        GC_WB(h, exn, exn);
         ctl_pop_to(ti + 1);     /* leave what was entered after the handler; its own record stays for the frame that lands */
         /* An after thunk was left out: the handler must hear of that, not of
          * whatever was being raised. Which of the two it was used to depend on
@@ -586,8 +586,8 @@ static void raise_unwind(val_t exn) {
             ctl_thunk_skipped = false;
             if (!is_stack_overflow(h->exn) && !vis_restart(h->exn)) {
                 vm_note_overflow();
-                h->exn = make_error(V_FALSE, EC_STACK_OVERFLOW,
-                                    "dynamic-wind: call stack overflow, after thunks skipped");
+                GC_WB(h, exn, make_error(V_FALSE, EC_STACK_OVERFLOW,
+                                    "dynamic-wind: call stack overflow, after thunks skipped"));
             }
         }
         longjmp(h->jmp, 1);
@@ -816,7 +816,7 @@ val_t expand_qq(val_t form, val_t env, int depth) {
  *      >64-arg call that raises inside a guard). GC allocation has no
  *      such window: nothing needs to free it, so nothing can forget to. */
 static val_t *args_to_arr(val_t args, int n, val_t *inline_buf, int inline_cap) {
-    val_t *arr = (n <= inline_cap) ? inline_buf : (val_t *)gc_alloc((size_t)n * sizeof(val_t));
+    val_t *arr = (n <= inline_cap) ? inline_buf : (val_t *)gc_alloc_scratch((size_t)n * sizeof(val_t));
     /* Fewer than n: another thread shortened the list since it was counted,
      * and the rest of arr (C stack, for inline_buf) would be pushed (#892). */
     if (list_to_arr(args, arr, n) < n)
@@ -869,7 +869,7 @@ val_t apply(val_t proc, val_t args) {
         /* Matches prim_values' own convention exactly: exactly one
          * value stays unboxed, 0 or 2+ values become a T_VALUES object
          * -- so (k) delivers zero values, same as (values). */
-        cont->result = (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args);
+        GC_WB(cont, result, (vis_pair(args) && vis_nil(vcdr(args))) ? vcar(args) : make_values_from_list(args));
         __asm__ volatile("" ::: "memory");
         ctl_check("continuation call");
         if (ctl_unwind_above(cont)) {

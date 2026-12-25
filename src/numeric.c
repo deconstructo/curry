@@ -364,8 +364,8 @@ val_t num_inexact(val_t v) {
     if (vis_mpfr(v)) return v;
     if (vis_surreal(v)) {            /* each coefficient; the ε part must survive (#438) */
         int n = sur_nterms(v);
-        val_t *exps   = (val_t *)gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
-        val_t *coeffs = (val_t *)gc_alloc((size_t)(n ? n : 1) * sizeof(val_t));
+        val_t *exps   = (val_t *)gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
+        val_t *coeffs = (val_t *)gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
         for (int i = 0; i < n; i++) { exps[i] = sur_term_exp(v, i); coeffs[i] = num_inexact(sur_term_coeff(v, i)); }
         return sur_make(n, exps, coeffs);
     }

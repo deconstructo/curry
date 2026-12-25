@@ -96,7 +96,7 @@ static val_t run_vm_script(const char *src) {
     val_t head = V_NIL, *tail = &head;
     val_t datum;
     while (!vis_eof(datum = scm_read(port))) {
-        *tail = scm_cons(datum, V_NIL);
+        gc_wb_slot(tail, scm_cons(datum, V_NIL));
         tail = &as_pair(*tail)->cdr;
     }
     val_t cl_val = compiler_compile_script(head);
