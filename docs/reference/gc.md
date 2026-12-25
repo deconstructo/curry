@@ -299,13 +299,19 @@ kinds, and the rule depends on the kind:
   dynamic-wind frame, a work item on the pool's queues) is object memory.
 
 Stores into the VM stack, C locals and static or uncollectable roots need no
-barrier.
+barrier. `gc_wb_slot` must still accept such a slot: one store path may serve
+both, as in a list built through a tail pointer that starts at a C local and
+then moves to each pair's `cdr`.
 
 `tools/wb-audit.py BUILD_DIR` checks the rule with libclang, from a build
-configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. It fails on a store
-into an object that bypasses the barrier. Stores into other structs and
-through a bare `val_t *` are counted but not yet classified: that needs the
-scratch allocations moved to `gc_alloc_scratch` first.
+configured with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. For every store of a
+`val_t` through a pointer it decides what memory the store writes, by
+following the pointer's values through locals, arguments, return values,
+pointer fields, globals and out-parameters, in every file. It fails on a store
+into object memory that bypasses the barrier, on scratch memory stored in an
+object's field, and on a store whose memory it cannot tell. Helpers called
+from the JIT's generated code are listed in the tool (`JIT_HELPERS`), since
+they have no C callers to read.
 
 ### Blocking calls
 
@@ -331,10 +337,11 @@ from the discussion that led to removing the generational backend (see
 1. **Write-barrier audit and checker.** Route every pointer store into an
    existing object through `GC_WB` / `gc_wb_slot`, and add a debug mode that
    finds stores that bypass it. Started: the rule above, and
-   `tools/wb-audit.py`, which finds no store into an object without the
-   barrier. Still to do: move scratch allocations to `gc_alloc_scratch`, and
-   the stores the tool does not see (the JIT's generated code, `memcpy` and
-   `memmove` into objects, stores of pointers other than `val_t`).
+   `tools/wb-audit.py`, which classifies every store of a `val_t` through a
+   pointer and finds none into object memory without the barrier. Still to
+   do: the stores the tool does not see (the JIT's generated code, `memcpy`
+   and `memmove` into objects, stores of pointers other than `val_t`, struct
+   assignment).
 2. **Own non-moving collector, stop-the-world.** Segment-based allocator
    (BiBOP, see `docs/archive/performance-chez-kaappi.md` §3.2), per-thread
    allocation, conservative stack scanning, finalizers and weak links;
