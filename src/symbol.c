@@ -1,7 +1,6 @@
 #include "symbol.h"
 #include "object.h"
 #include "gc.h"
-#include <gc/gc.h>
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
@@ -38,13 +37,13 @@ static void table_insert_raw(SymTable *t, Symbol *sym) {
 static void table_grow(void) {
     uint32_t new_cap = table.cap ? table.cap * 2 : 64;
     /* Use GC_MALLOC_UNCOLLECTABLE for the bucket array so it's a GC root */
-    Symbol **new_buckets = GC_MALLOC_UNCOLLECTABLE(new_cap * sizeof(Symbol *));
+    Symbol **new_buckets = gc_alloc_uncollectable(new_cap * sizeof(Symbol *));
     memset(new_buckets, 0, new_cap * sizeof(Symbol *));
     SymTable new_t = { new_buckets, new_cap, 0 };
     for (uint32_t i = 0; i < table.cap; i++) {
         if (table.buckets[i]) table_insert_raw(&new_t, table.buckets[i]);
     }
-    if (table.buckets) GC_FREE(table.buckets);
+    if (table.buckets) gc_free(table.buckets);
     table = new_t;
 }
 
@@ -67,7 +66,7 @@ val_t sym_intern(const char *name, uint32_t len) {
     }
 
     /* Symbols are permanent (never unintern'd) — GC_MALLOC_UNCOLLECTABLE. */
-    Symbol *sym = (Symbol *)GC_MALLOC_UNCOLLECTABLE(sizeof(Symbol) + len + 1);
+    Symbol *sym = (Symbol *)gc_alloc_uncollectable(sizeof(Symbol) + len + 1);
     sym->hdr.type  = T_SYMBOL;
     sym->hdr.flags = 0;
     sym->len  = len;

@@ -44,7 +44,7 @@ val_t make_big_from_mpz(mpz_t z) {
     b->hdr.type  = T_BIGNUM;
     b->hdr.flags = 0;
     mpz_init_set(b->z, z);
-    GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
+    gc_finalizer_unordered(b, bignum_finalize, NULL);
     return vptr(b);
 }
 
@@ -58,7 +58,7 @@ static val_t make_rat_from_mpq(mpq_t q) {
     r->hdr.flags = 0;
     mpq_init(r->q);
     mpq_set(r->q, q);
-    GC_register_finalizer_no_order(r, rational_finalize, NULL, NULL, NULL);
+    gc_finalizer_unordered(r, rational_finalize, NULL);
     return vptr(r);
 }
 
@@ -141,7 +141,7 @@ val_t num_make_bignum_i(long n) {
     b->hdr.type  = T_BIGNUM;
     b->hdr.flags = 0;
     mpz_init_set_si(b->z, n);
-    GC_register_finalizer_no_order(b, bignum_finalize, NULL, NULL, NULL);
+    gc_finalizer_unordered(b, bignum_finalize, NULL);
     return vptr(b);
 }
 

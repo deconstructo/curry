@@ -174,8 +174,8 @@ static void ensure_code(Chunk *c, int need) {
     if (c->code_len + need <= c->code_cap) return;
     int cap = c->code_cap < 8 ? 8 : c->code_cap * 2;
     while (cap < c->code_len + need) cap *= 2;
-    c->code  = GC_REALLOC(c->code,  (size_t)cap);
-    c->lines = GC_REALLOC(c->lines, (size_t)cap * sizeof(int));
+    c->code  = gc_realloc(c->code,  (size_t)cap);
+    c->lines = gc_realloc(c->lines, (size_t)cap * sizeof(int));
     c->code_cap = cap; c->line_cap = cap;
 }
 
@@ -250,7 +250,7 @@ int chunk_add_const(Chunk *c, val_t v) {
         scm_raise(V_FALSE, "compiler limit: too many distinct constants in one chunk (max %d)", CHUNK_MAX_CONSTS);
     if (c->const_len == c->const_cap) {
         int cap = c->const_cap < 8 ? 8 : c->const_cap * 2;
-        c->constants = GC_REALLOC(c->constants, (size_t)cap * sizeof(val_t));
+        c->constants = gc_realloc(c->constants, (size_t)cap * sizeof(val_t));
         c->const_cap = cap;
         /* grow glob_cache parallel to constants — use gc_alloc (not atomic) so
          * Boehm GC traces the interior val_t* slot pointers */

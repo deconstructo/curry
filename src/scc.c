@@ -1549,7 +1549,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     if (!ru32(f, &n_chunks)) goto done;
     if (!scc_fits(f, n_chunks, 8)) goto done;   /* #518 */
 
-    chunks = GC_MALLOC(n_chunks * sizeof(Chunk *));
+    chunks = gc_alloc(n_chunks * sizeof(Chunk *));
     if (!chunks && n_chunks > 0) goto done;
 
     for (uint32_t i = 0; i < n_chunks; i++) {

@@ -2,7 +2,6 @@
 #include "object.h"
 #include "gc.h"
 #include "symbol.h"
-#include <gc/gc.h>
 #include <string.h>
 #include <assert.h>
 #include <stdlib.h>
@@ -517,7 +516,7 @@ val_t env_new_root(void) {
  * uncollectable is both correct and leak-free.
  */
 static val_t env_new_root_permanent(void) {
-    EnvFrame *f = (EnvFrame *)GC_MALLOC_UNCOLLECTABLE(sizeof(EnvFrame));
+    EnvFrame *f = (EnvFrame *)gc_alloc_uncollectable(sizeof(EnvFrame));
     if (!f) { fprintf(stderr, "OOM: root EnvFrame\n"); abort(); }
     f->hdr.type  = T_ENV;
     f->hdr.flags = 0;
@@ -526,8 +525,8 @@ static val_t env_new_root_permanent(void) {
     /* Use GC_MALLOC_UNCOLLECTABLE for the arrays too so Boehm's scan of
      * the uncollectable frame block keeps them reachable.  They are
      * effectively leaked (intentionally — they live for the process lifetime). */
-    f->syms = (val_t *)GC_MALLOC_UNCOLLECTABLE(64 * sizeof(val_t));
-    f->vals = (val_t *)GC_MALLOC_UNCOLLECTABLE(64 * sizeof(val_t));
+    f->syms = (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t));
+    f->vals = (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t));
     f->parent  = NULL;
     f->hidx    = NULL;
     f->hcap    = 0;

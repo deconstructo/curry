@@ -8,6 +8,7 @@
 #define GC_THREADS
 #include "gc.h"
 #include <gc/gc.h>
+#include <gc/gc_mark.h>   /* GC_push_all, push_other_roots */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -268,3 +269,61 @@ void   gc_enable_incremental(void)      { GC_enable_incremental(); }
 size_t gc_heap_size(void)               { return (size_t)GC_get_heap_size(); }
 size_t gc_free_bytes(void)              { return (size_t)GC_get_free_bytes(); }
 size_t gc_total_bytes(void)             { return (size_t)GC_get_total_bytes(); }
+size_t gc_collections(void)             { return (size_t)GC_get_gc_no(); }
+bool   gc_is_incremental(void)          { return GC_is_incremental_mode() != 0; }
+int    gc_parallel_markers(void)        { return (int)GC_get_parallel(); }
+
+void gc_finalizer_unordered(void *obj, void (*fn)(void *, void *), void *cd) {
+    GC_register_finalizer_no_order(obj, (GC_finalization_proc)fn, cd, NULL, NULL);
+}
+
+void gc_unregister_foreign_thread(void) {
+    if (GC_thread_is_registered()) GC_unregister_my_thread();
+}
+
+void *gc_stack_base(void) {
+    struct GC_stack_base sb;
+    return GC_get_stack_base(&sb) == GC_SUCCESS ? sb.mem_base : NULL;
+}
+
+void *gc_with_alloc_lock(void *(*fn)(void *), void *arg) {
+    return GC_call_with_alloc_lock(fn, arg);
+}
+
+void gc_add_roots(void *lo, void *hi)    { GC_add_roots(lo, hi); }
+void gc_remove_roots(void *lo, void *hi) { GC_remove_roots(lo, hi); }
+void gc_push_range(void *lo, void *hi)   { GC_push_all(lo, hi); }
+
+/* Root pushers, chained through Boehm's push_other_roots hook. Registration
+ * is rare (once per subsystem), so a small fixed table is enough. */
+#define GC_MAX_ROOT_PUSHERS 8
+static void (*g_root_pushers[GC_MAX_ROOT_PUSHERS])(void);
+static int g_root_pusher_count = 0;
+static GC_push_other_roots_proc g_prev_push_other_roots = NULL;
+
+static void gc_push_other_roots(void) {
+    for (int i = g_root_pusher_count - 1; i >= 0; i--) g_root_pushers[i]();
+    if (g_prev_push_other_roots) g_prev_push_other_roots();
+}
+
+typedef struct { void (*fn)(void); bool ok; } RootPusherReq;
+
+static void *gc_add_root_pusher_locked(void *p) {
+    RootPusherReq *req = (RootPusherReq *)p;
+    if (g_root_pusher_count == 0) {
+        g_prev_push_other_roots = GC_get_push_other_roots();
+        GC_set_push_other_roots(gc_push_other_roots);
+    }
+    req->ok = g_root_pusher_count < GC_MAX_ROOT_PUSHERS;
+    if (req->ok) g_root_pushers[g_root_pusher_count++] = req->fn;
+    return NULL;
+}
+
+void gc_add_root_pusher(void (*fn)(void)) {
+    RootPusherReq req = { fn, false };
+    GC_call_with_alloc_lock(gc_add_root_pusher_locked, &req);
+    if (!req.ok) {
+        fputs("gc_add_root_pusher: too many root pushers\n", stderr);
+        abort();
+    }
+}

@@ -1030,10 +1030,10 @@ static size_t query_thread_stack_size(void) {
  * a return value instead (the .scc reader). */
 bool c_stack_exhausted(void) {
     if (__builtin_expect(!c_stack_base, 0)) {
-        struct GC_stack_base sb;
-        /* GC_get_stack_base can fail (GC_UNIMPLEMENTED) on a platform
+        void *base = gc_stack_base();
+        /* gc_stack_base can fail (returns NULL) on a platform
          * Boehm GC doesn't support this query on -- independent security
-         * review found the unchecked case left sb.mem_base indeterminate,
+         * review found the unchecked case left the base indeterminate,
          * which corrupts the "used" computation below into either a huge
          * bogus value (spurious stack-overflow raised on every single
          * eval/compile on this thread from then on, since c_stack_base is
@@ -1042,7 +1042,7 @@ bool c_stack_exhausted(void) {
          * the true base (stack grows down from something higher), so
          * "used" is an overestimate -- the guard fires somewhat earlier
          * than ideal instead of not at all, the safe direction to err. */
-        c_stack_base = (GC_get_stack_base(&sb) == GC_SUCCESS) ? sb.mem_base : (void *)&sb;
+        c_stack_base = base ? base : (void *)&base;
         size_t stack_size = query_thread_stack_size();
         /* Reserve 1/8 of the real stack (min 64KB) for whatever C stack
          * the raise/longjmp unwind path itself still needs once
@@ -1287,7 +1287,7 @@ static void jit_note_refusal(Chunk *ch, JitRefusal why, const char *detail) {
     const char *text = jit_refusal_text[why];
     if (detail && *detail) {
         size_t n = strlen(detail) + 1;
-        char *copy = (char *)GC_MALLOC_ATOMIC(n);
+        char *copy = (char *)gc_alloc_atomic(n);
         memcpy(copy, detail, n);
         text = copy;
     }
@@ -1433,7 +1433,7 @@ val_t apply_arr(val_t proc, int argc, val_t *argv) {
         if (jc->hdr.flags & JITC_BYTECODE)
             scm_raise_code(EC_NOT_A_PROCEDURE, "apply: not a procedure");
         typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
-        val_t r = (val_t)((jit_fn_t)GC_REVEAL_POINTER(jc->fn))((int32_t)argc,
+        val_t r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))((int32_t)argc,
                                                                 (uint64_t *)argv,
                                                                 (uint64_t *)jc->caps);
         return r;

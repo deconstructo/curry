@@ -234,6 +234,37 @@ Scheme values and `gc_unregister_thread()` on its exit path. Threads
 created with `pthread_create` in a file that includes `gc.h` go through
 Boehm's `GC_pthread_create` redirect.
 
+A thread that a C library created (a callback thread) and that called
+`gc_register_thread()` calls `gc_unregister_foreign_thread()` before it
+exits.
+
+### Only through gc.h
+
+No file except `src/gc.c` and `src/gc.h` may call Boehm GC or include its
+headers; the `gc_boundary` test (`tools/check-gc-boundary.py`) fails if one
+does. This is what lets the 2.0 collector replace Boehm behind `gc.h`
+(`docs/thoughts/core-rebuild-2026-12-25.md`). What `gc.h` offers besides
+allocation and roots:
+
+```c
+void *gc_realloc(void *p, size_t n);
+void *gc_alloc_uncollectable(size_t n);   /* scanned, never collected; free with gc_free */
+void  gc_free(void *p);
+void  gc_finalizer(void *obj, void (*fn)(void *, void *), void *cd);
+void  gc_finalizer_unordered(void *obj, void (*fn)(void *, void *), void *cd);
+void *gc_hide_pointer(void *p);           /* a pointer that keeps nothing alive */
+void *gc_reveal_pointer(void *h);
+void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);   /* fn must not allocate */
+void  gc_add_roots(void *lo, void *hi);   /* scan [lo, hi) until removed */
+void  gc_remove_roots(void *lo, void *hi);
+void  gc_add_root_pusher(void (*fn)(void));   /* fn calls gc_push_range during marking */
+void  gc_push_range(void *lo, void *hi);
+void *gc_stack_base(void);                /* NULL when the platform cannot tell */
+size_t gc_collections(void);
+bool   gc_is_incremental(void);
+int    gc_parallel_markers(void);
+```
+
 ### Write barrier
 
 ```c

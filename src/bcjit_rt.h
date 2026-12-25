@@ -97,7 +97,7 @@ static inline val_t jit_invoke(BcClosure *cl, int argc, val_t *args) {
     uint64_t *third = (jc->hdr.flags & JITC_BYTECODE) ? (uint64_t *)cl
                                                       : (uint64_t *)jc->caps;
     g_jit_call_depth++;
-    val_t r = (val_t)((jit_fn_t)GC_REVEAL_POINTER(jc->fn))((int32_t)argc,
+    val_t r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))((int32_t)argc,
                                                             (uint64_t *)args, third);
     g_jit_call_depth--;
     return r;

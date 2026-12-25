@@ -148,7 +148,7 @@ static void curry_jit_global_set(uint64_t sym_val, uint64_t val) {
  * used to be registered as a permanent root for the removed moving GC, which
  * kept every cell (and its first value) alive for the rest of the process. */
 static uint64_t curry_jit_alloc_cell(uint64_t v) {
-    uint64_t *cell = (uint64_t *)GC_MALLOC(sizeof(uint64_t));
+    uint64_t *cell = (uint64_t *)gc_alloc(sizeof(uint64_t));
     *cell = v;
     return (uint64_t)cell;
 }
@@ -166,7 +166,7 @@ static uint64_t curry_jit_make_closure(void *fn, int32_t n_caps, uint64_t *caps)
     jc->hdr.type  = T_JITCLOSURE;
     jc->hdr.flags = 0;
     jc->hdr.fwd   = 0;
-    jc->fn        = (void *)GC_HIDE_POINTER(fn);
+    jc->fn        = (void *)gc_hide_pointer(fn);
     jc->n_caps    = (uint32_t)n_caps;
     for (int32_t i = 0; i < n_caps; i++)
         jc->caps[i] = (val_t)caps[i];

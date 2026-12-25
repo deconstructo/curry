@@ -56,6 +56,17 @@ void gc_init(void);              /* call once at startup, before any allocation 
 void gc_register_thread(void);   /* call once per new pthread                   */
 void gc_unregister_thread(void); /* call once from that same pthread's exit path */
 void gc_finalizer(void *obj, void (*fn)(void *, void *), void *cd);
+/* A finalizer that runs even when the object is part of a cycle with other
+ * finalizable objects (Boehm's "no order"): for objects whose finalizer
+ * only frees C memory of their own (GMP limbs, MPFR data). */
+void gc_finalizer_unordered(void *obj, void (*fn)(void *, void *), void *cd);
+/* For a thread curry did not create (a C library's callback thread) that
+ * gc_register_thread() registered: unregisters it if it is registered.
+ * Call from that thread before it exits. */
+void gc_unregister_foreign_thread(void);
+/* The base (highest address) of this thread's C stack, or NULL when the
+ * platform cannot tell. */
+void *gc_stack_base(void);
 
 /* GC tuning — safe to call after gc_init() */
 void   gc_set_max_heap(size_t bytes);
@@ -64,6 +75,9 @@ void   gc_enable_incremental(void);
 size_t gc_heap_size(void);
 size_t gc_free_bytes(void);
 size_t gc_total_bytes(void);
+size_t gc_collections(void);      /* collections since start-up          */
+bool   gc_is_incremental(void);
+int    gc_parallel_markers(void); /* marker threads besides the collecting one */
 
 /* ── Allocation ───────────────────────────────────────────────────────────── */
 
@@ -92,7 +106,23 @@ void gc_stress_tick(void);
 
 static inline void *gc_alloc(size_t n)                   { GC_STRESS_POINT(); return GC_MALLOC(n); }
 static inline void *gc_alloc_atomic(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
+static inline void *gc_realloc(void *p, size_t n)       { GC_STRESS_POINT(); return GC_REALLOC(p, n); }
+/* Never collected, and scanned for pointers: a root that lives until
+ * gc_free (the VM struct, symbol table buckets, global environments). */
+static inline void *gc_alloc_uncollectable(size_t n)    { GC_STRESS_POINT(); return GC_MALLOC_UNCOLLECTABLE(n); }
+/* Explicit free, for memory curry knows is dead (optional for collected
+ * memory, required for gc_alloc_uncollectable memory). */
+static inline void  gc_free(void *p)                     { GC_FREE(p); }
 static inline void  gc_collect(void)                     { GC_gcollect(); }
+
+/* A pointer the collector must not see as a reference (so it does not keep
+ * its target alive), and the way back. */
+static inline void *gc_hide_pointer(void *p)   { return (void *)GC_HIDE_POINTER(p); }
+static inline void *gc_reveal_pointer(void *h) { return (void *)GC_REVEAL_POINTER((GC_hidden_pointer)h); }
+
+/* Run fn(arg) holding the collector's allocation lock, so no collection
+ * starts meanwhile. fn must not allocate. */
+void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);
 
 #define CURRY_NEW(T)              ((T *)gc_alloc(sizeof(T)))
 #define CURRY_NEW_FLEX(T, n)      ((T *)gc_alloc(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
@@ -101,6 +131,16 @@ static inline void  gc_collect(void)                     { GC_gcollect(); }
 
 /* ── Roots ────────────────────────────────────────────────────────────────── */
 
+/* Memory [lo, hi) outside the collected heap that holds values: scanned at
+ * every collection until removed. */
+void gc_add_roots(void *lo, void *hi);
+void gc_remove_roots(void *lo, void *hi);
+
+/* A function the collector calls during marking, with the world stopped,
+ * to report extra roots by calling gc_push_range. It must not allocate or
+ * take locks. Pushers are called in the reverse order of registration. */
+void gc_add_root_pusher(void (*fn)(void));
+void gc_push_range(void *lo, void *hi);
 
 /*
  * Register a val_t slot as a GC root. Needed only when the slot lives in

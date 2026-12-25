@@ -282,17 +282,17 @@ static void eval_port_exprs(val_t port, bool print) {
                 }
                 if (!strcmp(name, "gc")) { gc_collect(); puts("GC complete."); continue; }
                 if (!strcmp(name, "vm")) {
-                    size_t heap  = GC_get_heap_size();
-                    size_t free_ = GC_get_free_bytes();
+                    size_t heap  = gc_heap_size();
+                    size_t free_ = gc_free_bytes();
                     size_t used  = heap > free_ ? heap - free_ : 0;
-                    size_t life  = GC_get_total_bytes();
+                    size_t life  = gc_total_bytes();
                     int    sp    = (int)(vm->sp - vm->stack);
                     printf("  heap:    %.1f MB used / %.1f MB total\n",
                            used / 1048576.0, heap / 1048576.0);
                     printf("  alloc:   %.1f MB lifetime\n", life / 1048576.0);
                     printf("  gc:      %lu collection%s\n",
-                           (unsigned long)GC_get_gc_no(),
-                           GC_get_gc_no() == 1 ? "" : "s");
+                           (unsigned long)gc_collections(),
+                           gc_collections() == 1 ? "" : "s");
                     printf("  stack:   %d / %d slots\n",  sp, vm->stack_max);
                     printf("  frames:  %d / %d\n", vm->frame_count, vm->frames_max);
                     continue;
@@ -872,7 +872,7 @@ static int curry_main(int argc, char **argv) {
             return 1;
         }
         int cap = 64;
-        Chunk **chunks = GC_MALLOC((size_t)cap * sizeof(Chunk *));
+        Chunk **chunks = gc_alloc((size_t)cap * sizeof(Chunk *));
         int n_chunks = 0;
         compiler_set_source_name(compile_file);
         ExnHandler h;
@@ -891,7 +891,7 @@ static int curry_main(int argc, char **argv) {
                 BcClosure *bc = as_bcclosure(cl);
                 if (n_chunks == cap) {
                     cap *= 2;
-                    chunks = GC_REALLOC(chunks, (size_t)cap * sizeof(Chunk *));
+                    chunks = gc_realloc(chunks, (size_t)cap * sizeof(Chunk *));
                 }
                 chunks[n_chunks++] = bc->chunk;
                 if (affects_compile_env(v)) {
@@ -1038,7 +1038,7 @@ static int curry_main(int argc, char **argv) {
                     return 1;
                 }
                 int cap = 64;
-                chunks = GC_MALLOC((size_t)cap * sizeof(Chunk *));
+                chunks = gc_alloc((size_t)cap * sizeof(Chunk *));
                 val_t v;
                 while (!vis_eof((v = timed_scm_read(port)))) {
                     uint64_t _t0 = curry_timings_enabled ? profiling_now_ns() : 0;
@@ -1051,7 +1051,7 @@ static int curry_main(int argc, char **argv) {
                     BcClosure *bc = as_bcclosure(cl);
                     if (n_chunks == cap) {
                         cap *= 2;
-                        chunks = GC_REALLOC(chunks, (size_t)cap * sizeof(Chunk *));
+                        chunks = gc_realloc(chunks, (size_t)cap * sizeof(Chunk *));
                     }
                     chunks[n_chunks++] = bc->chunk;
                     /* Arm the atexit fallback with everything compiled so

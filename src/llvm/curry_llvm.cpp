@@ -176,7 +176,7 @@ val_t curry_llvm_jit_compile_chunk(void *chunk, char *errbuf, size_t errlen) {
         jc->hdr.type  = T_JITCLOSURE;
         jc->hdr.flags = JITC_BYTECODE;
         jc->hdr.fwd   = 0;
-        jc->fn        = (void *)GC_HIDE_POINTER((void *)(uintptr_t)addr);
+        jc->fn        = (void *)gc_hide_pointer((void *)(uintptr_t)addr);
         jc->n_caps    = 0;
         return vptr(jc);
     } catch (const std::exception &e) {
