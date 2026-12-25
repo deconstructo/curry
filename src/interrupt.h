@@ -32,8 +32,17 @@ extern "C" {
 void vm_interrupt_request(void);
 
 /* Cheap fast-path check (relaxed load, no RMW) for the dispatch loop's
- * hot path, checked at every instruction dispatch. Internal to vm.c. */
-bool vm_interrupt_pending(void);
+ * hot path, checked at every instruction dispatch, so it is inline: curry
+ * builds without LTO, and a call into interrupt.c here was a real call per
+ * instruction. C only (stdatomic.h does not mix with C++'s <atomic>); no
+ * C++ file needs it. */
+#ifndef __cplusplus
+#include <stdatomic.h>
+extern _Atomic bool vm_interrupt_flag;
+static inline bool vm_interrupt_pending(void) {
+    return atomic_load_explicit(&vm_interrupt_flag, memory_order_relaxed);
+}
+#endif
 
 /* Slower, clears the flag: only called from the rare branch where
  * vm_interrupt_pending() was true. Internal to vm.c. */

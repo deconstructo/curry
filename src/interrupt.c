@@ -1,18 +1,10 @@
 #include "interrupt.h"
 #include <stdatomic.h>
 
-static _Atomic bool vm_interrupt_flag = false;
+_Atomic bool vm_interrupt_flag = false;   /* read inline: interrupt.h */
 
 void vm_interrupt_request(void) {
     atomic_store_explicit(&vm_interrupt_flag, true, memory_order_release);
-}
-
-bool vm_interrupt_pending(void) {
-    /* Cheap fast-path check for the dispatch loop's hot path (called on
-     * every single instruction, see vm.c's L_DISPATCH) -- a plain relaxed
-     * load, no read-modify-write. Only the rare true case pays for the heavier exchange
-     * below. */
-    return atomic_load_explicit(&vm_interrupt_flag, memory_order_relaxed);
 }
 
 bool vm_interrupt_pending_and_clear(void) {
