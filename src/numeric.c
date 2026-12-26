@@ -132,6 +132,94 @@ static void to_mpz(mpz_t out, val_t v) {
               vis_complex(v)  ? "complex" : "non-numeric value");
 }
 
+/* ---- Exact integer arithmetic without temporaries ----
+ *
+ * Bignum +, - and * read their operands in place (a bignum's own read-only
+ * mpz, or a fixnum as one limb on the caller's stack) and write the result
+ * straight into the new object with GMP's mpn functions, which take their
+ * sizes from the caller and never allocate the result. The object is made
+ * for the largest result the operation can give; unused high limbs stay in
+ * it. Before this, each operation made a malloc'd copy of both operands, a
+ * malloc'd result, and a copy of that into the object. */
+
+_Static_assert(sizeof(mp_limb_t) >= sizeof(intptr_t), "a fixnum must fit in one limb");
+_Static_assert(GMP_NUMB_BITS == 64 && GMP_NAIL_BITS == 0, "64-bit limbs without nails (mul_fix)");
+
+/* A magnitude and sign to read. Not to be copied: d may point at one. */
+typedef struct { const mp_limb_t *d; mp_size_t n; int neg; mp_limb_t one; } ZView;
+
+static void zview(ZView *v, val_t x) {
+    if (vis_fixnum(x)) {
+        intptr_t i = vunfix(x);
+        v->neg = i < 0;
+        v->one = i < 0 ? (mp_limb_t)(0 - (uintptr_t)i) : (mp_limb_t)i;
+        v->d   = &v->one;
+        v->n   = i != 0;
+    } else if (vis_bignum(x)) {
+        mpz_srcptr z = as_big(x)->z;
+        v->d   = mpz_limbs_read(z);
+        v->n   = (mp_size_t)mpz_size(z);
+        v->neg = mpz_sgn(z) < 0;
+    } else {
+        mpz_t t; mpz_init(t);
+        to_mpz(t, x);                      /* raises: not an exact integer */
+        mpz_clear(t);
+    }
+}
+
+/* The bignum b holds a magnitude of n limbs (high ones may be zero) with
+ * sign neg: return a fixnum if it fits, else b set up read-only over its
+ * digits. b has room for at least n limbs. */
+static val_t finish_big(Bignum *b, mp_size_t n, int neg) {
+    mp_limb_t *d = (mp_limb_t *)(b + 1);
+    while (n > 0 && d[n - 1] == 0) n--;
+    if (n == 0) return vfix(0);
+    if (n == 1) {
+        mp_limb_t m = d[0];
+        if (!neg && m <= (mp_limb_t)FIXNUM_MAX) return vfix((intptr_t)m);
+        if (neg && m <= (mp_limb_t)FIXNUM_MAX + 1) return vfix(-(intptr_t)(m - 1) - 1);
+    }
+    mpz_roinit_n(b->z, d, neg ? -n : n);
+    return vptr(b);
+}
+
+/* x + y, with y's sign flipped if flip. */
+static val_t add_views(const ZView *x, const ZView *y, int flip) {
+    const ZView *p = x, *q = y;
+    int pneg = x->neg, qneg = y->neg ^ flip;
+    if (p->n < q->n) { const ZView *t = p; p = q; q = t; int s = pneg; pneg = qneg; qneg = s; }
+    if (pneg == qneg) {                    /* |p| + |q| */
+        Bignum *b = bignum_alloc((size_t)p->n + 1);
+        mp_limb_t *d = (mp_limb_t *)(b + 1);
+        mp_limb_t c = 0;
+        if (q->n) c = mpn_add(d, p->d, p->n, q->d, q->n);
+        else if (p->n) memcpy(d, p->d, (size_t)p->n * sizeof *d);
+        d[p->n] = c;
+        return finish_big(b, p->n + 1, pneg);
+    }
+    /* Different signs: the larger magnitude less the smaller. p->n >= q->n,
+     * and a longer operand has the larger magnitude (both are normalised). */
+    int cmp = p->n != q->n ? 1 : (p->n ? mpn_cmp(p->d, q->d, p->n) : 0);
+    if (cmp == 0) return vfix(0);
+    if (cmp < 0) { const ZView *t = p; p = q; q = t; int s = pneg; pneg = qneg; qneg = s; }
+    Bignum *b = bignum_alloc((size_t)p->n);
+    mp_limb_t *d = (mp_limb_t *)(b + 1);
+    if (q->n) mpn_sub(d, p->d, p->n, q->d, q->n);
+    else memcpy(d, p->d, (size_t)p->n * sizeof *d);
+    return finish_big(b, p->n, pneg);
+}
+
+static val_t mul_views(const ZView *x, const ZView *y) {
+    if (x->n == 0 || y->n == 0) return vfix(0);
+    const ZView *p = x, *q = y;
+    if (p->n < q->n) { const ZView *t = p; p = q; q = t; }
+    Bignum *b = bignum_alloc((size_t)p->n + (size_t)q->n);
+    mp_limb_t *d = (mp_limb_t *)(b + 1);
+    if (p->d == q->d && p->n == q->n) mpn_sqr(d, p->d, p->n);
+    else mpn_mul(d, p->d, p->n, q->d, q->n);
+    return finish_big(b, p->n + q->n, x->neg != y->neg);
+}
+
 /* Coerce any (real) number to mpq */
 static void to_mpq(mpq_t out, val_t v) {
     if (vis_fixnum(v))   { mpq_set_si(out, vunfix(v), 1); return; }
@@ -633,11 +721,8 @@ static val_t add_fix(intptr_t a, intptr_t b) {
     return num_make_bignum_i((long)r);
 }
 static val_t add_big(val_t a, val_t b) {
-    mpz_t za, zb, zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
-    to_mpz(za, a); to_mpz(zb, b); mpz_add(zr, za, zb);
-    val_t r = make_big_from_mpz(zr);
-    mpz_clear(za); mpz_clear(zb); mpz_clear(zr);
-    return r;
+    ZView x, y; zview(&x, a); zview(&y, b);
+    return add_views(&x, &y, 0);
 }
 static val_t add_rat(val_t a, val_t b) {
     check_product(a, b, "+");
@@ -766,18 +851,14 @@ val_t num_neg(val_t a) {
 }
 
 static val_t sub_fix(intptr_t a, intptr_t b) {
+    /* Fixnums are 61 bits, so the difference fits an intptr_t (as in add_fix). */
     intptr_t r = a - b;
     if (in_fixnum_range(r)) return vfix(r);
-    mpz_t za, zb, zr; mpz_init_set_si(za,a); mpz_init_set_si(zb,b); mpz_init(zr);
-    mpz_sub(zr, za, zb);
-    val_t res = make_big_from_mpz(zr);
-    mpz_clear(za); mpz_clear(zb); mpz_clear(zr);
-    return res;
+    return num_make_bignum_i((long)r);
 }
 static val_t sub_big(val_t a, val_t b) {
-    mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
-    to_mpz(za,a); to_mpz(zb,b); mpz_sub(zr,za,zb);
-    val_t r = make_big_from_mpz(zr); mpz_clear(za); mpz_clear(zb); mpz_clear(zr); return r;
+    ZView x, y; zview(&x, a); zview(&y, b);
+    return add_views(&x, &y, 1);
 }
 static val_t sub_rat(val_t a, val_t b) {
     check_product(a, b, "-");
@@ -836,14 +917,18 @@ static val_t mul_fix(intptr_t a, intptr_t b) {
     /* Check overflow with __int128 on GCC/Clang */
     __int128 r = (__int128)a * b;
     if (r >= FIXNUM_MIN && r <= FIXNUM_MAX) return vfix((intptr_t)r);
-    mpz_t z; mpz_init(z); mpz_set_si(z, a); mpz_mul_si(z, z, b);
-    val_t res = make_big_from_mpz(z); mpz_clear(z); return res;
+    /* |r| < 2^122: two limbs, written straight into the object. */
+    unsigned __int128 m = r < 0 ? -(unsigned __int128)r : (unsigned __int128)r;
+    Bignum *bg = bignum_alloc(2);
+    mp_limb_t *d = (mp_limb_t *)(bg + 1);
+    d[0] = (mp_limb_t)m;
+    d[1] = (mp_limb_t)(m >> 64);
+    return finish_big(bg, 2, r < 0);
 }
 static val_t mul_big(val_t a, val_t b) {
     check_product(a, b, "*");
-    mpz_t za,zb,zr; mpz_init(za); mpz_init(zb); mpz_init(zr);
-    to_mpz(za,a); to_mpz(zb,b); mpz_mul(zr,za,zb);
-    val_t r = make_big_from_mpz(zr); mpz_clear(za); mpz_clear(zb); mpz_clear(zr); return r;
+    ZView x, y; zview(&x, a); zview(&y, b);
+    return mul_views(&x, &y);
 }
 static val_t mul_rat(val_t a, val_t b) {
     check_product(a, b, "*");
