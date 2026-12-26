@@ -121,7 +121,7 @@ S2 from the draft: cooperative safe points, and threads in blocking calls or lon
 
 **Native code that runs long without the heap is parked:**
 - FFI calls, automatically, in `curry_ffi`'s call path.
-- GMP and MPFR operations on large operands. Curry installs no GMP memory hooks: limbs are `malloc` memory, freed by finalizers, so a GMP call does not touch the collected heap. The bignum objects that own the limbs stay alive, because they are on the parked thread's stack, which is scanned, and objects do not move. A size threshold decides, so small arithmetic does not pay for parking.
+- GMP and MPFR operations on large operands. Curry installs no GMP memory hooks, so GMP's temporaries and MPFR's caches are `malloc` memory. A number's own digits are inside its object in the collected heap (since 2026-12-26, branch `gc/gmp-heap-limbs`: no finalizers), so a GMP call reads collected memory, which is safe while parked because objects do not move and the number objects are on the parked thread's stack, which is scanned. A parked GMP call must not write into a number object, which nothing does: results go to temporaries and are copied into new objects afterwards. A size threshold decides, so small arithmetic does not pay for parking.
 - Other known long C calls (sort with a C comparison, regex matching on large strings), found with the debug report below.
 
 **What a collection may wait for:** a thread that runs a long C function which is not parked and does not allocate. A debug option (`CURRY_GC_STOP_REPORT=ms`) prints the C backtrace of every thread that takes longer than the given time to stop. That is how the remaining cases are found.

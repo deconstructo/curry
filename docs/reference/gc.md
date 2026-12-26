@@ -92,6 +92,11 @@ Cap the heap at `bytes` bytes. `0` means no limit (default). Same as the
 (32 MB, see "Defaults") is reserved before the option is read, so a cap below
 32 MB does not shrink it.
 
+The digits of bignums, rationals and MPFR numbers are part of the number
+object, so they count towards the cap and towards when the next collection
+starts. (Before 2026-12-26 they were `malloc` memory freed by finalizers,
+outside the heap.)
+
 ---
 
 ## Defaults
