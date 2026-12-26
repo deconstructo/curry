@@ -154,8 +154,12 @@ bool seg_init(void) {
  * memory and bytes other than zero; the others have never been used, or
  * were given back on Linux, and read as zero and hold nothing: they are
  * neither cleared nor given back. Joining keeps one such range, from the
- * first segment that may hold bytes to the last, so a range between two
- * joined pieces counts as touched.
+ * first segment that may hold bytes to the last, so an untouched piece
+ * between two touched ones counts as touched: for example a span given
+ * back on Linux whose neighbours are both freed later. That over-counts
+ * held memory (safe for the cap; the keep limit gives back sooner) and
+ * clears zero pages on reuse. Two ranges per span would avoid it; it has
+ * not shown in measurements.
  *
  * On macOS memory given back (MADV_FREE_REUSABLE) keeps its range and is
  * marked given_back; the part of it that a take uses is taken back
