@@ -24,6 +24,13 @@ add_executable(curry_test test_core.c)
 target_link_libraries(curry_test PRIVATE curry_core)
 
 add_test(NAME core           COMMAND curry_test)
+
+# The segment layer of curry's own collector (src/gc/seg.c), built from its
+# source: curry does not use it yet (own-collector-design-2026-12-26.md).
+find_package(Threads REQUIRED)
+add_executable(test_gc_seg test_gc_seg.c ${CMAKE_SOURCE_DIR}/src/gc/seg.c)
+target_link_libraries(test_gc_seg PRIVATE Threads::Threads)
+add_test(NAME gc_seg COMMAND test_gc_seg)
 add_test(NAME json           COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/json_tests.scm)
 add_test(NAME llm_json       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/llm_json_tests.scm ${CMAKE_SOURCE_DIR}/lib/curry/modules/curry/llm.scm)
 add_test(NAME sqlite         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sqlite_tests.scm)
