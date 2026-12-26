@@ -30,26 +30,26 @@ static SegDesc  *empty_segs;                       /* no object allocated */
 static size_t    empty_seg_bytes;                  /* SEG_SIZE per segment on it */
 static SegDesc  *large_objs;                       /* linked through next */
 static SegDesc  *dead_large;                       /* freed after the pause */
-/* Dead large mappings kept for reuse, so that a program making many large
- * objects of similar size (bignums, long strings and vectors) does not map
- * and unmap one each time. Bit 0 of a cached mapping's alloc bitmap is
- * clear, so marking ignores pointers into it. The cache holds at most
- * LARGE_CACHE_MIN bytes of mappings, or four times the allocation between
- * collections if that is more (a mapping is up to 64 KB for an object of
- * just over 8 KB, and what one cycle frees is what the next one needs).
- * It never holds more than was already mapped, and a mapping unused for
- * LARGE_CACHE_AGE collections is unmapped. */
-#define LARGE_CACHE_MIN ((size_t)64 << 20)
-#define LARGE_CACHE_AGE 4
-static SegDesc  *large_cache;
-static size_t    large_cache_bytes;
-static uint64_t  sweeps;                           /* collections so far */
+/* Freed segments and large objects go back to the region (seg.c), whose
+ * free spans are reused by any segment or large object that fits, and keep
+ * their memory: at most FREE_KEEP_MIN bytes, four times the allocation
+ * between collections, or twice the most large-span bytes taken in one of
+ * the last FREE_AGE cycles, whichever is most (what one cycle frees is
+ * what the next one needs; an object of just over 8 KB takes a 64 KB span,
+ * so span bytes can be several times the bytes counted; and a program's
+ * large objects can come in phases, as a factorial loop's do). Free memory
+ * unused for FREE_AGE collections is given back to the system. */
+#define FREE_KEEP_MIN ((size_t)64 << 20)
+#define FREE_AGE      4
+static size_t large_span_since_gc;            /* under heap_lock */
+static size_t large_span_cycles[FREE_AGE];    /* the last cycles' */
+static unsigned large_span_ix;
 static SegDesc  *uncoll_hint[GC_OWN_NCLASS];
 
 /* Accounting, under heap_lock unless atomic. */
 static _Atomic size_t alloc_since_gc;   /* bytes handed out since the last collection */
 static _Atomic size_t total_alloc;
-static size_t mapped_bytes, live_bytes;
+static size_t mapped_bytes, live_bytes;   /* mapped: segments and large objects in use */
 static size_t threshold;
 static size_t min_heap = (size_t)32 << 20;
 static int    divisor = 3;
@@ -68,9 +68,10 @@ static atomic_bool near_cap;
 static void note_mapped(void) {
     size_t cap = max_heap;
     if (!cap) return;
-    /* Cached large mappings and empty segments do not count: the heap can
-     * reuse them, and over_max_heap unmaps them before the cap is reached. */
-    size_t used = mapped_bytes - large_cache_bytes - empty_seg_bytes;
+    /* Empty segments, and the region's free spans, do not count: the heap
+     * can reuse them, and over_max_heap gives them back before the cap is
+     * reached. */
+    size_t used = mapped_bytes - empty_seg_bytes;
     size_t live = live_bytes < cap ? live_bytes : cap;
     if (used >= cap - (cap - live) / 4) atomic_store(&near_cap, true);
 }
@@ -122,7 +123,7 @@ static void add_seg(SegDesc *d) {
     }
     all_segs[n_segs++] = d;
     mapped_bytes += SEG_SIZE;
-    note_mapped();
+    if (d->fresh) note_mapped();          /* new memory, as in alloc_large */
 }
 
 /* ── Collection trigger ─────────────────────────────────────────────────── */
@@ -140,8 +141,6 @@ static void maybe_collect(GcThread *t) {
 bool own_collection_due(void) {
     return atomic_load(&alloc_since_gc) >= threshold || atomic_load(&near_cap);
 }
-
-static void large_cache_drop(SegDesc *d);
 
 /* An empty segment off the list, or NULL. heap_lock held. */
 static SegDesc *take_empty(void) {
@@ -174,13 +173,29 @@ static void release_empty_segments(size_t need) {
     }
 }
 
+/* Bytes that may hold memory: in use, and the region's free spans. */
+static size_t committed_bytes(void) {
+    SegStats st;
+    seg_stats(&st);
+    return mapped_bytes + st.free_committed;
+}
+
 /* Called with heap_lock held, threads running. Before the cap is declared
- * reached, cached large mappings and then empty segments are unmapped. */
+ * reached, the region's free memory and then empty segments are given
+ * back. */
 static void over_max_heap(size_t need) {
     if (!max_heap) return;
-    while (mapped_bytes + need > max_heap && large_cache) large_cache_drop(large_cache);
-    if (mapped_bytes + need > max_heap) release_empty_segments(need);
-    if (mapped_bytes + need > max_heap) gc_out_of_memory_exit(need);
+    size_t c = committed_bytes();
+    if (c + need <= max_heap) return;
+    /* Held free memory that will serve the request adds nothing: giving it
+     * back first would only make the take fault it in again. */
+    if (c <= max_heap && seg_held_fits(need)) return;
+    seg_trim(0, 0);
+    if (mapped_bytes + need > max_heap) {
+        release_empty_segments(need);
+        seg_trim(0, 0);
+    }
+    if (committed_bytes() + need > max_heap) gc_out_of_memory_exit(need);
 }
 
 /* ── Runs ───────────────────────────────────────────────────────────────── */
@@ -241,45 +256,17 @@ static void take_segment(GcThread *t, int kind, unsigned c, int ix) {
 
 /* ── Large objects ──────────────────────────────────────────────────────── */
 
-/* Unmap a cached mapping and take it off the cache. heap_lock held. */
-static void large_cache_drop(SegDesc *d) {
-    for (SegDesc **pp = &large_cache; *pp; pp = &(*pp)->next)
-        if (*pp == d) { *pp = d->next; break; }
-    large_cache_bytes -= d->span;
-    mapped_bytes -= d->span;
-    seg_free(d);
-}
-
-/* A cached mapping of exactly the span n needs, taken off the cache. */
-static SegDesc *large_from_cache(size_t n) {
-    size_t span = (n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1);
-    for (SegDesc **pp = &large_cache; *pp; pp = &(*pp)->next) {
-        SegDesc *d = *pp;
-        if (d->span != span) continue;
-        *pp = d->next;
-        large_cache_bytes -= d->span;
-        return d;
-    }
-    return NULL;
-}
-
 static void *alloc_large(int kind, size_t n) {
     own_lock(&heap_lock);
-    SegDesc *d = large_from_cache(n);
-    if (d) {
-        d->kind     = (uint8_t)kind;
-        d->obj_size = n;
-        memset(d->mark, 0, sizeof d->mark);
-        /* The scanned kinds return zeroed memory (gc.h). */
-        if (kind != SEG_ATOMIC) memset((void *)d->base, 0, n);
-        bm_set(d->alloc, 0);
-    } else {
-        over_max_heap((n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1));   /* the span mapped */
-        d = seg_new_large((SegKind)kind, n);
-        if (!d) gc_out_of_memory_exit(n);
-        mapped_bytes += d->span;
-        note_mapped();
-    }
+    over_max_heap((n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1));   /* the span */
+    /* Zeroed unless atomic (gc.h; seg_new_large does it). */
+    SegDesc *d = seg_new_large((SegKind)kind, n);
+    if (!d) gc_out_of_memory_exit(n);
+    mapped_bytes += d->span;
+    large_span_since_gc += d->span;
+    /* Only memory not in use before counts towards near_cap, as a new
+     * mapping did; a reused free span is like a reused empty segment. */
+    if (d->fresh) note_mapped();
     d->next = large_objs;
     large_objs = d;
     pthread_mutex_unlock(&heap_lock);
@@ -301,7 +288,7 @@ static bool large_needs_collection(size_t n) {
     bool r = false;
     if (max_heap) {
         size_t span = (n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1);
-        size_t used = mapped_bytes - large_cache_bytes - empty_seg_bytes;
+        size_t used = mapped_bytes - empty_seg_bytes;
         r = span > max_heap || used > max_heap - span;
     }
     pthread_mutex_unlock(&heap_lock);
@@ -504,7 +491,6 @@ void own_sweep(void) {
         }
     }
     live_bytes = live;
-    sweeps++;
     size_t grow = live * 3 / (size_t)divisor;
     threshold = grow > min_heap ? grow : min_heap;
     atomic_store(&alloc_since_gc, 0);
@@ -512,31 +498,20 @@ void own_sweep(void) {
 
 /* Threads run again; heap_lock still held. Now free may be called. */
 void own_after_collection(void) {
-    /* Unmap cached mappings that have not been reused for a while. */
-    for (SegDesc **pp = &large_cache; *pp;) {
-        SegDesc *d = *pp;
-        if (sweeps - d->epoch < LARGE_CACHE_AGE) { pp = &d->next; continue; }
-        *pp = d->next;
-        large_cache_bytes -= d->span;
-        mapped_bytes -= d->span;
-        seg_free(d);
-    }
     atomic_store(&near_cap, false);
+    seg_tick();
     while (dead_large) {
         SegDesc *d = dead_large;
         dead_large = d->next;
-        size_t cap = threshold > LARGE_CACHE_MIN / 4 ? threshold * 4 : LARGE_CACHE_MIN;
-        if (d->kind != SEG_UNCOLLECTABLE && large_cache_bytes + d->span <= cap) {
-            bm_clear(d->alloc, 0);        /* marking now ignores it */
-            d->epoch = sweeps;
-            d->next = large_cache;
-            large_cache = d;
-            large_cache_bytes += d->span;
-            continue;
-        }
         mapped_bytes -= d->span;
         seg_free(d);
     }
+    size_t keep = threshold > FREE_KEEP_MIN / 4 ? threshold * 4 : FREE_KEEP_MIN;
+    large_span_cycles[large_span_ix++ % FREE_AGE] = large_span_since_gc;
+    large_span_since_gc = 0;
+    for (unsigned i = 0; i < FREE_AGE; i++)
+        if (large_span_cycles[i] > keep / 2) keep = large_span_cycles[i] * 2;
+    seg_trim(FREE_AGE, keep);
 }
 
 size_t own_live_bytes(void) { return live_bytes; }
@@ -559,7 +534,8 @@ int    gc_parallel_markers(void)        { return 0; }
  * collector maps segments as they are needed. */
 static size_t heap_size(void) {
     size_t lim = live_bytes + threshold;
-    return mapped_bytes > lim ? mapped_bytes : lim;
+    size_t m = committed_bytes();
+    return m > lim ? m : lim;
 }
 size_t gc_heap_size(void)               { return heap_size(); }
 size_t gc_free_bytes(void)              { size_t h = heap_size(); return h > live_bytes ? h - live_bytes : 0; }

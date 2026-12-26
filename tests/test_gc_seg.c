@@ -223,6 +223,133 @@ static void *churn(void *arg) {
     return NULL;
 }
 
+/* The region: spans of whole segments carved from reserved chunks, freed
+ * spans joined with free neighbours and reused. A loop of ever larger large
+ * objects, each freed once the next exists (a bignum loop), must reuse the
+ * room and reserve no new memory after the first chunk; reused memory of a
+ * scanned kind must read as zero; seg_trim gives free memory back. */
+static void test_region(void) {
+    SegStats s0, s1;
+    seg_stats(&s0);
+    SegDesc *prev = NULL;
+    for (int i = 0; i < 2000; i++) {
+        size_t n = SEG_SMALL_MAX + 1 + (size_t)i * 300;    /* 8 KB to about 600 KB */
+        SegDesc *d = seg_new_large(SEG_OBJECT, n);
+        CHECK(d != NULL, "growing large object %d", i);
+        if (!d) return;
+        memset((void *)d->base, 0xA5, n);
+        if (prev) seg_free(prev);
+        prev = d;
+    }
+    seg_free(prev);
+    seg_stats(&s1);
+    CHECK(s1.reservations - s0.reservations <= 1,
+          "growing objects reserved %lu times", s1.reservations - s0.reservations);
+    CHECK(s1.in_use == s0.in_use, "in use %zu after all freed, %zu before", s1.in_use, s0.in_use);
+
+    /* Reused memory of a scanned kind is zero; the spans just freed are dirty. */
+    for (int k = 0; k < 2; k++) {
+        size_t n = 5 * SEG_SIZE + 123;
+        SegDesc *d = seg_new_large(SEG_OBJECT, n);
+        CHECK(d != NULL, "reuse %d", k);
+        if (!d) return;
+        size_t nonzero = 0;
+        for (size_t j = 0; j < n; j++) nonzero += ((unsigned char *)d->base)[j] != 0;
+        CHECK(nonzero == 0, "reuse %d: %zu bytes not zero", k, nonzero);
+        memset((void *)d->base, 0x5A, n);
+        seg_free(d);
+        if (k == 0) seg_trim(0, 0);          /* the second round reuses given-back memory */
+    }
+    seg_trim(0, 0);
+    seg_stats(&s1);
+    CHECK(s1.free_committed == 0, "after seg_trim(0, 0): %zu bytes still committed", s1.free_committed);
+
+    /* An object larger than a chunk: its own chunk, unmapped once free and trimmed. */
+    size_t huge = (size_t)100 << 20;
+    seg_stats(&s0);
+    SegDesc *h = seg_new_large(SEG_ATOMIC, huge);
+    CHECK(h != NULL, "100 MB object");
+    if (!h) return;
+    ((char *)h->base)[0] = 1;
+    ((char *)h->base)[huge - 1] = 1;
+    CHECK(seg_find_object(h->base + huge - 1, NULL, NULL) == (void *)h->base, "last byte of 100 MB");
+    seg_free(h);
+    seg_trim(0, 0);
+    seg_stats(&s1);
+    CHECK(s1.reserved <= s0.reserved, "100 MB chunk still reserved: %zu then %zu", s0.reserved, s1.reserved);
+
+    /* Small segments come from the same chunks, and a freed one is reused. */
+    seg_stats(&s0);
+    for (int i = 0; i < 500; i++) {
+        SegDesc *d = seg_new_small(SEG_PAIR, 1);
+        CHECK(d != NULL, "small %d", i);
+        if (!d) return;
+        seg_free(d);
+    }
+    seg_stats(&s1);
+    CHECK(s1.reservations - s0.reservations <= 1,
+          "small segments reserved %lu times", s1.reservations - s0.reservations);
+}
+
+/* SegDesc.fresh says whether a span's memory was in use before, which the
+ * collector uses to decide whether new memory counts towards its cap.
+ * Memory reused while held is not fresh; memory given back by seg_trim
+ * and then reused is, on every platform (macOS takes it back with
+ * MADV_FREE_REUSE, Linux zero-fills it). */
+static void test_fresh(void) {
+    size_t n = 3 * SEG_SIZE;
+    SegDesc *d = seg_new_large(SEG_ATOMIC, n);
+    CHECK(d != NULL, "fresh: first");
+    if (!d) return;
+    memset((void *)d->base, 1, n);
+    seg_free(d);
+    d = seg_new_large(SEG_ATOMIC, n);              /* held memory: not fresh */
+    CHECK(d != NULL && !d->fresh, "reused held memory marked fresh");
+    if (!d) return;
+    memset((void *)d->base, 1, n);
+    seg_free(d);
+    seg_trim(0, 0);
+    d = seg_new_large(SEG_ATOMIC, n);              /* given back: fresh */
+    CHECK(d != NULL && d->fresh, "reused given-back memory not marked fresh");
+    if (d) seg_free(d);
+    seg_trim(0, 0);
+}
+
+/* On Linux memory given back reads as zero and holds nothing, so a freed
+ * span that joins a given-back neighbour adds only its own segments to the
+ * held free memory. */
+static void test_join_given_back(void) {
+#if defined(__linux__)
+    enum { N = 64 };
+    SegDesc *d[N];
+    int a = -1, b = -1;
+    seg_trim(0, 0);
+    for (int i = 0; i < N; i++) {
+        d[i] = seg_new_large(SEG_OBJECT, SEG_SIZE);
+        CHECK(d[i] != NULL, "join: object %d", i);
+        if (!d[i]) return;
+        memset((void *)d[i]->base, 7, SEG_SIZE);
+    }
+    for (int i = 0; i < N && a < 0; i++)
+        for (int j = 0; j < N; j++)
+            if (d[j]->base == d[i]->base + SEG_SIZE) { a = i; b = j; break; }
+    CHECK(a >= 0, "no two adjacent spans among %d", N);
+    for (int i = 0; i < N; i++)
+        if (i != a && i != b) seg_free(d[i]);
+    if (a < 0) return;
+    seg_free(d[a]);
+    seg_trim(0, 0);                                /* a's span: given back, zero */
+    SegStats s0, s1;
+    seg_stats(&s0);
+    seg_free(d[b]);                                /* joins a's span */
+    seg_stats(&s1);
+    CHECK(s1.free_committed - s0.free_committed == SEG_SIZE,
+          "freeing one segment next to given-back memory held %zu bytes more",
+          s1.free_committed - s0.free_committed);
+    seg_trim(0, 0);
+#endif
+}
+
 static void test_threads(void) {
     pthread_t t[THREADS];
     for (int i = 0; i < THREADS; i++)
@@ -252,6 +379,9 @@ int main(void) {
     test_object_start();
     test_large();
     test_bitmaps();
+    test_region();
+    test_fresh();
+    test_join_given_back();
     test_threads();
     if (failures) {
         fprintf(stderr, "gc_seg: %d failure(s)\n", failures);
