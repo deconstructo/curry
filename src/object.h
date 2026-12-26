@@ -297,14 +297,22 @@ typedef struct {
     double value;
 } Flonum;
 
+/* Bignums, rationals and MPFR numbers keep their digits inside the object,
+ * after the struct: one pointer-free allocation, no malloc and no
+ * finalizer. The GMP and MPFR values are set up over that memory
+ * (mpz_roinit_n, mpfr_custom_init_set) and are read-only for GMP's
+ * purposes: never pass one as a destination that could need more room,
+ * never clear, swap, reallocate or change its precision. A result is
+ * computed into an ordinary temporary and copied into a new object
+ * (numeric.c, mpfr_num.c). */
 typedef struct {
     Hdr   hdr;
-    mpz_t z;
+    mpz_t z;   /* read-only: limbs follow the struct */
 } Bignum;
 
 typedef struct {
     Hdr   hdr;
-    mpq_t q;   /* always in canonical form (GMP ensures this) */
+    mpq_t q;   /* canonical; read-only: numerator then denominator limbs follow */
 } Rational;
 
 /* Complex: exact or inexact parts (any two numeric val_t) */
@@ -327,7 +335,9 @@ typedef struct {
 } Octonion;
 
 #include <mpfr.h>
-/* MPFR arbitrary-precision float (atomic — mpfr_t cleaned by GC finalizer) */
+/* MPFR arbitrary-precision float: the mantissa follows the struct (see the
+ * comment above Bignum). MPFR writes into it in place, at its fixed
+ * precision; it never reallocates it. */
 typedef struct {
     Hdr    hdr;
     mpfr_t x;

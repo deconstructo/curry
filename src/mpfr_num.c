@@ -16,14 +16,6 @@ CURRY_THREAD_LOCAL mpfr_prec_t tl_mpfr_prec = 0;
 CURRY_THREAD_LOCAL mpfr_rnd_t  tl_mpfr_rnd  = MPFR_RNDN;
 
 /* ---------------------------------------------------------------------- */
-/* GC finalizer — releases the mpfr_t limb storage.                       */
-/* ---------------------------------------------------------------------- */
-static void mpfr_finalize(void *obj, void *cd) {
-    (void)cd;
-    mpfr_clear(((Mpfr *)obj)->x);
-}
-
-/* ---------------------------------------------------------------------- */
 /* Result precision helper: pick the maximum of the operands and the      */
 /* thread-local context precision (with a sane default).                  */
 /* ---------------------------------------------------------------------- */
@@ -49,15 +41,21 @@ static mpfr_prec_t un_prec(val_t a) {
 /* Constructors                                                           */
 /* ---------------------------------------------------------------------- */
 
+_Static_assert(sizeof(Mpfr) % _Alignof(mp_limb_t) == 0, "Mpfr mantissa misaligned");
+
 val_t mpfr_make(mpfr_prec_t prec) {
     /* mpfr_init2 asserts outside its range, and GMP kills the process on a huge one (#746) */
     if (prec < MPFR_PREC_MIN || (double)prec > NUM_MAX_BITS)
         scm_raise_code(EC_INDEX_OUT_OF_RANGE, "mpfr: precision out of range");
-    Mpfr *m = CURRY_NEW_ATOM(Mpfr);
+    /* The mantissa follows the struct (object.h); MPFR's custom interface
+     * sets the value up over it, as NaN, like mpfr_init2. */
+    size_t ms = mpfr_custom_get_size(prec);
+    Mpfr *m = (Mpfr *)gc_alloc_atomic(sizeof(Mpfr) + ms);
     m->hdr.type  = T_MPFR;
     m->hdr.flags = 0;
-    mpfr_init2(m->x, prec);
-    gc_finalizer_unordered(m, mpfr_finalize, NULL);
+    void *mant = m + 1;
+    mpfr_custom_init(mant, prec);
+    mpfr_custom_init_set(m->x, MPFR_NAN_KIND, 0, prec, mant);
     return vptr(m);
 }
 

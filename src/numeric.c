@@ -24,14 +24,25 @@ val_t g_number_notation = 0;
 
 /* ---- Helpers ---- */
 
-static void bignum_finalize(void *obj, void *cd) {
-    (void)cd;
-    mpz_clear(((Bignum *)obj)->z);
+/* The digits follow the struct, so it must end on a limb boundary. */
+_Static_assert(sizeof(Bignum) % _Alignof(mp_limb_t) == 0, "Bignum limbs misaligned");
+_Static_assert(sizeof(Rational) % _Alignof(mp_limb_t) == 0, "Rational limbs misaligned");
+
+/* A bignum with room for n limbs after the struct (object.h). */
+static Bignum *bignum_alloc(size_t n) {
+    if (n > (SIZE_MAX - sizeof(Bignum)) / sizeof(mp_limb_t))
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "bignum too large");
+    Bignum *b = (Bignum *)gc_alloc_atomic(sizeof(Bignum) + n * sizeof(mp_limb_t));
+    b->hdr.type  = T_BIGNUM;
+    b->hdr.flags = 0;
+    return b;
 }
 
-static void rational_finalize(void *obj, void *cd) {
-    (void)cd;
-    mpq_clear(((Rational *)obj)->q);
+/* A read-only mpz over n limbs at d, copied from z (mpz_size(z) == n). */
+static void mpz_copy_into(mpz_t dst, mp_limb_t *d, const mpz_t z) {
+    size_t n = mpz_size(z);
+    if (n) memcpy(d, mpz_limbs_read(z), n * sizeof *d);
+    mpz_roinit_n(dst, d, mpz_sgn(z) < 0 ? -(mp_size_t)n : (mp_size_t)n);
 }
 
 val_t make_big_from_mpz(mpz_t z) {
@@ -40,11 +51,8 @@ val_t make_big_from_mpz(mpz_t z) {
         long n = mpz_get_si(z);
         if (in_fixnum_range(n)) return vfix(n);
     }
-    Bignum *b = CURRY_NEW_ATOM(Bignum);
-    b->hdr.type  = T_BIGNUM;
-    b->hdr.flags = 0;
-    mpz_init_set(b->z, z);
-    gc_finalizer_unordered(b, bignum_finalize, NULL);
+    Bignum *b = bignum_alloc(mpz_size(z));
+    mpz_copy_into(b->z, (mp_limb_t *)(b + 1), z);
     return vptr(b);
 }
 
@@ -53,12 +61,15 @@ static val_t make_rat_from_mpq(mpq_t q) {
     /* If denominator is 1, return exact integer */
     if (mpz_cmp_ui(mpq_denref(q), 1) == 0)
         return make_big_from_mpz(mpq_numref(q));
-    Rational *r = CURRY_NEW_ATOM(Rational);
+    size_t nn = mpz_size(mpq_numref(q)), nd = mpz_size(mpq_denref(q));
+    if (nn > (SIZE_MAX - sizeof(Rational)) / sizeof(mp_limb_t) - nd)
+        scm_raise_code(EC_INDEX_OUT_OF_RANGE, "rational too large");
+    Rational *r = (Rational *)gc_alloc_atomic(sizeof(Rational) + (nn + nd) * sizeof(mp_limb_t));
     r->hdr.type  = T_RATIONAL;
     r->hdr.flags = 0;
-    mpq_init(r->q);
-    mpq_set(r->q, q);
-    gc_finalizer_unordered(r, rational_finalize, NULL);
+    mp_limb_t *d = (mp_limb_t *)(r + 1);
+    mpz_copy_into(mpq_numref(r->q), d, mpq_numref(q));
+    mpz_copy_into(mpq_denref(r->q), d + nn, mpq_denref(q));
     return vptr(r);
 }
 
@@ -133,15 +144,16 @@ static void to_mpq(mpq_t out, val_t v) {
 
 /* ---- Constructors ---- */
 
-void num_init(void) { /* GMP available; finalizers handle mpz/mpq cleanup */ }
+void num_init(void) { /* number objects hold their own digits: nothing to set up */ }
 
 val_t num_make_bignum_i(long n) {
     if (in_fixnum_range(n)) return vfix(n);
-    Bignum *b = CURRY_NEW_ATOM(Bignum);
-    b->hdr.type  = T_BIGNUM;
-    b->hdr.flags = 0;
-    mpz_init_set_si(b->z, n);
-    gc_finalizer_unordered(b, bignum_finalize, NULL);
+    /* Outside the fixnum range but within a long: one limb (limbs are at
+     * least as wide as long). */
+    Bignum *b = bignum_alloc(1);
+    mp_limb_t *d = (mp_limb_t *)(b + 1);
+    d[0] = n < 0 ? -(mp_limb_t)(unsigned long)n : (mp_limb_t)n;
+    mpz_roinit_n(b->z, d, n < 0 ? -1 : 1);
     return vptr(b);
 }
 
