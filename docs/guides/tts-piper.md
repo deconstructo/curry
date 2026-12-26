@@ -75,13 +75,13 @@ on 2026-12-24, on arm64, on each distribution in the table.
 |---|---|---|
 | Debian 13, Ubuntu 24.04 | Yes | Everything from the distribution's packages |
 | Debian 12 | Yes | `libpiper` needs CMake 3.26 or newer: install `cmake` from `bookworm-backports` (step 1) |
-| Ubuntu 22.04 | Not yet | Needs a newer CMake (step 1), and curry itself does not build with Ubuntu 22.04's Boehm GC 8.0 until [#935](https://github.com/deconstructo/curry/issues/935) is fixed |
-| RHEL, Rocky, Alma Linux 9; CentOS Stream 9 | Not yet | Needs the CRB repository (step 1); same Boehm GC problem as Ubuntu 22.04 ([#935](https://github.com/deconstructo/curry/issues/935)) |
-| RHEL, Rocky, Alma Linux 8 | No | Its Boehm GC 7.6 is too old for curry |
+| Ubuntu 22.04 | Not yet | Needs a newer CMake (step 1). curry 1.x does not build with its Boehm GC 8.0 ([#935](https://github.com/deconstructo/curry/issues/935)); 2.0 has no Boehm dependency, but is not tested there yet |
+| RHEL, Rocky, Alma Linux 9; CentOS Stream 9 | Not yet | Needs the CRB repository (step 1); same as Ubuntu 22.04 for curry itself |
+| RHEL, Rocky, Alma Linux 8 | No | Its Boehm GC 7.6 is too old for curry 1.x; 2.0 is not tested there |
 | Fedora | Not tested | Same packages as RHEL 9, without CRB |
 
 With the Boehm GC problem worked around, Ubuntu 22.04 and Rocky Linux 9
-passed every Piper test, so only that fix is missing.
+passed every Piper test with curry 1.x.
 
 #### 1. Install the build tools and libraries
 
@@ -93,7 +93,7 @@ Debian 13, Ubuntu 24.04:
 
 ```bash
 sudo apt install build-essential cmake git pkg-config \
-  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
+  libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
 ```
 
 Debian 12: the same, but take CMake from backports:
@@ -103,7 +103,7 @@ echo "deb http://deb.debian.org/debian bookworm-backports main" \
   | sudo tee /etc/apt/sources.list.d/backports.list
 sudo apt update
 sudo apt install build-essential git pkg-config \
-  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
+  libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
 sudo apt install -t bookworm-backports cmake
 ```
 
@@ -118,7 +118,7 @@ echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://ap
   | sudo tee /etc/apt/sources.list.d/kitware.list
 sudo apt update
 sudo apt install build-essential cmake git pkg-config \
-  libgc-dev libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
+  libgmp-dev libmpfr-dev libssl-dev libsqlite3-dev libasound2-dev
 ```
 
 RHEL, Rocky, Alma Linux 9 (on RHEL itself, enable CRB with
@@ -128,7 +128,7 @@ RHEL, Rocky, Alma Linux 9 (on RHEL itself, enable CRB with
 sudo dnf install dnf-plugins-core
 sudo dnf config-manager --set-enabled crb
 sudo dnf install gcc gcc-c++ make cmake git pkgconfig \
-  gc-devel gmp-devel mpfr-devel openssl-devel sqlite-devel alsa-lib-devel
+  gmp-devel mpfr-devel openssl-devel sqlite-devel alsa-lib-devel
 ```
 
 Without ALSA, curry's configure step prints a warning and still builds the

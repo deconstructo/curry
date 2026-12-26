@@ -24,7 +24,6 @@ class Curry < Formula
   depends_on "pkg-config" => :build
 
   # Required
-  depends_on "bdw-gc"
   depends_on "gmp"
   depends_on "mpfr"
   depends_on "readline"

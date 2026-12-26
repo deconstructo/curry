@@ -166,7 +166,6 @@ MyApp.app/
       MyApp                  ← launcher shell script
       curry                  ← embedded binary
     Frameworks/              ← non-system dylibs + Qt6 frameworks
-      libgc.1.dylib
       libgmp.10.dylib
       QtCore.framework/
       QtGui.framework/

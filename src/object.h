@@ -5,7 +5,8 @@
  * Heap object layout for Curry Scheme.
  *
  * Every heap object starts with an Hdr containing a 32-bit type tag.
- * Memory is managed by Boehm GC; no manual rooting or freeing is needed.
+ * Memory is managed by curry's collector (gc.h); no manual rooting or
+ * freeing is needed.
  *
  * Numeric tower (most specific first):
  *   fixnum  -> bignum  -> rational          (exact integer/rational)

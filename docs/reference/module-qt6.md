@@ -725,7 +725,7 @@ The projection uses perspective division on the w-axis: `scale = fov4d / (fov4d 
 
 ## Actor-based parallel simulation
 
-All module callbacks are safe to call from non-Qt threads via `send!`. Scheme procedure values captured in callbacks are rooted against Boehm GC by an internal list. See `examples/solar-system-qt6.scm`:
+All module callbacks are safe to call from non-Qt threads via `send!`. Scheme procedure values captured in callbacks are kept alive by an internal list. See `examples/solar-system-qt6.scm`:
 
 ```scheme
 (set! anim-timer

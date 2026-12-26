@@ -1289,7 +1289,7 @@ available since v1.1.0.
 
 | Interface | Backends |
 |---|---|
-| GC | Boehm only (v1.27.0). Semispace (v1.3.0) and generational (v1.5.0, experimental) were removed — see `docs/archive/generational-gc-removal.md` |
+| GC | curry's own collector (2.0; Boehm only from v1.27.0 to 1.x). Semispace (v1.3.0) and generational (v1.5.0, experimental) were removed — see `docs/archive/generational-gc-removal.md` |
 | Scheduler (`curry_sched_ops_t`) | not started (Phase 6 remainder) |
 | Set foundations | `(curry sets)` + `(curry logic)`, pure Scheme (v1.7.0) — no C-level `curry_foundations_ops_t` vtable exists or is currently planned to be needed |
 | Profiling backend | in-process call-count/wall-clock only (basic); Tracy/Perfetto not started (Phase 8 remainder) |

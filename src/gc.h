@@ -4,14 +4,13 @@
 /*
  * Garbage collector interface for Curry Scheme.
  *
- * The collector is chosen when curry is built (-DCURRY_GC): Boehm GC today
- * (src/gc_boehm.h, src/gc_boehm.c), curry's own collector later
- * (docs/thoughts/own-collector-design-2026-12-26.md). Both are conservative,
- * non-moving and thread-safe. This header is the only way into either: the
- * gc_boundary test checks that nothing else uses the collector directly.
+ * The collector is curry's own (src/gc/, src/gc_own.h;
+ * docs/thoughts/own-collector-design-2026-12-26.md): conservative,
+ * non-moving and thread-safe. Boehm GC, the collector until 2.0, was
+ * removed (core-rebuild-2026-12-25.md, D4.5). This header is the only way
+ * into the collector.
  *
- * Under both, objects
- * never move, so a pointer to a heap object stays valid for as long as the
+ * Objects never move, so a pointer to a heap object stays valid for as long as the
  * object is reachable, and C code may hold Scheme values in local variables,
  * in heap structs allocated with gc_alloc*, or in globals without any extra
  * registration.
@@ -23,7 +22,7 @@
  * non-moving concurrent collector that keeps the hooks below is in
  * docs/reference/gc.md.
  *
- * Hooks kept for that future collector (all cheap no-ops under Boehm):
+ * Hooks for generations and concurrent marking (2.x):
  *   - gc_wb_slot / gc_wb_slot_atomic_relaxed / GC_WB / gc_wb_memmove / GC_WB_PTR:
  *     the write barrier.
  *     Keep routing pointer stores into existing objects through these.
@@ -129,11 +128,7 @@ void gc_stress_tick(void);
  *   void *gc_alloc_flonum(size_t n);         a flonum (not scanned): the own
  *       collector keeps each in segments of their own (design note, C2).
  */
-#if defined(CURRY_GC_OWN)
 #include "gc_own.h"
-#else
-#include "gc_boehm.h"
-#endif
 
 /* Run fn(arg) holding the collector's allocation lock, so no collection
  * starts meanwhile. fn must not allocate. */
@@ -165,8 +160,8 @@ void gc_push_range(void *lo, void *hi);
 
 /*
  * Register a val_t slot as a GC root. Needed only when the slot lives in
- * memory Boehm does not scan: malloc'd memory, or thread-local storage (TLS
- * is not scanned by Boehm). gc.c keeps a copy of the value in an
+ * memory the collector does not scan: malloc'd memory, or thread-local
+ * storage. gc.c keeps a copy of the value in an
  * uncollectable array, so the value registered last stays alive until
  * gc_unregister_root. gc_register_root_val stores v and registers in one
  * step.
@@ -179,8 +174,8 @@ void gc_unregister_root(void *slot);
 
 /*
  * gc_thread_park()/gc_thread_unpark() bracket a long or unbounded
- * blocking call (mailbox receive, accept/recv, a work-queue wait). No-ops
- * under Boehm. Curry's own collector scans a parked thread on its behalf,
+ * blocking call (mailbox receive, accept/recv, a work-queue wait). The
+ * collector scans a parked thread on its behalf,
  * from the registers and stack it had when it parked, and does not wait for
  * it. So between the two calls, code must not touch the collected heap: no
  * allocation, and no heap pointer loaded or created then and kept only in a
@@ -192,7 +187,7 @@ extern "C" {
 void gc_thread_park(void);
 void gc_thread_unpark(void);
 /* Stop here if a collection is waiting for this thread (interrupt.c calls
- * it when the VM's interrupt word says so). A no-op under Boehm. */
+ * it when the VM's interrupt word says so). */
 void gc_safepoint(void);
 #ifdef __cplusplus
 }
@@ -201,11 +196,9 @@ void gc_safepoint(void);
 /* ── GC statistics ────────────────────────────────────────────────────────── */
 
 /*
- * Boehm collection and stop-the-world timing (gc.c's event callback).
- * Times are in nanoseconds. A stop-the-world interval is the pause every
- * registered thread sees; Boehm's incremental mode splits a collection into
- * several of them and does not report collection start/end, so the
- * major-* counters stay 0 in that mode. gc_get_stw_ring copies up to
+ * Collection and stop-the-world timing. Times are in nanoseconds. A
+ * stop-the-world interval is the pause every registered thread sees.
+ * gc_get_stw_ring copies up to
  * GC_STW_RING_N of the most recent stop-the-world durations out, oldest
  * first.
  */

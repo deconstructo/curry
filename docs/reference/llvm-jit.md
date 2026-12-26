@@ -210,8 +210,8 @@ compiling then would crash).
   function), so this is cheap.
 - **GC.** Values are in VM stack slots, which the collector scans (`vm_push_roots`
   pushes the used part of every live VM's stack and frames), so generated
-  code needs no stack maps: `bcjit.cpp` emits no statepoints. Boehm is the
-  only collector. `jit.cpp` still registers the `curry-statepoint` strategy
+  code needs no stack maps: `bcjit.cpp` emits no statepoints. The collector
+  is conservative and never moves objects. `jit.cpp` still registers the `curry-statepoint` strategy
   and the stack-map reader (`gc_strategy.cpp`) when the session starts; they
   are left from the earlier source-based backend and nothing the translator
   emits uses them.

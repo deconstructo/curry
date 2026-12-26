@@ -14,7 +14,7 @@ matches your problem:
 | **Futures** (`pool-submit` / `future-get` / `future-then`) | One computation to run on the thread pool and collect later | `(import (curry future))` |
 
 All five are available in every build — no compile flags required. Actors,
-channels, and STM share the same Boehm GC heap, so values can be passed
+channels, and STM share the same collected heap, so values can be passed
 between threads without copying.
 
 ---
@@ -409,8 +409,8 @@ Two caveats worth knowing about if you lean on this heavily:
   that *continuously* interleaves rule registration with heavy `simplify`
   calls on unrelated operators will see more cache misses than a workload
   that registers its rules up front, though never wrong results.
-- All of the above is validated under the Boehm collector (the only one;
-  the experimental generational backend was removed).
+- All of the above is validated under curry's own collector (the only one
+  since 2.0; 1.x used Boehm GC).
 
 ---
 

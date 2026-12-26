@@ -136,10 +136,10 @@ void qt6_print_exn(const char *where, curry_val exn) {
 /* =========================================================================
  * GC protection for Scheme procedure values captured in Qt callbacks.
  *
- * Boehm GC conservatively scans the data segment of every loaded .so
- * (it reads /proc/self/maps and marks all writable non-heap segments as
- * roots).  It does NOT scan memory allocated by the system malloc that Qt
- * uses internally for signal-slot connection storage.
+ * The collector conservatively scans the writable data of every module
+ * curry loads (gc_add_image_of, called by modules.c).  It does NOT scan
+ * memory allocated by the system malloc that Qt uses internally for
+ * signal-slot connection storage.
  *
  * To keep Scheme procedure values alive despite being referenced only from
  * Qt connection objects, we store each one in a Scheme pair list rooted at
@@ -156,13 +156,13 @@ static curry_val s_proc_roots = 0;  /* 0 until module_init sets it to nil */
 /* Allocate a stable heap slot for a Scheme procedure so Qt connect lambdas
  * can safely hold a pointer to it across GC collections.
  *
- * The slot is malloc'd (new), which Boehm does not scan; the value stays
+ * The slot is malloc'd (new), which the collector does not scan; the value stays
  * alive through s_proc_roots (below) and gc_register_root's own copy.
  *
  * Returns the registered slot pointer for capture in QObject::connect lambdas. */
 curry_val *keep_alive(curry_val v) {
     /* Belt-and-suspenders: also keep the value reachable via s_proc_roots so
-     * Boehm's conservative scan finds it through the .so data segment. */
+     * the collector's conservative scan finds it through the .so data segment. */
     s_proc_roots = curry_make_pair(v, s_proc_roots);
     curry_val *slot = new curry_val(v);
     gc_register_root(slot);
@@ -2730,7 +2730,7 @@ extern "C" void curry_module_init(CurryVM *vm) {
        time after (import (curry qt6)), not just after make-window. */
     ensure_app();
 
-    /* s_proc_roots lives in the .so data segment, which Boehm scans. */
+    /* s_proc_roots lives in the .so data segment, which the collector scans. */
     s_proc_roots = curry_nil();
     gc_register_root(&s_proc_roots);
 

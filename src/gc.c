@@ -1,7 +1,7 @@
 /*
  * gc.c: the parts of the collector interface that do not depend on the
  * backend: pause statistics, stress mode, registered roots, root pushers,
- * the out-of-memory message. The backend (gc_boehm.c) does the rest; the
+ * the out-of-memory message. The collector (src/gc/) does the rest; the
  * two meet in gc_backend.h.
  */
 

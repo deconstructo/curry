@@ -26,7 +26,7 @@ Any board running a 64-bit or 32-bit Linux kernel with the standard
 sudo apt update
 sudo apt install \
     build-essential cmake pkg-config \
-    libgc-dev libgmp-dev libmpfr-dev libssl-dev \
+    libgmp-dev libmpfr-dev libssl-dev \
     libgpiod-dev \
     libreadline-dev
 ```

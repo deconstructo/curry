@@ -37,7 +37,7 @@ open http://localhost:3000          # admin / admin
 # → Dashboards → Curry Benchmarks → Curry Bench
 
 # 4. Compare GC settings in another terminal while watching Grafana
-GC_MARKERS=1 ./build/curry tests/bench.scm
+GC_FREE_SPACE_DIVISOR=6 ./build/curry tests/bench.scm
 
 # 5. Tear down when done
 docker compose -f tools/bench-stack/docker-compose.yml down
@@ -245,7 +245,7 @@ auto-refreshes every 5 seconds.
 | GC pause count per run | Bar chart: how many stop-the-world GC pauses happened during each benchmark run. |
 | Max GC pause (gauge) | Running maximum single-pause time in µs.  Red threshold at 5 ms. |
 | GC p99 pause (gauge) | p99 from the pause ring (last 1024 pauses) — more representative than the max. |
-| Major GC count per run | Boehm collections per benchmark run. |
+| Major GC count per run | Collections per benchmark run. |
 | Latest results table | Most recent results, side by side per `gc` tag, with ratio column. |
 | Pause histogram | Live histogram of GC pause times from the pause ring, updated each run. |
 
@@ -259,7 +259,7 @@ Every event is a JSON object published to `curry/bench/events`.
 {
   "event":        "start" | "result",
   "benchmark":    "alloc-short",
-  "gc":           "boehm",
+  "gc":           "own",
   "mode":         "vm" | "tw",
   "iterations":   10,
   "timestamp_ms": 1719446400000
@@ -324,15 +324,13 @@ See [`gc.md`](gc.md) for the full `(gc-stats)` field reference.
 
 ## Comparing GC settings
 
-Boehm reads its settings from environment variables, so the same suite can
-be compared across settings without rebuilding:
+The collector reads its settings from environment variables, so the same
+suite can be compared across settings without rebuilding:
 
 ```bash
 ./build/curry tests/bench.scm --suite gc                              > default.txt
-GC_MARKERS=1 ./build/curry tests/bench.scm --suite gc                 > markers1.txt
-GC_ENABLE_INCREMENTAL=1 GC_PAUSE_TIME_TARGET=5 \
-  ./build/curry tests/bench.scm --suite gc                            > incr.txt
+GC_FREE_SPACE_DIVISOR=6 ./build/curry tests/bench.scm --suite gc      > div6.txt
+GC_INITIAL_HEAP_SIZE=128M ./build/curry tests/bench.scm --suite gc    > heap128.txt
 ```
 
-See [`gc.md`](gc.md#pause-times) for measured trade-offs between these
-settings.
+See [`gc.md`](gc.md#defaults) for what these settings do.

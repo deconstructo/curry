@@ -3,7 +3,7 @@
 
 /*
  * gc_backend.h: between gc.c (the parts that do not depend on the
- * collector) and the backend (gc_boehm.c). Internal to those files.
+ * collector) and the collector (src/gc/). Internal to those files.
  */
 
 #include <stddef.h>

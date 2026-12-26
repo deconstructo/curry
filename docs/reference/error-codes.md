@@ -75,8 +75,7 @@ zero-divisor check.
 
 ## GC note
 
-`ErrorObj.code` is a `val_t` like every other field. The collector (Boehm,
-conservative) traces it automatically; no code is needed when you add a
+`ErrorObj.code` is a `val_t` like every other field. The collector (conservative) traces it automatically; no code is needed when you add a
 field. A future precise collector would need every field listed per type
 — the "not GC-traced" bug class documented in
 `docs/thoughts/maturity-roadmap.md`.

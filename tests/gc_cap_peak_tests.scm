@@ -24,10 +24,8 @@
       (begin (display "FAIL: ") (display label) (newline) (set! fail (+ fail 1)))))
 
 ;; The peak: 2.8 million pairs, about 90 MB in the own collector's 32-byte
-;; slots, which is near the cap. Boehm's heap needs more room for the same
-;; list and would reach the cap, so under Boehm the peak is smaller (the
-;; storm being tested is the own collector's).
-(define peak-size (if (eq? (gc-mode) 'own) 2800000 1500000))
+;; slots, which is near the cap.
+(define peak-size 2800000)
 ;; Built on an actor's thread, which then ends: a conservative collector
 ;; keeps an object alive while any stack word points at it, and in an
 ;; unoptimised build a stale local in the VM's C frame can hold the list's
@@ -88,9 +86,8 @@
     (check "a 40 MB vector after the peak"
            (and (= (vector-length v) 5000000) (= (vector-ref v 4999999) 7)))))
 
-(when (eq? (gc-mode) 'own)
-  (large-objects-after-peak)
-  (big-vector-after-peak))
+(large-objects-after-peak)
+(big-vector-after-peak)
 
 (display "gc_cap_peak: ") (display pass) (display " passed, ")
 (display fail) (display " failed") (newline)

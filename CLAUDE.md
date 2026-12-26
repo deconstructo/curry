@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Curry is a Scheme implementation in C11 (bytecode compiler and VM, LLVM JIT, Boehm GC).
+Curry is a Scheme implementation in C11 (bytecode compiler and VM, LLVM JIT, its own garbage collector).
 
 **Keep this file short.** It holds only rules and traps that apply across tasks. Don't add a row or paragraph for a new test or fix: put that in the test file's header comment or in `docs/`.
 

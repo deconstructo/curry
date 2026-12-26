@@ -13,7 +13,7 @@
  *
  * Concurrency model:
  *   - Each actor runs in a POSIX thread (M:N mapping, one thread per actor)
- *   - Actors share the Boehm GC heap (GC is thread-safe)
+ *   - Actors share one collected heap (the collector is thread-safe)
  *   - Message passing is the only sanctioned communication between actors
  *   - No shared mutable state between actors (by convention)
  *

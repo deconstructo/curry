@@ -15,7 +15,7 @@
   -v         Print version
   --timings  Print a read/expand/compile/execute pipeline timing report
              to stderr on exit (plus a cache HIT/MISS line for script runs)
-  --gc boehm            Accepted for compatibility; Boehm is the only collector
+  --gc own              Accepted for compatibility; own is the only collector
   --gc-max-heap N       Limit GC heap (suffixes K/M/G; 0 = unlimited)
   --list-globals        Print every global name after start-up as
                         "name<TAB>kind" (procedure, syntax or value) and exit;
@@ -58,7 +58,7 @@ All heap objects begin with `Hdr { uint32_t type; uint32_t flags; }`. The type t
 
 ### Memory management (`src/gc.h`)
 
-Boehm GC (conservative, thread-safe). Allocation macros: `GC_NEW(T)`, `GC_NEW_ATOM(T)`, `GC_NEW_FLEX(T, n)`, `GC_NEW_FLEX_ATOM(T, n)`. No explicit rooting needed on the stack. Call `gc_register_thread()` at the start of every new pthread.
+curry's own collector (conservative, non-moving, thread-safe; `src/gc/`, see `docs/reference/gc.md`). Allocation macros: `CURRY_NEW(T)`, `CURRY_NEW_ATOM(T)`, `CURRY_NEW_FLEX(T, n)`, `CURRY_NEW_FLEX_ATOM(T, n)`. No explicit rooting needed on the stack. Call `gc_register_thread()` at the start of every new pthread.
 
 ### Numeric tower (`src/numeric.h`, `src/numeric.c`)
 

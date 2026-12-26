@@ -160,11 +160,11 @@ add_test(NAME srfi_own_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME desugar_imports COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/desugar_imports_tests.scm)
 add_test(NAME vm_batch_541 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/vm_batch_541_tests.scm)
 add_test(NAME do_loop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/do_loop_tests.scm)
-# gc_init sets a 32 MB initial heap and one marker thread; Boehm's environment
-# variables win. The second run checks that they still do (#645).
+# gc_init sets a 32 MB initial heap; GC_INITIAL_HEAP_SIZE wins. The second run
+# checks that it still does (#645).
 add_test(NAME gc_defaults COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
 add_test(NAME gc_defaults_env COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
-set_tests_properties(gc_defaults_env PROPERTIES ENVIRONMENT "GC_MARKERS=3;GC_INITIAL_HEAP_SIZE=48M")
+set_tests_properties(gc_defaults_env PROPERTIES ENVIRONMENT "GC_INITIAL_HEAP_SIZE=48M")
 add_test(NAME gc_stop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_stop_tests.scm)
 set_tests_properties(gc_stop PROPERTIES TIMEOUT 300)
 add_test(NAME bignum_arith COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/bignum_arith_tests.scm)
@@ -892,11 +892,3 @@ if(install_testable)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/install_check.cmake)
 endif()
 
-# Only the Boehm backend (src/gc_boehm.[ch]) may use Boehm GC directly, so the 2.0
-# collector can replace it behind src/gc.h (core-rebuild-2026-12-25.md,
-# phase 1). Needs no build: it reads the sources.
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME gc_boundary
-        COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/check-gc-boundary.py ${CMAKE_SOURCE_DIR})
-endif()
