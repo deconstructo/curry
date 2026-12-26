@@ -123,24 +123,27 @@ _Static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
 CURRY_C_DECL void curry_bad_header_value(val_t v, uint32_t type);   /* builtins.c; aborts */
 #endif
 
-/* Get the type of a heap value (0 if not a heap pointer). Pairs and
- * flonums have no header: their tag says what they are (value.h). */
-static inline uint32_t vtype(val_t v) {
-    if (!vis_ptr(v)) return 0;
-    switch (vptag(v)) {
-    case VPTAG_PAIR: return T_PAIR;
-    case VPTAG_FLO:  return T_FLONUM;
-    case VPTAG_BCC:  return T_BCCLOSURE;
-    default: {
-        uint32_t t = ((Hdr *)(uintptr_t)v)->type;
-#ifndef NDEBUG
-        /* A bytecode closure reached through an untagged value: a pointer
-         * was turned into a value without its tag (vptr from void *). */
-        if (t == T_BCCLOSURE) curry_bad_header_value(v, t);
+/* Get the type of a heap value (0 if not a heap pointer). Pairs, flonums
+ * and bytecode closures are told by their tag (value.h) with no load: the
+ * tag, times two, is the shift that picks their type out of
+ * VTYPE_BY_TAG. Kept small and forced inline: every numeric dispatch
+ * calls it, and an out-of-line call cost oct-add 40%. */
+#define VTYPE_BY_TAG ((uint32_t)T_PAIR << 8 | (uint32_t)T_FLONUM << 16 | (uint32_t)T_BCCLOSURE << 24)
+#ifdef __cplusplus
+static_assert(T_PAIR < 256 && T_FLONUM < 256 && T_BCCLOSURE < 256, "VTYPE_BY_TAG holds bytes");
+#else
+_Static_assert(T_PAIR < 256 && T_FLONUM < 256 && T_BCCLOSURE < 256, "VTYPE_BY_TAG holds bytes");
 #endif
-        return t;
-    }
-    }
+static inline __attribute__((always_inline)) uint32_t vtype(val_t v) {
+    if (!vis_ptr(v)) return 0;
+    if (vptag(v) != VPTAG_HDR) return (VTYPE_BY_TAG >> ((v & VPTAG_MASK) << 1)) & 0xFF;
+    uint32_t t = ((Hdr *)(uintptr_t)v)->type;
+#ifndef NDEBUG
+    /* A bytecode closure reached through an untagged value: a pointer
+     * was turned into a value without its tag (vptr from void *). */
+    if (t == T_BCCLOSURE) curry_bad_header_value(v, t);
+#endif
+    return t;
 }
 
 /* Type predicates. Pairs, flonums and bytecode closures are told by the
@@ -1054,10 +1057,14 @@ static inline val_t vptr_hdr(const void *p) {
 }
 #undef vptr
 #ifdef __cplusplus
+/* Overloads cannot have C linkage, and some C++ files include this header
+ * inside extern "C". */
+extern "C++" {
 static inline val_t curry_vptr(const Pair *p)      { return vptr_pair(p); }
 static inline val_t curry_vptr(const Flonum *p)    { return vptr_flo(p); }
 static inline val_t curry_vptr(const BcClosure *p) { return vptr_bcclo(p); }
 static inline val_t curry_vptr(const void *p)      { return vptr_hdr(p); }
+}
 #define vptr(p) curry_vptr(p)
 #else
 #define vptr(p) _Generic((p),                                   \
@@ -1067,12 +1074,17 @@ static inline val_t curry_vptr(const void *p)      { return vptr_hdr(p); }
     default: vptr_hdr)(p)
 #endif
 
+/* ---- From a value to a pointer ----
+ * The tagged kinds subtract their tag, which folds into the load's offset.
+ * Functions rather than macros, so that passing a pointer by mistake is a
+ * compile error rather than pointer arithmetic. */
+static inline Pair   *as_pair(val_t v) { return (Pair *)(uintptr_t)(v - VPTAG_PAIR); }
+static inline Flonum *as_flo(val_t v)  { return (Flonum *)(uintptr_t)(v - VPTAG_FLO); }
+
 /* ---- Convenience casts ---- */
-#define as_pair(v)    ((Pair *)(uintptr_t)((v) - VPTAG_PAIR))
 #define as_vec(v)     vunptr(Vector,     v)
 #define as_str(v)     vunptr(String,     v)
 #define as_sym(v)     vunptr(Symbol,     v)
-#define as_flo(v)     ((Flonum *)(uintptr_t)((v) - VPTAG_FLO))
 #define as_big(v)     vunptr(Bignum,     v)
 #define as_rat(v)     vunptr(Rational,   v)
 #define as_cpx(v)     vunptr(Complex,    v)

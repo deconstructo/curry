@@ -44,7 +44,7 @@ struct BcClosure {
 };   /* typedef in object.h */
 
 #define vis_bcclosure(v)  (vptag(v) == VPTAG_BCC)
-#define as_bcclosure(v)   ((BcClosure *)(uintptr_t)((v) - VPTAG_BCC))
+static inline BcClosure *as_bcclosure(val_t v) { return (BcClosure *)(uintptr_t)(v - VPTAG_BCC); }
 
 /*
  * Call frame — one activation record on the call stack.
