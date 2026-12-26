@@ -53,10 +53,15 @@ static size_t threshold;
 static size_t min_heap = (size_t)32 << 20;
 static int    divisor = 3;
 static size_t max_heap;                 /* 0: no limit */
-/* Set (under heap_lock) when the mapped heap nears the max-heap cap, so
- * that a collection comes before the cap is reached: the allocation count
- * alone can lag behind the mapped size (a large object counts its pages,
- * but maps up to 64 KB, and the large cache holds dead mappings). */
+/* Set (under heap_lock) when the heap maps new memory near the max-heap
+ * cap, so that a collection comes before the cap is reached: the
+ * allocation count alone can lag behind the mapped size (a large object
+ * counts its pages, but maps up to 64 KB, and the large cache holds dead
+ * mappings). Cleared by a collection, and not re-checked after it: small
+ * segments stay mapped when their objects die, so after a peak the mapped
+ * size stays near the cap while the heap reuses those segments, and a
+ * re-check would start a collection at every segment refill
+ * (tests/gc_cap_peak_tests.scm). */
 static atomic_bool near_cap;
 static void note_mapped(void) {
     size_t cap = max_heap;
@@ -476,7 +481,6 @@ void own_after_collection(void) {
         mapped_bytes -= d->span;
         seg_free(d);
     }
-    note_mapped();
 }
 
 size_t own_live_bytes(void) { return live_bytes; }
