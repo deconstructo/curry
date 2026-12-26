@@ -348,6 +348,8 @@ static void fin_queue_unreachable(void) {
             drain();
         }
     }
+    /* Ordered objects just marked keep their client data too. */
+    fin_mark_client_data();
     for (size_t i = 0; i < fin_cap; i++) {
         Fin *f = &fin_tab[i];
         if (f->obj > FIN_GONE && f->ordered && fin_unmarked(f)) fin_enqueue(f);
@@ -363,6 +365,7 @@ static void fin_queue_unreachable(void) {
 /* ── The collection ─────────────────────────────────────────────────────── */
 
 __attribute__((noinline)) static void collect_stopped(GcThread *self) {
+    __builtin_unwind_init();           /* every callee-saved register in this frame */
     jmp_buf regs;
     setjmp(regs);                      /* this thread's registers, on its stack */
     for (GcThread *t = gc_threads; t; t = t->next) own_flush_runs(t);

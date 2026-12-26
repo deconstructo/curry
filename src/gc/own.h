@@ -53,7 +53,9 @@ typedef struct GcThread {
 #endif
     char       *stack_base;      /* highest address of the stack         */
     char *volatile stack_top;    /* lowest live address when not running */
-    jmp_buf     regs;            /* registers saved when parked/stopped   */
+    jmp_buf     regs;            /* registers saved when stopped          */
+    size_t      park_len;        /* bytes in park_copy while parked       */
+    uintptr_t   park_copy[128];  /* gc_thread_park's frame, copied        */
     _Atomic int state;
     int         park_depth;
     _Atomic int resume;          /* Linux fallback: set before the resume signal */

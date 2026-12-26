@@ -92,13 +92,32 @@ static void leave_for_running(GcThread *t, int from) {
 
 /* ── Parking ────────────────────────────────────────────────────────────── */
 
-/* Not inlined, so the jmp_buf and the stack top are taken in a frame of its
- * own, below every frame of the caller. */
+/* gc_thread_park returns before its caller blocks, so its own frame is
+ * gone while the thread is parked, and with it the caller's register
+ * values that park's prologue saved. So: __builtin_unwind_init makes the
+ * prologue save every callee-saved register (whatever setjmp would do with
+ * them; glibc mangles rbp), park copies its own frame, from below it up to
+ * the caller's stack pointer, into the thread record, and the collector
+ * scans that copy and the stack from the caller's stack pointer up. Values
+ * in caller-saved registers are on the caller's stack already: the call
+ * spilled them. Not inlined, so that frame is park's own. */
 __attribute__((noinline)) void gc_thread_park(void) {
+    __builtin_unwind_init();
     GcThread *t = gc_self;
     if (!t || t->park_depth++ > 0) return;
-    setjmp(t->regs);
-    t->stack_top = own_frame_below();
+    /* The caller's stack pointer at the call: the frame record (frame
+     * pointer and return address) is two words below it on arm64 and
+     * x86_64. */
+    char *cfa = (char *)__builtin_frame_address(0) + 2 * sizeof(void *);
+    char *lo = own_frame_below();
+    size_t len = (size_t)(cfa - lo);
+    if (cfa <= lo || len > sizeof t->park_copy) {
+        fputs("curry: gc_thread_park: frame too large to copy\n", stderr);
+        abort();
+    }
+    memcpy(t->park_copy, lo, len);
+    t->park_len = len;
+    t->stack_top = cfa;
     /* A CAS, not a store: the collector may be suspending this thread
      * (SUSPENDED), and must find that state when it restarts threads. It
      * sets RUNNING again before it resumes us, or at once if it gave up. */
@@ -130,6 +149,7 @@ void own_lock(pthread_mutex_t *m) {
 /* ── Safe points ────────────────────────────────────────────────────────── */
 
 __attribute__((noinline)) void gc_safepoint(void) {
+    __builtin_unwind_init();           /* every callee-saved register in this frame */
     GcThread *t = gc_self;
     if (!t || t == gc_collector || !atomic_load(&gc_stop_flag)) return;
     setjmp(t->regs);
@@ -387,6 +407,8 @@ void own_scan_threads(GcThread *self, void (*scan)(const void *lo, const void *h
 #ifdef __APPLE__
             scan(t->susp_regs, t->susp_regs + t->n_susp_regs);
 #endif
+        } else if (s == GC_HELD) {
+            scan(t->park_copy, (char *)t->park_copy + t->park_len);
         } else {
             scan(&t->regs, (char *)&t->regs + sizeof t->regs);
         }
