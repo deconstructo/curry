@@ -74,7 +74,10 @@ static bool mark_word(uintptr_t w) {
     return mark_obj_idx(d, i);
 }
 
+static size_t scanned_bytes;          /* for CURRY_GC_STOP_REPORT */
+
 static void scan_now(const void *lo, const void *hi) {
+    if (hi > lo) scanned_bytes += (size_t)((const char *)hi - (const char *)lo);
     uintptr_t p = ((uintptr_t)lo + sizeof(uintptr_t) - 1) & ~(uintptr_t)(sizeof(uintptr_t) - 1);
     for (; p + sizeof(uintptr_t) <= (uintptr_t)hi; p += sizeof(uintptr_t))
         mark_word(*(const uintptr_t *)p);
@@ -206,10 +209,16 @@ static size_t fin_hash(uintptr_t p) { return (size_t)((p >> 4) * 0x9E3779B97F4A7
 
 static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd, bool ordered);
 
-static void fin_grow(void) {
+/* Rebuild the table without tombstones, sized from the live entries: at
+ * most a quarter full afterwards, so a table full of tombstones keeps its
+ * size or shrinks instead of doubling (every finalized object leaves one).
+ * fin_lock held; calls calloc, so never while threads are stopped. */
+static void fin_rebuild(void) {
     Fin *old = fin_tab;
     size_t oc = fin_cap;
-    fin_cap = oc ? oc * 2 : 256;
+    size_t nc = 256;
+    while (nc < (fin_n + 1) * 4) nc *= 2;
+    fin_cap = nc;
     fin_tab = calloc(fin_cap, sizeof *fin_tab);
     if (!fin_tab) gc_out_of_memory_exit(fin_cap * sizeof *fin_tab);
     fin_n = fin_used = 0;
@@ -243,7 +252,7 @@ static void *fin_thread_main(void *arg);
 static void register_finalizer(void *obj, void (*fn)(void *, void *), void *cd, bool ordered) {
     if (!obj) return;
     own_lock(&fin_lock);
-    if ((fin_used + 1) * 2 > fin_cap) fin_grow();
+    if ((fin_used + 1) * 2 > fin_cap) fin_rebuild();
     fin_put((uintptr_t)obj, fn, cd, ordered);
     size_t need = fin_n + fin_qlen + 1;
     if (need > fin_qcap) {
@@ -364,18 +373,33 @@ static void fin_queue_unreachable(void) {
 
 /* ── The collection ─────────────────────────────────────────────────────── */
 
+/* Bytes scanned from each kind of root, transitive marking included, and
+ * when the roots were done: for CURRY_GC_STOP_REPORT. */
+static size_t stat_stacks, stat_ranges, stat_pushers, stat_uncoll;
+static uint64_t stat_t_roots, stat_t_marked;
+
 __attribute__((noinline)) static void collect_stopped(GcThread *self) {
     __builtin_unwind_init();           /* every callee-saved register in this frame */
     jmp_buf regs;
     setjmp(regs);                      /* this thread's registers, on its stack */
     for (GcThread *t = gc_threads; t; t = t->next) own_flush_runs(t);
+    size_t s0 = scanned_bytes;
     if (self && self->stack_base)
         scan_now(own_frame_below(), self->stack_base);
     scan_now(&regs, (char *)&regs + sizeof regs);
     own_scan_threads(self, scan_now);
+    size_t s1 = scanned_bytes;
     for (size_t i = 0; i < n_roots; i++) mpush(roots[i].lo, roots[i].hi);
+    drain();
+    size_t s2 = scanned_bytes;
     gc_run_root_pushers();
+    drain();
+    size_t s3 = scanned_bytes;
     own_mark_uncollectable(mark_obj_cb);
+    drain();
+    size_t s4 = scanned_bytes;
+    stat_stacks = s1 - s0; stat_ranges = s2 - s1; stat_pushers = s3 - s2; stat_uncoll = s4 - s3;
+    stat_t_roots = gc_now_ns();
     for (size_t k = 0; k < fin_qlen; k++) {
         Fin *f = &fin_q[(fin_qhead + k) % fin_qcap];
         mark_word(f->obj);
@@ -384,6 +408,7 @@ __attribute__((noinline)) static void collect_stopped(GcThread *self) {
     drain();
     fin_mark_client_data();
     fin_queue_unreachable();
+    stat_t_marked = gc_now_ns();
     /* A thread held parked is in a blocking call, not in the allocation
      * fast path, so its runs can go back to the heap; the others keep
      * theirs (own_sweep). */
@@ -414,13 +439,24 @@ static void collect(bool only_if_due) {
     static int report = -1;
     if (report < 0) { const char *s = getenv("CURRY_GC_STOP_REPORT"); report = s && *s && *s != '0'; }
     if (report)
-        fprintf(stderr, "gc: stop %llu us (%u suspended), pause %llu us, live %zu KB\n",
+        fprintf(stderr, "gc: stop %llu us (%u suspended), pause %llu us, live %zu KB; "
+                "scanned KB from stacks %zu, ranges %zu, pushers %zu, uncollectable %zu; "
+                "roots %llu us, rest of mark %llu us, sweep %llu us; "
+                "finalizers %zu in a table of %zu, %zu queued\n",
                 (unsigned long long)((t_stopped - t0) / 1000), own_last_suspended,
-                (unsigned long long)(d / 1000), own_live_bytes() / 1024);
+                (unsigned long long)(d / 1000), own_live_bytes() / 1024,
+                stat_stacks / 1024, stat_ranges / 1024, stat_pushers / 1024, stat_uncoll / 1024,
+                (unsigned long long)((stat_t_roots - t_stopped) / 1000),
+                (unsigned long long)((stat_t_marked - stat_t_roots) / 1000),
+                (unsigned long long)((t0 + d - stat_t_marked) / 1000),
+                fin_n, fin_cap, fin_qlen);
     gc_stat_pause(d);
     gc_stat_collection(d);
     atomic_fetch_add(&gc_count, 1);
     if (fin_qlen) pthread_cond_signal(&fin_cond);
+    /* Threads run again, and fin_lock is still held: shrink a table that
+     * this collection mostly emptied, since each collection walks it. */
+    if (fin_cap > 256 && fin_n * 16 < fin_cap) fin_rebuild();   /* rebuilt at most 1/4 full */
     pthread_mutex_unlock(&roots_lock);
     pthread_mutex_unlock(&fin_lock);
     own_after_collection();
