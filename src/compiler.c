@@ -609,7 +609,7 @@ void compiler_note_toplevel_define(Compiler *c, val_t args) {
 
 bool keyword_shadowed(Compiler *c, val_t form) {
     if (!vis_pair(form) || !vis_symbol(vcar(form))) return false;
-    if (as_pair(form)->hdr.flags & PAIR_GENERATED) return false;
+    if (pair_generated(form)) return false;
     val_t name = vcar(form);
     if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name)) return true;
     if (name_may_be_local(name)) {   /* #514: never-bound names skip the walk */

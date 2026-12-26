@@ -18,17 +18,13 @@ static val_t rp_cons(val_t car, val_t cdr) {
 
 /* A call to an internal %-procedure in generated record code (#560). */
 static val_t rp_gen(val_t head, val_t rest) {
-    val_t p = rp_cons(head, rest);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(head, rest, PAIR_GENERATED);
 }
 
 /* (quote x) in generated record code: a local named quote does not take it
  * over (#557). `rest` is (x). */
 static val_t rp_quote(val_t rest) {
-    val_t p = rp_cons(S_QUOTE, rest);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(S_QUOTE, rest, PAIR_GENERATED);
 }
 
 static int rp_list_length(val_t lst) {

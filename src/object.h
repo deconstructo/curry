@@ -193,11 +193,29 @@ typedef struct {
     val_t  cdr;
 } Pair;
 
-/* A pair's hdr.flags holds the source line of its car (0: none). The top
- * bit marks a form the compiler built itself, whose special-form head no
- * user binding can hide (#557). */
+/*
+ * Source pairs. The reader, when it reads source for the compiler
+ * (scm_read_source), and the expanders make pairs that carry a source word:
+ * the source line of the pair's car (0: none) and, in the top bit, a mark
+ * for a form the compiler built itself, whose special-form head no user
+ * binding can hide (#557). They are ordinary pairs to everything else, kept
+ * in segments of their own (gc_alloc_srcpair), so ordinary pairs carry
+ * nothing extra (docs/thoughts/value-layout-2026-12-27.md, 5.4).
+ */
+typedef struct {
+    Pair     pair;
+    uint32_t src;
+} SrcPair;
+
 #define PAIR_GENERATED 0x80000000u
-#define PAIR_LINE(flags) ((int)((flags) & ~PAIR_GENERATED))
+#define PAIR_LINE(src) ((int)((src) & ~PAIR_GENERATED))
+
+/* A pair with source word src; an ordinary pair when src is 0. */
+val_t    scm_cons_src(val_t car, val_t cdr, uint32_t src);
+/* p's source word: 0 for an ordinary pair or a value that is not a pair. */
+uint32_t pair_src(val_t p);
+static inline int  pair_line(val_t p)      { return PAIR_LINE(pair_src(p)); }
+static inline bool pair_generated(val_t p) { return (pair_src(p) & PAIR_GENERATED) != 0; }
 
 typedef struct {
     Hdr      hdr;

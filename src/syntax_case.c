@@ -72,9 +72,7 @@ static val_t sc_resolve(val_t v) {
 
 /* A generated call of an internal procedure with a list of arguments. */
 static val_t sc_gen_call(val_t head, val_t args) {
-    val_t p = scm_cons(head, args);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(head, args, PAIR_GENERATED);
 }
 
 static val_t sc_list(int n, ...) {
@@ -84,15 +82,15 @@ static val_t sc_list(int n, ...) {
     for (int i = 0; i < n && i < 16; i++) items[i] = va_arg(ap, val_t);
     va_end(ap);
     val_t r = V_NIL;
-    for (int i = n - 1; i >= 0; i--) r = scm_cons(items[i], r);
+    for (int i = n - 1; i >= 1; i--) r = scm_cons(items[i], r);
+    if (n <= 0) return r;
     /* Code built here is the expander's own: no user binding hides its
      * keywords (#557). */
-    if (n > 0 && (items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE ||
-                  items[0] == SC_MATCH || items[0] == SC_EXTEND ||
-                  items[0] == SC_INSTANTIATE || items[0] == SC_CONS ||
-                  items[0] == SC_NO_MATCH))
-        as_pair(r)->hdr.flags |= PAIR_GENERATED;
-    return r;
+    bool gen = items[0] == S_IF || items[0] == S_LET || items[0] == S_QUOTE ||
+               items[0] == SC_MATCH || items[0] == SC_EXTEND ||
+               items[0] == SC_INSTANTIATE || items[0] == SC_CONS ||
+               items[0] == SC_NO_MATCH;
+    return scm_cons_src(items[0], r, gen ? PAIR_GENERATED : 0);
 }
 
 static val_t sc_quote(val_t x) { return sc_list(2, S_QUOTE, x); }
@@ -146,8 +144,7 @@ static val_t sc_rebuild(val_t v, SynMap on_syn, SymMap on_sym, void *ud) {
     bool step = false;
     for (;;) {
         Pair *cell = as_pair(v);
-        val_t nc = scm_cons(sc_rebuild(cell->car, on_syn, on_sym, ud), V_NIL);
-        as_pair(nc)->hdr.flags = cell->hdr.flags;
+        val_t nc = scm_cons_src(sc_rebuild(cell->car, on_syn, on_sym, ud), V_NIL, pair_src(vptr(cell)));
         if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         v = cell->cdr;
@@ -203,8 +200,7 @@ static val_t sc_strip_qq(val_t v, int level) {
     bool step = false;
     for (;;) {
         Pair *cell = as_pair(v);
-        val_t nc = scm_cons(sc_strip_qq(cell->car, level), V_NIL);
-        as_pair(nc)->hdr.flags = cell->hdr.flags;
+        val_t nc = scm_cons_src(sc_strip_qq(cell->car, level), V_NIL, pair_src(vptr(cell)));
         if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         v = cell->cdr;
@@ -254,8 +250,7 @@ static val_t sc_strip_code(val_t v) {
         } else {
             elem = sc_strip_code(elem);
         }
-        val_t nc = scm_cons(elem, V_NIL);
-        as_pair(nc)->hdr.flags = cell->hdr.flags;
+        val_t nc = scm_cons_src(elem, V_NIL, pair_src(vptr(cell)));
         if (vis_nil(tail)) head = nc; else GC_WB(as_pair(tail), cdr, nc);
         tail = nc;
         index++;
@@ -620,8 +615,7 @@ static val_t mac_with_syntax(int ac, val_t *av, void *ud) {
         exprs = scm_cons(vcadr(vcar(b)), exprs);
     }
     pats = scm_reverse(pats); exprs = scm_reverse(exprs);
-    val_t body = scm_cons(S_LET, scm_cons(V_NIL, vcddr(form)));
-    as_pair(body)->hdr.flags |= PAIR_GENERATED;   /* #557 */
+    val_t body = scm_cons_src(S_LET, scm_cons(V_NIL, vcddr(form)), PAIR_GENERATED);   /* #557 */
     val_t subject = sc_gen_call(SC_LIST, exprs);
     val_t clause = sc_list(2, pats, body);
     return sc_list(4, sym_intern_cstr("syntax-case"), subject, V_NIL, clause);

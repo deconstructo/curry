@@ -527,6 +527,14 @@ void gc_set_max_heap(size_t bytes) {
 }
 void   gc_set_free_space_divisor(int n) { if (n > 0) divisor = n; }
 void   gc_enable_incremental(void)      {}
+
+_Static_assert((int)GC_K_SRCPAIR == (int)SEG_SRCPAIR && (int)GC_K_N == (int)SEG_KIND_N,
+               "gc_own.h's kinds follow SegKind");
+
+bool gc_is_srcpair(const void *p) {
+    SegDesc *d = seg_lookup((uintptr_t)p);
+    return d && d->kind == SEG_SRCPAIR;
+}
 bool   gc_is_incremental(void)          { return false; }
 int    gc_parallel_markers(void)        { return 0; }
 /* The heap's size is what it may fill before the next collection, or what

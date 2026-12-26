@@ -64,6 +64,12 @@
 ;;; A pair is an 8-byte header plus car and cdr (24); it becomes 16 when
 ;;; pairs lose their header (docs/thoughts/value-layout-2026-12-27.md).
 (has "object-properties: size of a pair" (inspect-properties (cons 1 2)) 'size 24)
+;;; Pairs read as source carry their elements' lines and are bigger (source
+;;; pairs); pairs from read are ordinary pairs.
+(has "object-properties: size of a pair from read"
+     (inspect-properties (read (open-input-string "(1 2)"))) 'size 24)
+(has "object-properties: size of a pair of quoted source"
+     (inspect-properties '(1 2)) 'size 32)
 (check "object-properties: size of a string reflects its length"
   (< (cadr (assoc 'size (inspect-properties "a")))
      (cadr (assoc 'size (inspect-properties "abcdefghij"))))

@@ -20,6 +20,7 @@
 /* Segment kinds, as SegKind in src/gc/seg.h. */
 enum {
     GC_K_OBJECT = 1, GC_K_ATOMIC, GC_K_SCRATCH, GC_K_UNCOLLECTABLE, GC_K_PAIR, GC_K_FLONUM,
+    GC_K_SRCPAIR,
     GC_K_N
 };
 #define GC_OWN_NCLASS    48      /* at least the segment layer's class count */
@@ -75,6 +76,7 @@ static inline void *gc_alloc_atomic(size_t n)         { GC_STRESS_POINT(); retur
 static inline void *gc_alloc_scratch(size_t n)        { GC_STRESS_POINT(); return gc_own_alloc(GC_K_SCRATCH, n); }
 static inline void *gc_alloc_pair(size_t n)           { GC_STRESS_POINT(); return gc_own_alloc(GC_K_PAIR, n); }
 static inline void *gc_alloc_flonum(size_t n)         { GC_STRESS_POINT(); return gc_own_alloc(GC_K_FLONUM, n); }
+static inline void *gc_alloc_srcpair(size_t n)        { GC_STRESS_POINT(); return gc_own_alloc(GC_K_SRCPAIR, n); }
 static inline void *gc_realloc(void *p, size_t n)     { GC_STRESS_POINT(); return gc_own_realloc(p, n); }
 static inline void *gc_alloc_uncollectable(size_t n)  { GC_STRESS_POINT(); return gc_own_alloc_uncollectable(n); }
 static inline void  gc_free(void *p)                  { gc_own_free(p); }

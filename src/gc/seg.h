@@ -49,6 +49,7 @@ typedef enum {
     SEG_UNCOLLECTABLE,   /* gc_alloc_uncollectable: a root         */
     SEG_PAIR,            /* pairs: scanned                         */
     SEG_FLONUM,          /* flonums: not scanned                   */
+    SEG_SRCPAIR,         /* source pairs (a pair and its line): scanned */
     SEG_KIND_N
 } SegKind;
 

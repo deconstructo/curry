@@ -45,6 +45,9 @@ bool reader_is_akkadian_cuneiform(const char *s) { return akk_is_cuneiform_sym(s
  * entry points reset this to 0, so a read that raised partway through
  * cannot leave it stuck. */
 static _Thread_local int g_read_container_depth = 0;
+/* Set by each read entry point: whether lists become source pairs that
+ * carry their elements' lines (scm_read_source) or ordinary pairs. */
+static _Thread_local bool g_read_source = false;
 
 /* ---- Error handling ---- */
 /* Defined in eval.c; raises a read-error exception */
@@ -919,8 +922,8 @@ static val_t read_list_elements(val_t port, int close_ch, bool allow_dot) {
     Pair *last = NULL;
     for (;;) {
         skip_whitespace(port);
-        /* Source line of this element, stamped on its cons cell's hdr.flags
-         * (pairs never use flags otherwise) for compiler line tracking. */
+        /* Source line of this element: when reading source, its cons cell
+         * is a source pair that carries it, for compiler line tracking. */
         int elem_line = port_line(port);
         int c = peek_char_port(port);
         if (c == close_ch) { next_char(port); return result; }
@@ -958,11 +961,10 @@ static val_t read_list_elements(val_t port, int close_ch, bool allow_dot) {
             item = read_datum(port);
             if (item == COMMENT_MARK) continue;   /* #;datum: no element */
         }
-        Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = (uint32_t)elem_line;
-        p->car = item; p->cdr = V_NIL;
-        if (last) GC_WB(last, cdr, vptr(p)); else result = vptr(p);
-        last = p;
+        val_t cell = g_read_source ? scm_cons_src(item, V_NIL, (uint32_t)elem_line)
+                                   : scm_cons(item, V_NIL);
+        if (last) GC_WB(last, cdr, cell); else result = cell;
+        last = as_pair(cell);
     }
 }
 
@@ -1414,21 +1416,27 @@ static val_t read_datum(val_t port) {
    compiler to stamp backtrace line numbers on freshly-read forms. */
 CURRY_THREAD_LOCAL int g_reader_last_line = 0;
 
-val_t scm_read(val_t port) {
+static val_t read_entry(val_t port, bool source) {
+    g_read_source = source;
     g_read_container_depth = 0;
     skip_whitespace(port);
     g_reader_last_line = port_line(port);
     return read_top(port);
 }
 
+val_t scm_read(val_t port)        { return read_entry(port, false); }
+val_t scm_read_source(val_t port) { return read_entry(port, true); }
+
 val_t scm_read_cstr(const char *src) {
     val_t p = port_open_input_string(src, (uint32_t)strlen(src));
+    g_read_source = false;
     g_read_container_depth = 0;
     return read_top(p);
 }
 
 val_t scm_read_all(val_t port) {
     /* Build list of all datums in reverse, then reverse */
+    g_read_source = false;
     g_read_container_depth = 0;
     val_t head = V_NIL;
     val_t v;

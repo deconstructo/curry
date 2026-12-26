@@ -57,6 +57,21 @@ val_t scm_cons(val_t car, val_t cdr) {
     return vptr(p);
 }
 
+val_t scm_cons_src(val_t car, val_t cdr, uint32_t src) {
+    if (!src) return scm_cons(car, cdr);
+    SrcPair *s = (SrcPair *)gc_alloc_srcpair(sizeof(SrcPair));
+    s->pair.hdr.type = T_PAIR; s->pair.hdr.flags = 0;
+    s->pair.car = car; s->pair.cdr = cdr;
+    s->src = src;
+    return vptr(&s->pair);
+}
+
+uint32_t pair_src(val_t p) {
+    if (!vis_pair(p)) return 0;
+    Pair *a = as_pair(p);
+    return gc_is_srcpair(a) ? ((SrcPair *)a)->src : 0;
+}
+
 val_t list_next_car(val_t p, const char *who) {
     if (!vis_pair(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: the list changed while it was read", who);
     return vcar(p);
@@ -3200,7 +3215,7 @@ static val_t prim_object_size(int ac, val_t *av, void *ud) {
     }
     if (vis_vector(v))     return vfix((intptr_t)(sizeof(Vector) + (size_t)as_vec(v)->len * sizeof(val_t)));
     if (vis_bytes(v))      return vfix((intptr_t)(sizeof(Bytevector) + as_bytes(v)->len));
-    if (vis_pair(v))       return vfix((intptr_t)sizeof(Pair));
+    if (vis_pair(v))       return vfix((intptr_t)(gc_is_srcpair(as_pair(v)) ? sizeof(SrcPair) : sizeof(Pair)));
     return V_FALSE;
 }
 

@@ -37,7 +37,7 @@ void core_library_load(void) {
     val_t port = port_open_input_string(core_library_source, (uint32_t)strlen(core_library_source));
     val_t form;
     int index = 0;
-    while (!vis_eof((form = scm_read(port)))) {
+    while (!vis_eof((form = scm_read_source(port)))) {
         ExnHandler h;
         SCM_PROTECT(h, vm_eval(form, lib),
                     { fprintf(stderr, "core.scm: form %d failed to load\n", index); scm_raise_val(h.exn); });

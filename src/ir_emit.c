@@ -218,8 +218,8 @@ static void ir_emit_inline_call(Compiler *c, val_t params, val_t body,
             val_t expr = vcar(list);
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
-            if (PAIR_LINE(as_pair(list)->hdr.flags))
-                seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
+            if (pair_line(list))
+                seq_line = pair_line(list);
             IRNode *form_ir = ir_lower(c, expr, call_node->tail && last, seq_line);
             ir_emit(c, form_ir);
             if (!last) emit(c, OP_POP, seq_line);
@@ -286,15 +286,15 @@ void ir_emit(Compiler *c, IRNode *n) {
          * define-syntax's registration only exists once IT has been
          * emitted, and a LATER item's own classify_head-based
          * classification needs to see it). Mirrors compile_seq exactly,
-         * including its own per-spine-cell `hdr.flags` line tracking. */
+         * including its own per-spine-cell line tracking (pair_line). */
         val_t list = n->as.seq.body;
         int seq_line = n->line;
         while (vis_pair(list)) {
             val_t expr = vcar(list);
             val_t rest = vcdr(list);
             bool  last = vis_nil(rest);
-            if (PAIR_LINE(as_pair(list)->hdr.flags))
-                seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
+            if (pair_line(list))
+                seq_line = pair_line(list);
             IRNode *item_ir = ir_lower(c, expr, n->tail && last, seq_line);
             ir_emit(c, item_ir);
             if (!last) emit(c, OP_POP, seq_line);
@@ -773,8 +773,8 @@ void ir_emit(Compiler *c, IRNode *n) {
                 val_t expr = vcar(list);
                 val_t rest = vcdr(list);
                 bool  last = vis_nil(rest);
-                if (PAIR_LINE(as_pair(list)->hdr.flags))
-                    seq_line = PAIR_LINE(as_pair(list)->hdr.flags);
+                if (pair_line(list))
+                    seq_line = pair_line(list);
                 IRNode *form_ir = ir_lower(child, expr, last, seq_line);
                 ir_emit(child, form_ir);
                 if (!last) emit(child, OP_POP, seq_line);

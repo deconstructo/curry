@@ -307,9 +307,7 @@ void compiler_note_toplevel_define(Compiler *c, val_t args);   /* #557 */
 bool global_definition_hides(Compiler *c, val_t name);       /* #557: a top-level define hides this form name */
 /* scm_cons for a form the compiler builds with a special-form head. */
 static inline val_t kw_cons(val_t keyword, val_t rest) {
-    val_t p = scm_cons(keyword, rest);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(keyword, rest, PAIR_GENERATED);
 }
 /* The special-form symbol `form`'s head stands for (Akkadian names
  * translated), or V_FALSE when a local binding hides it. */

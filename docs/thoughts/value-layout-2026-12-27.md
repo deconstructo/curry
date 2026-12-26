@@ -139,6 +139,8 @@ The 20 places that allocate a pair and write `hdr.type = T_PAIR` themselves (`sc
 
 The reader stores each list element's source line in its pair's `hdr.flags`, and the expander sets a "generated" bit there (`PAIR_LINE`, `PAIR_GENERATED`; 24 uses in 9 files: reader, `syntax_case.c`, `ir_lower.c`, `ir_emit.c`, `compiler.c`, `compiler_classic.c`, `runtime.c`, `record_type.c`). Headerless pairs have nowhere to put it. Recommended (L3 = A): a third pair kind, **source pairs**, in segments of their own (`SEG_SRCPAIR`, 32-byte slots: `car`, `cdr`, line, mark). They carry the pair tag, so every pair operation works on them unchanged. `pair_line(v)` looks the segment up (`seg_lookup`, a lock-free table read) and returns 0 for an ordinary pair. Only the reader, when reading source for the compiler, and the expander make source pairs.
 
+Done in step 3: `scm_read_source` (used for scripts, the REPL, `load`, `include`, libraries and the core library) makes source pairs, and `read` makes ordinary ones, so data a program reads costs nothing extra. Quoted lists in source are source pairs too. `scm_cons_src(car, cdr, src)` makes one (an ordinary pair when `src` is 0); `pair_line` and `pair_generated` read it.
+
 ### 5.5 Order of pull requests
 
 Each one into `pre-2.0`, with the gate, merged before the next starts (no stacking):

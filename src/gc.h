@@ -125,14 +125,21 @@ void gc_stress_tick(void);
  *   void *gc_reveal_pointer(void *h);        see as a reference, and back;
  *   void *gc_alloc_scratch(size_t n);        scratch memory (below);
  *   void *gc_alloc_pair(size_t n);           a pair (scanned), and
- *   void *gc_alloc_flonum(size_t n);         a flonum (not scanned): the own
- *       collector keeps each in segments of their own (design note, C2).
+ *   void *gc_alloc_flonum(size_t n);         a flonum (not scanned), and
+ *   void *gc_alloc_srcpair(size_t n);        a source pair (scanned): each
+ *       in segments of their own (design note, C2; source pairs:
+ *       value-layout-2026-12-27.md, 5.4);
+ *   bool  gc_is_srcpair(const void *p);      whether p is in a source-pair
+ *       segment.
  */
 #include "gc_own.h"
 
 /* Run fn(arg) holding the collector's allocation lock, so no collection
  * starts meanwhile. fn must not allocate. */
 void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);
+
+/* Whether p points into a source-pair segment (gc_alloc_srcpair). */
+bool gc_is_srcpair(const void *p);
 
 #define CURRY_NEW(T)              ((T *)gc_alloc(sizeof(T)))
 #define CURRY_NEW_PAIR()          ((Pair *)gc_alloc_pair(sizeof(Pair)))
