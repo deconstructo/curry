@@ -105,14 +105,24 @@ __attribute__((noinline)) void gc_thread_park(void) {
     __builtin_unwind_init();
     GcThread *t = gc_self;
     if (!t || t->park_depth++ > 0) return;
-    /* The caller's stack pointer at the call: the frame record (frame
-     * pointer and return address) is two words below it on arm64 and
-     * x86_64. */
-    char *cfa = (char *)__builtin_frame_address(0) + 2 * sizeof(void *);
+    /* The caller's stack pointer at the call (the CFA). The compilers
+     * differ, as measured on arm64: clang keeps the frame record (frame
+     * pointer and return address) at the top of the frame, two words below
+     * the CFA, and its __builtin_dwarf_cfa returns the frame address
+     * instead; gcc keeps the frame record at the bottom (the CFA was 208
+     * bytes above it in a test), and its __builtin_dwarf_cfa is right. */
+    char *fa = (char *)__builtin_frame_address(0);
+#if defined(__clang__)
+    char *cfa = fa + 2 * sizeof(void *);
+#elif defined(__GNUC__)
+    char *cfa = (char *)__builtin_dwarf_cfa();
+#else
+#error "own collector: no way to find the caller's stack pointer with this compiler"
+#endif
     char *lo = own_frame_below();
     size_t len = (size_t)(cfa - lo);
-    if (cfa <= lo || len > sizeof t->park_copy) {
-        fputs("curry: gc_thread_park: frame too large to copy\n", stderr);
+    if (cfa < fa + 2 * sizeof(void *) || cfa <= lo || len > sizeof t->park_copy) {
+        fputs("curry: gc_thread_park: cannot copy its frame (stack layout)\n", stderr);
         abort();
     }
     memcpy(t->park_copy, lo, len);
