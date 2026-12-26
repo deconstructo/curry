@@ -29,6 +29,20 @@ static SegDesc  *partial[GC_K_N][GC_OWN_NCLASS];   /* collectable, some slots fr
 static SegDesc  *empty_segs;                       /* no object allocated */
 static SegDesc  *large_objs;                       /* linked through next */
 static SegDesc  *dead_large;                       /* freed after the pause */
+/* Dead large mappings kept for reuse, so that a program making many large
+ * objects of similar size (bignums, long strings and vectors) does not map
+ * and unmap one each time. Bit 0 of a cached mapping's alloc bitmap is
+ * clear, so marking ignores pointers into it. The cache holds at most
+ * LARGE_CACHE_MIN bytes of mappings, or four times the allocation between
+ * collections if that is more (a mapping is up to 64 KB for an object of
+ * just over 8 KB, and what one cycle frees is what the next one needs).
+ * It never holds more than was already mapped, and a mapping unused for
+ * LARGE_CACHE_AGE collections is unmapped. */
+#define LARGE_CACHE_MIN ((size_t)64 << 20)
+#define LARGE_CACHE_AGE 4
+static SegDesc  *large_cache;
+static size_t    large_cache_bytes;
+static uint64_t  sweeps;                           /* collections so far */
 static SegDesc  *uncoll_hint[GC_OWN_NCLASS];
 
 /* Accounting, under heap_lock unless atomic. */
@@ -165,18 +179,44 @@ static void take_segment(GcThread *t, int kind, unsigned c, int ix) {
 
 /* ── Large objects ──────────────────────────────────────────────────────── */
 
+/* A cached mapping of exactly the span n needs, taken off the cache. */
+static SegDesc *large_from_cache(size_t n) {
+    size_t span = (n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1);
+    for (SegDesc **pp = &large_cache; *pp; pp = &(*pp)->next) {
+        SegDesc *d = *pp;
+        if (d->span != span) continue;
+        *pp = d->next;
+        large_cache_bytes -= d->span;
+        return d;
+    }
+    return NULL;
+}
+
 static void *alloc_large(int kind, size_t n) {
     own_lock(&heap_lock);
-    over_max_heap(n);
-    SegDesc *d = seg_new_large((SegKind)kind, n);
-    if (!d) gc_out_of_memory_exit(n);
+    SegDesc *d = large_from_cache(n);
+    if (d) {
+        d->kind     = (uint8_t)kind;
+        d->obj_size = n;
+        memset(d->mark, 0, sizeof d->mark);
+        /* The scanned kinds return zeroed memory (gc.h). */
+        if (kind != SEG_ATOMIC) memset((void *)d->base, 0, n);
+        bm_set(d->alloc, 0);
+    } else {
+        over_max_heap(n);
+        d = seg_new_large((SegKind)kind, n);
+        if (!d) gc_out_of_memory_exit(n);
+        mapped_bytes += d->span;
+    }
     d->next = large_objs;
     large_objs = d;
-    mapped_bytes += d->span;
     pthread_mutex_unlock(&heap_lock);
-    atomic_fetch_add(&alloc_since_gc, d->span);
+    /* Count the pages the object uses, not the whole span: untouched pages
+     * of a mapping cost nothing, and a 9 KB object would otherwise count as
+     * 64 KB towards the next collection. */
+    atomic_fetch_add(&alloc_since_gc, (n + 4095) & ~(size_t)4095);
     atomic_fetch_add(&total_alloc, n);
-    return (void *)d->base;              /* fresh mapping: zeroed */
+    return (void *)d->base;
 }
 
 /* ── The slow path ──────────────────────────────────────────────────────── */
@@ -371,6 +411,7 @@ void own_sweep(void) {
         }
     }
     live_bytes = live;
+    sweeps++;
     size_t grow = live * 3 / (size_t)divisor;
     threshold = grow > min_heap ? grow : min_heap;
     atomic_store(&alloc_since_gc, 0);
@@ -378,9 +419,27 @@ void own_sweep(void) {
 
 /* Threads run again; heap_lock still held. Now free may be called. */
 void own_after_collection(void) {
+    /* Unmap cached mappings that have not been reused for a while. */
+    for (SegDesc **pp = &large_cache; *pp;) {
+        SegDesc *d = *pp;
+        if (sweeps - d->epoch < LARGE_CACHE_AGE) { pp = &d->next; continue; }
+        *pp = d->next;
+        large_cache_bytes -= d->span;
+        mapped_bytes -= d->span;
+        seg_free(d);
+    }
     while (dead_large) {
         SegDesc *d = dead_large;
         dead_large = d->next;
+        size_t cap = threshold > LARGE_CACHE_MIN / 4 ? threshold * 4 : LARGE_CACHE_MIN;
+        if (d->kind != SEG_UNCOLLECTABLE && large_cache_bytes + d->span <= cap) {
+            bm_clear(d->alloc, 0);        /* marking now ignores it */
+            d->epoch = sweeps;
+            d->next = large_cache;
+            large_cache = d;
+            large_cache_bytes += d->span;
+            continue;
+        }
         mapped_bytes -= d->span;
         seg_free(d);
     }
