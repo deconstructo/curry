@@ -301,8 +301,11 @@ gc_thread_park();      /* immediately before a long or unbounded blocking call *
 gc_thread_unpark();    /* immediately after it returns */
 ```
 
-No-ops today. A collector that pauses threads at safe points would scan a
-parked thread on its behalf instead of waiting for it. Never call
+The collector scans a parked thread on its behalf, from the registers and
+stack it had when it parked, and does not wait for it. So between the two
+calls, code must not touch the collected heap: no allocation, and no heap
+pointer loaded or created then and kept only in a register or a deeper
+frame (`src/gc.h` has the details). Never call
 `gc_thread_unpark()` while holding a lock that another thread may need to
 reach its own safe point (see `mailbox_push` in `src/actors.c`). C modules
 use `curry_gc_thread_park()` / `curry_gc_thread_unpark()` from `curry.h`.

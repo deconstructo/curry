@@ -93,6 +93,16 @@ endif()
 # CURRY_GC=own is still accepted, so that the same options build commits
 # from before and after the removal (tools/bench-compare).
 set(CURRY_GC "own" CACHE STRING "Garbage collector: own (the only one since 2.0)")
+if(CURRY_GC STREQUAL "boehm")
+  # A build directory configured before 2.0 has boehm cached, since it was the
+  # default: move it to own rather than fail on every reconfigure. A boehm
+  # given on this command line still fails below.
+  get_property(_curry_gc_help CACHE CURRY_GC PROPERTY HELPSTRING)
+  if(NOT _curry_gc_help MATCHES "only one since 2.0")
+    message(WARNING "CURRY_GC=boehm was cached from before 2.0; Boehm GC was removed, using own")
+    set(CURRY_GC "own" CACHE STRING "Garbage collector: own (the only one since 2.0)" FORCE)
+  endif()
+endif()
 if(NOT CURRY_GC STREQUAL "own")
   message(FATAL_ERROR
     "CURRY_GC=${CURRY_GC}: Boehm GC was removed in 2.0; curry's own collector "

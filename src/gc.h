@@ -160,8 +160,8 @@ void gc_push_range(void *lo, void *hi);
 
 /*
  * Register a val_t slot as a GC root. Needed only when the slot lives in
- * memory Boehm does not scan: malloc'd memory, or thread-local storage (TLS
- * is not scanned by Boehm). gc.c keeps a copy of the value in an
+ * memory the collector does not scan: malloc'd memory, or thread-local
+ * storage. gc.c keeps a copy of the value in an
  * uncollectable array, so the value registered last stays alive until
  * gc_unregister_root. gc_register_root_val stores v and registers in one
  * step.
@@ -174,8 +174,8 @@ void gc_unregister_root(void *slot);
 
 /*
  * gc_thread_park()/gc_thread_unpark() bracket a long or unbounded
- * blocking call (mailbox receive, accept/recv, a work-queue wait). No-ops
- * under Boehm. Curry's own collector scans a parked thread on its behalf,
+ * blocking call (mailbox receive, accept/recv, a work-queue wait). The
+ * collector scans a parked thread on its behalf,
  * from the registers and stack it had when it parked, and does not wait for
  * it. So between the two calls, code must not touch the collected heap: no
  * allocation, and no heap pointer loaded or created then and kept only in a

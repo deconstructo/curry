@@ -411,7 +411,7 @@ binding-write time.  This makes the FFI the right tool for:
 **Memory ownership is unambiguous.** The C function either (a) returns a pointer
 the caller must free, (b) returns a pointer owned by the library, or (c) takes a
 pointer it doesn't keep.  If you can express ownership in a single
-`dynamic-wind` or a Scheme finaliser without `GC_register_finalizer`, the FFI
+`dynamic-wind` or a Scheme finaliser without a C-level finalizer, the FFI
 is sufficient.
 
 **The library is purely computational.** No persistent sessions, no handles that
