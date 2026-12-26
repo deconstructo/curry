@@ -28,6 +28,9 @@ val_t parse_number_prefixed(const char *s, int radix);
 
 /* Read one datum from port.  Returns the value or V_EOF. */
 val_t scm_read(val_t port);
+/* As scm_read, for source the compiler will see: lists are source pairs
+ * that carry their elements' lines (object.h, SrcPair). */
+val_t scm_read_source(val_t port);
 
 /* Line the most recent scm_read() call's datum started on (1-based).
    Valid immediately after scm_read() returns; used by the compiler to

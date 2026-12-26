@@ -241,7 +241,7 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
     WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
     {
         val_t v;
-        while (!vis_eof((v = scm_read(port)))) {
+        while (!vis_eof((v = scm_read_source(port)))) {
             result = vm_eval(v, mod_env);
         }
     }

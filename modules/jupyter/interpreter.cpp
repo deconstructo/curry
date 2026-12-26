@@ -417,7 +417,7 @@ void curry_interpreter::execute_request_impl(xeus::xinterpreter::send_reply_call
          * src/runtime.c, and abort()ed the whole kernel process. */
         bool raised = false, at_eof = false;
         SCM_PROTECT(h, {
-            val_t form = scm_read(in_port);
+            val_t form = scm_read_source(in_port);   /* a cell is source: keep its lines */
             if (vis_eof(form)) {
                 at_eof = true;
             } else {

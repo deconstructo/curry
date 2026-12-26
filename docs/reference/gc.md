@@ -194,7 +194,7 @@ rest. They meet in `src/gc_backend.h`.
 
 The collector, in brief (the design note has the reasons):
 - 64 KB segments, each holding objects of one kind (scanned, atomic,
-  scratch, uncollectable, pair, flonum) and one size class; objects over
+  scratch, uncollectable, pair, flonum, source pair) and one size class; objects over
   8 KB get spans of whole segments. Segments and large objects come from
   64 MB reserved chunks, and free memory is given back to the system after
   a few collections without use (`src/gc/seg.c`).

@@ -676,17 +676,13 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
 /* A call the expander builds to an internal procedure (%cons, ...): no
  * local binding takes the name over (#560). */
 static val_t make_gen_pair(val_t head, val_t rest) {
-    val_t p = make_pair(head, rest);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(head, rest, PAIR_GENERATED);
 }
 
 /* (quote x) built by the expander: marked generated, so a local binding
  * named quote does not take it over (#557). `rest` is (x). */
 static val_t make_quote_form(val_t rest) {
-    val_t p = make_pair(S_QUOTE, rest);
-    as_pair(p)->hdr.flags |= PAIR_GENERATED;
-    return p;
+    return scm_cons_src(S_QUOTE, rest, PAIR_GENERATED);
 }
 
 /* Whether a quasiquote template has an unquote or unquote-splicing anywhere
@@ -1644,7 +1640,7 @@ val_t scm_load(const char *path, val_t env) {
     WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
     {
         val_t v;
-        while (!vis_eof((v = scm_read(port)))) {
+        while (!vis_eof((v = scm_read_source(port)))) {
             result = vm_eval(v, env);   /* one form at a time: a macro defined by a form is used by the next */
         }
     }
@@ -1668,7 +1664,7 @@ void scm_with_included_forms(const char *path, bool fold_case, IncludeFn fn, voi
     WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
     /* consed on in reverse and turned round, as the reader does for a list */
     val_t rev = V_NIL, v;
-    while (!vis_eof((v = scm_read(port)))) rev = scm_cons(v, rev);
+    while (!vis_eof((v = scm_read_source(port)))) rev = scm_cons(v, rev);
     val_t forms = V_NIL;
     for (; vis_pair(rev); rev = vcdr(rev)) forms = scm_cons(vcar(rev), forms);
     fn(ud, forms);

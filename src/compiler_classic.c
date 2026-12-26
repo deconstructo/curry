@@ -2604,11 +2604,12 @@ not_a_keyword:
 void compile(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
 
-    /* Reader-annotated source line: the reader stamps each cons cell's
-       hdr.flags with the 1-based line its car's datum started on (0 for
-       pairs built by macros/runtime, which inherit the enclosing line). */
-    if (vis_pair(expr) && PAIR_LINE(as_pair(expr)->hdr.flags))
-        line = PAIR_LINE(as_pair(expr)->hdr.flags);
+    /* Reader-annotated source line: the reader makes each cons cell of
+       source a source pair holding the 1-based line its car's datum started
+       on (0 for pairs built by macros/runtime, which inherit the enclosing
+       line). */
+    if (pair_line(expr))
+        line = pair_line(expr);
 
     /* ── Self-evaluating atoms ── */
     if (vis_fixnum(expr) || vis_flonum(expr) || vis_bignum(expr) ||
@@ -3110,8 +3111,8 @@ void compile_seq(Compiler *c, val_t list, bool tail, int line) {
         bool  last = vis_nil(rest);
         /* track the sequence's own cons-cell line so glue ops (OP_POP)
            are stamped with the form they follow, not the seq's first line */
-        if (PAIR_LINE(as_pair(list)->hdr.flags))
-            line = PAIR_LINE(as_pair(list)->hdr.flags);
+        if (pair_line(list))
+            line = pair_line(list);
         compile(c, expr, tail && last, line);
         if (!last) emit(c, OP_POP, line);
         list = rest;

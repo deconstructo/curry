@@ -223,7 +223,7 @@ static bool safe_read(val_t port, val_t *out) {
     ExnHandler h;
     h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
     if (setjmp(h.jmp) == 0) {
-        *out = scm_read(port);
+        *out = scm_read_source(port);
         CTL_UNLINK_HANDLER(h);
         return true;
     }
@@ -240,7 +240,7 @@ static void eval_port_exprs(val_t port, bool print) {
         h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
         uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
         if (setjmp(h.jmp) == 0) {
-            expr = scm_read(port);
+            expr = scm_read_source(port);
             CTL_UNLINK_HANDLER(h);
             if (curry_timings_enabled)
                 curry_timing_read_ns += profiling_now_ns() - _read_t0;
@@ -547,7 +547,7 @@ static bool affects_compile_env(val_t form) {
  * same as any other error path — harmless, just under-counts that one call. */
 static val_t timed_scm_read(val_t port) {
     uint64_t t0 = curry_timings_enabled ? profiling_now_ns() : 0;
-    val_t v = scm_read(port);
+    val_t v = scm_read_source(port);
     if (curry_timings_enabled) curry_timing_read_ns += profiling_now_ns() - t0;
     return v;
 }
@@ -805,7 +805,7 @@ static int curry_main(int argc, char **argv) {
                 h.handler_proc = V_FALSE; CTL_LINK_HANDLER(h);
                 uint64_t _read_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
                 if (setjmp(h.jmp) == 0) {
-                    expr = scm_read(str_port);
+                    expr = scm_read_source(str_port);
                     CTL_UNLINK_HANDLER(h);
                     if (curry_timings_enabled)
                         curry_timing_read_ns += profiling_now_ns() - _read_t0;

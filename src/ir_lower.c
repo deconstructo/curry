@@ -610,7 +610,7 @@ static IRNode *ir_lower_if(Compiler *c, val_t args, bool tail, int line) {
 }
 
 /* Mirrors compile_seq's exact line-tracking (a mutable `line` threaded
- * through the loop, updated from each cons cell's own hdr.flags when
+ * through the loop, updated from each cons cell's own source line when
  * present) so IR_SEQ's pop_lines[] carries the same per-item line
  * compile_seq would have used for that item's OP_POP -- see IR_SEQ's own
  * field comment in ir.h for why this must be tracked SEPARATELY from
@@ -1034,8 +1034,8 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
-    if (vis_pair(expr) && PAIR_LINE(as_pair(expr)->hdr.flags))
-        line = PAIR_LINE(as_pair(expr)->hdr.flags);
+    if (pair_line(expr))
+        line = pair_line(expr);
 
     /* ── Self-evaluating atoms (mirrors compile()'s own checks exactly) ── */
     if (vis_fixnum(expr) || vis_flonum(expr) || vis_bignum(expr) ||
@@ -1085,7 +1085,7 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     /* #560: a call the compiler built to an internal %-procedure (%memv for
      * case, %cons for quasiquote, ...) calls the global one, whatever local
      * has that name. The %guard-... forms are special forms, not calls. */
-    if ((as_pair(expr)->hdr.flags & PAIR_GENERATED) && vis_symbol(head) &&
+    if (pair_generated(expr) && vis_symbol(head) &&
         sym_cstr(head)[0] == '%' && strncmp(sym_cstr(head), "%guard", 6) != 0) {
         IRNode *n = ir_lower_call(c, head, args, tail, line);
         n->as.call.global_only = true;
