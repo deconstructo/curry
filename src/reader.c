@@ -252,7 +252,11 @@ val_t parse_number(const char *s, int radix, bool exact_force, bool inexact_forc
       if (radix < 34 && d[0] == '0' && (d[1] == 'x' || d[1] == 'X')) return V_FALSE; }
     /* The non-finite literals (R7RS 6.2.6). The reader checks these before
      * calling here, but string->number reaches this function directly. */
-    if (radix == 10 && !exact_force) {
+    /* Each starts with a sign and then 'i' or 'n'; testing that first keeps
+     * ordinary numbers away from four strcmp calls (string->number on
+     * fixnum strings spent a tenth of its time in them). */
+    if (radix == 10 && !exact_force && (s[0] == '+' || s[0] == '-') &&
+        (s[1] == 'i' || s[1] == 'n')) {
         if (!strcmp(s, "+inf.0")) return num_make_float(1.0/0.0);
         if (!strcmp(s, "-inf.0")) return num_make_float(-1.0/0.0);
         if (!strcmp(s, "+nan.0") || !strcmp(s, "-nan.0"))

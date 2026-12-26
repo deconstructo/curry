@@ -1140,6 +1140,8 @@
 (check "string->number +inf.0" (string->number "+inf.0") +inf.0)
 (check "string->number -inf.0" (string->number "-inf.0") -inf.0)
 (check "string->number +nan.0 is nan" (nan? (string->number "+nan.0")) #t)
+(check "string->number -nan.0 is nan" (nan? (string->number "-nan.0")) #t)
+(check "string->number +i is not a non-finite" (string->number "+i") +i)
 (check "string->number inf is not a number" (string->number "inf") #f)
 (check "write of flonum list round-trips"
        (let ((out (open-output-string)))

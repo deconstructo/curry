@@ -165,7 +165,6 @@ static uint64_t curry_jit_make_closure(void *fn, int32_t n_caps, uint64_t *caps)
         sizeof(JitClosure) + (size_t)n_caps * sizeof(val_t));
     jc->hdr.type  = T_JITCLOSURE;
     jc->hdr.flags = 0;
-    jc->hdr.fwd   = 0;
     jc->fn        = (void *)gc_hide_pointer(fn);
     jc->n_caps    = (uint32_t)n_caps;
     for (int32_t i = 0; i < n_caps; i++)
@@ -191,7 +190,7 @@ static uint64_t curry_jit_list_tail(uint64_t *argv, int32_t n) {
     val_t lst = V_NIL;
     for (int32_t i = n - 1; i >= 0; i--) {
         Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = 0; p->hdr.fwd = 0;
+        p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = (val_t)argv[i]; p->cdr = lst;
         lst = vptr(p);
     }
