@@ -27,6 +27,7 @@ static SegDesc **all_segs;
 static size_t    n_segs, cap_segs;
 static SegDesc  *partial[GC_K_N][GC_OWN_NCLASS];   /* collectable, some slots free */
 static SegDesc  *empty_segs;                       /* no object allocated */
+static size_t    empty_seg_bytes;                  /* SEG_SIZE per segment on it */
 static SegDesc  *large_objs;                       /* linked through next */
 static SegDesc  *dead_large;                       /* freed after the pause */
 /* Dead large mappings kept for reuse, so that a program making many large
@@ -66,8 +67,9 @@ static atomic_bool near_cap;
 static void note_mapped(void) {
     size_t cap = max_heap;
     if (!cap) return;
-    /* Cached mappings do not count: over_max_heap unmaps them first. */
-    size_t used = mapped_bytes - large_cache_bytes;
+    /* Cached large mappings and empty segments do not count: the heap can
+     * reuse them, and over_max_heap unmaps them before the cap is reached. */
+    size_t used = mapped_bytes - large_cache_bytes - empty_seg_bytes;
     size_t live = live_bytes < cap ? live_bytes : cap;
     if (used >= cap - (cap - live) / 4) atomic_store(&near_cap, true);
 }
@@ -140,11 +142,43 @@ bool own_collection_due(void) {
 
 static void large_cache_drop(SegDesc *d);
 
-/* Called with heap_lock held, threads running. Cached dead mappings are
- * unmapped before the cap is declared reached. */
+/* An empty segment off the list, or NULL. heap_lock held. */
+static SegDesc *take_empty(void) {
+    SegDesc *d = empty_segs;
+    if (d) { empty_segs = d->next; empty_seg_bytes -= SEG_SIZE; }
+    return d;
+}
+
+/* Unmap empty segments until `need` more bytes fit under the cap, or none
+ * is left. They leave all_segs in one pass. heap_lock held, threads
+ * running (no collection is scanning all_segs). */
+static void release_empty_segments(size_t need) {
+    SegDesc *gone = NULL;
+    while (mapped_bytes + need > max_heap && empty_segs) {
+        SegDesc *d = take_empty();
+        d->flags |= 1;                     /* leaving all_segs */
+        d->next = gone;
+        gone = d;
+        mapped_bytes -= SEG_SIZE;
+    }
+    if (!gone) return;
+    size_t j = 0;
+    for (size_t i = 0; i < n_segs; i++)
+        if (!(all_segs[i]->flags & 1)) all_segs[j++] = all_segs[i];
+    n_segs = j;
+    while (gone) {
+        SegDesc *d = gone;
+        gone = d->next;
+        seg_free(d);
+    }
+}
+
+/* Called with heap_lock held, threads running. Before the cap is declared
+ * reached, cached large mappings and then empty segments are unmapped. */
 static void over_max_heap(size_t need) {
     if (!max_heap) return;
     while (mapped_bytes + need > max_heap && large_cache) large_cache_drop(large_cache);
+    if (mapped_bytes + need > max_heap) release_empty_segments(need);
     if (mapped_bytes + need > max_heap) gc_out_of_memory_exit(need);
 }
 
@@ -188,7 +222,7 @@ static void take_segment(GcThread *t, int kind, unsigned c, int ix) {
     own_lock(&heap_lock);
     SegDesc *d = partial[kind][c];
     if (d) partial[kind][c] = d->next;
-    else if ((d = empty_segs)) { empty_segs = d->next; seg_reset_small(d, (SegKind)kind, c); }
+    else if ((d = take_empty())) seg_reset_small(d, (SegKind)kind, c);
     else {
         over_max_heap(SEG_SIZE);
         d = seg_new_small((SegKind)kind, c);
@@ -258,12 +292,31 @@ static void *alloc_large(int kind, size_t n) {
 
 /* ── The slow path ──────────────────────────────────────────────────────── */
 
+/* Would a new mapping for an n-byte large object pass the cap, counting
+ * cached large mappings and empty segments as free? Takes heap_lock. */
+static bool large_needs_collection(size_t n) {
+    own_lock(&heap_lock);
+    bool r = false;
+    if (max_heap) {
+        size_t span = (n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1);
+        size_t used = mapped_bytes - large_cache_bytes - empty_seg_bytes;
+        r = span > max_heap || used > max_heap - span;
+    }
+    pthread_mutex_unlock(&heap_lock);
+    return r;
+}
+
 /* The slow path changes the thread's segment bitmaps without a lock, so
  * the collector does not suspend a thread inside it (in_alloc); it is a
  * safe point at both ends instead. */
 static void *alloc_slow(GcThread *t, int kind, size_t n) {
     if (n > GC_OWN_SMALL_MAX) {
         maybe_collect(t);
+        /* A large object that would not fit under the cap even with the
+         * reusable memory given back: collect once first. Dead objects not
+         * yet counted towards a collection may hold the room (the margin
+         * near_cap leaves cannot cover one request larger than itself). */
+        if (large_needs_collection(n)) gc_own_collect();
         return alloc_large(kind, n);
     }
     unsigned c = gc_own_class_of[(n + 15) >> 4];
@@ -318,7 +371,7 @@ void *gc_own_alloc_uncollectable(size_t n) {
                 bm_next_clear_run(x->alloc, x->nobj, 0, &s, &e)) { d = x; break; }
         }
         if (!d) {
-            if ((d = empty_segs)) { empty_segs = d->next; seg_reset_small(d, SEG_UNCOLLECTABLE, c); }
+            if ((d = take_empty())) seg_reset_small(d, SEG_UNCOLLECTABLE, c);
             else {
                 over_max_heap(SEG_SIZE);
                 d = seg_new_small(SEG_UNCOLLECTABLE, c);
@@ -416,6 +469,7 @@ void own_mark_uncollectable(void (*mark_obj)(SegDesc *, unsigned)) {
 void own_sweep(void) {
     memset(partial, 0, sizeof partial);
     empty_segs = NULL;
+    empty_seg_bytes = 0;
     size_t live = 0;
     for (size_t i = 0; i < n_segs; i++) {
         SegDesc *d = all_segs[i];
@@ -432,7 +486,7 @@ void own_sweep(void) {
          * the inline fast path finishes its allocation from that run when
          * it resumes. */
         if (d->owner) continue;
-        if (n == 0) { d->next = empty_segs; empty_segs = d; }
+        if (n == 0) { d->next = empty_segs; empty_segs = d; empty_seg_bytes += SEG_SIZE; }
         else if (n < d->nobj) { d->next = partial[d->kind][d->cls]; partial[d->kind][d->cls] = d; }
     }
     for (SegDesc **pp = &large_objs; *pp;) {
@@ -487,7 +541,12 @@ size_t own_live_bytes(void) { return live_bytes; }
 
 /* ── Settings and statistics ────────────────────────────────────────────── */
 
-void   gc_set_max_heap(size_t bytes)    { max_heap = bytes; }
+void gc_set_max_heap(size_t bytes) {
+    own_lock(&heap_lock);
+    max_heap = bytes;
+    note_mapped();                         /* a lower cap: collect before the next mapping */
+    pthread_mutex_unlock(&heap_lock);
+}
 void   gc_set_free_space_divisor(int n) { if (n > 0) divisor = n; }
 void   gc_enable_incremental(void)      {}
 bool   gc_is_incremental(void)          { return false; }
