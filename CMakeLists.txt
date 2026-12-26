@@ -98,7 +98,7 @@ if(CURRY_GC STREQUAL "boehm")
   # default: move it to own rather than fail on every reconfigure. A boehm
   # given on this command line still fails below.
   get_property(_curry_gc_help CACHE CURRY_GC PROPERTY HELPSTRING)
-  if(NOT _curry_gc_help MATCHES "only one since 2.0")
+  if(_curry_gc_help STREQUAL "Garbage collector: boehm or own")
     message(WARNING "CURRY_GC=boehm was cached from before 2.0; Boehm GC was removed, using own")
     set(CURRY_GC "own" CACHE STRING "Garbage collector: own (the only one since 2.0)" FORCE)
   endif()
@@ -106,8 +106,10 @@ endif()
 if(NOT CURRY_GC STREQUAL "own")
   message(FATAL_ERROR
     "CURRY_GC=${CURRY_GC}: Boehm GC was removed in 2.0; curry's own collector "
-    "is the only one. Leave CURRY_GC out, or set it to own.")
+    "is the only one. Configure with -DCURRY_GC=own (a value given before stays "
+    "in the cache until replaced).")
 endif()
+set_property(CACHE CURRY_GC PROPERTY STRINGS own)
 message(STATUS "Garbage collector: own")
 set(GC_SOURCES src/gc/seg.c src/gc/own_heap.c src/gc/own_mark.c src/gc/own_threads.c)
 

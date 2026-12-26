@@ -137,8 +137,9 @@ void qt6_print_exn(const char *where, curry_val exn) {
  * GC protection for Scheme procedure values captured in Qt callbacks.
  *
  * The collector conservatively scans the writable data of every module
- * curry loads (gc_add_image_of, called by modules.c).  It does NOT scan memory allocated by the system malloc that Qt
- * uses internally for signal-slot connection storage.
+ * curry loads (gc_add_image_of, called by modules.c).  It does NOT scan
+ * memory allocated by the system malloc that Qt uses internally for
+ * signal-slot connection storage.
  *
  * To keep Scheme procedure values alive despite being referenced only from
  * Qt connection objects, we store each one in a Scheme pair list rooted at
