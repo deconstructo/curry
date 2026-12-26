@@ -575,7 +575,6 @@ BcClosure *vm_make_closure(Chunk *chunk, int nupvals) {
         sizeof(BcClosure) + (size_t)nupvals * sizeof(val_t));
     cl->hdr.type    = T_BCCLOSURE;
     cl->hdr.flags   = 0;
-    cl->hdr.fwd     = 0;
     cl->chunk       = chunk;
     cl->upval_count = nupvals;
     cl->jit_val     = V_VOID;

@@ -99,27 +99,19 @@ typedef enum {
 } ObjType;
 
 /*
- * All heap objects start with this header.
- *
- * fwd: forwarding address for a moving collector. Unused since the
- * generational backend was removed (always 0). Removing it would make
- * every object 8 bytes smaller (a pair would drop from Boehm's 48-byte
- * size class to 32), but changes every object's layout, so it is a
- * separate change.
- *
- * Size: 16 bytes on all 64-bit platforms.
+ * All heap objects start with this header: 8 bytes. The collector never
+ * moves objects, so there is no forwarding word (removed 2026-12, D1 step 1
+ * in docs/thoughts/value-layout-2026-12-27.md).
  */
 typedef struct {
-    uint32_t  type;   /* ObjType, or GC_FORWARDED when object has been moved */
-    uint32_t  flags;  /* type-specific bit flags                              */
-    uintptr_t fwd;    /* forwarding address (GC only); 0 = not forwarded      */
+    uint32_t  type;   /* ObjType                  */
+    uint32_t  flags;  /* type-specific bit flags  */
 } Hdr;
-
-/* Sentinel type tag written by the GC when an object is evacuated. */
-#define GC_FORWARDED  0xFFFFFFFFu
-
-#define vis_forwarded(v) (vis_ptr(v) && ((Hdr *)(uintptr_t)(v))->type == GC_FORWARDED)
-#define hdr_fwd(v)       (((Hdr *)(uintptr_t)(v))->fwd)
+#ifdef __cplusplus   /* the LLVM sources include this header too */
+static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
+#else
+_Static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
+#endif
 
 /* Get the type of a heap value (0 if not a heap pointer) */
 static inline uint32_t vtype(val_t v) {
