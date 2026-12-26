@@ -1121,7 +1121,7 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY   "optional")
 # Hard runtime deps — always required regardless of which modules are built
 # libsqlite3-0 is included because the sqlite module is always compiled into the package
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
-    "libgc1t64 | libgc1 | libgc2, libgmp10, libmpfr6, libreadline8 | libreadline8t64 | libreadline9, libsqlite3-0")
+    "libgmp10, libmpfr6, libreadline8 | libreadline8t64 | libreadline9, libsqlite3-0")
 
 # Optional modules — only needed if those modules were built into this package.
 # libhdf5 is the one exception: (curry hdf5) is pure Scheme + FFI and dlopen's
@@ -1149,7 +1149,7 @@ set(CPACK_RPM_PACKAGE_RELEASE       "1")
 set(CPACK_RPM_PACKAGE_LICENSE       "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_GROUP         "Development/Languages")
 set(CPACK_RPM_PACKAGE_REQUIRES
-    "gc >= 8.0, gmp >= 6.0, mpfr >= 4.0, readline >= 8.0, sqlite-libs")
+    "gmp >= 6.0, mpfr >= 4.0, readline >= 8.0, sqlite-libs")
 set(CPACK_RPM_PACKAGE_RECOMMENDS
     "openssl-libs, libcurl, libgit2, libpng, libjpeg-turbo, paho-c, openldap, hdf5")
 set(CPACK_RPM_PACKAGE_SUGGESTS

@@ -130,8 +130,8 @@
 ;;; Fixed-arity only — no variadic callbacks. 'string/'c-string is not a
 ;;; supported ret-type: the C caller may hold onto a returned pointer
 ;;; indefinitely after this call returns, and nothing keeps a curry
-;;; string reachable from Boehm GC's perspective once it's reachable only
-;;; via a raw pointer buried inside C library state Boehm can't scan —
+;;; string reachable from the collector's perspective once it's reachable only
+;;; via a raw pointer buried inside C library state the collector can't scan —
 ;;; write into a caller-supplied buffer argument instead, the way most
 ;;; real C callback APIs already expect.
 ;;;
@@ -226,8 +226,8 @@
 
 ;;; (with-pinned-matrix m var body ...)
 ;;;   Binds var to a c-ptr pointing to m's raw double[] data.
-;;;   Under Boehm GC pinning is a no-op; the protocol is in place for
-;;;   future moving collectors.  var must not be used after body exits.
+;;;   The collector never moves objects, so pinning is a no-op; the
+;;;   protocol is in place for a moving collector.  var must not be used after body exits.
 
 (define-syntax with-pinned-matrix
   (syntax-rules ()

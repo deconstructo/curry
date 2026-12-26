@@ -12,7 +12,7 @@ libgpiod 1.6.3. Another image may use other file names or numbers.
 ## 1. Build
 
 ```bash
-sudo apt install build-essential cmake pkg-config libgc-dev libgmp-dev libmpfr-dev libreadline-dev libssl-dev libgpiod-dev i2c-tools
+sudo apt install build-essential cmake pkg-config libgmp-dev libmpfr-dev libreadline-dev libssl-dev libgpiod-dev i2c-tools
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_MODULE_RPI=ON
 cmake --build build -j$(nproc)
 ```

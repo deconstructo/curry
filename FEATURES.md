@@ -207,11 +207,11 @@ full API and type-mapping table.
 
 ## Garbage collector
 
-Curry uses the Boehm collector (conservative, non-moving, thread-safe, with
-parallel marking; no configuration needed). `(gc-stats)` and
+Curry has its own collector (conservative, non-moving, thread-safe; no
+configuration needed; Boehm GC until 2.0). `(gc-stats)` and
 `(gc-stats-reset!)` expose collection counts and stop-the-world pause times
-for your own instrumentation, and Boehm's own environment variables
-(`GC_MARKERS`, `GC_ENABLE_INCREMENTAL`, `GC_PAUSE_TIME_TARGET`) tune it. See
+for your own instrumentation, and `GC_INITIAL_HEAP_SIZE`,
+`GC_FREE_SPACE_DIVISOR` and `--gc-max-heap` tune it. See
 [`docs/reference/gc.md`](docs/reference/gc.md) for the full backend/flag/
 stats-field reference, [`docs/reference/benchmarking.md`](docs/reference/benchmarking.md)
 for the real-time Grafana monitoring stack (Docker or Apple's native

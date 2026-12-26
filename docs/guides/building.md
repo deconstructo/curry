@@ -73,14 +73,14 @@ then use about twenty times the stack (`ir_emit` grows from 736 bytes to
 
 ## Dependencies
 
-Required: `libgc` (Boehm GC), `libgmp`, `libmpfr`, OpenSSL, `pkg-config`, pthreads, CMake ≥ 3.20, C11 compiler.
+Required: `libgmp`, `libmpfr`, OpenSSL, `pkg-config`, pthreads, CMake ≥ 3.20, C11 compiler.
 
 ```bash
 # Debian/Ubuntu
-sudo apt install libgc-dev libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
+sudo apt install libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
 
 # macOS (Homebrew)
-brew install bdw-gc gmp mpfr openssl pkgconf cmake
+brew install gmp mpfr openssl pkgconf cmake
 
 # Optional modules — Linux
 sudo apt install libssl-dev libsqlite3-dev libcurl4-openssl-dev libldap-dev \
@@ -134,7 +134,7 @@ container's build tree never touches the host's own `build/` directory:
 docker run --rm --platform linux/arm64 -v "$(pwd)":/src:ro ubuntu:24.04 bash -c '
   set -ex
   apt-get update
-  apt-get install -y libgc-dev libgmp-dev libmpfr-dev cmake build-essential pkg-config \
+  apt-get install -y libgmp-dev libmpfr-dev cmake build-essential pkg-config \
     libssl-dev libsqlite3-dev libcurl4-openssl-dev \
     libpng-dev libjpeg-dev libgit2-dev libplplot-dev redis-server mosquitto git
   cp -r /src /work && cd /work
@@ -143,10 +143,10 @@ docker run --rm --platform linux/arm64 -v "$(pwd)":/src:ro ubuntu:24.04 bash -c 
   ctest --test-dir build --output-on-failure -j$(nproc)
 '
 
-# Fedora, arm64 — dnf package names differ from apt (gc-devel vs libgc-dev, etc.)
+# Fedora, arm64 — dnf package names differ from apt (gmp-devel vs libgmp-dev, etc.)
 docker run --rm --platform linux/arm64 -v "$(pwd)":/src:ro fedora:latest bash -c '
   set -ex
-  dnf install -y gc-devel gmp-devel mpfr-devel cmake gcc gcc-c++ make pkgconfig \
+  dnf install -y gmp-devel mpfr-devel cmake gcc gcc-c++ make pkgconfig \
     openssl-devel sqlite-devel libcurl-devel \
     libpng-devel libjpeg-turbo-devel libgit2-devel plplot-devel redis mosquitto git
   cp -r /src /work && cd /work

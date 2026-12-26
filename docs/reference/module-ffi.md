@@ -161,7 +161,7 @@ Defines `name` as a real, callable C function pointer backed by `(lambda (param 
 
 See `tests/ffi_tests.scm` for a complete, runnable version of this example (encode helper included), verified against a real `qsort` call.
 
-Fixed-arity only — there is no support for a callback with a variadic *incoming* signature. `ret-type` cannot be `string`/`c-string`: the C caller may hold onto a returned pointer indefinitely after the callback returns, and nothing keeps a curry-heap string reachable from Boehm GC's perspective once it's reachable only via a raw pointer buried inside C library state GC can't scan. Write into a caller-supplied buffer argument instead — the convention most real C callback APIs already use.
+Fixed-arity only — there is no support for a callback with a variadic *incoming* signature. `ret-type` cannot be `string`/`c-string`: the C caller may hold onto a returned pointer indefinitely after the callback returns, and nothing keeps a curry-heap string reachable from the collector's perspective once it's reachable only via a raw pointer buried inside C library state GC can't scan. Write into a caller-supplied buffer argument instead — the convention most real C callback APIs already use.
 
 A C library can invoke the callback from **any thread it chooses**, including one curry never spawned or registered at all (an async callback fired from a library's own worker thread). This is handled defensively at the C level — nothing a caller needs to think about.
 
@@ -255,7 +255,7 @@ not copied), `c-ptr` → `void*`, `#f` → NULL pointer.
 
 Dense matrix and tensor data is stored as a flat `double[]` array in the heap object.
 `with-pinned-matrix` and `with-pinned-tensor` extract the raw pointer, pin the object
-for the duration of the body (no-op under Boehm; correct protocol for future moving GC),
+for the duration of the body (a no-op, since the collector never moves objects; the protocol is in place for a moving collector),
 and unpin on exit — even if the body raises an exception.
 
 ### `(with-pinned-matrix m var body ...)`

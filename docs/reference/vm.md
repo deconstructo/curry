@@ -44,8 +44,8 @@ frames), and a linked list of open upvalues.
 Limits: 8,388,608 stack slots and 1,048,576 call frames (non-tail
 recursion depth). Both are anonymous `mmap` reservations made by
 `vm_init`, so they cost address space only; the OS gives a page real
-memory the first time it is touched, and nothing ever moves. Boehm does
-not scan mmap memory, so a push-other-roots callback (`vm_push_roots`)
+memory the first time it is touched, and nothing ever moves. The collector
+does not scan mmap memory, so a push-other-roots callback (`vm_push_roots`)
 pushes the used part of every live VM's stack and frames at each
 collection. Before issue #292 these were arrays inside the VM struct:
 4,096 slots and 256 frames.
@@ -444,7 +444,7 @@ that is not in the heap:
 | `overflowed`, `relaxed`, ... | Stack-overflow bookkeeping (below) |
 
 Anything the collector must see is in this struct or in the stack, not in a
-thread-local variable: Boehm scans the `VM` struct and, through
+thread-local variable: the collector scans the `VM` struct and, through
 `vm_push_roots`, the used part of every live VM's stack and frames, but it
 does not scan thread-local storage.
 

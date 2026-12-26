@@ -181,7 +181,7 @@ For `raise`, `error` and errors raised by primitives, R7RS 6.11 says the handler
 
 ## Values and types
 
-Every value is a 64-bit word. Booleans, the empty list, `#!void`, and `#!eof` are immediate; all other values are heap pointers managed by Boehm GC (conservative, no explicit rooting required).
+Every value is a 64-bit word. Booleans, the empty list, `#!void`, and `#!eof` are immediate; all other values are heap pointers managed by curry's collector (conservative, no explicit rooting required).
 
 | Type | Predicate | Literal / Constructor |
 |------|-----------|---------|

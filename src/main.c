@@ -627,7 +627,7 @@ static void usage(const char *argv0) {
         "                    name or file:line; repeatable)\n"
         "  -v                Print version\n"
         "  -V                Print version info in SRFI-176 LOSE format\n"
-        "  --gc boehm        Accepted for compatibility; Boehm is the only collector\n"
+        "  --gc own          Accepted for compatibility; own is the only collector\n"
         "  --gc-max-heap N   Limit GC heap (suffixes K/M/G, e.g. 256M; 0 = unlimited)\n"
         "  --timings         Print a read/expand/compile/execute pipeline timing\n"
         "                    report to stderr on exit\n"

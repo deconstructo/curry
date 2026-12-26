@@ -3040,7 +3040,7 @@ static val_t prim_gc_set_max_heap(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 
-/* (gc-stats) → alist of Boehm GC counters. Times are in nanoseconds;
+/* (gc-stats) → alist of collector counters. Times are in nanoseconds;
  * stw-ring-ns holds the most recent stop-the-world pauses, oldest first. */
 static val_t prim_gc_stats(int ac, val_t *av, void *ud) {
     (void)ac;(void)av;(void)ud;

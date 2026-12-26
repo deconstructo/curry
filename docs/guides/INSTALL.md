@@ -48,15 +48,13 @@ brew install --formula Formula/curry.rb
 
 ## Building on Linux (Debian / Ubuntu)
 
-curry needs Boehm GC 8.2 or newer at present, so Debian 12 and 13 and Ubuntu 24.04 work, but Ubuntu 22.04 (`libgc-dev` 8.0) does not until [#935](https://github.com/deconstructo/curry/issues/935) is fixed.
-
 ### 1. Install dependencies
 
 ```bash
 # Required — note OpenSSL: the network module (on by default, TLS sockets)
 # links it unconditionally, so CMake's top-level configure fails without it
 # even if you don't touch any module flags.
-sudo apt install libgc-dev libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
+sudo apt install libgmp-dev libmpfr-dev libssl-dev cmake build-essential pkg-config
 
 # Modules that are ON by default need no extra package beyond the above —
 # json, network, redis, sqlite, regex, sync, mcp, lsp, profiling, posix,
@@ -129,11 +127,9 @@ cmake --build build -j$(nproc)
 
 ## Building on Linux (Fedora / RHEL, Rocky, Alma Linux)
 
-Package names differ from Debian's (`gc-devel` vs. `libgc-dev`, etc.), but the CMake invocation itself is identical to the Debian/Ubuntu section above — only the package-manager step changes.
+Package names differ from Debian's (`gmp-devel` vs. `libgmp-dev`, etc.), but the CMake invocation itself is identical to the Debian/Ubuntu section above — only the package-manager step changes.
 
-curry needs Boehm GC 8.2 or newer at present. Fedora has it; RHEL, Rocky and Alma Linux 9 have 8.0, so curry does not build there until [#935](https://github.com/deconstructo/curry/issues/935) is fixed, and RHEL 8 (7.6) is too old.
-
-On RHEL, Rocky and Alma Linux 9, `gc-devel` is in the CRB repository, which is off by default. Enable it first:
+On RHEL, Rocky and Alma Linux 9, some development packages are in the CRB repository, which is off by default. Enable it first:
 
 ```bash
 sudo dnf install dnf-plugins-core
@@ -147,7 +143,7 @@ sudo dnf config-manager --set-enabled crb      # Rocky, Alma
 # Required — OpenSSL too: the network module (on by default, TLS sockets)
 # links it unconditionally, so CMake's top-level configure fails without it
 # even if you don't touch any module flags.
-sudo dnf install gc-devel gmp-devel mpfr-devel openssl-devel cmake gcc gcc-c++ make pkgconfig
+sudo dnf install gmp-devel mpfr-devel openssl-devel cmake gcc gcc-c++ make pkgconfig
 
 # sqlite (on by default)
 sudo dnf install sqlite-devel
@@ -186,7 +182,7 @@ On an Apple Silicon Mac with Docker Desktop (or `podman`/the `container` CLI), a
 ```bash
 docker run --rm --platform linux/arm64 -v "$(pwd)":/src:ro fedora:latest bash -c '
   set -ex
-  dnf install -y gc-devel gmp-devel mpfr-devel openssl-devel cmake gcc gcc-c++ make pkgconfig \
+  dnf install -y gmp-devel mpfr-devel openssl-devel cmake gcc gcc-c++ make pkgconfig \
     sqlite-devel libcurl-devel \
     libpng-devel libjpeg-turbo-devel libgit2-devel plplot-devel redis mosquitto git
   cp -r /src /work && cd /work
@@ -212,7 +208,7 @@ xcode-select --install
 # Required — OpenSSL too: the network module (on by default, TLS sockets)
 # links it unconditionally, so CMake's top-level configure fails without it
 # even if you don't touch any module flags.
-brew install bdw-gc gmp mpfr openssl pkgconf cmake
+brew install gmp mpfr openssl pkgconf cmake
 
 # Modules that are ON by default need no extra package beyond the above —
 # json, network, redis, sqlite, regex, sync, mcp, lsp, profiling, posix,
@@ -278,11 +274,11 @@ Homebrew's `llvm` formula is keg-only (not linked into `/usr/local` or `/opt/hom
 
 - Modules build as `.so` bundles on both Linux and macOS; `(import (curry qt6))` works identically on both platforms.
 - Apple Silicon and x86_64 are both supported natively.
-- Apple Clang always preserves frame pointers (required for Instruments), so the Boehm GC stack-walk issue described below does not apply on macOS.
+- Apple Clang always preserves frame pointers (required for Instruments), so the frame-pointer note below does not apply on macOS.
 
 ### Compiler notes (Linux)
 
-GCC and upstream LLVM Clang are both supported. When building a Release build with Clang, the CMake configuration automatically adds `-fno-omit-frame-pointer`. This is required because Boehm GC's conservative stack scanner walks frame-pointer chains to find live heap objects; Clang at `-O2` omits them by default, which breaks the GC and causes segfaults. GCC is unaffected.
+GCC and upstream LLVM Clang are both supported. When building a Release build with Clang, the CMake configuration automatically adds `-fno-omit-frame-pointer`. It was required by Boehm GC, the collector before 2.0, whose stack scanning broke without frame pointers; it stays for profilers and debuggers. GCC is unaffected.
 
 ### 6. Create a .deb or .rpm package
 
@@ -342,8 +338,8 @@ Both packages install to standard system paths:
 
 | Package type | Hard deps | Recommended | Suggested |
 |---|---|---|---|
-| `.deb` | `libgc2`, `libgmp10`, `libmpfr6`, `libreadline8`, `libsqlite3-0` | OpenSSL, libcurl, libgit2, libpng, libjpeg, paho-c, libldap, libhdf5 | Qt6, PLplot |
-| `.rpm` | `gc >= 8.0`, `gmp >= 6.0`, `mpfr >= 4.0`, `readline >= 8.0`, `sqlite-libs` | openssl-libs, libcurl, libgit2, libpng, libjpeg-turbo, paho-c, openldap, hdf5 | qt6-qtbase, plplot |
+| `.deb` | `libgmp10`, `libmpfr6`, `libreadline8`, `libsqlite3-0` | OpenSSL, libcurl, libgit2, libpng, libjpeg, paho-c, libldap, libhdf5 | Qt6, PLplot |
+| `.rpm` | `gmp >= 6.0`, `mpfr >= 4.0`, `readline >= 8.0`, `sqlite-libs` | openssl-libs, libcurl, libgit2, libpng, libjpeg-turbo, paho-c, openldap, hdf5 | qt6-qtbase, plplot |
 
 Optional modules can be enabled at configure time before packaging — any module whose library is present will be built and included in the package automatically. `libhdf5` is the one exception: `(curry hdf5)` is pure Scheme + FFI and `dlopen`s it at runtime rather than linking at build time, so it's recommended regardless of build configuration — `(curry fits)` and `(curry netcdf)` need no extra library at all.
 

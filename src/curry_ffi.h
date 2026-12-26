@@ -20,8 +20,8 @@
  * Zero-copy matrix/tensor passthrough:
  *   (with-pinned-matrix  m  var body ...) — binds var to T_CPTR of m->data
  *   (with-pinned-tensor  t  var body ...) — binds var to T_CPTR of tensor_data(t)
- *   Under Boehm GC pinning is a no-op; the protocol is in place for
- *   future moving collectors.
+ *   The collector never moves objects, so pinning is a no-op; the
+ *   protocol is in place for a moving collector.
  *
  * Scheme API (primitives — higher-level in lib/curry/modules/curry/ffi.scm):
  *   (%ffi-load path)                        → foreign-lib
