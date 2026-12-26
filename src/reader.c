@@ -972,12 +972,31 @@ static val_t read_list(val_t port, int close_ch) {
     return read_list_elements(port, close_ch, true);
 }
 
+/* Literal data inside source (a quoted datum, the elements of #( #u8( and
+ * #oct( literals): read with ordinary pairs, since only code needs lines.
+ * An error leaves the flag off, and the next read entry point sets it. */
+static val_t read_list_data(val_t port, int close_ch) {
+    bool src = g_read_source;
+    g_read_source = false;
+    val_t r = read_list_elements(port, close_ch, false);
+    g_read_source = src;
+    return r;
+}
+
+static val_t read_datum_data(val_t port) {
+    bool src = g_read_source;
+    g_read_source = false;
+    val_t r = read_datum(port);
+    g_read_source = src;
+    return r;
+}
+
 /* ---- Vector / bytevector ---- */
 
 static val_t read_vector(val_t port) {
     /* Read a list then convert to vector */
     g_read_container_depth++;
-    val_t lst = read_list_elements(port, ')', false);
+    val_t lst = read_list_data(port, ')');
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
@@ -990,7 +1009,7 @@ static val_t read_vector(val_t port) {
 
 static val_t read_bytevector(val_t port) {
     g_read_container_depth++;
-    val_t lst = read_list_elements(port, ')', false);
+    val_t lst = read_list_data(port, ')');
     g_read_container_depth--;
     uint32_t len = 0;
     val_t tmp = lst;
@@ -1031,7 +1050,7 @@ static val_t read_octonion(val_t port) {
     if (next_char(port) != 't' || next_char(port) != '(')
         read_error("expected #oct(");
     g_read_container_depth++;   /* as #( does: cuneiform numerals separate */
-    val_t parts = read_list_elements(port, ')', false);
+    val_t parts = read_list_data(port, ')');
     g_read_container_depth--;
     double e[8]; int n = 0;
     for (val_t p = parts; vis_pair(p); p = vcdr(p)) {
@@ -1294,7 +1313,7 @@ static val_t read_datum(val_t port) {
     case ')': case ']': read_error("unexpected closing delimiter");
     case '"':  return read_string(port);
     case '|':  return read_bar_symbol(port);
-    case '\'': return wrap1(S_QUOTE,            read_datum(port));
+    case '\'': return wrap1(S_QUOTE,            read_datum_data(port));
     case '`':  return wrap1(S_QUASIQUOTE,       read_datum(port));
     case ',': {
         int next = peek_char_port(port);
