@@ -70,6 +70,19 @@
     (append (signs b) (signs a) (signs 3) (signs fixmax) (list fixmin))))
  (append (signs a) (signs b) (signs (+ fixmax 1))))
 
+;; The same object on both sides, long carry and borrow chains, and the
+;; smallest fixnum on the left of a bignum.
+(define p256 (expt 2 256))
+(check "a + a" (+ a a) (* 2 a))
+(check "a - a" (eq? (- a a) 0) #t)
+(check "(2^256 - 1) + 1 (carry through four limbs)" (+ (- p256 1) 1) p256)
+(check "1 + (2^256 - 1) (fixnum on the left)" (+ 1 (- p256 1)) p256)
+(check "2^256 - (2^192 - 1) (multi-limb borrow)" (number->string (- p256 (- (expt 2 192) 1)))
+       "115792089237316195417293883273301227089434195242432897623355228563449095127041")
+(check "fixmin + -(2^64)" (+ fixmin (- p64)) (- (+ (expt 2 61) p64)))
+(check "fixmin - 2^64" (- fixmin p64) (- (+ (expt 2 61) p64)))
+(check "fixmin * 2^64" (* fixmin p64) (- (expt 2 125)))
+
 ;; Squares (the same object as both operands)
 (check "a * a" (* a a) (expt a 2))
 (check "-a * -a" (let ((m (- a))) (* m m)) (expt a 2))
