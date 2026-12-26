@@ -48,6 +48,9 @@ static _Thread_local int g_read_container_depth = 0;
 /* Set by each read entry point: whether lists become source pairs that
  * carry their elements' lines (scm_read_source) or ordinary pairs. */
 static _Thread_local bool g_read_source = false;
+/* Quasiquote and quasisyntax nesting in the current read: literal data
+ * inside them may hold unquoted code, so it keeps source pairs. */
+static _Thread_local int g_read_qq_depth = 0;
 
 /* ---- Error handling ---- */
 /* Defined in eval.c; raises a read-error exception */
@@ -973,19 +976,27 @@ static val_t read_list(val_t port, int close_ch) {
 }
 
 /* Literal data inside source (a quoted datum, the elements of #( #u8( and
- * #oct( literals): read with ordinary pairs, since only code needs lines.
- * An error leaves the flag off, and the next read entry point sets it. */
+ * #oct( literals): read with ordinary pairs, since only code needs lines,
+ * except inside a quasiquote, where it may hold unquoted code. An error
+ * leaves the flag off, and the next read entry point sets it. */
 static val_t read_list_data(val_t port, int close_ch) {
     bool src = g_read_source;
-    g_read_source = false;
+    if (g_read_qq_depth == 0) g_read_source = false;
     val_t r = read_list_elements(port, close_ch, false);
     g_read_source = src;
     return r;
 }
 
+static val_t read_datum_qq(val_t port) {
+    g_read_qq_depth++;
+    val_t r = read_datum(port);
+    g_read_qq_depth--;
+    return r;
+}
+
 static val_t read_datum_data(val_t port) {
     bool src = g_read_source;
-    g_read_source = false;
+    if (g_read_qq_depth == 0) g_read_source = false;
     val_t r = read_datum(port);
     g_read_source = src;
     return r;
@@ -1129,7 +1140,7 @@ static val_t read_after_hash(val_t port) {
         switch (h) {
         /* R6RS syntax abbreviations: #'x #`x #,x #,@x */
         case '\'': return wrap1(S_SYNTAX,     read_datum(port));
-        case '`':  return wrap1(S_QUASISYNTAX, read_datum(port));
+        case '`':  return wrap1(S_QUASISYNTAX, read_datum_qq(port));
         case ',': {
             int next = peek_char_port(port);
             if (next == '@') { next_char(port); return wrap1(S_UNSYNTAX_SPLICING, read_datum(port)); }
@@ -1314,7 +1325,7 @@ static val_t read_datum(val_t port) {
     case '"':  return read_string(port);
     case '|':  return read_bar_symbol(port);
     case '\'': return wrap1(S_QUOTE,            read_datum_data(port));
-    case '`':  return wrap1(S_QUASIQUOTE,       read_datum(port));
+    case '`':  return wrap1(S_QUASIQUOTE,       read_datum_qq(port));
     case ',': {
         int next = peek_char_port(port);
         if (next == '@') { next_char(port); return wrap1(S_UNQUOTE_SPLICING, read_datum(port)); }
@@ -1437,6 +1448,7 @@ CURRY_THREAD_LOCAL int g_reader_last_line = 0;
 
 static val_t read_entry(val_t port, bool source) {
     g_read_source = source;
+    g_read_qq_depth = 0;
     g_read_container_depth = 0;
     skip_whitespace(port);
     g_reader_last_line = port_line(port);
@@ -1449,6 +1461,7 @@ val_t scm_read_source(val_t port) { return read_entry(port, true); }
 val_t scm_read_cstr(const char *src) {
     val_t p = port_open_input_string(src, (uint32_t)strlen(src));
     g_read_source = false;
+    g_read_qq_depth = 0;
     g_read_container_depth = 0;
     return read_top(p);
 }
@@ -1456,6 +1469,7 @@ val_t scm_read_cstr(const char *src) {
 val_t scm_read_all(val_t port) {
     /* Build list of all datums in reverse, then reverse */
     g_read_source = false;
+    g_read_qq_depth = 0;
     g_read_container_depth = 0;
     val_t head = V_NIL;
     val_t v;

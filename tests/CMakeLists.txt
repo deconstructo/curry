@@ -165,6 +165,9 @@ add_test(NAME do_loop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/do
 add_test(NAME source_lines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/source_lines_fixture.scm)
 set_tests_properties(source_lines PROPERTIES PASS_REGULAR_EXPRESSION
     "at g \\([^)]*source_lines_fixture\\.scm:5\\)[^\n]*\n[^\n]*source_lines_fixture\\.scm:9\\)")
+add_test(NAME source_lines_qq COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/source_lines_qq_fixture.scm)
+set_tests_properties(source_lines_qq PROPERTIES PASS_REGULAR_EXPRESSION
+    "at <toplevel> \\([^)]*source_lines_qq_fixture\\.scm:9\\)")
 # gc_init sets a 32 MB initial heap; GC_INITIAL_HEAP_SIZE wins. The second run
 # checks that it still does (#645).
 add_test(NAME gc_defaults COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)

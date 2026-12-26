@@ -72,7 +72,7 @@
 (has "object-properties: size of a pair of quoted source"
      (inspect-properties '(1 2)) 'size 24)
 (has "object-properties: size of a pair in a vector literal"
-     (inspect-properties (vector-ref '#((1 2)) 0)) 'size 24)
+     (inspect-properties (vector-ref #((1 2)) 0)) 'size 24)
 (check "object-properties: size of a string reflects its length"
   (< (cadr (assoc 'size (inspect-properties "a")))
      (cadr (assoc 'size (inspect-properties "abcdefghij"))))
