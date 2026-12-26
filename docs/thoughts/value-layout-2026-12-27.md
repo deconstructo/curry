@@ -1,6 +1,6 @@
 # D1: the value layout, in detail
 
-Status: **draft for Scáth's decisions L1–L4** (section 6). Nothing in the code has changed. Phase 1, step 4 of `core-rebuild-2026-12-25.md`. D1 = B ("4 low tag bits, headerless pairs and flonums in typed segments") was decided on 2026-12-25; this note fixes the details of B before any code is written.
+Status: **decided 2026-12-27** (L1–L4 as recommended, section 6). Nothing in the code has changed yet. Phase 1, step 4 of `core-rebuild-2026-12-25.md`. D1 = B ("4 low tag bits, headerless pairs and flonums in typed segments") was decided on 2026-12-25; this note fixes the details of B before any code is written.
 
 Counts are from `pre-2.0` at bd090508 (2026-12-27), after the reserved region (#966).
 
@@ -154,18 +154,22 @@ Each one into `pre-2.0`, with the gate, merged before the next starts (no stacki
 - *B. Fixnums at tag `00`, 62 bits (Chez).* For: fixnum add, subtract and multiply need no correction. Against: the zero word becomes fixnum 0, so unfilled slots silently read as 0; every pointer conversion and the `.scc` format change.
 - *C. Fixnums at tag `0`, 63 bits.* As B, plus a wider range that nobody needs, and fewer tags.
 - *Recommended: A.* It keeps every gain of D1 = B, changes the least, and keeps a safety property. B can still be done in phase 3 if native code shows the one instruction matters.
+- **Decided 2026-12-27 (Scáth): A.**
 
 **L2. Which heap kinds get a tag.**
 - *A. Pair, flonum, bytecode closure* (section 3.3). *B. Pair and flonum only.* *C. Also symbols* (needs L1 = B or C).
 - *Recommended: A.* The closure tag is for phase 3's call path; it costs one creation site.
+- **Decided 2026-12-27 (Scáth): A.**
 
 **L3. Where a pair's source line goes.**
 - *A. Source pairs in their own segment kind* (5.4). For: no table, no weak references (the own collector has none yet), no cost for ordinary pairs. Against: a third pair kind in the allocator.
 - *B. A side table from pair to line, filled by the reader.* For: no new segment kind. Against: it keeps the pairs alive unless it is weak or cleared at the right moment, and every pair the reader makes pays a table insert.
 - *C. Keep an 8-byte header on every pair.* Against: pairs stay 32 bytes after rounding, which loses the main gain.
 - *Recommended: A*, until the new expander (D3) carries source locations in its syntax objects; then source pairs may go.
+- **Decided 2026-12-27 (Scáth): A.**
 
 **L4. Order** (5.5): header first, then Boehm out, then source pairs, then tags. *Recommended: as listed.* Step 2 makes `pre-2.0` own-collector only, as D4.5 decided; I list it so that it is not a surprise.
+- **Decided 2026-12-27 (Scáth): as listed.**
 
 ## 7. What does not break
 
