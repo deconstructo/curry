@@ -97,8 +97,11 @@ static void maybe_collect(GcThread *t) {
         atomic_fetch_add(&total_alloc, t->pending_bytes);
         t->pending_bytes = 0;
     }
-    if (atomic_load(&alloc_since_gc) >= threshold) gc_own_collect();
+    if (atomic_load(&alloc_since_gc) >= threshold) own_collect_if_due();
 }
+
+/* Read under collect_lock by own_collect_if_due. */
+bool own_collection_due(void) { return atomic_load(&alloc_since_gc) >= threshold; }
 
 static void over_max_heap(size_t need) {
     if (max_heap && mapped_bytes + need > max_heap) gc_out_of_memory_exit(need);

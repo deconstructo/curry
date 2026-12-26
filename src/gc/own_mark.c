@@ -192,7 +192,7 @@ void gc_backend_hook_root_pushers(void) {}
  * behaviour, which curry uses). The queue holds entries whose object was
  * unreachable, until the finalizer thread runs them; it is a root. Its
  * capacity always covers the table, so a collection never grows it. */
-typedef struct { uintptr_t obj; void (*fn)(void *, void *); void *cd; } Fin;
+typedef struct { uintptr_t obj; void (*fn)(void *, void *); void *cd; bool ordered; } Fin;
 #define FIN_EMPTY ((uintptr_t)0)
 #define FIN_GONE  ((uintptr_t)1)
 static Fin    *fin_tab;
@@ -204,7 +204,7 @@ static bool fin_thread_started;
 
 static size_t fin_hash(uintptr_t p) { return (size_t)((p >> 4) * 0x9E3779B97F4A7C15u); }
 
-static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd);
+static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd, bool ordered);
 
 static void fin_grow(void) {
     Fin *old = fin_tab;
@@ -214,15 +214,15 @@ static void fin_grow(void) {
     if (!fin_tab) gc_out_of_memory_exit(fin_cap * sizeof *fin_tab);
     fin_n = fin_used = 0;
     for (size_t i = 0; i < oc; i++)
-        if (old[i].obj > FIN_GONE) fin_put(old[i].obj, old[i].fn, old[i].cd);
+        if (old[i].obj > FIN_GONE) fin_put(old[i].obj, old[i].fn, old[i].cd, old[i].ordered);
     free(old);
 }
 
-static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd) {
+static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd, bool ordered) {
     size_t m = fin_cap - 1, i = fin_hash(obj) & m, tomb = (size_t)-1;
     for (;; i = (i + 1) & m) {
         if (fin_tab[i].obj == obj) {
-            if (fn) { fin_tab[i].fn = fn; fin_tab[i].cd = cd; }
+            if (fn) { fin_tab[i].fn = fn; fin_tab[i].cd = cd; fin_tab[i].ordered = ordered; }
             else { fin_tab[i].obj = FIN_GONE; fin_n--; }
             return;
         }
@@ -234,16 +234,17 @@ static void fin_put(uintptr_t obj, void (*fn)(void *, void *), void *cd) {
     fin_tab[i].obj = obj;
     fin_tab[i].fn = fn;
     fin_tab[i].cd = cd;
+    fin_tab[i].ordered = ordered;
     fin_n++;
 }
 
 static void *fin_thread_main(void *arg);
 
-static void register_finalizer(void *obj, void (*fn)(void *, void *), void *cd) {
+static void register_finalizer(void *obj, void (*fn)(void *, void *), void *cd, bool ordered) {
     if (!obj) return;
     own_lock(&fin_lock);
     if ((fin_used + 1) * 2 > fin_cap) fin_grow();
-    fin_put((uintptr_t)obj, fn, cd);
+    fin_put((uintptr_t)obj, fn, cd, ordered);
     size_t need = fin_n + fin_qlen + 1;
     if (need > fin_qcap) {
         size_t nc = fin_qcap ? fin_qcap : 256;
@@ -272,8 +273,8 @@ static void register_finalizer(void *obj, void (*fn)(void *, void *), void *cd) 
     }
 }
 
-void gc_finalizer(void *obj, void (*fn)(void *, void *), void *cd)           { register_finalizer(obj, fn, cd); }
-void gc_finalizer_unordered(void *obj, void (*fn)(void *, void *), void *cd) { register_finalizer(obj, fn, cd); }
+void gc_finalizer(void *obj, void (*fn)(void *, void *), void *cd)           { register_finalizer(obj, fn, cd, true); }
+void gc_finalizer_unordered(void *obj, void (*fn)(void *, void *), void *cd) { register_finalizer(obj, fn, cd, false); }
 
 static void *fin_thread_main(void *arg) {
     (void)arg;
@@ -309,18 +310,47 @@ static void fin_mark_client_data(void) {
     }
 }
 
+/* Is the entry's object unmarked? Entries whose object is not a heap
+ * object (any more) are dropped. */
+static bool fin_unmarked(Fin *f) {
+    SegDesc *d = seg_lookup(f->obj);
+    unsigned k;
+    if (!d || !seg_object_start(d, f->obj, &k)) { f->obj = FIN_GONE; fin_n--; return false; }
+    return !bm_test(d->mark, k);
+}
+
+static void fin_enqueue(Fin *f) {
+    fin_q[(fin_qhead + fin_qlen) % fin_qcap] = *f;         /* capacity covers fin_n */
+    fin_qlen++;
+    f->obj = FIN_GONE;
+    fin_n--;
+}
+
+/* Boehm's two kinds. An unordered finalizer runs once its object is
+ * unreachable. An ordered one (gc_finalizer) waits while its object is
+ * reachable from another unreachable finalizable object, so that the
+ * other's finalizer can still use it: mark from the contents of each
+ * unreachable ordered object (not from the object itself) and queue only
+ * the ordered objects still unmarked. A cycle of ordered objects is never
+ * finalized, as with Boehm. */
 static void fin_queue_unreachable(void) {
     for (size_t i = 0; i < fin_cap; i++) {
         Fin *f = &fin_tab[i];
-        if (f->obj <= FIN_GONE) continue;
+        if (f->obj > FIN_GONE && !f->ordered && fin_unmarked(f)) fin_enqueue(f);
+    }
+    for (size_t i = 0; i < fin_cap; i++) {
+        Fin *f = &fin_tab[i];
+        if (f->obj <= FIN_GONE || !f->ordered || !fin_unmarked(f)) continue;
         SegDesc *d = seg_lookup(f->obj);
-        unsigned k;
-        if (!d || !seg_object_start(d, f->obj, &k)) { f->obj = FIN_GONE; fin_n--; continue; }
-        if (bm_test(d->mark, k)) continue;
-        fin_q[(fin_qhead + fin_qlen) % fin_qcap] = *f;     /* capacity covers fin_n */
-        fin_qlen++;
-        f->obj = FIN_GONE;
-        fin_n--;
+        if (own_kind_scanned(d->kind)) {
+            const char *p = (const char *)seg_object_start(d, f->obj, NULL);
+            mpush(p, p + d->obj_size);
+            drain();
+        }
+    }
+    for (size_t i = 0; i < fin_cap; i++) {
+        Fin *f = &fin_tab[i];
+        if (f->obj > FIN_GONE && f->ordered && fin_unmarked(f)) fin_enqueue(f);
     }
     for (size_t k = 0; k < fin_qlen; k++) {
         Fin *f = &fin_q[(fin_qhead + k) % fin_qcap];
@@ -337,7 +367,7 @@ __attribute__((noinline)) static void collect_stopped(GcThread *self) {
     setjmp(regs);                      /* this thread's registers, on its stack */
     for (GcThread *t = gc_threads; t; t = t->next) own_flush_runs(t);
     if (self && self->stack_base)
-        scan_now(__builtin_frame_address(0), self->stack_base);
+        scan_now(own_frame_below(), self->stack_base);
     scan_now(&regs, (char *)&regs + sizeof regs);
     own_scan_threads(self, scan_now);
     for (size_t i = 0; i < n_roots; i++) mpush(roots[i].lo, roots[i].hi);
@@ -359,10 +389,13 @@ __attribute__((noinline)) static void collect_stopped(GcThread *self) {
     own_sweep();
 }
 
-void gc_own_collect(void) {
+static void collect(bool only_if_due) {
     GcThread *self = gc_self;
     if (!self) { gc_register_thread(); self = gc_self; }
     own_lock(&collect_lock);
+    /* Several threads can pass the threshold together; the first to get
+     * the lock collects, and the others find nothing due. */
+    if (only_if_due && !own_collection_due()) { pthread_mutex_unlock(&collect_lock); return; }
     own_lock(&thread_lock);
     own_lock(&heap_lock);
     own_lock(&fin_lock);
@@ -392,6 +425,9 @@ void gc_own_collect(void) {
     pthread_mutex_unlock(&thread_lock);
     pthread_mutex_unlock(&collect_lock);
 }
+
+void gc_own_collect(void)     { collect(false); }
+void own_collect_if_due(void) { collect(true); }
 
 size_t gc_collections(void) { return atomic_load(&gc_count); }
 

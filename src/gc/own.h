@@ -70,6 +70,16 @@ extern _Atomic int gc_stop_flag;             /* a collection is stopping or has 
 extern GcThread *gc_collector;               /* the collecting thread, while collecting */
 
 void own_lock(pthread_mutex_t *m);           /* park, lock, unpark */
+/* The frame address of a function called from the caller: lower than every
+ * slot of the caller's frame, including where its prologue saved the
+ * callee-saved registers (below the caller's own frame pointer on arm64
+ * and x86_64). A stopping thread scans from here after setjmp, so a value
+ * that its caller kept in such a register is seen (Boehm does the same in
+ * GC_with_callee_saves_pushed). */
+char *own_frame_below(void);
+/* gc_own_collect, unless another thread collected while this one waited
+ * for the lock: for the allocation threshold, not for (gc). */
+void own_collect_if_due(void);
 char *own_stack_base(void);
 
 /* own_threads.c */
@@ -88,6 +98,7 @@ void own_mark_uncollectable(void (*mark_obj)(SegDesc *, unsigned));
 void own_sweep(void);
 void own_after_collection(void);             /* threads running again; heap_lock held */
 size_t own_live_bytes(void);
+bool own_collection_due(void);               /* the allocation threshold is passed */
 
 /* own_mark.c */
 bool own_mark_init(void);

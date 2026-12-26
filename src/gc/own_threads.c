@@ -64,6 +64,12 @@ void *gc_stack_base(void) {
     return gc_self ? gc_self->stack_base : own_stack_base();
 }
 
+__attribute__((noinline)) char *own_frame_below(void) {
+    char *p = (char *)__builtin_frame_address(0);
+    __asm__ volatile("" : : "r"(p) : "memory");   /* stay a real call */
+    return p;
+}
+
 /* ── Waiting for a collection to end ───────────────────────────────────── */
 
 static void wait_for_collection_end(void) {
@@ -92,7 +98,7 @@ __attribute__((noinline)) void gc_thread_park(void) {
     GcThread *t = gc_self;
     if (!t || t->park_depth++ > 0) return;
     setjmp(t->regs);
-    t->stack_top = (char *)__builtin_frame_address(0);
+    t->stack_top = own_frame_below();
     /* A CAS, not a store: the collector may be suspending this thread
      * (SUSPENDED), and must find that state when it restarts threads. It
      * sets RUNNING again before it resumes us, or at once if it gave up. */
@@ -127,7 +133,7 @@ __attribute__((noinline)) void gc_safepoint(void) {
     GcThread *t = gc_self;
     if (!t || t == gc_collector || !atomic_load(&gc_stop_flag)) return;
     setjmp(t->regs);
-    t->stack_top = (char *)__builtin_frame_address(0);
+    t->stack_top = own_frame_below();
     int s = GC_RUNNING;
     if (atomic_compare_exchange_strong(&t->state, &s, GC_STOPPED)) {
         leave_for_running(t, GC_STOPPED);
@@ -235,7 +241,7 @@ static void suspend_handler(int sig, siginfo_t *si, void *uc) {
     }
     /* The kernel saved the registers in a ucontext on this stack, above this
      * frame (no SA_ONSTACK), so scanning from here covers them. */
-    t->stack_top = (char *)__builtin_frame_address(0);
+    t->stack_top = own_frame_below();
     sigset_t wait_mask;
     sigfillset(&wait_mask);
     sigdelset(&wait_mask, SIG_RESUME);
