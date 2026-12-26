@@ -100,7 +100,10 @@ static void leave_for_running(GcThread *t, int from) {
  * the caller's stack pointer, into the thread record, and the collector
  * scans that copy and the stack from the caller's stack pointer up. Values
  * in caller-saved registers are on the caller's stack already: the call
- * spilled them. Not inlined, so that frame is park's own. */
+ * spilled them. Not inlined, so that frame is park's own.
+ * The copy holds what exists when park is called: code between park and
+ * unpark must not create or load heap pointers that it keeps only in
+ * registers (the rule in gc.h). */
 __attribute__((noinline)) void gc_thread_park(void) {
     __builtin_unwind_init();
     GcThread *t = gc_self;

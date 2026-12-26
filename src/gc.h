@@ -179,9 +179,12 @@ void gc_unregister_root(void *slot);
 
 /*
  * gc_thread_park()/gc_thread_unpark() bracket a long or unbounded
- * blocking call (mailbox receive, accept/recv, a work-queue wait). Both are
- * no-ops today; a collector that scans each thread's roots at its own safe
- * point would scan a parked thread on its behalf.
+ * blocking call (mailbox receive, accept/recv, a work-queue wait). No-ops
+ * under Boehm. Curry's own collector scans a parked thread on its behalf,
+ * from the registers and stack it had when it parked, and does not wait for
+ * it. So between the two calls, code must not touch the collected heap: no
+ * allocation, and no heap pointer loaded or created then and kept only in a
+ * register or a deeper frame. Values the caller already held are safe.
  */
 #ifdef __cplusplus
 extern "C" {

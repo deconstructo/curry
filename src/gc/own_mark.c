@@ -388,6 +388,7 @@ __attribute__((noinline)) static void collect_stopped(GcThread *self) {
         scan_now(own_frame_below(), self->stack_base);
     scan_now(&regs, (char *)&regs + sizeof regs);
     own_scan_threads(self, scan_now);
+    drain();                           /* so the report counts what stacks reach */
     size_t s1 = scanned_bytes;
     for (size_t i = 0; i < n_roots; i++) mpush(roots[i].lo, roots[i].hi);
     drain();
