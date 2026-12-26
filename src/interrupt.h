@@ -36,16 +36,22 @@ void vm_interrupt_request(void);
  * builds without LTO, and a call into interrupt.c here was a real call per
  * instruction. C only (stdatomic.h does not mix with C++'s <atomic>); no
  * C++ file needs it. */
+/* The flag is a word of bits: VM_INT_USER for vm_interrupt_request, and
+ * VM_INT_GC, which the own collector sets while it waits for threads to
+ * stop. One load checks both. */
+#define VM_INT_USER 1u
+#define VM_INT_GC   2u
 #ifndef __cplusplus
 #include <stdatomic.h>
-extern _Atomic bool vm_interrupt_flag;
+extern _Atomic unsigned vm_interrupt_flag;
 static inline bool vm_interrupt_pending(void) {
-    return atomic_load_explicit(&vm_interrupt_flag, memory_order_relaxed);
+    return atomic_load_explicit(&vm_interrupt_flag, memory_order_relaxed) != 0;
 }
 #endif
 
-/* Slower, clears the flag: only called from the rare branch where
- * vm_interrupt_pending() was true. Internal to vm.c. */
+/* Slower: only called from the rare branch where vm_interrupt_pending() was
+ * true. Stops at the collector's safe point if VM_INT_GC is set, then
+ * clears VM_INT_USER and returns whether it was set. */
 bool vm_interrupt_pending_and_clear(void);
 
 #ifdef __cplusplus

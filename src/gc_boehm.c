@@ -13,6 +13,8 @@
 
 void gc_thread_park(void)   {}
 void gc_thread_unpark(void) {}
+void gc_safepoint(void)     {}
+void gc_add_image_of(const void *addr) { (void)addr; }
 
 /* ── Pause statistics ─────────────────────────────────────────────────────── */
 

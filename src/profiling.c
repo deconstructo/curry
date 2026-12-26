@@ -127,7 +127,7 @@ static int cmp_slots(const void *a, const void *b) {
 }
 
 static val_t make_pair_gc(val_t car, val_t cdr) {
-    Pair *p = CURRY_NEW(Pair);
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = car; p->cdr = cdr;
     return vptr(p);

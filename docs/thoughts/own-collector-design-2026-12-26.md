@@ -128,6 +128,14 @@ S2 from the draft: cooperative safe points, and threads in blocking calls or lon
 
 **What disappears:** Boehm stops threads with signals on Linux. Those signals interrupt `sleep` and blocking calls with `EINTR`, which has already cost curry a bug (the MCP SSE keepalive had to change to `nanosleep` with a retry). S2 sends no signals.
 
+**Revised 2026-12-26: the hybrid (D4.2).** Counting the blocking calls showed too many to park by hand before step 3 works (about 150 mutex locks, 70 reads and waits, 30 line readers, plus calls into libcurl and SQLite). So a thread that neither stops nor is parked within about 1 ms is **suspended** by the collector and scanned from where it is: `thread_suspend` and `thread_get_state` on macOS; on Linux a signal whose handler waits in `sigsuspend` until a second signal resumes it. The rules that make that safe:
+- A suspended thread may hold any lock, `malloc`'s included. So once threads are stopped the collector calls neither `malloc` nor `free` nor stdio (its mark stack and segment list are `mmap` memory), and dead large objects are unmapped after the threads run again.
+- A thread may be suspended inside the inline allocation fast path, between reading its cursor and storing the new one. Threads therefore **keep their runs across a collection**: the free part of a run has no allocated bits and its segment keeps its owner, so the sweep does not hand it out, and the allocation completes when the thread resumes. Only a thread that is parked (in a blocking call) gives its runs back at a collection.
+- The allocation slow path changes bitmaps without a lock, so the collector does not suspend a thread inside it: it lets it go and tries again. The slow path is a safe point at both ends.
+- `pthread_create` in a file that includes `gc.h` keeps the start argument alive until the new thread registers (Boehm's `gc.h` does the same). The new thread is not registered by this, so a thread that never touches the heap costs collections nothing.
+
+Parking stays the better path, because a parked thread costs no wait at all; the parking audit goes on gradually, with the stop report.
+
 **Threads that are registered but never run Scheme** (the finalizer thread, C worker threads) stay parked except while they touch the heap.
 
 ## 6. Marking, sweeping, roots
@@ -196,7 +204,7 @@ Every item below is either part of this step or explicitly left for later.
 From the draft, as D4 in the core-rebuild plan:
 
 - **D4.1 Skip option B** (an allocator under Boehm)? *Recommended: yes.* Option C is chosen, and B would be thrown away.
-- **D4.2 S2, cooperative safe points?** *Recommended: yes.* The flag check exists already at every instruction (section 5), so the cost on the hot path is nothing new. S2 is also the mechanism that 2.x handshakes need. Its cost is the parking discipline for long C calls, which is mostly in place (37 calls).
+- **D4.2 S2, cooperative safe points?** *Recommended: yes.* The flag check exists already at every instruction (section 5), so the cost on the hot path is nothing new. S2 is also the mechanism that 2.x handshakes need. Its cost is the parking discipline for long C calls, which is mostly in place (37 calls). *Revised 2026-12-26 (Scáth chose the hybrid): S2 plus suspension of a thread that does not stop within about 1 ms (section 5).*
 - **D4.3 Write our own, or try Whippet first?** *Recommended: our own.* Typed segments (section 4) and the run allocator that phase 3 will inline (section 3) need control of the segment format. Whippet is a reference, not a dependency.
 - **D4.4 Scan only curry's own images for global data?** *Recommended: yes* (section 9, item 2).
 - **D4.5 Remove Boehm in 2.0** (in step 4, once the layout depends on the new collector)? *Recommended: yes.* Keeping it means two collectors and the old layout kept alive beside the new one.
@@ -214,7 +222,7 @@ Tuning that needs no decision: the segment size (start at 64 KB, then measure), 
 
 - **Milestone 3 is one large PR.** It cannot be divided usefully. The answer is the testing in the draft's section 10: unit tests for the segment layer first (milestone 2), stress mode and the heap check from the first day, and both collectors in CI.
 - **A thread that never reaches a safe point** hangs every collection. The stop report (section 5) and a test with a JIT loop without allocation look for that from the start.
-- **Memory held by many threads.** One pthread per actor, and up to about 40 size classes times 6 kinds of current run per thread. Bounded by dropping all runs at every collection (section 3), and measured in milestone 5 with an actor benchmark of many threads.
+- **Memory held by many threads.** One pthread per actor, and up to about 40 size classes times 6 kinds of current run per thread. Threads keep their runs across collections (section 5, the hybrid), except parked threads, which give them back; measured in milestone 5 with an actor benchmark of many threads.
 - **Slower on one thread than Boehm at first.** Boehm's thread-local free lists are fast. The gate decides, and the phase does not end until it passes or Scáth accepts a written exception (core-rebuild section 13).
 - **Conservative scanning keeps dead data alive by chance,** as with Boehm today. Pages with no live objects go back to the system (draft section 5.4). Precise scanning of headed objects is the later fix.
 

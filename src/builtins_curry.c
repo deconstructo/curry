@@ -586,7 +586,7 @@ static val_t prim_grad(int ac, val_t *av, void *ud) {
     while (vis_pair(vars)) {
         val_t v = vcar(vars);
         if (!vis_symvar(v)) scm_raise(V_FALSE, "grad: vars must be a list of symbolic variables");
-        Pair *cell = CURRY_NEW(Pair);
+        Pair *cell = CURRY_NEW_PAIR();
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         GC_WB(cell, car, sx_simplify(sx_diff(f, v)));
         GC_WB(cell, cdr, V_NIL);
@@ -652,7 +652,7 @@ static val_t prim_vec_laplacian(int ac, val_t *av, void *ud) {
         val_t fi = vcar(F);
         val_t fivars[2] = {fi, vars};
         val_t lfi = prim_laplacian(2, fivars, NULL);
-        Pair *cell = CURRY_NEW(Pair);
+        Pair *cell = CURRY_NEW_PAIR();
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = lfi; cell->cdr = V_NIL;
         gc_wb_slot(tail_ptr, vptr(cell)); tail_ptr = &cell->cdr;
@@ -1123,7 +1123,7 @@ static val_t prim_sym_fn(int ac, val_t *av, void *ud) {
     val_t params = V_NIL;
     val_t *tail  = &params;
     for (int i = 1; i < ac; i++) {
-        Pair *cell = CURRY_NEW(Pair);
+        Pair *cell = CURRY_NEW_PAIR();
         cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = av[i]; cell->cdr = V_NIL;
         gc_wb_slot(tail, vptr(cell)); tail = &cell->cdr;
@@ -2971,7 +2971,11 @@ static val_t prim_gc(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; g
 
 static val_t prim_gc_mode(int ac, val_t *av, void *ud) {
     (void)ac;(void)av;(void)ud;
-    return sym_intern_cstr("boehm");   /* the only collector */
+#ifdef CURRY_GC_OWN
+    return sym_intern_cstr("own");     /* the collector this build has */
+#else
+    return sym_intern_cstr("boehm");
+#endif
 }
 
 static val_t prim_gc_heap_size(int ac, val_t *av, void *ud)  {(void)ac;(void)av;(void)ud; return vfix((intptr_t)gc_heap_size());}

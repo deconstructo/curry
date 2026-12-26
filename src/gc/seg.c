@@ -156,8 +156,7 @@ static SegDesc *seg_new(SegKind kind, size_t span, size_t obj_size, unsigned cls
         d->nobj = 1;
         bm_set(d->alloc, 0);
     } else {
-        d->nobj  = (uint16_t)(SEG_SIZE / obj_size);
-        d->recip = (uint32_t)((((uint64_t)1 << 32) + obj_size - 1) / obj_size);
+        seg_reset_small(d, kind, cls);
     }
     pthread_mutex_lock(&seg_lock);
     bool ok = table_reserve(d->base, span);
@@ -170,6 +169,21 @@ static SegDesc *seg_new(SegKind kind, size_t span, size_t obj_size, unsigned cls
 SegDesc *seg_new_small(SegKind kind, unsigned cls) {
     if (cls >= class_n || kind <= SEG_FREE || kind >= SEG_KIND_N) return NULL;
     return seg_new(kind, SEG_SIZE, class_size[cls], cls);
+}
+
+void seg_reset_small(SegDesc *d, SegKind kind, unsigned cls) {
+    size_t sz = class_size[cls];
+    d->obj_size = sz;
+    d->kind     = (uint8_t)kind;
+    d->cls      = (uint8_t)cls;
+    d->flags    = 0;
+    d->owner    = NULL;
+    d->epoch    = 0;
+    d->next     = NULL;
+    d->nobj     = (uint16_t)(SEG_SIZE / sz);
+    d->recip    = (uint32_t)((((uint64_t)1 << 32) + sz - 1) / sz);
+    memset(d->alloc, 0, sizeof d->alloc);
+    memset(d->mark, 0, sizeof d->mark);
 }
 
 SegDesc *seg_new_large(SegKind kind, size_t n) {

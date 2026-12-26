@@ -233,7 +233,7 @@ val_t num_make_rational(val_t num, val_t den) {
 }
 
 val_t num_make_float(double d) {
-    Flonum *f = CURRY_NEW_ATOM(Flonum);
+    Flonum *f = (Flonum *)gc_alloc_flonum(sizeof(Flonum));
     f->hdr.type  = T_FLONUM;
     f->hdr.flags = 0;
     f->value = d;

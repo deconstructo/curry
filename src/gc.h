@@ -124,10 +124,13 @@ void gc_stress_tick(void);
  *   void  gc_collect(void);
  *   void *gc_hide_pointer(void *p);          a pointer the collector must not
  *   void *gc_reveal_pointer(void *h);        see as a reference, and back;
- *   void *gc_alloc_scratch(size_t n);        scratch memory (below).
+ *   void *gc_alloc_scratch(size_t n);        scratch memory (below);
+ *   void *gc_alloc_pair(size_t n);           a pair (scanned), and
+ *   void *gc_alloc_flonum(size_t n);         a flonum (not scanned): the own
+ *       collector keeps each in segments of their own (design note, C2).
  */
 #if defined(CURRY_GC_OWN)
-#error "CURRY_GC=own: the collector is not built yet (docs/thoughts/own-collector-design-2026-12-26.md, section 8)"
+#include "gc_own.h"
 #else
 #include "gc_boehm.h"
 #endif
@@ -137,6 +140,7 @@ void gc_stress_tick(void);
 void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);
 
 #define CURRY_NEW(T)              ((T *)gc_alloc(sizeof(T)))
+#define CURRY_NEW_PAIR()          ((Pair *)gc_alloc_pair(sizeof(Pair)))
 #define CURRY_NEW_FLEX(T, n)      ((T *)gc_alloc(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
 #define CURRY_NEW_ATOM(T)         ((T *)gc_alloc_atomic(sizeof(T)))
 #define CURRY_NEW_FLEX_ATOM(T, n) ((T *)gc_alloc_atomic(sizeof(T) + (n)*sizeof(((T*)0)->data[0])))
@@ -147,6 +151,11 @@ void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);
  * every collection until removed. */
 void gc_add_roots(void *lo, void *hi);
 void gc_remove_roots(void *lo, void *hi);
+/* Scan the writable data of the loaded image (executable or shared library)
+ * that contains addr, at every collection: called for each C module curry
+ * loads. Boehm scans every image anyway; the own collector scans only
+ * these (design note, D4.4). */
+void gc_add_image_of(const void *addr);
 
 /* A function the collector calls during marking, with the world stopped,
  * to report extra roots by calling gc_push_range. It must not allocate or
@@ -170,15 +179,21 @@ void gc_unregister_root(void *slot);
 
 /*
  * gc_thread_park()/gc_thread_unpark() bracket a long or unbounded
- * blocking call (mailbox receive, accept/recv, a work-queue wait). Both are
- * no-ops today; a collector that scans each thread's roots at its own safe
- * point would scan a parked thread on its behalf.
+ * blocking call (mailbox receive, accept/recv, a work-queue wait). No-ops
+ * under Boehm. Curry's own collector scans a parked thread on its behalf,
+ * from the registers and stack it had when it parked, and does not wait for
+ * it. So between the two calls, code must not touch the collected heap: no
+ * allocation, and no heap pointer loaded or created then and kept only in a
+ * register or a deeper frame. Values the caller already held are safe.
  */
 #ifdef __cplusplus
 extern "C" {
 #endif
 void gc_thread_park(void);
 void gc_thread_unpark(void);
+/* Stop here if a collection is waiting for this thread (interrupt.c calls
+ * it when the VM's interrupt word says so). A no-op under Boehm. */
+void gc_safepoint(void);
 #ifdef __cplusplus
 }
 #endif

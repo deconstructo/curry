@@ -56,8 +56,9 @@ typedef struct SegDesc {
     uint16_t  nobj;        /* objects in the segment; 1 if large          */
     uint8_t   kind;        /* SegKind                                     */
     uint8_t   cls;         /* size class, or SEG_CLASS_LARGE              */
+    uint8_t   flags;       /* free for the allocator                      */
     void     *owner;       /* the thread allocating from it, or NULL      */
-    uint64_t  epoch;       /* collection of its last sweep                */
+    uint64_t  epoch;       /* free for the allocator                      */
     struct SegDesc *next;  /* free for the allocator's lists              */
     uint64_t  alloc[SEG_BITMAP_WORDS];  /* one bit per object: allocated  */
     uint64_t  mark[SEG_BITMAP_WORDS];   /* one bit per object: marked     */
@@ -81,6 +82,10 @@ unsigned seg_class_for(size_t n);
 /* A new segment for objects of class cls, entered in the table, with its
  * bitmaps clear. NULL when out of memory. */
 SegDesc *seg_new_small(SegKind kind, unsigned cls);
+/* Make an existing small segment, with no allocated objects, hold objects
+ * of another kind and class: bitmaps cleared, owner and links reset. The
+ * memory is not cleared. */
+void     seg_reset_small(SegDesc *d, SegKind kind, unsigned cls);
 /* A new large object of n bytes (n > 0), its own mapping rounded up to whole
  * segments, entered in the table for every segment it covers, allocated bit
  * set. NULL when out of memory. */

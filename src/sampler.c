@@ -436,7 +436,7 @@ static void snapshot_free(Ent *s, size_t n) {
 }
 
 static val_t cons(val_t a, val_t d) {
-    Pair *p = CURRY_NEW(Pair);
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = a; p->cdr = d;
     return vptr(p);

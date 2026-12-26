@@ -36,6 +36,9 @@ Options (before or after the refs):
   --threshold PCT    smallest difference worth flagging (default 5)
   -D NAME=VALUE      a CMake option for both builds, repeatable
                      (e.g. -D BUILD_LLVM=ON -D LLVM_DIR=/opt/homebrew/opt/llvm/lib/cmake/llvm)
+  --b-only NAME=VALUE  a CMake option for REF_B only, repeatable: to compare
+                     two configurations of one ref (e.g. `. . --b-only
+                     CURRY_GC=own`); the one thing allowed to differ
   --build-type T     CMAKE_BUILD_TYPE (default Release)
   --json FILE        also write the results as JSON
   --gate             exit with status 1 if any benchmark is flagged SLOWER, or
@@ -199,6 +202,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--threshold", type=float, default=5.0)
     ap.add_argument("-D", dest="flags", action="append", default=[])
+    ap.add_argument("--b-only", dest="b_flags", action="append", default=[])
     ap.add_argument("--build-type", default="Release")
     ap.add_argument("--json")
     ap.add_argument("--gate", action="store_true")
@@ -220,7 +224,8 @@ def main():
     except OSError:
         pass
 
-    builds = [build(r, a.flags, a.build_type) for r in a.refs]
+    builds = [build(r, a.flags + (a.b_flags if i == 1 else []), a.build_type)
+              for i, r in enumerate(a.refs)]
     la, lb = builds[0][0], builds[1][0]
     if la == lb:
         la, lb = la + "(A)", lb + "(B)"

@@ -165,6 +165,8 @@ add_test(NAME do_loop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/do
 add_test(NAME gc_defaults COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
 add_test(NAME gc_defaults_env COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_defaults_tests.scm)
 set_tests_properties(gc_defaults_env PROPERTIES ENVIRONMENT "GC_MARKERS=3;GC_INITIAL_HEAP_SIZE=48M")
+add_test(NAME gc_stop COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gc_stop_tests.scm)
+set_tests_properties(gc_stop PROPERTIES TIMEOUT 300)
 add_test(NAME circular_forms COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/circular_forms_tests.scm)
 set_tests_properties(circular_forms PROPERTIES TIMEOUT 60)
 add_test(NAME reader_batch_538 COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/reader_batch_538_tests.scm)
