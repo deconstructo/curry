@@ -76,6 +76,39 @@ jobs:
         working-directory: build
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
 
+  # curry's own collector (CURRY_GC=own, src/gc/) instead of Boehm: Linux,
+  # Debug, the build that has caught most collector faults. libgc-dev is not
+  # installed, so the job also shows that the own build does not need Boehm.
+  build-and-test-own-gc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgmp-dev libmpfr-dev libreadline-dev cmake build-essential pkg-config \
+            libssl-dev libsqlite3-dev libcurl4-openssl-dev \
+            libpng-dev libjpeg-dev libgit2-dev libplplot-dev \
+            redis-server mosquitto gdb
+          # Let run_with_hang_dump.sh attach gdb to a hung test (issue #312).
+          echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCURRY_GC=own
+
+      - name: Build
+        run: cmake --build build -j$(getconf _NPROCESSORS_ONLN)
+
+      - name: Check the collector in use
+        run: ./build/curry -e '(if (eq? (gc-mode) (quote own)) (exit 0) (exit 1))'
+
+      - name: Test
+        working-directory: build
+        run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
+
   build-and-test-llvm:
     # Separate job (not folded into build-and-test's matrix) so the default
     # BUILD_LLVM=OFF matrix isn't doubled in cost -- this exists specifically
