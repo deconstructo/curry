@@ -167,7 +167,7 @@ static inline void g_store_u32ptr(uint32_t **p, uint32_t *v, bool atomic) {
 /* ---- Pair construction (needed for rest-arg list building) ---- */
 
 static val_t env_cons(val_t car, val_t cdr) {
-    Pair *p = CURRY_NEW(Pair);
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = car; p->cdr = cdr;
     return vptr(p);

@@ -1418,7 +1418,7 @@ static inline val_t open_coded_binary2(Chunk *chunk, uint8_t ci, val_t a, val_t 
 
 /* A box for an assigned, captured variable (#448): a pair used as a cell. */
 static inline val_t vm_make_box(val_t v) {
-    Pair *p = (Pair *)gc_alloc(sizeof(Pair));
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = v; p->cdr = V_NIL;
     return vptr(p);
@@ -1494,7 +1494,7 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
 static inline val_t open_coded_cons(Chunk *chunk, uint8_t ci, val_t a, val_t b) {
     val_t current = load_global_cached(chunk, ci);
     if (__builtin_expect(vis_prim(current) && as_prim(current)->fn == prim_cons, 1)) {
-        Pair *p = (Pair *)gc_alloc(sizeof(Pair));
+        Pair *p = CURRY_NEW_PAIR();
         p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = a; p->cdr = b;
         return vptr(p);

@@ -727,11 +727,17 @@ static int curry_main(int argc, char **argv) {
     opterr = 0;
     while ((opt = getopt_long(argc, argv, "+e:l:c:o:b:ixvhVG:", long_opts, &long_idx)) != -1) {
         if (opt != 0) continue;
-        if (!strcmp(long_opts[long_idx].name, "gc") && strcmp(optarg, "boehm") != 0) {
+#ifdef CURRY_GC_OWN
+        const char *built_gc = "own";
+#else
+        const char *built_gc = "boehm";
+#endif
+        if (!strcmp(long_opts[long_idx].name, "gc") && strcmp(optarg, built_gc) != 0) {
             fprintf(stderr,
-                "curry: GC backend '%s' is not available; the generational "
-                "backend was removed and 'boehm' is the only collector\n",
-                optarg);
+                "curry: GC backend '%s' is not available; this curry was "
+                "built with '%s' (CURRY_GC), and the generational backend "
+                "was removed\n",
+                optarg, built_gc);
             return 1;
         }
         if (!strcmp(long_opts[long_idx].name, "gc-nursery-size")) {

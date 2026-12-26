@@ -206,6 +206,7 @@ static Module *load_c_module(val_t name, const char *so_path) {
 
     val_t mod_env = env_new_root();
     CurryVM *vm = curry_vm_new(mod_env);
+    gc_add_image_of((const void *)init_fn);   /* its globals may hold values */
     init_fn(vm);
 
     return make_module(name, mod_env, V_NIL, false, handle);

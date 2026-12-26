@@ -13,7 +13,11 @@ collector: conservative, non-moving, thread-safe, with parallel marking.
   marks. Pause length grows with the amount of live data (see
   [Pause times](#pause-times)).
 
-`--gc boehm` is accepted on the command line for compatibility. The
+Curry's own collector, which replaces Boehm in 2.0, can be built instead
+with `-DCURRY_GC=own` (in development; see [Only through gc.h](#only-through-gch)).
+
+`--gc boehm` is accepted on the command line for compatibility (`--gc own`
+in a build with the own collector). The
 experimental generational backend (`--gc generational`, `--gc-nursery-size`)
 was removed: it moved objects that other threads could still see (issue
 #226), depended on every C store going through the write barrier (#285,
@@ -34,7 +38,7 @@ Force a full collection (`GC_gcollect()`). Returns `#<void>`.
 
 ### `(gc-mode)`
 
-Always returns the symbol `boehm`.
+Returns the symbol `boehm`, or `own` in a build with `-DCURRY_GC=own`.
 
 ### `(gc-heap-size)`, `(gc-free-bytes)`, `(gc-total-bytes)`
 
@@ -240,13 +244,33 @@ exits.
 
 ### Only through gc.h
 
-The collector is chosen when curry is built, with `-DCURRY_GC` (only
-`boehm` today; `own` once curry's collector exists,
-`docs/thoughts/own-collector-design-2026-12-26.md`). `src/gc.h` is the
-interface and includes the backend's inline part (`src/gc_boehm.h`);
-`src/gc.c` holds what does not depend on the backend (statistics, stress
-mode, registered roots, root pushers), and `src/gc_boehm.c` the rest. They
-meet in `src/gc_backend.h`.
+The collector is chosen when curry is built, with `-DCURRY_GC`: `boehm`
+(the default) or `own`, curry's own collector
+(`docs/thoughts/own-collector-design-2026-12-26.md`). `src/gc.h` is the
+interface and includes the backend's inline part (`src/gc_boehm.h` or
+`src/gc_own.h`); `src/gc.c` holds what does not depend on the backend
+(statistics, stress mode, registered roots, root pushers), and
+`src/gc_boehm.c` or `src/gc/` the rest. They meet in `src/gc_backend.h`.
+
+The own collector, in brief (the design note has the reasons):
+- 64 KB segments, each holding objects of one kind (scanned, atomic,
+  scratch, uncollectable, pair, flonum) and one size class; objects over
+  8 KB get a mapping of their own (`src/gc/seg.c`).
+- Each thread allocates by moving a cursor through a run of free slots
+  (`src/gc_own.h`, `src/gc/own_heap.c`).
+- A collection stops all threads: at a safe point (the VM's interrupt
+  check, the allocation slow path), or parked in a blocking call, or, if a
+  thread does neither within about 1 ms, suspended (`src/gc/own_threads.c`).
+  `CURRY_GC_STOP_REPORT=1` prints one line per collection: the time to
+  stop, the threads suspended, the pause and the live data.
+- It marks conservatively from thread stacks and registers, the writable
+  data of curry and of the C modules it loads (`gc_add_image_of`, called by
+  `modules.c`), `gc_add_roots` ranges, root pushers and uncollectable
+  objects, then sweeps in the pause (`src/gc/own_mark.c`).
+- It reads `GC_INITIAL_HEAP_SIZE` and `GC_FREE_SPACE_DIVISOR`; it has one
+  marker, and no incremental mode.
+- In a C file that includes `gc.h`, `pthread_create` keeps the start
+  argument alive until the new thread registers, as Boehm's `gc.h` does.
 
 No file except `src/gc_boehm.c` and `src/gc_boehm.h` may call Boehm GC or
 include its headers, not even `gc.c` and `gc.h`; the `gc_boundary` test

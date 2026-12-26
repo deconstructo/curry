@@ -638,7 +638,7 @@ val_t set_to_list(val_t sv) {
     for (uint32_t i = 0; i < s->cap; i++) {
         val_t e = s->buckets[i];
         if (e == EMPTY_SLOT || e == DEAD_SLOT) continue;
-        Pair *p = CURRY_NEW(Pair);
+        Pair *p = CURRY_NEW_PAIR();
         p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=e; p->cdr=lst;
         lst = vptr(p);
     }
@@ -804,13 +804,13 @@ static val_t hash_list(val_t hv, int what) {
         if (h->keys[i]==EMPTY_SLOT || h->keys[i]==DEAD_SLOT) continue;
         val_t item;
         if (what == 0) {
-            Pair *pair = CURRY_NEW(Pair); pair->hdr.type=T_PAIR; pair->hdr.flags=0;
+            Pair *pair = CURRY_NEW_PAIR(); pair->hdr.type=T_PAIR; pair->hdr.flags=0;
             pair->car=h->keys[i]; pair->cdr=h->vals[i];
             item = vptr(pair);
         } else {
             item = what == 1 ? h->keys[i] : h->vals[i];
         }
-        Pair *cons = CURRY_NEW(Pair); cons->hdr.type=T_PAIR; cons->hdr.flags=0;
+        Pair *cons = CURRY_NEW_PAIR(); cons->hdr.type=T_PAIR; cons->hdr.flags=0;
         cons->car=item; cons->cdr=lst;
         lst = vptr(cons);
     }

@@ -140,6 +140,15 @@ static void test_object_start(void) {
     CHECK(live == 1, "sweep kept %u", live);
     CHECK(!bm_test(d->alloc, 0) && bm_test(d->alloc, 2), "sweep: allocated := marked");
     CHECK(bm_count(d->mark, d->nobj) == 0, "sweep cleared the marks");
+    /* reuse for another class: offsets resolve with the new size */
+    unsigned c2 = seg_class_for(48);
+    seg_reset_small(d, SEG_OBJECT, c2);
+    CHECK(d->obj_size == 48 && d->nobj == SEG_SIZE / 48 && d->kind == SEG_OBJECT,
+          "reset to 48-byte objects");
+    CHECK(bm_count(d->alloc, d->nobj) == 0, "reset clears the bitmaps");
+    bm_set(d->alloc, 1);
+    CHECK(seg_find_object(b + 48 + 47, NULL, &idx) == (void *)(b + 48) && idx == 1,
+          "object 1 of the 48-byte class");
     seg_free(d);
 }
 

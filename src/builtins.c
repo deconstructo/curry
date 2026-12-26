@@ -52,7 +52,7 @@ void defprim(val_t env, const char *name, PrimFn fn, int min, int max) {
 /* ---- List helpers ---- */
 
 val_t scm_cons(val_t car, val_t cdr) {
-    Pair *p = CURRY_NEW(Pair);
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=car; p->cdr=cdr;
     return vptr(p);
 }
@@ -417,7 +417,7 @@ val_t prim_equal(int ac, val_t *av, void *ud) {
  * this exact function pointer for Tier 2.5 open-coding. */
 val_t prim_cons(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    Pair *p = (Pair *)gc_alloc(sizeof(Pair));
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = av[0]; p->cdr = av[1];
     return vptr(p);
@@ -530,7 +530,7 @@ static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t lst = av[0], r = V_NIL, *tail = &r;
     while (vis_pair(lst)) {
-        Pair *p = CURRY_NEW(Pair); p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=vcar(lst); p->cdr=V_NIL;
+        Pair *p = CURRY_NEW_PAIR(); p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=vcar(lst); p->cdr=V_NIL;
         gc_wb_slot(tail, vptr(p)); tail = &p->cdr; lst = vcdr(lst);
     }
     gc_wb_slot(tail, lst); return r;

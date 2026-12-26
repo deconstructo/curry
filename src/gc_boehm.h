@@ -20,6 +20,8 @@
 
 static inline void *gc_alloc(size_t n)                   { GC_STRESS_POINT(); return GC_MALLOC(n); }
 static inline void *gc_alloc_atomic(size_t n)            { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
+static inline void *gc_alloc_pair(size_t n)   { GC_STRESS_POINT(); return GC_MALLOC(n); }
+static inline void *gc_alloc_flonum(size_t n) { GC_STRESS_POINT(); return GC_MALLOC_ATOMIC(n); }
 static inline void *gc_realloc(void *p, size_t n)       { GC_STRESS_POINT(); return GC_REALLOC(p, n); }
 static inline void *gc_alloc_uncollectable(size_t n)    { GC_STRESS_POINT(); return GC_MALLOC_UNCOLLECTABLE(n); }
 static inline void  gc_free(void *p)                     { GC_FREE(p); }

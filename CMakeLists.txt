@@ -88,18 +88,29 @@ if(NOT "$ENV{PKG_CONFIG_PATH}" STREQUAL "")
 else()
   set(ENV{PKG_CONFIG_PATH} "/usr/local/lib/pkgconfig")
 endif()
-# The garbage collector, behind src/gc.h. Boehm GC is the only one that can
-# be built yet; curry's own collector will be CURRY_GC=own
-# (docs/thoughts/own-collector-design-2026-12-26.md, section 8).
-set(CURRY_GC "boehm" CACHE STRING "Garbage collector: boehm (own: not built yet)")
+# The garbage collector, behind src/gc.h: Boehm GC (the default), or
+# curry's own collector, CURRY_GC=own (src/gc/, in development:
+# docs/thoughts/own-collector-design-2026-12-26.md, section 8).
+set(CURRY_GC "boehm" CACHE STRING "Garbage collector: boehm or own")
 set_property(CACHE CURRY_GC PROPERTY STRINGS boehm own)
-if(NOT CURRY_GC STREQUAL "boehm")
-  message(FATAL_ERROR "CURRY_GC=${CURRY_GC}: only CURRY_GC=boehm can be built yet "
-                      "(docs/thoughts/own-collector-design-2026-12-26.md, section 8)")
+if(CURRY_GC STREQUAL "boehm")
+  set(GC_BACKEND_SOURCES src/gc_boehm.c)
+elseif(CURRY_GC STREQUAL "own")
+  add_compile_definitions(CURRY_GC_OWN)
+  set(GC_BACKEND_SOURCES src/gc/seg.c src/gc/own_heap.c src/gc/own_mark.c src/gc/own_threads.c)
+else()
+  message(FATAL_ERROR "CURRY_GC=${CURRY_GC}: choose boehm or own")
 endif()
 message(STATUS "Garbage collector: ${CURRY_GC}")
 
-pkg_check_modules(GC QUIET bdw-gc)
+if(CURRY_GC STREQUAL "own")
+  set(GC_FOUND TRUE)
+  set(GC_LIBRARIES "")
+  set(GC_INCLUDE_DIRS "")
+  set(GC_CFLAGS_OTHER "")
+else()
+  pkg_check_modules(GC QUIET bdw-gc)
+endif()
 
 if(NOT GC_FOUND)
   find_library(GC_LIB_MANUAL NAMES gc
@@ -138,7 +149,7 @@ find_path(READLINE_INCLUDE NAMES readline/readline.h)
 
 set(CORE_SOURCES
   src/gc.c
-  src/gc_boehm.c     # the CURRY_GC=boehm backend
+  ${GC_BACKEND_SOURCES}   # the collector chosen by CURRY_GC
   src/editor_assist.c
   src/chunk.c
   src/ir.c

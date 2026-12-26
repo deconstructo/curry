@@ -10,7 +10,7 @@
  * shape as runtime_internal.h's make_pair, duplicated here rather than
  * shared across a third translation unit since it's a one-line helper. */
 static val_t rp_cons(val_t car, val_t cdr) {
-    Pair *p = CURRY_NEW(Pair);
+    Pair *p = CURRY_NEW_PAIR();
     p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = car; p->cdr = cdr;
     return vptr(p);

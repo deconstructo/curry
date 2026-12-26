@@ -3,7 +3,8 @@
 ;;; gc_init gives a fresh process a 32 MB initial heap and one marker thread,
 ;;; where Boehm's own defaults are a heap of about 1.7 MB and one marker per
 ;;; core (see "Defaults" in docs/reference/gc.md for why). Boehm's environment
-;;; variables GC_INITIAL_HEAP_SIZE and GC_MARKERS win over both. The suite is
+;;; variables GC_INITIAL_HEAP_SIZE and GC_MARKERS win over both (curry's own
+;;; collector reads GC_INITIAL_HEAP_SIZE only). The suite is
 ;;; registered twice: plain, and with both variables set to other values.
 
 (import (scheme base) (scheme write) (scheme process-context))
@@ -34,9 +35,10 @@
 (define env-markers (get-environment-variable "GC_MARKERS"))
 (define env-heap (get-environment-variable "GC_INITIAL_HEAP_SIZE"))
 
+;; curry's own collector (CURRY_GC=own) has one marker and no GC_MARKERS
 (check "marker threads"
        (stat 'parallel-markers)
-       (if env-markers (string->number env-markers) 1))
+       (if (and env-markers (eq? (gc-mode) 'boehm)) (string->number env-markers) 1))
 (check "initial heap is at least the requested size"
        (>= (stat 'heap-size) (if env-heap (parse-size env-heap) (* 32 MB)))
        #t)
