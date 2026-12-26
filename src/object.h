@@ -151,7 +151,12 @@ static inline __attribute__((always_inline)) uint32_t vtype(val_t v) {
 /* For a type with a header (every type but the three tagged kinds, whose
  * own tests follow), vis_type is the old cost: a bit test and one load.
  * The conditional folds away when t is a constant. */
+#ifdef NDEBUG
 #define vis_hdr_type(v,t) (vis_hdrptr(v) && ((Hdr *)(uintptr_t)(v))->type == (uint32_t)(t))
+#else
+/* Debug: also stop on an untagged bytecode closure, as vtype does. */
+#define vis_hdr_type(v,t) (vis_hdrptr(v) && vtype(v) == (uint32_t)(t))
+#endif
 #define vis_type(v,t)   ((uint32_t)(t) == T_PAIR      ? vptag(v) == VPTAG_PAIR : \
                          (uint32_t)(t) == T_FLONUM    ? vptag(v) == VPTAG_FLO  : \
                          (uint32_t)(t) == T_BCCLOSURE ? vptag(v) == VPTAG_BCC  : \
@@ -1083,8 +1088,9 @@ static inline val_t curry_vptr(const void *p)      { return vptr_hdr(p); }
 
 /* ---- From a value to a pointer ----
  * The tagged kinds subtract their tag, which folds into the load's offset.
- * Functions rather than macros, so that passing a pointer by mistake is a
- * compile error rather than pointer arithmetic. */
+ * Functions rather than macros, so that passing a pointer by mistake is
+ * diagnosed (an error in clang and gcc 14 or later, a -Wint-conversion
+ * warning in older gcc) rather than silent pointer arithmetic. */
 static inline Pair   *as_pair(val_t v) { return (Pair *)(uintptr_t)(v - VPTAG_PAIR); }
 static inline Flonum *as_flo(val_t v)  { return (Flonum *)(uintptr_t)(v - VPTAG_FLO); }
 
