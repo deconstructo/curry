@@ -53,7 +53,8 @@ static size_t mapped_bytes, live_bytes;
 static size_t threshold;
 static size_t min_heap = (size_t)32 << 20;
 static int    divisor = 3;
-static size_t max_heap;                 /* 0: no limit */
+static size_t max_heap;                 /* 0: no limit; under heap_lock */
+static atomic_bool have_cap;            /* max_heap != 0, readable without the lock */
 /* Set (under heap_lock) when the heap maps new memory near the max-heap
  * cap, so that a collection comes before the cap is reached: the
  * allocation count alone can lag behind the mapped size (a large object
@@ -273,7 +274,7 @@ static void *alloc_large(int kind, size_t n) {
         if (kind != SEG_ATOMIC) memset((void *)d->base, 0, n);
         bm_set(d->alloc, 0);
     } else {
-        over_max_heap(n);
+        over_max_heap((n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1));   /* the span mapped */
         d = seg_new_large((SegKind)kind, n);
         if (!d) gc_out_of_memory_exit(n);
         mapped_bytes += d->span;
@@ -295,6 +296,7 @@ static void *alloc_large(int kind, size_t n) {
 /* Would a new mapping for an n-byte large object pass the cap, counting
  * cached large mappings and empty segments as free? Takes heap_lock. */
 static bool large_needs_collection(size_t n) {
+    if (!atomic_load(&have_cap)) return false;   /* no cap: no lock taken */
     own_lock(&heap_lock);
     bool r = false;
     if (max_heap) {
@@ -544,6 +546,7 @@ size_t own_live_bytes(void) { return live_bytes; }
 void gc_set_max_heap(size_t bytes) {
     own_lock(&heap_lock);
     max_heap = bytes;
+    atomic_store(&have_cap, bytes != 0);
     note_mapped();                         /* a lower cap: collect before the next mapping */
     pthread_mutex_unlock(&heap_lock);
 }
