@@ -185,7 +185,11 @@ static size_t committed_bytes(void) {
  * back. */
 static void over_max_heap(size_t need) {
     if (!max_heap) return;
-    if (committed_bytes() + need <= max_heap) return;
+    size_t c = committed_bytes();
+    if (c + need <= max_heap) return;
+    /* Held free memory that will serve the request adds nothing: giving it
+     * back first would only make the take fault it in again. */
+    if (c <= max_heap && seg_held_fits(need)) return;
     seg_trim(0, 0);
     if (mapped_bytes + need > max_heap) {
         release_empty_segments(need);

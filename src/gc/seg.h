@@ -120,6 +120,9 @@ void     seg_tick(void);
  * spans hold memory. Then unmap chunks wholly free and given back (one
  * chunk of the standard size is kept). seg_trim(0, 0) gives back all. */
 void     seg_trim(unsigned age, size_t keep);
+/* True if a free span whose memory is held would serve a span of `span`
+ * bytes whole, so taking it needs no new memory. */
+bool     seg_held_fits(size_t span);
 
 /* The descriptor of the segment holding address a, or NULL if a is not in a
  * segment of ours. Any word may be passed. */
