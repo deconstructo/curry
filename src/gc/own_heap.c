@@ -53,6 +53,19 @@ static size_t threshold;
 static size_t min_heap = (size_t)32 << 20;
 static int    divisor = 3;
 static size_t max_heap;                 /* 0: no limit */
+/* Set (under heap_lock) when the mapped heap nears the max-heap cap, so
+ * that a collection comes before the cap is reached: the allocation count
+ * alone can lag behind the mapped size (a large object counts its pages,
+ * but maps up to 64 KB, and the large cache holds dead mappings). */
+static atomic_bool near_cap;
+static void note_mapped(void) {
+    size_t cap = max_heap;
+    if (!cap) return;
+    /* Cached mappings do not count: over_max_heap unmaps them first. */
+    size_t used = mapped_bytes - large_cache_bytes;
+    size_t live = live_bytes < cap ? live_bytes : cap;
+    if (used >= cap - (cap - live) / 4) atomic_store(&near_cap, true);
+}
 
 /* ── Init ───────────────────────────────────────────────────────────────── */
 
@@ -101,6 +114,7 @@ static void add_seg(SegDesc *d) {
     }
     all_segs[n_segs++] = d;
     mapped_bytes += SEG_SIZE;
+    note_mapped();
 }
 
 /* ── Collection trigger ─────────────────────────────────────────────────── */
@@ -111,14 +125,22 @@ static void maybe_collect(GcThread *t) {
         atomic_fetch_add(&total_alloc, t->pending_bytes);
         t->pending_bytes = 0;
     }
-    if (atomic_load(&alloc_since_gc) >= threshold) own_collect_if_due();
+    if (own_collection_due()) own_collect_if_due();
 }
 
 /* Read under collect_lock by own_collect_if_due. */
-bool own_collection_due(void) { return atomic_load(&alloc_since_gc) >= threshold; }
+bool own_collection_due(void) {
+    return atomic_load(&alloc_since_gc) >= threshold || atomic_load(&near_cap);
+}
 
+static void large_cache_drop(SegDesc *d);
+
+/* Called with heap_lock held, threads running. Cached dead mappings are
+ * unmapped before the cap is declared reached. */
 static void over_max_heap(size_t need) {
-    if (max_heap && mapped_bytes + need > max_heap) gc_out_of_memory_exit(need);
+    if (!max_heap) return;
+    while (mapped_bytes + need > max_heap && large_cache) large_cache_drop(large_cache);
+    if (mapped_bytes + need > max_heap) gc_out_of_memory_exit(need);
 }
 
 /* ── Runs ───────────────────────────────────────────────────────────────── */
@@ -179,6 +201,15 @@ static void take_segment(GcThread *t, int kind, unsigned c, int ix) {
 
 /* ── Large objects ──────────────────────────────────────────────────────── */
 
+/* Unmap a cached mapping and take it off the cache. heap_lock held. */
+static void large_cache_drop(SegDesc *d) {
+    for (SegDesc **pp = &large_cache; *pp; pp = &(*pp)->next)
+        if (*pp == d) { *pp = d->next; break; }
+    large_cache_bytes -= d->span;
+    mapped_bytes -= d->span;
+    seg_free(d);
+}
+
 /* A cached mapping of exactly the span n needs, taken off the cache. */
 static SegDesc *large_from_cache(size_t n) {
     size_t span = (n + SEG_SIZE - 1) & ~(size_t)(SEG_SIZE - 1);
@@ -207,6 +238,7 @@ static void *alloc_large(int kind, size_t n) {
         d = seg_new_large((SegKind)kind, n);
         if (!d) gc_out_of_memory_exit(n);
         mapped_bytes += d->span;
+        note_mapped();
     }
     d->next = large_objs;
     large_objs = d;
@@ -428,6 +460,7 @@ void own_after_collection(void) {
         mapped_bytes -= d->span;
         seg_free(d);
     }
+    atomic_store(&near_cap, false);
     while (dead_large) {
         SegDesc *d = dead_large;
         dead_large = d->next;
@@ -443,6 +476,7 @@ void own_after_collection(void) {
         mapped_bytes -= d->span;
         seg_free(d);
     }
+    note_mapped();
 }
 
 size_t own_live_bytes(void) { return live_bytes; }

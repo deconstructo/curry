@@ -23,17 +23,18 @@
 
 (define (fact n) (let loop ((i 1) (a 1)) (if (> i n) a (loop (+ i 1) (* a i)))))
 
-;; Bignums: 3000! is about 4300 bytes, 6000! about 9400 (over 8 KB).
-(define f6000 (fact 6000))
+;; Bignums: 8000! is about 92,000 bits, 11.5 KB (over the 8 KB limit, with
+;; room to spare if the bignum header grows).
+(define f8000 (fact 8000))
 (define kept-big
   (let loop ((k 0) (acc '()))
     (if (= k 20) acc
-        (let ((x (fact 6000)))          ; the intermediate products die
+        (let ((x (fact 8000)))          ; the intermediate products die
           (gc)
           (loop (+ k 1) (if (even? k) (cons x acc) acc))))))
-(check "kept bignums are unchanged" (map (lambda (x) (= x f6000)) kept-big) (make-list 10 #t))
-(check "a bignum computed after reuse" (= (fact 6000) f6000) #t)
-(check "quotient of reused bignums" (quotient (* f6000 6001) f6000) 6001)
+(check "kept bignums are unchanged" (map (lambda (x) (= x f8000)) kept-big) (make-list 10 #t))
+(check "a bignum computed after reuse" (= (fact 8000) f8000) #t)
+(check "quotient of reused bignums" (quotient (* f8000 8001) f8000) 8001)
 
 ;; Vectors: 2000 elements is 16 KB, a scanned large object.
 (define (make-big-vector k)
