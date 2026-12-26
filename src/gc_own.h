@@ -17,8 +17,6 @@
 #error "include gc.h, not gc_own.h"
 #endif
 
-#define CURRY_GC_OWN_BACKEND 1
-
 /* Segment kinds, as SegKind in src/gc/seg.h. */
 enum {
     GC_K_OBJECT = 1, GC_K_ATOMIC, GC_K_SCRATCH, GC_K_UNCOLLECTABLE, GC_K_PAIR, GC_K_FLONUM,

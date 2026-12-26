@@ -720,23 +720,19 @@ static int curry_main(int argc, char **argv) {
 
     /* First pass: check --gc before any option runs (-e/-l run as soon as
      * the main pass reaches them). The generational backend was removed
-     * (issues #226, #285, #286); say so instead of silently running with
-     * Boehm, so scripts that asked for it notice. Same getopt_long call as
+     * (issues #226, #285, #286) and Boehm GC in 2.0; say so instead of
+     * silently running with the own collector, so scripts that asked for
+     * either notice. Same getopt_long call as
      * the main pass, so option clusters, abbreviations and "--" are parsed
      * identically; errors for other options are left to the main pass. */
     opterr = 0;
     while ((opt = getopt_long(argc, argv, "+e:l:c:o:b:ixvhVG:", long_opts, &long_idx)) != -1) {
         if (opt != 0) continue;
-#ifdef CURRY_GC_OWN
         const char *built_gc = "own";
-#else
-        const char *built_gc = "boehm";
-#endif
         if (!strcmp(long_opts[long_idx].name, "gc") && strcmp(optarg, built_gc) != 0) {
             fprintf(stderr,
-                "curry: GC backend '%s' is not available; this curry was "
-                "built with '%s' (CURRY_GC), and the generational backend "
-                "was removed\n",
+                "curry: GC backend '%s' is not available; curry has only "
+                "its own collector ('%s') since 2.0\n",
                 optarg, built_gc);
             return 1;
         }

@@ -129,11 +129,7 @@ void gc_stress_tick(void);
  *   void *gc_alloc_flonum(size_t n);         a flonum (not scanned): the own
  *       collector keeps each in segments of their own (design note, C2).
  */
-#if defined(CURRY_GC_OWN)
 #include "gc_own.h"
-#else
-#include "gc_boehm.h"
-#endif
 
 /* Run fn(arg) holding the collector's allocation lock, so no collection
  * starts meanwhile. fn must not allocate. */

@@ -46,9 +46,9 @@ if(CURRY_SANITIZE)
 endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   add_compile_options(-O2)
-  # Boehm GC is a conservative stack scanner: it walks C stack frames to find
-  # live heap pointers.  Clang omits frame pointers at -O2, which prevents the
-  # GC from walking frames correctly and causes use-after-free segfaults.
+  # The collector scans C stacks conservatively. Clang omits frame pointers
+  # at -O2; with Boehm that caused use-after-free crashes, and the flag stays
+  # for the own collector, profilers and debuggers.
   if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     add_compile_options(-fno-omit-frame-pointer)
   endif()
@@ -80,57 +80,26 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
-# Boehm GC — the .pc file may live in /usr/local/lib/pkgconfig which CMake
-# doesn't search by default.  Extend PKG_CONFIG_PATH then try pkg-config,
-# with a find_library fallback for systems that have the lib but no .pc file.
+# Some .pc files live in /usr/local/lib/pkgconfig, which CMake doesn't
+# search by default.
 if(NOT "$ENV{PKG_CONFIG_PATH}" STREQUAL "")
   set(ENV{PKG_CONFIG_PATH} "$ENV{PKG_CONFIG_PATH}:/usr/local/lib/pkgconfig")
 else()
   set(ENV{PKG_CONFIG_PATH} "/usr/local/lib/pkgconfig")
 endif()
-# The garbage collector, behind src/gc.h: Boehm GC (the default), or
-# curry's own collector, CURRY_GC=own (src/gc/, in development:
-# docs/thoughts/own-collector-design-2026-12-26.md, section 8).
-set(CURRY_GC "boehm" CACHE STRING "Garbage collector: boehm or own")
-set_property(CACHE CURRY_GC PROPERTY STRINGS boehm own)
-if(CURRY_GC STREQUAL "boehm")
-  set(GC_BACKEND_SOURCES src/gc_boehm.c)
-elseif(CURRY_GC STREQUAL "own")
-  add_compile_definitions(CURRY_GC_OWN)
-  set(GC_BACKEND_SOURCES src/gc/seg.c src/gc/own_heap.c src/gc/own_mark.c src/gc/own_threads.c)
-else()
-  message(FATAL_ERROR "CURRY_GC=${CURRY_GC}: choose boehm or own")
-endif()
-message(STATUS "Garbage collector: ${CURRY_GC}")
 
-if(CURRY_GC STREQUAL "own")
-  set(GC_FOUND TRUE)
-  set(GC_LIBRARIES "")
-  set(GC_INCLUDE_DIRS "")
-  set(GC_CFLAGS_OTHER "")
-else()
-  pkg_check_modules(GC QUIET bdw-gc)
+# The garbage collector is curry's own (src/gc/, behind src/gc.h). Boehm GC
+# was removed in 2.0 (docs/thoughts/core-rebuild-2026-12-25.md, D4.5).
+# CURRY_GC=own is still accepted, so that the same options build commits
+# from before and after the removal (tools/bench-compare).
+set(CURRY_GC "own" CACHE STRING "Garbage collector: own (the only one since 2.0)")
+if(NOT CURRY_GC STREQUAL "own")
+  message(FATAL_ERROR
+    "CURRY_GC=${CURRY_GC}: Boehm GC was removed in 2.0; curry's own collector "
+    "is the only one. Leave CURRY_GC out, or set it to own.")
 endif()
-
-if(NOT GC_FOUND)
-  find_library(GC_LIB_MANUAL NAMES gc
-               HINTS /usr/local/lib /usr/lib
-               PATH_SUFFIXES lib64 lib)
-  find_path(GC_INCLUDE_MANUAL NAMES gc/gc.h gc.h
-            HINTS /usr/local/include /usr/include)
-  if(GC_LIB_MANUAL AND GC_INCLUDE_MANUAL)
-    message(STATUS "Boehm GC found via find_library: ${GC_LIB_MANUAL}")
-    set(GC_LIBRARIES    "${GC_LIB_MANUAL}")
-    set(GC_INCLUDE_DIRS "${GC_INCLUDE_MANUAL}")
-    set(GC_CFLAGS_OTHER "")
-  else()
-    message(FATAL_ERROR
-      "Boehm GC not found.\n"
-      "  Ubuntu/Debian : sudo apt install libgc-dev\n"
-      "  macOS (brew)  : brew install bdw-gc\n"
-      "  Other         : set PKG_CONFIG_PATH if installed to a custom prefix.")
-  endif()
-endif()
+message(STATUS "Garbage collector: own")
+set(GC_SOURCES src/gc/seg.c src/gc/own_heap.c src/gc/own_mark.c src/gc/own_threads.c)
 
 # GMP (arbitrary precision)
 find_library(GMP_LIB NAMES gmp REQUIRED)
@@ -149,7 +118,7 @@ find_path(READLINE_INCLUDE NAMES readline/readline.h)
 
 set(CORE_SOURCES
   src/gc.c
-  ${GC_BACKEND_SOURCES}   # the collector chosen by CURRY_GC
+  ${GC_SOURCES}
   src/editor_assist.c
   src/chunk.c
   src/ir.c
@@ -259,13 +228,6 @@ separate_arguments(_curry_compile_args UNIX_COMMAND "${_curry_cflags_all}")
 separate_arguments(_curry_link_flags UNIX_COMMAND
   "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_${_curry_bt_upper}}")
 set(_curry_link_libs "")
-foreach(l IN LISTS GC_LIBRARIES)
-  if(l MATCHES "^-" OR l MATCHES "/")
-    list(APPEND _curry_link_libs "${l}")
-  else()
-    list(APPEND _curry_link_libs "-l${l}")
-  endif()
-endforeach()
 list(APPEND _curry_link_libs "${GMP_LIB}" "${MPFR_LIB}" -lm)
 
 if(CURRY_BUILD_INFO_PATHS)
@@ -385,20 +347,14 @@ target_include_directories(curry_core PRIVATE ${CURRY_GENERATED_DIR})
 target_include_directories(curry_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CMAKE_CURRENT_SOURCE_DIR}/include
-  ${GC_INCLUDE_DIRS}
   ${GMP_INCLUDE}
 )
 target_link_libraries(curry_core PUBLIC
-  ${GC_LIBRARIES}
   ${GMP_LIB}
   Threads::Threads
   ${CMAKE_DL_LIBS}
   m
 )
-target_compile_options(curry_core PUBLIC ${GC_CFLAGS_OTHER})
-if(GC_LIBRARY_DIRS)
-  target_link_directories(curry_core PUBLIC ${GC_LIBRARY_DIRS})
-endif()
 
 # Main REPL executable
 # api.c is compiled directly into the binary (not only into curry_core.a) so
@@ -552,7 +508,6 @@ function(curry_math_module name)
   target_include_directories(curry_math_${name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${GC_INCLUDE_DIRS}
     ${GMP_INCLUDE}
     ${MPFR_INCLUDE}
   )
@@ -582,7 +537,6 @@ function(curry_c_module name)
   target_include_directories(curry_${name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${GC_INCLUDE_DIRS}
     ${GMP_INCLUDE}
     ${MPFR_INCLUDE}
   )
@@ -603,7 +557,6 @@ function(curry_cxx_module name)
   target_include_directories(curry_${name} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${GC_INCLUDE_DIRS}
     ${GMP_INCLUDE}
     ${MPFR_INCLUDE}
   )
@@ -1049,7 +1002,6 @@ if(BUILD_MODULE_MCP)
   target_include_directories(curry_mcp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${GC_INCLUDE_DIRS}
     ${GMP_INCLUDE}
     ${MPFR_INCLUDE}
     ${OPENSSL_INCLUDE_DIR})
@@ -1146,7 +1098,7 @@ set(CPACK_PACKAGE_CONTACT           "metanoia@gmail.com")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
     "Curry Scheme — R7RS interpreter with actor concurrency and extended numerics")
 set(CPACK_PACKAGE_DESCRIPTION "\
-R7RS Scheme interpreter featuring Boehm GC, GMP arbitrary-precision\
+R7RS Scheme interpreter featuring its own garbage collector, GMP arbitrary-precision\
  arithmetic, actor-model concurrency (pthreads), Clifford algebra\
  multivectors, and a built-in computer algebra system with symbolic\
  differentiation, integration (definite and indefinite), polynomial\

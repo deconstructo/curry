@@ -2971,11 +2971,7 @@ static val_t prim_gc(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; g
 
 static val_t prim_gc_mode(int ac, val_t *av, void *ud) {
     (void)ac;(void)av;(void)ud;
-#ifdef CURRY_GC_OWN
-    return sym_intern_cstr("own");     /* the collector this build has */
-#else
-    return sym_intern_cstr("boehm");
-#endif
+    return sym_intern_cstr("own");     /* the only collector since 2.0 */
 }
 
 static val_t prim_gc_heap_size(int ac, val_t *av, void *ud)  {(void)ac;(void)av;(void)ud; return vfix((intptr_t)gc_heap_size());}
