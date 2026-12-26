@@ -410,5 +410,5 @@ void gc_init(void) {
         exit(1);
     }
     gc_register_thread();
-    own_add_image_of((const void *)&gc_init);
+    own_add_image_of(&gc_count);       /* any address in curry's own image */
 }

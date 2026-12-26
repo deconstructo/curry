@@ -206,7 +206,11 @@ static Module *load_c_module(val_t name, const char *so_path) {
 
     val_t mod_env = env_new_root();
     CurryVM *vm = curry_vm_new(mod_env);
-    gc_add_image_of((const void *)init_fn);   /* its globals may hold values */
+    /* Its globals may hold values. A function pointer copied to a data
+     * pointer: POSIX makes them the same size (dlsym relies on it). */
+    void *init_addr;
+    memcpy(&init_addr, &init_fn, sizeof init_addr);
+    gc_add_image_of(init_addr);
     init_fn(vm);
 
     return make_module(name, mod_env, V_NIL, false, handle);
