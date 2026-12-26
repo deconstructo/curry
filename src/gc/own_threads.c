@@ -72,6 +72,18 @@ static void wait_for_collection_end(void) {
     pthread_mutex_unlock(&stop_mutex);
 }
 
+/* Leave a state that a collection relies on (STOPPED) for RUNNING. Done
+ * under stop_mutex with no collection in progress: the collector sets
+ * gc_stop_flag under the same mutex before it looks at any state, so it
+ * either sees RUNNING or finds the thread still waiting. */
+static void leave_for_running(GcThread *t, int from) {
+    pthread_mutex_lock(&stop_mutex);
+    while (atomic_load(&gc_stop_flag)) pthread_cond_wait(&stop_cond, &stop_mutex);
+    int s = from;
+    atomic_compare_exchange_strong(&t->state, &s, GC_RUNNING);
+    pthread_mutex_unlock(&stop_mutex);
+}
+
 /* ── Parking ────────────────────────────────────────────────────────────── */
 
 /* Not inlined, so the jmp_buf and the stack top are taken in a frame of its
@@ -81,7 +93,14 @@ __attribute__((noinline)) void gc_thread_park(void) {
     if (!t || t->park_depth++ > 0) return;
     setjmp(t->regs);
     t->stack_top = (char *)__builtin_frame_address(0);
-    atomic_store(&t->state, GC_PARKED);
+    /* A CAS, not a store: the collector may be suspending this thread
+     * (SUSPENDED), and must find that state when it restarts threads. It
+     * sets RUNNING again before it resumes us, or at once if it gave up. */
+    for (;;) {
+        int s = GC_RUNNING;
+        if (atomic_compare_exchange_strong(&t->state, &s, GC_PARKED)) break;
+        sched_yield();
+    }
 }
 
 void gc_thread_unpark(void) {
@@ -111,8 +130,7 @@ __attribute__((noinline)) void gc_safepoint(void) {
     t->stack_top = (char *)__builtin_frame_address(0);
     int s = GC_RUNNING;
     if (atomic_compare_exchange_strong(&t->state, &s, GC_STOPPED)) {
-        wait_for_collection_end();
-        atomic_store(&t->state, GC_RUNNING);
+        leave_for_running(t, GC_STOPPED);
     } else {
         /* The collector is suspending this thread (GC_SUSPENDED): it is
          * scanned from wherever the suspension finds it. */
@@ -171,12 +189,14 @@ void gc_register_thread(void) {
 #endif
     t->stack_base = own_stack_base();
     atomic_store(&t->state, GC_RUNNING);
+    /* gc_self first: once t is in the list a collection may suspend this
+     * thread, and the Linux handler finds the thread through gc_self. */
+    gc_self = t;
+    gc_own_runs = t->runs;
     pthread_mutex_lock(&thread_lock);       /* not registered yet: nothing to park */
     t->next = gc_threads;
     gc_threads = t;
     pthread_mutex_unlock(&thread_lock);
-    gc_self = t;
-    gc_own_runs = t->runs;
     pthread_setspecific(self_key, t);
     /* The thread's stack now holds what the start record kept alive. */
     if (pending_start) { gc_free(pending_start); pending_start = NULL; }
@@ -196,15 +216,19 @@ void gc_unregister_foreign_thread(void) { gc_unregister_thread(); }
 #ifndef __APPLE__
 #define SIG_SUSPEND SIGPWR
 #define SIG_RESUME  SIGXCPU
+/* The handler posts suspend_ack twice: when it has stopped (or declined),
+ * and when it leaves after the resume. The collector waits for both, so a
+ * handler never outlives its collection, and SIG_RESUME stays blocked in
+ * the handler except inside sigsuspend, so no resume is lost. */
 static sem_t suspend_ack;
+static _Atomic int susp_declined;       /* one suspension at a time */
 
 static void suspend_handler(int sig, siginfo_t *si, void *uc) {
     (void)sig; (void)si; (void)uc;
     int saved_errno = errno;
     GcThread *t = gc_self;
-    if (!t) { errno = saved_errno; return; }
-    if (t->in_alloc) {                  /* see gc_own_alloc_slow */
-        atomic_store(&t->declined, 1);
+    if (!t || t->in_alloc) {            /* in_alloc: see gc_own_alloc_slow */
+        atomic_store(&susp_declined, 1);
         sem_post(&suspend_ack);
         errno = saved_errno;
         return;
@@ -217,7 +241,7 @@ static void suspend_handler(int sig, siginfo_t *si, void *uc) {
     sigdelset(&wait_mask, SIG_RESUME);
     sem_post(&suspend_ack);
     while (!atomic_load(&t->resume)) sigsuspend(&wait_mask);
-    atomic_store(&t->resume, 0);
+    sem_post(&suspend_ack);
     errno = saved_errno;
 }
 
@@ -263,10 +287,10 @@ static int suspend(GcThread *t) {
     return SUSP_OK;
 #else
     atomic_store(&t->resume, 0);
-    atomic_store(&t->declined, 0);
+    atomic_store(&susp_declined, 0);
     if (pthread_kill(t->tid, SIG_SUSPEND) != 0) return SUSP_FAILED;
     while (sem_wait(&suspend_ack) != 0 && errno == EINTR) {}
-    return atomic_load(&t->declined) ? SUSP_BUSY : SUSP_OK;
+    return atomic_load(&susp_declined) ? SUSP_BUSY : SUSP_OK;
 #endif
 }
 
@@ -275,7 +299,8 @@ static void resume(GcThread *t) {
     thread_resume(t->port);
 #else
     atomic_store(&t->resume, 1);
-    pthread_kill(t->tid, SIG_RESUME);
+    if (pthread_kill(t->tid, SIG_RESUME) == 0)
+        while (sem_wait(&suspend_ack) != 0 && errno == EINTR) {}
 #endif
 }
 
@@ -291,8 +316,10 @@ unsigned own_last_suspended;
 
 void own_stop_threads(GcThread *self) {
     own_last_suspended = 0;
+    pthread_mutex_lock(&stop_mutex);        /* see leave_for_running */
     gc_collector = self;
     atomic_store(&gc_stop_flag, 1);
+    pthread_mutex_unlock(&stop_mutex);
     atomic_fetch_or(&vm_interrupt_flag, VM_INT_GC);
     uint64_t deadline = now_ns() + GC_STOP_WAIT_NS;
     for (unsigned spins = 0;; spins++) {
@@ -307,7 +334,8 @@ void own_stop_threads(GcThread *self) {
                     int r = suspend(t);
                     if (r == SUSP_OK) own_last_suspended++;
                     if (r == SUSP_BUSY) {
-                        atomic_store(&t->state, GC_RUNNING);
+                        int x = GC_SUSPENDED;
+                        atomic_compare_exchange_strong(&t->state, &x, GC_RUNNING);
                         waiting = true;
                     } else if (r == SUSP_FAILED) {
                         /* A registered thread that exited without
@@ -331,7 +359,7 @@ void own_restart_threads(void) {
      * suspended while holding it. */
     for (GcThread *t = gc_threads; t; t = t->next) {
         int s = atomic_load(&t->state);
-        if (s == GC_SUSPENDED) { resume(t); atomic_store(&t->state, GC_RUNNING); }
+        if (s == GC_SUSPENDED) { atomic_store(&t->state, GC_RUNNING); resume(t); }
         else if (s == GC_HELD) atomic_store(&t->state, GC_PARKED);
     }
     pthread_mutex_lock(&stop_mutex);
@@ -371,8 +399,7 @@ bool own_threads_init(void) {
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = suspend_handler;
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    sigfillset(&sa.sa_mask);
-    sigdelset(&sa.sa_mask, SIG_RESUME);
+    sigfillset(&sa.sa_mask);                /* SIG_RESUME too: see suspend_ack */
     if (sigaction(SIG_SUSPEND, &sa, NULL) != 0) return false;
     struct sigaction ra;
     memset(&ra, 0, sizeof ra);

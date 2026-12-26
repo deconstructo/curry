@@ -57,7 +57,6 @@ typedef struct GcThread {
     _Atomic int state;
     int         park_depth;
     _Atomic int resume;          /* Linux fallback: set before the resume signal */
-    _Atomic int declined;        /* Linux fallback: the handler did not stop */
     volatile int in_alloc;       /* in the allocation slow path: not suspended */
     size_t      pending_bytes;   /* allocated, not yet added to the total */
     GcRun       runs[GC_K_N * GC_OWN_NCLASS];
