@@ -8,15 +8,19 @@
  *
  * The heap is made of segments of SEG_SIZE bytes, aligned to SEG_SIZE, so
  * the segment of an address is addr & ~(SEG_SIZE - 1). A small segment holds
- * objects of one size class and one kind; a large object has a mapping of
- * its own, a whole number of segments. Each segment, or large object, has a
- * descriptor kept apart from its memory, so that the memory is all objects.
+ * objects of one size class and one kind; a large object has a span of
+ * whole segments to itself. Segments and spans are carved from chunks of
+ * reserved address space (the region, seg.c), and a freed span is joined
+ * with its free neighbours and reused, so that making one costs no system
+ * call; seg_trim gives free memory back. Each segment, or large object, has
+ * a descriptor kept apart from its memory, so that the memory is all
+ * objects.
  *
  * The segment table maps an address to its descriptor with two loads, so
  * that a conservative marker can decide whether a word points into the heap.
  *
- * Not yet used by curry: built into the tests (gc_seg) only. Thread safety:
- * seg_init once; seg_new_* and seg_free take a lock; seg_lookup takes none
+ * Thread safety: seg_init once; seg_new_*, seg_free, seg_trim, seg_tick and
+ * seg_stats take a lock; seg_lookup takes none
  * and may run beside seg_new_* (the table entries are atomic), and beside
  * seg_free of other segments. A lookup that can meet the segment being freed
  * would read a freed descriptor: the collector frees segments only while it
@@ -57,9 +61,12 @@ typedef struct SegDesc {
     uint8_t   kind;        /* SegKind                                     */
     uint8_t   cls;         /* size class, or SEG_CLASS_LARGE              */
     uint8_t   flags;       /* free for the allocator                      */
+    uint8_t   fresh;       /* set by seg_new_*: its memory was not in use */
+                           /* since mapped or given back (seg_trim)       */
     void     *owner;       /* the thread allocating from it, or NULL      */
     uint64_t  epoch;       /* free for the allocator                      */
     struct SegDesc *next;  /* free for the allocator's lists              */
+    void     *chunk;       /* seg.c's: the chunk it was carved from       */
     uint64_t  alloc[SEG_BITMAP_WORDS];  /* one bit per object: allocated  */
     uint64_t  mark[SEG_BITMAP_WORDS];   /* one bit per object: marked     */
 } SegDesc;
@@ -80,18 +87,39 @@ unsigned seg_class_for(size_t n);
 /* ── Segments ───────────────────────────────────────────────────────────── */
 
 /* A new segment for objects of class cls, entered in the table, with its
- * bitmaps clear. NULL when out of memory. */
+ * bitmaps clear. Its memory may hold old bytes. NULL when out of memory. */
 SegDesc *seg_new_small(SegKind kind, unsigned cls);
 /* Make an existing small segment, with no allocated objects, hold objects
  * of another kind and class: bitmaps cleared, owner and links reset. The
  * memory is not cleared. */
 void     seg_reset_small(SegDesc *d, SegKind kind, unsigned cls);
-/* A new large object of n bytes (n > 0), its own mapping rounded up to whole
- * segments, entered in the table for every segment it covers, allocated bit
- * set. NULL when out of memory. */
+/* A new large object of n bytes (n > 0), a span of its own rounded up to
+ * whole segments, entered in the table for every segment it covers,
+ * allocated bit set. Its n bytes read as zero unless kind is SEG_ATOMIC or
+ * SEG_FLONUM. NULL when out of memory. */
 SegDesc *seg_new_large(SegKind kind, size_t n);
-/* Remove from the table and give the memory back to the system. */
+/* Remove from the table and make its span free for reuse. The memory stays
+ * mapped until seg_trim gives it back. */
 void     seg_free(SegDesc *d);
+
+/* ── The region ─────────────────────────────────────────────────────────── */
+
+typedef struct {
+    size_t        reserved;        /* bytes of address space in chunks      */
+    size_t        in_use;          /* bytes of spans given out by seg_new_* */
+    size_t        free_committed;  /* bytes of free spans that may hold     */
+                                   /* memory (an upper bound)               */
+    unsigned long reservations;    /* chunks reserved so far                */
+} SegStats;
+void     seg_stats(SegStats *s);
+/* Advance the clock that seg_free stamps free spans with (once per
+ * collection). */
+void     seg_tick(void);
+/* Give back the memory of free spans freed `age` or more ticks ago, then
+ * of more free spans, largest first, until at most `keep` bytes of free
+ * spans hold memory. Then unmap chunks wholly free and given back (one
+ * chunk of the standard size is kept). seg_trim(0, 0) gives back all. */
+void     seg_trim(unsigned age, size_t keep);
 
 /* The descriptor of the segment holding address a, or NULL if a is not in a
  * segment of ours. Any word may be passed. */

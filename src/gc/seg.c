@@ -136,33 +136,306 @@ bool seg_init(void) {
     return seg_ok;
 }
 
+/* ── The region ─────────────────────────────────────────────────────────────
+ *
+ * Segments and large objects are spans of whole segments carved from chunks
+ * of reserved address space (CHUNK_SEGS segments, or one span's size if that
+ * is larger), so that a new segment or large object costs no system call. A
+ * freed span joins its free neighbours and waits, by its length, in one of
+ * NBINS bins: bin i holds spans of i + 1 segments, the last bin every span
+ * of NBINS segments or more. There are two sets of bins: spans whose memory
+ * is held, which are taken first, and spans given back or never used, so
+ * that memory given back stays given back while held memory will do.
+ * seg_trim gives the memory of free spans back to the system (madvise: the
+ * address range stays reserved) and unmaps chunks that are wholly free and
+ * given back. All under seg_lock.
+ *
+ * A free span's first `touched` segments may hold memory and bytes other
+ * than zero; the rest has never been used (a chunk is carved from its
+ * start) and is neither cleared nor given back. Joining keeps that only
+ * when the untouched part is at the end, and counts the rest as touched.
+ *
+ * chunk->edge[i] is the free span whose first or last segment is i, or NULL:
+ * set by span_link, cleared by span_unlink, so a span being freed finds its
+ * free neighbours in two loads. Span records are malloc memory: the
+ * collector frees segments only after threads run again (seg.h). */
+
+#define CHUNK_SEGS 1024                          /* 64 MB */
+#define NBINS      64
+
+typedef struct Span  Span;
+typedef struct Chunk Chunk;
+struct Chunk {
+    uintptr_t base;
+    size_t    nseg, nfree;  /* segments; segments in free spans */
+    Chunk    *next;
+    Span    **edge;         /* nseg entries */
+};
+struct Span {
+    Chunk   *chunk;
+    size_t   first, nseg;   /* in segments, first counted from chunk->base */
+    size_t   touched;       /* leading segments that may be in use or not zero */
+    uint64_t epoch;         /* seg_clock when last freed */
+    bool     committed;     /* the touched segments may hold memory */
+    bool     given_back;    /* macOS: given back with MADV_FREE_REUSABLE */
+    Span    *prev, *next;
+};
+
+static Chunk   *chunks;
+static size_t   n_chunks;
+static Span    *bins[2][NBINS];    /* [0]: committed, [1]: not */
+static uint64_t bin_mask[2];       /* bit i: bins[k][i] is not empty */
+static uint64_t seg_clock;
+static SegStats stats;
+
+static unsigned bin_of(size_t nseg) { return nseg >= NBINS ? NBINS - 1 : (unsigned)(nseg - 1); }
+
+static unsigned set_of(const Span *s) { return s->committed && s->touched ? 0 : 1; }
+
+static void span_link(Span *s) {
+    unsigned b = bin_of(s->nseg), k = set_of(s);
+    s->prev = NULL;
+    s->next = bins[k][b];
+    if (bins[k][b]) bins[k][b]->prev = s;
+    bins[k][b] = s;
+    bin_mask[k] |= (uint64_t)1 << b;
+    s->chunk->edge[s->first] = s;
+    s->chunk->edge[s->first + s->nseg - 1] = s;
+    s->chunk->nfree += s->nseg;
+    if (s->committed) stats.free_committed += s->touched * SEG_SIZE;
+}
+
+static void span_unlink(Span *s) {
+    unsigned b = bin_of(s->nseg), k = set_of(s);
+    if (s->prev) s->prev->next = s->next;
+    else bins[k][b] = s->next;
+    if (s->next) s->next->prev = s->prev;
+    if (!bins[k][b]) bin_mask[k] &= ~((uint64_t)1 << b);
+    s->chunk->edge[s->first] = NULL;
+    s->chunk->edge[s->first + s->nseg - 1] = NULL;
+    s->chunk->nfree -= s->nseg;
+    if (s->committed) stats.free_committed -= s->touched * SEG_SIZE;
+}
+
+typedef struct { Chunk *chunk; size_t first, touched; bool committed; } Taken;
+
+/* A free span of set k with at least nseg segments: the first of the
+ * smallest exact bin that fits, or the smallest that fits in the last bin. */
+static Span *span_find(unsigned k, size_t nseg) {
+    unsigned b = bin_of(nseg);
+    uint64_t m = bin_mask[k] & (~(uint64_t)0 << b);
+    if (!m) return NULL;
+    unsigned i = (unsigned)__builtin_ctzll(m);
+    if (i < NBINS - 1) return bins[k][i];
+    Span *s = NULL;
+    for (Span *x = bins[k][i]; x; x = x->next)
+        if (x->nseg >= nseg && (!s || x->nseg < s->nseg)) s = x;
+    return s;
+}
+
+/* nseg segments from a free span, one whose memory is held if there is
+ * one. The rest of the span stays free. */
+static bool span_take(size_t nseg, Taken *t) {
+    Span *s = span_find(0, nseg);
+    if (!s) s = span_find(1, nseg);
+    if (!s) return false;
+    span_unlink(s);
+#if defined(__APPLE__)
+    /* Pages given back with MADV_FREE_REUSABLE must be taken back before
+     * they are written: all of the span's at once, so that a span divided
+     * into many takes costs one call. */
+    if (s->given_back) {
+        if (s->touched) madvise((void *)(s->chunk->base + s->first * SEG_SIZE),
+                                s->touched * SEG_SIZE, MADV_FREE_REUSE);
+        s->given_back = false;
+        s->committed  = s->touched != 0;
+    }
+#endif
+    *t = (Taken){ s->chunk, s->first, s->touched < nseg ? s->touched : nseg, s->committed };
+    if (s->nseg > nseg) {
+        s->first   += nseg;
+        s->nseg    -= nseg;
+        s->touched  = s->touched > nseg ? s->touched - nseg : 0;
+        span_link(s);
+    } else {
+        free(s);
+    }
+    return true;
+}
+
+/* Make [first, first + nseg) of c free, its first `touched` segments
+ * possibly in use, joined with free neighbours. If no record can be
+ * allocated the span is lost to reuse (not unmapped). */
+static void span_put(Chunk *c, size_t first, size_t nseg, size_t touched, bool committed,
+                     bool given_back) {
+    /* A free neighbour ends just before the span or starts just after it:
+     * free spans do not overlap the span being freed. */
+    Span *l = first > 0 ? c->edge[first - 1] : NULL;
+    Span *r = first + nseg < c->nseg ? c->edge[first + nseg] : NULL;
+    uint64_t epoch = seg_clock;
+    if (l) {
+        span_unlink(l);
+        first = l->first;
+        if (touched) touched += l->nseg;        /* l's untouched end is now inside */
+        else touched = l->touched;
+        nseg += l->nseg;
+        committed |= l->committed; given_back |= l->given_back;
+    }
+    if (r) {
+        span_unlink(r);
+        if (r->touched) touched = nseg + r->touched;
+        nseg += r->nseg;
+        committed |= r->committed; given_back |= r->given_back;
+    }
+    Span *s = l ? l : r;
+    if (l && r) free(r);
+    if (!s) {
+        s = malloc(sizeof *s);
+        if (!s) return;
+    }
+    *s = (Span){ .chunk = c, .first = first, .nseg = nseg, .touched = touched, .epoch = epoch,
+                 .committed = committed && touched, .given_back = given_back };
+    span_link(s);
+}
+
+/* Reserve a chunk for at least nseg segments, as one free span. */
+static bool chunk_new(size_t nseg) {
+    if (nseg < CHUNK_SEGS) nseg = CHUNK_SEGS;
+    if (nseg > SIZE_MAX / SEG_SIZE - 1) return false;
+    size_t len = nseg * SEG_SIZE;
+    Chunk *c = calloc(1, sizeof *c);
+    Span *s = malloc(sizeof *s);
+    Span **edge = calloc(nseg, sizeof *edge);
+    void *mem = c && s && edge ? map_aligned(len) : NULL;
+    /* The table covers 48-bit addresses; a kernel with larger ones (5-level
+     * paging, 52-bit arm64) may return memory above them if asked to. */
+    if (mem && (((uintptr_t)mem + len - 1) >> SEG_ADDR_BITS)) { munmap(mem, len); mem = NULL; }
+    if (!mem) { free(c); free(s); free(edge); return false; }
+    c->base = (uintptr_t)mem;
+    c->nseg = nseg;
+    c->edge = edge;
+    c->next = chunks;
+    chunks = c;
+    n_chunks++;
+    *s = (Span){ .chunk = c, .first = 0, .nseg = nseg, .epoch = seg_clock };
+    span_link(s);
+    stats.reserved += len;
+    stats.reservations++;
+    return true;
+}
+
+/* Give the memory of a free span's touched segments back to the system.
+ * On Linux private anonymous memory then reads as zero, so the span counts
+ * as untouched; elsewhere the pages may keep their bytes until the system
+ * takes them, so they stay touched. */
+static void span_give_back(Span *s) {
+    if (!s->committed || !s->touched) return;
+    void *p = (void *)(s->chunk->base + s->first * SEG_SIZE);
+    size_t len = s->touched * SEG_SIZE;
+    span_unlink(s);
+#if defined(__APPLE__)
+    if (madvise(p, len, MADV_FREE_REUSABLE) != 0) { span_link(s); return; }
+    s->given_back = true;
+#else
+    if (madvise(p, len, MADV_DONTNEED) != 0) { span_link(s); return; }
+#endif
+    s->committed = false;
+#if defined(__linux__)
+    s->touched = 0;
+#endif
+    span_link(s);                          /* now in the other set */
+}
+
+void seg_trim(unsigned age, size_t keep) {
+    pthread_mutex_lock(&seg_lock);
+    /* span_give_back moves a span to the other set: take next first. */
+    for (unsigned b = 0; b < NBINS; b++)
+        for (Span *s = bins[0][b], *n; s; s = n) {
+            n = s->next;
+            if (seg_clock - s->epoch >= age) span_give_back(s);
+        }
+    /* Still more than keep: the largest spans first. */
+    for (unsigned b = NBINS; b-- > 0 && stats.free_committed > keep;)
+        for (Span *s = bins[0][b], *n; s && stats.free_committed > keep; s = n) {
+            n = s->next;
+            span_give_back(s);
+        }
+    /* Unmap chunks wholly free and given back; one of the standard size
+     * stays, so that a program that frees all and starts again does not
+     * map again. */
+    for (Chunk **pp = &chunks; *pp;) {
+        Chunk *c = *pp;
+        Span *s = c->edge[0];
+        if (!s || s->first != 0 || s->nseg != c->nseg || (s->committed && s->touched) ||
+            (c->nseg == CHUNK_SEGS && n_chunks == 1)) {
+            pp = &c->next;
+            continue;
+        }
+        span_unlink(s);
+        free(s);
+        *pp = c->next;
+        n_chunks--;
+        stats.reserved -= c->nseg * SEG_SIZE;
+        munmap((void *)c->base, c->nseg * SEG_SIZE);
+        free(c->edge);
+        free(c);
+    }
+    pthread_mutex_unlock(&seg_lock);
+}
+
+void seg_tick(void) {
+    pthread_mutex_lock(&seg_lock);
+    seg_clock++;
+    pthread_mutex_unlock(&seg_lock);
+}
+
+void seg_stats(SegStats *out) {
+    pthread_mutex_lock(&seg_lock);
+    *out = stats;
+    pthread_mutex_unlock(&seg_lock);
+}
+
 /* ── Segments ───────────────────────────────────────────────────────────── */
 
 static SegDesc *seg_new(SegKind kind, size_t span, size_t obj_size, unsigned cls) {
     if (!seg_ok) return NULL;                     /* seg_init not done, or failed */
+    if (span / SEG_SIZE > SIZE_MAX / SEG_SIZE - 1) return NULL;
     SegDesc *d = calloc(1, sizeof *d);
     if (!d) return NULL;
-    void *mem = map_aligned(span);
-    if (!mem) { free(d); return NULL; }
-    /* The table covers 48-bit addresses; a kernel with larger ones (5-level
-     * paging, 52-bit arm64) may return memory above them if asked to. */
-    if (((uintptr_t)mem + span - 1) >> SEG_ADDR_BITS) { munmap(mem, span); free(d); return NULL; }
-    d->base     = (uintptr_t)mem;
+    size_t nseg = span / SEG_SIZE;
+    Taken t;
+    pthread_mutex_lock(&seg_lock);
+    bool ok = span_take(nseg, &t) || (chunk_new(nseg) && span_take(nseg, &t));
+    pthread_mutex_unlock(&seg_lock);
+    if (!ok) { free(d); return NULL; }
+    /* Filled in before the table shows it: seg_lookup takes no lock. */
+    d->base     = t.chunk->base + t.first * SEG_SIZE;
     d->span     = span;
     d->obj_size = obj_size;
     d->kind     = (uint8_t)kind;
     d->cls      = (uint8_t)cls;
+    d->fresh    = !t.committed || t.touched < nseg;
+    d->chunk    = t.chunk;
     if (cls == SEG_CLASS_LARGE) {
         d->nobj = 1;
         bm_set(d->alloc, 0);
     } else {
         seg_reset_small(d, kind, cls);
     }
+    if (t.touched && cls == SEG_CLASS_LARGE && kind != SEG_ATOMIC && kind != SEG_FLONUM) {
+        size_t dirty = t.touched * SEG_SIZE;
+        memset((void *)d->base, 0, obj_size < dirty ? obj_size : dirty);
+    }
     pthread_mutex_lock(&seg_lock);
-    bool ok = table_reserve(d->base, span);
-    if (ok) table_set(d->base, span, d);
+    ok = table_reserve(d->base, span);
+    if (ok) {
+        table_set(d->base, span, d);
+        stats.in_use += span;
+    } else {
+        span_put(t.chunk, t.first, nseg, t.touched, t.committed, false);
+    }
     pthread_mutex_unlock(&seg_lock);
-    if (!ok) { munmap(mem, span); free(d); return NULL; }
+    if (!ok) { free(d); return NULL; }
     return d;
 }
 
@@ -195,10 +468,12 @@ SegDesc *seg_new_large(SegKind kind, size_t n) {
 
 void seg_free(SegDesc *d) {
     if (!d) return;
+    Chunk *c = d->chunk;
     pthread_mutex_lock(&seg_lock);
     table_set(d->base, d->span, NULL);
+    span_put(c, (d->base - c->base) / SEG_SIZE, d->span / SEG_SIZE, d->span / SEG_SIZE, true, false);
+    stats.in_use -= d->span;
     pthread_mutex_unlock(&seg_lock);
-    munmap((void *)d->base, d->span);
     free(d);
 }
 

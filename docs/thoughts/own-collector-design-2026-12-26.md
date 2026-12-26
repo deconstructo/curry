@@ -152,7 +152,7 @@ As in the draft (sections 5.4, 5.6 and 6 there), plus:
   - each thread's allocation context.
 
   Thread-local storage is still not scanned, as with Boehm. The existing rule in `gc.h` stays.
-- **Large objects** are marked like others. They are freed at the end of a collection if not marked (`munmap`, or kept in a small cache of mappings). Boehm's large-object path is where the intermittent hang #798 happens. That code is not used under this collector, but #798's cause is not known, so this note claims no fix until `bench_wide` has run cleanly many times.
+- **Large objects** are marked like others. They are freed at the end of a collection if not marked. (Since 2026-12-26, branch `gc/large-region`: segments and large objects are spans carved from 64 MB chunks of reserved address space; a freed span joins its free neighbours and is reused, and free memory is given back with `madvise` after 4 collections unused, or when more is free than the next cycles are likely to need. Before that, each large object had a mapping of its own, and dead mappings were kept in a cache for reuse at the same size.) Boehm's large-object path is where the intermittent hang #798 happens. That code is not used under this collector, but #798's cause is not known, so this note claims no fix until `bench_wide` has run cleanly many times.
 - **The write barrier stays a plain store** in step 3. There is no generation and no concurrent marking yet. The audit's work starts to matter in 2.x.
 
 ## 7. Statistics, settings, debug modes
