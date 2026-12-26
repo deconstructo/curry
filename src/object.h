@@ -148,7 +148,14 @@ static inline __attribute__((always_inline)) uint32_t vtype(val_t v) {
 
 /* Type predicates. Pairs, flonums and bytecode closures are told by the
  * tag alone, with no load. */
-#define vis_type(v,t)   (vis_ptr(v) && vtype(v) == (uint32_t)(t))
+/* For a type with a header (every type but the three tagged kinds, whose
+ * own tests follow), vis_type is the old cost: a bit test and one load.
+ * The conditional folds away when t is a constant. */
+#define vis_hdr_type(v,t) (vis_hdrptr(v) && ((Hdr *)(uintptr_t)(v))->type == (uint32_t)(t))
+#define vis_type(v,t)   ((uint32_t)(t) == T_PAIR      ? vptag(v) == VPTAG_PAIR : \
+                         (uint32_t)(t) == T_FLONUM    ? vptag(v) == VPTAG_FLO  : \
+                         (uint32_t)(t) == T_BCCLOSURE ? vptag(v) == VPTAG_BCC  : \
+                         vis_hdr_type(v, t))
 #define vis_pair(v)     (vptag(v) == VPTAG_PAIR)
 #define vis_vector(v)   vis_type(v, T_VECTOR)
 #define vis_string(v)   vis_type(v, T_STRING)
