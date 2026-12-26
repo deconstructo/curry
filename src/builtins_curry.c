@@ -587,7 +587,6 @@ static val_t prim_grad(int ac, val_t *av, void *ud) {
         val_t v = vcar(vars);
         if (!vis_symvar(v)) scm_raise(V_FALSE, "grad: vars must be a list of symbolic variables");
         Pair *cell = CURRY_NEW_PAIR();
-        cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         GC_WB(cell, car, sx_simplify(sx_diff(f, v)));
         GC_WB(cell, cdr, V_NIL);
         gc_wb_slot(tail_ptr, vptr(cell)); tail_ptr = &cell->cdr;
@@ -653,7 +652,6 @@ static val_t prim_vec_laplacian(int ac, val_t *av, void *ud) {
         val_t fivars[2] = {fi, vars};
         val_t lfi = prim_laplacian(2, fivars, NULL);
         Pair *cell = CURRY_NEW_PAIR();
-        cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = lfi; cell->cdr = V_NIL;
         gc_wb_slot(tail_ptr, vptr(cell)); tail_ptr = &cell->cdr;
         F = vcdr(F);
@@ -1124,7 +1122,6 @@ static val_t prim_sym_fn(int ac, val_t *av, void *ud) {
     val_t *tail  = &params;
     for (int i = 1; i < ac; i++) {
         Pair *cell = CURRY_NEW_PAIR();
-        cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         cell->car = av[i]; cell->cdr = V_NIL;
         gc_wb_slot(tail, vptr(cell)); tail = &cell->cdr;
     }
@@ -2084,7 +2081,7 @@ val_t type_of_val(val_t v) {
         [T_TYPEDVEC] = "typed-vector",
         [T_SYNTAX_OBJ] = "syntax-object",
     };
-    uint32_t t = vunptr(Hdr, v)->type;
+    uint32_t t = vtype(v);
     const char *nm = (t < sizeof(names)/sizeof(names[0]) && names[t]) ? names[t] : "unknown";
     return sym_intern_cstr(nm);
 }

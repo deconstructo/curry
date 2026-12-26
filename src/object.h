@@ -114,19 +114,43 @@ static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
 _Static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
 #endif
 
-/* Get the type of a heap value (0 if not a heap pointer) */
+#ifdef __cplusplus
+#define CURRY_C_DECL extern "C"
+#else
+#define CURRY_C_DECL
+#endif
+#ifndef NDEBUG
+CURRY_C_DECL void curry_bad_header_value(val_t v, uint32_t type);   /* builtins.c; aborts */
+#endif
+
+/* Get the type of a heap value (0 if not a heap pointer). Pairs and
+ * flonums have no header: their tag says what they are (value.h). */
 static inline uint32_t vtype(val_t v) {
     if (!vis_ptr(v)) return 0;
-    return ((Hdr *)(uintptr_t)v)->type;
+    switch (vptag(v)) {
+    case VPTAG_PAIR: return T_PAIR;
+    case VPTAG_FLO:  return T_FLONUM;
+    case VPTAG_BCC:  return T_BCCLOSURE;
+    default: {
+        uint32_t t = ((Hdr *)(uintptr_t)v)->type;
+#ifndef NDEBUG
+        /* A bytecode closure reached through an untagged value: a pointer
+         * was turned into a value without its tag (vptr from void *). */
+        if (t == T_BCCLOSURE) curry_bad_header_value(v, t);
+#endif
+        return t;
+    }
+    }
 }
 
-/* Type predicates */
+/* Type predicates. Pairs, flonums and bytecode closures are told by the
+ * tag alone, with no load. */
 #define vis_type(v,t)   (vis_ptr(v) && vtype(v) == (uint32_t)(t))
-#define vis_pair(v)     vis_type(v, T_PAIR)
+#define vis_pair(v)     (vptag(v) == VPTAG_PAIR)
 #define vis_vector(v)   vis_type(v, T_VECTOR)
 #define vis_string(v)   vis_type(v, T_STRING)
 #define vis_symbol(v)   vis_type(v, T_SYMBOL)
-#define vis_flonum(v)   vis_type(v, T_FLONUM)
+#define vis_flonum(v)   (vptag(v) == VPTAG_FLO)
 #define vis_bignum(v)   vis_type(v, T_BIGNUM)
 #define vis_rational(v) vis_type(v, T_RATIONAL)
 #define vis_complex(v)  vis_type(v, T_COMPLEX)
@@ -187,8 +211,8 @@ static inline uint32_t vtype(val_t v) {
 
 /* ---- Concrete heap types ---- */
 
+/* A pair has no header; its value carries VPTAG_PAIR. */
 typedef struct {
-    Hdr    hdr;
     val_t  car;
     val_t  cdr;
 } Pair;
@@ -303,8 +327,9 @@ typedef struct {
     char     data[];  /* UTF-8, NUL-terminated */
 } Symbol;
 
+/* A flonum has no header; its value carries VPTAG_FLO. 8 bytes, in a
+ * 16-byte slot of a flonum segment. */
 typedef struct {
-    Hdr    hdr;
     double value;
 } Flonum;
 
@@ -1007,12 +1032,47 @@ static inline double *tensor_data(Tensor *t) {
     return (double *)((char *)t + tensor_data_offset(t->ndim));
 }
 
+/* ---- From a pointer to a value ----
+ * vptr tags by the pointer's static type: Pair *, Flonum * and
+ * BcClosure * get their tag, anything else (an object with a header)
+ * none. A pair or flonum must therefore never reach vptr as void * or
+ * Hdr *; Debug builds check the segment kind there, and vtype checks for
+ * an untagged bytecode closure. */
+typedef struct BcClosure BcClosure;     /* vm.h */
+CURRY_C_DECL bool gc_is_headerless(const void *p);  /* gc/own_heap.c: a pair or flonum segment */
+#ifndef NDEBUG
+CURRY_C_DECL void curry_bad_vptr(const void *p);    /* builtins.c; aborts */
+#endif
+static inline val_t vptr_pair(const Pair *p)       { return (val_t)(uintptr_t)p + VPTAG_PAIR; }
+static inline val_t vptr_flo(const Flonum *p)      { return (val_t)(uintptr_t)p + VPTAG_FLO; }
+static inline val_t vptr_bcclo(const BcClosure *p) { return (val_t)(uintptr_t)p + VPTAG_BCC; }
+static inline val_t vptr_hdr(const void *p) {
+#ifndef NDEBUG
+    if (p && gc_is_headerless(p)) curry_bad_vptr(p);
+#endif
+    return (val_t)(uintptr_t)p;
+}
+#undef vptr
+#ifdef __cplusplus
+static inline val_t curry_vptr(const Pair *p)      { return vptr_pair(p); }
+static inline val_t curry_vptr(const Flonum *p)    { return vptr_flo(p); }
+static inline val_t curry_vptr(const BcClosure *p) { return vptr_bcclo(p); }
+static inline val_t curry_vptr(const void *p)      { return vptr_hdr(p); }
+#define vptr(p) curry_vptr(p)
+#else
+#define vptr(p) _Generic((p),                                   \
+    Pair *: vptr_pair,           const Pair *: vptr_pair,       \
+    Flonum *: vptr_flo,          const Flonum *: vptr_flo,      \
+    BcClosure *: vptr_bcclo,     const BcClosure *: vptr_bcclo, \
+    default: vptr_hdr)(p)
+#endif
+
 /* ---- Convenience casts ---- */
-#define as_pair(v)    vunptr(Pair,       v)
+#define as_pair(v)    ((Pair *)(uintptr_t)((v) - VPTAG_PAIR))
 #define as_vec(v)     vunptr(Vector,     v)
 #define as_str(v)     vunptr(String,     v)
 #define as_sym(v)     vunptr(Symbol,     v)
-#define as_flo(v)     vunptr(Flonum,     v)
+#define as_flo(v)     ((Flonum *)(uintptr_t)((v) - VPTAG_FLO))
 #define as_big(v)     vunptr(Bignum,     v)
 #define as_rat(v)     vunptr(Rational,   v)
 #define as_cpx(v)     vunptr(Complex,    v)

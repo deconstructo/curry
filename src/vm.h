@@ -35,16 +35,16 @@
  * and a closure never changes after OP_CLOSURE (and OP_FIX_FREE) made it.
  * Distinct from the tree-walker's Closure (object.h T_CLOSURE=13).
  */
-typedef struct {
-    Hdr      hdr;         /* T_BCCLOSURE                                 */
+struct BcClosure {
+    Hdr      hdr;         /* T_BCCLOSURE; its value carries VPTAG_BCC     */
     Chunk   *chunk;
     int      upval_count; /* the number of captured values               */
     val_t    jit_val;     /* V_VOID until compiled; T_JITCLOSURE after   */
     val_t    free_vals[]; /* the captured values                         */
-} BcClosure;
+};   /* typedef in object.h */
 
-#define vis_bcclosure(v)  vis_type(v, T_BCCLOSURE)
-#define as_bcclosure(v)   vunptr(BcClosure, v)
+#define vis_bcclosure(v)  (vptag(v) == VPTAG_BCC)
+#define as_bcclosure(v)   ((BcClosure *)(uintptr_t)((v) - VPTAG_BCC))
 
 /*
  * Call frame — one activation record on the call stack.

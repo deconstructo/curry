@@ -800,7 +800,6 @@ static val_t read_label(val_t port, int first_digit) {
     MapSlot *slot = map_slot(&t->map, n + 1, &added);
     if (!added) read_error("datum label defined twice");
     Pair *ph = CURRY_NEW_PAIR();
-    ph->hdr.type = T_PAIR; ph->hdr.flags = 0;
     ph->car = LABEL_MARK; ph->cdr = V_UNDEF;
     slot->val = vptr(ph);      /* slot is not used again: the map may grow */
     as_port(port)->flags |= PORT_HAS_LABELS;
@@ -1043,10 +1042,8 @@ static val_t wrap1(val_t sym, val_t v) {
     datum_or_error(v, "expected a datum after a quote prefix");
     if (vis_eof(v)) read_error("expected a datum after a quote prefix");   /* ' at the end */
     Pair *inner = CURRY_NEW_PAIR();
-    inner->hdr.type = T_PAIR; inner->hdr.flags = 0;
     inner->car = v; inner->cdr = V_NIL;
     Pair *outer = CURRY_NEW_PAIR();
-    outer->hdr.type = T_PAIR; outer->hdr.flags = 0;
     outer->car = sym; outer->cdr = vptr(inner);
     return vptr(outer);
 }
@@ -1475,7 +1472,6 @@ val_t scm_read_all(val_t port) {
     val_t v;
     while (!vis_eof((v = read_top(port)))) {
         Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = v; p->cdr = head;
         head = vptr(p);
     }
@@ -1483,7 +1479,6 @@ val_t scm_read_all(val_t port) {
     val_t result = V_NIL;
     while (vis_pair(head)) {
         Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = vcar(head); p->cdr = result;
         result = vptr(p); head = vcdr(head);
     }

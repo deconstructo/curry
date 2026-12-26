@@ -89,8 +89,31 @@ typedef uintptr_t val_t;
 #define vchr(c)         (((val_t)(uint32_t)(c) << 8) | VTAG_CHR)
 #define vunchr(v)       ((uint32_t)((v) >> 8))
 
-/* ---- Heap pointer ---- */
+/* ---- Heap pointer ----
+ * Every heap object is 16-byte aligned, so a heap value has low two bits
+ * 00 (VTAG_PTR) and bits 2-3 free. They say what the object is
+ * (docs/thoughts/value-layout-2026-12-27.md, L1 = A):
+ *   0000  an object with a header (Hdr): vtype() reads its type
+ *   0100  a pair, with no header: 16 bytes, car and cdr
+ *   1000  a flonum, with no header: the double
+ *   1100  a bytecode closure (header kept), so a call needs no load to
+ *         tell it from other procedures
+ * The value of a tagged object is its address plus the tag; a constant
+ * offset folds into the load, so vcar is still one load. */
+#define VPTAG_MASK      ((val_t)0xF)
+#define VPTAG_HDR       ((val_t)0x0)
+#define VPTAG_PAIR      ((val_t)0x4)
+#define VPTAG_FLO       ((val_t)0x8)
+#define VPTAG_BCC       ((val_t)0xC)
+#define vptag(v)        ((v) & VPTAG_MASK)
+#define vis_hdrptr(v)   (vptag(v) == VPTAG_HDR && (v) != 0)
+
+/* vptr: from a pointer to an object with a header. object.h replaces this
+ * with a version that also tags pairs, flonums and bytecode closures by
+ * the pointer's type; a file that sees only value.h cannot name those. */
 #define vptr(p)         ((val_t)(uintptr_t)(p))
+/* vunptr: from a value to a pointer to an object with a header. Use
+ * as_pair, as_flo and as_bcclosure for the tagged kinds. */
 #define vunptr(T, v)    ((T *)(uintptr_t)(v))
 
 #endif /* CURRY_VALUE_H */

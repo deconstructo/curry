@@ -306,7 +306,6 @@ void mv_write(val_t v, val_t port) {
 
 static val_t mv_cons(val_t car, val_t cdr) {
     Pair *p = CURRY_NEW_PAIR();
-    p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = car; p->cdr = cdr;
     return vptr(p);
 }

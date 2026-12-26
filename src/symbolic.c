@@ -5117,7 +5117,6 @@ static val_t sx_laplace_fn(val_t fn, val_t t_var, val_t s_var) {
     while (vis_pair(old_params)) {
         val_t p = vcar(old_params);
         Pair *cell = CURRY_NEW_PAIR();
-        cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         GC_WB(cell, car, sx_same_var(p, t_var) ? s_var : p);
         GC_WB(cell, cdr, V_NIL);
         gc_wb_slot(tail, vptr(cell)); tail = &cell->cdr;
@@ -5443,7 +5442,6 @@ static val_t sx_fourier_fn(val_t fn, val_t t_var, val_t w_var) {
     while (vis_pair(old_params)) {
         val_t p = vcar(old_params);
         Pair *cell = CURRY_NEW_PAIR();
-        cell->hdr.type = T_PAIR; cell->hdr.flags = 0;
         GC_WB(cell, car, sx_same_var(p, t_var) ? w_var : p);
         GC_WB(cell, cdr, V_NIL);
         gc_wb_slot(tail, vptr(cell)); tail = &cell->cdr;

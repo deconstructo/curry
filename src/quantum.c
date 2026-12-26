@@ -172,7 +172,6 @@ val_t quantum_val(val_t q, int i) { return as_quantum(q)->data[2*i+1]; }
 
 static val_t q_cons(val_t car, val_t cdr) {
     Pair *p = CURRY_NEW_PAIR();
-    p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = car; p->cdr = cdr;
     return vptr(p);
 }

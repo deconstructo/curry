@@ -399,7 +399,8 @@ struct Emitter {
     void tail_call(int h, int argc, Value *callee) {
         auto *self_bb  = BasicBlock::Create(ctx, "tail_self", fn);
         auto *other_bb = BasicBlock::Create(ctx, "tail_other", fn);
-        Value *is_self = B.CreateICmpEQ(callee, B.CreatePtrToInt(self, i64));
+        /* self is the raw BcClosure *; callee a value, tagged VPTAG_BCC. */
+        Value *is_self = B.CreateICmpEQ(callee, B.CreateAdd(B.CreatePtrToInt(self, i64), c64(VPTAG_BCC)));
         B.CreateCondBr(is_self, self_bb, other_bb);
 
         B.SetInsertPoint(self_bb);
@@ -437,25 +438,15 @@ struct Emitter {
         return B.CreateICmpEQ(B.CreateAnd(diff, c64(VTAG_MASK)), c64(0));
     }
     Value *is_pair_val(Value *x, BasicBlock *&checked_end) {
-        /* x is a heap pointer (tag 0, not null) whose header type is T_PAIR.
-         * The header is read only when the pointer test passed. */
+        /* A pair is told by its tag alone (value.h): no load. */
         (void)checked_end;
-        auto *ptr_bb  = BasicBlock::Create(ctx, "pair_hdr", fn);
-        auto *done_bb = BasicBlock::Create(ctx, "pair_done", fn);
-        BasicBlock *from = B.GetInsertBlock();
-        Value *tag0 = B.CreateICmpEQ(B.CreateAnd(x, c64(VTAG_MASK)), c64(0));
-        Value *nz   = B.CreateICmpNE(x, c64(0));
-        B.CreateCondBr(B.CreateAnd(tag0, nz), ptr_bb, done_bb);
-        B.SetInsertPoint(ptr_bb);
-        Value *type = B.CreateLoad(i32, B.CreateIntToPtr(x, ptr));
-        Value *isp  = B.CreateICmpEQ(type, ConstantInt::get(i32, (uint64_t)T_PAIR));
-        BasicBlock *ptr_end = B.GetInsertBlock();
-        B.CreateBr(done_bb);
-        B.SetInsertPoint(done_bb);
-        PHINode *phi = B.CreatePHI(Type::getInt1Ty(ctx), 2);
-        phi->addIncoming(ConstantInt::getFalse(ctx), from);
-        phi->addIncoming(isp, ptr_end);
-        return phi;
+        return B.CreateICmpEQ(B.CreateAnd(x, c64(VPTAG_MASK)), c64(VPTAG_PAIR));
+    }
+    /* Address of a pair field from a pair value: the tag folds into the
+     * offset. */
+    Value *pair_field(Value *x, uint64_t off) {
+        return B.CreateGEP(Type::getInt8Ty(ctx), B.CreateIntToPtr(x, ptr),
+                           ConstantInt::get(i64, (int64_t)off - (int64_t)VPTAG_PAIR));
     }
     Value *tf(Value *cond) { return B.CreateSelect(cond, c64(V_TRUE), c64(V_FALSE)); }
 
@@ -524,8 +515,7 @@ struct Emitter {
 
         B.SetInsertPoint(fast_bb);
         uint64_t off = in.op == OP_CAR ? offsetof(Pair, car) : offsetof(Pair, cdr);
-        Value *field = B.CreateLoad(i64, B.CreateConstInBoundsGEP1_64(
-            Type::getInt8Ty(ctx), B.CreateIntToPtr(x, ptr), off));
+        Value *field = B.CreateLoad(i64, pair_field(x, off));
         B.CreateBr(done_bb);
 
         B.SetInsertPoint(slow_bb);
@@ -617,8 +607,7 @@ struct Emitter {
             int saved_sp_h = sp_h;
             B.CreateCondBr(isp, fast_bb, slow_bb);
             B.SetInsertPoint(fast_bb);
-            Value *field = B.CreateLoad(i64, B.CreateConstInBoundsGEP1_64(
-                Type::getInt8Ty(ctx), B.CreateIntToPtr(x, ptr), offsetof(Pair, car)));
+            Value *field = B.CreateLoad(i64, pair_field(x, offsetof(Pair, car)));
             B.CreateBr(done_bb);
             B.SetInsertPoint(slow_bb);
             set_sp(h);

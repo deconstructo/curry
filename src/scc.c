@@ -606,7 +606,6 @@ static bool read_const_body(FILE *f, val_t *out) {
     }
     case CTAG_PAIR: {
         Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = V_NIL; p->cdr = V_NIL;
         gc_wb_slot(out, vptr(p));
         /* Read car and cdr after setting *out so GC can find the pair */

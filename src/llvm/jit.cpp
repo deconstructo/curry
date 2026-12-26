@@ -190,7 +190,6 @@ static uint64_t curry_jit_list_tail(uint64_t *argv, int32_t n) {
     val_t lst = V_NIL;
     for (int32_t i = n - 1; i >= 0; i--) {
         Pair *p = CURRY_NEW_PAIR();
-        p->hdr.type = T_PAIR; p->hdr.flags = 0;
         p->car = (val_t)argv[i]; p->cdr = lst;
         lst = vptr(p);
     }
