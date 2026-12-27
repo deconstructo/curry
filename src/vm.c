@@ -289,7 +289,20 @@ val_t vm_capture_backtrace(void) {
  * used part of every live VM: [stack, sp + VM_GC_SLACK) and
  * [frames, frames + frame_count + 1). The slack covers a value written
  * just above sp by a thread that was stopped before incrementing sp (that
- * value is normally also in a register, but this costs nothing). The
+ * value is normally also in a register), and native code, which lets sp
+ * lag its pushes by up to 8 slots (src/llvm/bcjit.cpp, MAX_SP_LAG).
+ *
+ * The thread that runs the collection gets no slack (#961). It is inside
+ * a call (an allocation, or (gc)), and every path to such a call has
+ * stored sp first: the interpreter's pushes are *sp++ = v with no call
+ * between, native code stores sp exactly (set_sp) before each helper it
+ * calls, and bcjit_enter raises sp past the arguments it copies before it
+ * binds them. The slots above its sp hold only what returned frames left
+ * there: scanning them kept a dead call's data alive (35 MB of lists after
+ * a list-heavy call at the top level), and each later collection marked
+ * it again. Other threads, stopped anywhere, keep the slack. A collection
+ * runs on the thread that started it (src/gc/own_mark.c, collect), so
+ * that thread's VM is the thread-local vm here. The
  * registry of live VMs is a list changed only under Boehm's allocation
  * lock, which collections also hold, so the callback needs no lock of its
  * own (it must not take one: a stopped thread could hold it).
@@ -302,7 +315,7 @@ static void vm_push_roots(void) {
     for (VM *v = g_vm_list; v; v = v->gc_next) {
         /* Scan up to the mapped room, relaxed or not: a landing that ends the
          * relaxation too early must not hide live slots from the collector. */
-        val_t *top = v->sp + VM_GC_SLACK;
+        val_t *top = v == vm ? v->sp : v->sp + VM_GC_SLACK;   /* see above */
         val_t *cap = v->stack + v->stack_soft + VM_RELAX_SLOTS + VM_STACK_GUARD;
         if (top > cap) top = cap;
         if (v->sp >= v->stack) gc_push_range(v->stack, top);
