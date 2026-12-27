@@ -87,6 +87,9 @@ static ScopeSet *sset_node(Scope *sc, ScopeSet *rest) {
     SetMemo *nm = (SetMemo *)gc_alloc(sizeof(SetMemo));
     nm->sc = sc;
     nm->set = s;
+    /* The memo keeps the last child alive, and that child its own: a set
+     * keeps at most one chain of later sets, as deep as the nesting that
+     * made them, until a new child replaces it. */
     /* A pointer store into an older object. gc.h's pointer barrier is a
      * plain store; atomic here, as other threads read it without the lock. */
     __atomic_store_n(&rest->memo, nm, __ATOMIC_RELEASE);
@@ -281,7 +284,7 @@ ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out) {
     if (only_root) {
         /* Every binding of sym has the set {root}: one candidate at most, and
          * it applies if root is a member (the oldest one, so set->min). */
-        bool member = set->n && (set->min == root_scope || sset_has(set, root_scope));
+        bool member = set->n && set->min == root_scope;   /* root is the oldest scope (scope.h) */
         if (member) scan_scope(sset_at(set, 1), sym, &best);   /* the tail {root} */
     } else {
         /* Pass 1: the largest candidate set. A candidate found at p has at

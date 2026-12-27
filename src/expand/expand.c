@@ -474,7 +474,7 @@ static void bind_plain(val_t id) {
  * gives each library its scope). In a body a macro shadows the form, as
  * the compiler's local macros do. */
 static void bind_macro(val_t id) {
-    if (as_stx(id)->scopes == g_top_set && vis_fixnum(resolve(id))) return;
+    if (sset_equal(as_stx(id)->scopes, g_top_set) && vis_fixnum(resolve(id))) return;
     scope_bind(id_sym(id), as_stx(id)->scopes, scm_cons(S_DEFINE_SYNTAX, id_sym(id)));
 }
 
