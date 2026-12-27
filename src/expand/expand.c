@@ -1944,8 +1944,6 @@ static void init_syntax_case(void) {
 
 /* ---- For the syntax procedures of syntax_case.c ---- */
 
-/* Any run-time data (it may be circular): only data holding syntax objects
- * is rebuilt, and a cycle in such data is refused first. */
 /* A copy of the pairs and vectors of x (finite: checked), sharing kept
  * (memo: old -> new), syntax objects and other data as they are. The
  * syntax procedures give and take copies, so that user code never holds,
@@ -1985,8 +1983,6 @@ static val_t copied(val_t x) {
     return vis_pair(x) || vis_vector(x) ? copy_tree(x, hash_make(SET_CMP_EQ)) : x;
 }
 
-/* Any run-time data (it may be circular): only data holding syntax objects
- * is rebuilt, and a cycle in such data is refused first. */
 /* x with every syntax object replaced by its datum, as a copy (see
  * copy_tree), each node once (memo), so shared structure costs its size. */
 static val_t strip_copy(val_t x, val_t memo) {
@@ -2030,6 +2026,8 @@ done:
     return head;
 }
 
+/* Any run-time data (it may be circular): only data holding syntax objects
+ * is rebuilt, and a cycle in such data is refused first. */
 val_t expand_syntax_to_datum(val_t v) {
     if (vis_stx(v) && !vis_pair(as_stx(v)->datum) && !vis_vector(as_stx(v)->datum) && !vis_stx(as_stx(v)->datum))
         return as_stx(v)->datum;   /* an identifier or a constant */
