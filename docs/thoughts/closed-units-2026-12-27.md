@@ -1,6 +1,6 @@
 # Step 1: closed compilation units, in detail
 
-Status: **draft, decisions open** (section 7). Nothing in the code has changed. This is step 1 of `architecture-direction-2026-12-20.md` (weak point W1), and phase 2, item 2 of `core-rebuild-2026-12-25.md`. The redefinition rule was decided on 2026-12-22 (the Chez rule: a redefinition is allowed and takes effect only in code compiled after it). This note fixes the rest before any code is written.
+Status: **decided 2026-12-27** (section 7: C1 = A, C2 = A, C3 = A, C4 = B). Nothing in the code has changed. Step 1 waits for the new expander (D3). This is step 1 of `architecture-direction-2026-12-20.md` (weak point W1), and phase 2, item 2 of `core-rebuild-2026-12-25.md`. The redefinition rule was decided on 2026-12-22 (the Chez rule: a redefinition is allowed and takes effect only in code compiled after it). This note fixes the rest before any code is written.
 
 Measurements are from `pre-2.0` at 1edbb36e (after #973), Release with LLVM and FFI, own collector, on the internal disk.
 
@@ -121,6 +121,12 @@ Actors share `GLOBAL_ENV`. A cell's value is one word: a load or store is one re
 
 A cell cannot be written into a file. A global reference is written as (environment, name). The loader resolves it to a cell when it loads the file, in the same way as the compiler does. The known flag and open-coding decisions are recorded in the bytecode itself (`OP_CALL_KNOWN`, `OP_ADD`), and they depend only on the unit and the core, both covered by the cache key. The format version goes up (allowed on `pre-2.0`).
 
+### 3.8 What this removes, and what it adds
+
+Removed: the per-chunk global cache and its lock; the version checks on global access; the run-time guard on each open-coded primitive; the rule that a tail call is never open-coded; the rule that library code gets no fast paths; the process-wide "arithmetic was redefined" flag, and its test on every native call; the copy of about 800 core values into each library; the Akkadian aliases as separate bindings. About 140 lines in `src/` touch these today (`vm.c`, `env.c`, `chunk.c`, `stm.c`, `runtime.c`, `bcjit.cpp`), and each has its own comments about races and stale entries.
+
+Added: one object kind (the cell), one opcode (`OP_CALL_KNOWN`), a link step when loading `.scc`, and one distinction a coder can see: a library or program is compiled as a whole; the REPL is not. Chez, Racket and R6RS make the same distinction.
+
 ## 4. What changes for a coder
 
 | Code | Today | After |
@@ -140,7 +146,7 @@ A cell cannot be written into a file. A global reference is written as (environm
 3. **Units.** Whole-unit expansion for libraries and programs (C2); the assignment analysis; known cells; `OP_CALL_KNOWN` in the VM and a direct native call in the JIT; the inliner allowed on known procedures. Expected: part of the call protocol's share (the `bcjit_call` part, about a fifth of fib's time); I will measure it, not promise it.
 4. Then step 2 (procedures compiled from the IR, arguments in registers), which removes the rest of the call protocol.
 
-Piece 1 and piece 2 do not depend on the new expander (D3), and nor does piece 3: it uses today's expander over a whole unit. So step 1 can come before D3 (decision C4).
+Piece 1 and piece 2 do not depend on the new expander (D3), and nor does piece 3: it uses today's expander over a whole unit. So step 1 could come before D3, but it comes after it (C4 = B).
 
 ## 6. Risks
 
@@ -155,19 +161,27 @@ Piece 1 and piece 2 do not depend on the new expander (D3), and nor does piece 3
 - *A. Cells (recommended).* For: one load per global, no cache, no lock, no version; R7RS semantics for imported variables; the base for open-coding and known calls. Against: every global reference site in both compilers and the VM changes; `.scc` needs a link step.
 - *B. Keep value copies and the version-checked cache; add flags beside them.* For: smaller change. Against: keeps the check on every access and the copy semantics that R7RS does not allow; open-coding still needs a guard.
 
+**Decided 2026-12-27 (Scáth): A, cells.**
+
 **C2. What is a unit.**
 - *A. Libraries and R7RS programs (a file that starts with `import`) are units; the REPL, `eval` and import-less scripts stay form by form (recommended).* For: matches R7RS, where a program and a library body are each one body; the r7rs-benchmarks are programs; a plain script keeps working exactly as now. Against: a script gets known calls only if it starts with `import`; a procedural macro in a unit cannot call a procedure defined in that same unit at expansion time (R6RS has the same rule; put the helper in a library).
 - *B. Every file is a unit.* For: known calls everywhere. Against: also changes the macro timing for plain scripts, which are the most common curry files and the place where people experiment.
 - *C. No units: guess and invalidate.* Treat a binding as known while it has been assigned only once, and throw away native code that relied on it when it changes (as JVMs do). For: no change to when macros run. Against: invalidation in a multi-threaded runtime is hard to get right; it gives no compile-time knowledge to the IR inliner and to type recovery, which step 2 needs; it is the opposite of the decided Chez direction.
+
+**Decided 2026-12-27 (Scáth): A, libraries and R7RS programs.**
 
 **C3. Assigning an imported or core binding.**
 - *A. A compile-time error everywhere, including the REPL, with a message that says to use `define` to make your own (recommended).* For: R7RS says it is an error; one rule everywhere; it can never silently do something different from what it seems to. Against: `(set! car …)` at the REPL stops working; the two `jit_bytecode_tests.scm` checks change to test the new rule.
 - *B. An error in units; at the REPL and in import-less scripts, `set!` acts as `define` (new cell, later code only).* For: the REPL stays forgiving. Against: `set!` would sometimes create a binding, and whether it does depends on where the name came from.
 - *C. A warning, then as B.* For: softer for existing code. Against: the rule is still split, and warnings get ignored.
 
+**Decided 2026-12-27 (Scáth): A, an error everywhere.**
+
 **C4. Order relative to the new expander (D3).**
 - *A. Step 1 now, on the current front end (recommended).* For: none of the pieces needs the new expander; the gains (fib −23%, libraries 2.4×) come early; the new expander will produce core forms that the same cells and units consume. Against: the global-reference code in `compiler_classic.c` changes, and is later deleted anyway.
 - *B. D3 first.* For: work in `compiler_classic.c` is not wasted. Against: D3 is still open and large; the speed-ups wait for it.
+
+**Decided 2026-12-27 (Scáth): B, D3 first.** Step 1 is built on the new expander, so the global-reference code is written once, in the path that stays. Pieces 1 to 3 of section 5 keep their order.
 
 ## 8. How to reproduce
 
