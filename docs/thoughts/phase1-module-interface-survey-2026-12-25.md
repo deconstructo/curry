@@ -76,5 +76,5 @@ Each step is behaviour-preserving and goes through the gate. After step 6, D1's 
 ## 7. Questions for Scáth
 
 - **Q1.** Section 4.2: f64vector and typedvec into the core (A), or a type registry (B)? **Decided: A.**
-- **Q2.** Section 5: profiling into `src/`; matrices registered from `src/` and `modules/math` deleted?
-- **Q3.** Should out-of-tree modules built against 1.x `curry.h` (no internal headers) keep loading in 2.0? They can, if every 1.x function keeps its meaning; the version check would accept 1.x modules that use only `curry.h`.
+- **Q2.** Section 5: profiling into `src/`; matrices registered from `src/` and `modules/math` deleted? **Matrices: decided 2026-12-27 (Scáth), yes:** the numeric tower is core, so `modules/math` goes. Profiling still open.
+- **Q3.** Should out-of-tree modules built against 1.x `curry.h` (no internal headers) keep loading in 2.0? They can, if every 1.x function keeps its meaning; the version check would accept 1.x modules that use only `curry.h`. **Decided 2026-12-27 (Scáth): no.** 2.0 gets a new interface (`module-interface-2026-12-27.md`), and the in-tree modules are ported.

@@ -1,6 +1,6 @@
 # The 2.0 C module interface
 
-Status: **draft, decisions open** (section 7). Nothing in the code has changed. Two decisions from 2026-12-27 shape this note:
+Status: **decided 2026-12-27** (section 7: M1–M4 all A). Nothing in the code has changed. Two decisions from 2026-12-27 shape this note:
 - **Q3 = no** (`phase1-module-interface-survey-2026-12-25.md`). C modules built for 1.x do not load in 2.0. 2.0 gets a new interface, and the in-tree modules are ported to it.
 - **The numeric tower is core.** Every number type (fixnums, bignums, rationals, flonums, complex numbers, quaternions, octonions, multivectors, surreals, intervals, MPFR numbers, dual numbers), the symbolic values that arithmetic hands to the CAS, matrices, tensors and numeric vectors live in `src/`. A module cannot add a number type. So `modules/math` is deleted and matrices are registered from `src/`, which answers the matrix half of Q2.
 
@@ -131,14 +131,22 @@ The test for each: the same tests pass, and its benchmark (where one exists) is 
 - *A. References (`curry_keep`/`curry_release`), and no other way to keep a value (recommended).* For: one rule; the collector need not scan module memory; leaks are counted. Against: every kept value must be released, and qt6's callbacks need a release path.
 - *B. Keep scanning module images and allow `static curry_val`; references only for `malloc`'d memory.* For: fewer changes. Against: two rules, and scanning images stays (D4.4).
 
+**Decided 2026-12-27 (Scáth): A.**
+
 **M2. Errors.**
 - *A. `curry_error` does not return, unwinding to a per-function wrapper; C++ gets an exception (recommended).* For: the 748 call sites keep their shape; destructors run in C++. Against: a C module that holds a resource across a raising call must use `curry_defer`.
 - *B. Errors as return values (`return curry_raise(...)` everywhere, a status from every helper).* For: nothing unwinds at all. Against: 748 sites, plus every helper function's signature, change; it is easy to forget to check a status.
+
+**Decided 2026-12-27 (Scáth): A.**
 
 **M3. Declaring procedures.**
 - *A. A declaration table with arity and flags (recommended).* For: arity checked once by the loader; the compiler can fold `CURRY_PURE` calls; Akkadian names in one place. Against: an init function that computes its procedure list at run time needs to build the table first.
 - *B. Keep `curry_define_fn` calls from an init function.* For: no change. Against: the loader and compiler learn nothing about the module.
 
+**Decided 2026-12-27 (Scáth): A.**
+
 **M4. FFI moves.**
 - *A. Decide each candidate when its port comes up, with its tests and a benchmark (recommended).* For: no module gets slower or loses a feature by default. Against: the final list is not known now.
 - *B. Move all the candidates in section 5.* For: fewer C modules sooner. Against: some may be slower, or need FFI features that do not exist yet.
+
+**Decided 2026-12-27 (Scáth): A.**
