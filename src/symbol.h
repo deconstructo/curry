@@ -32,6 +32,9 @@ uint32_t   sym_len(val_t sym);
  * 0x2 is SYM_DEFINED_GLOBAL (compiler.c); both are set on interned symbols as
  * the compiler meets them. */
 #define SYM_UNINTERNED 0x4u
+/* 0x8: bound by the new expander in a scope other than the top-level one
+ * (expand/scope.c); a symbol without it resolves through that scope alone. */
+#define SYM_SCOPE_BOUND 0x8u
 val_t      sym_make_uninterned(const char *name, uint32_t len);
 bool       sym_is_interned(val_t sym);
 

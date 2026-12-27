@@ -34,6 +34,9 @@
 #include "../compiler.h"
 #include "../curry_features.h"
 #include "../lang_registry.h"
+#include "../port.h"
+#include "../set.h"
+#include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +88,7 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static void init_core(void) {
     g_top = scope_new();
     g_top_set = sset_add(sset_empty(), g_top);
+    scope_set_root(g_top);
     for (int i = 0; i < N_CORE; i++)
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
 }
@@ -120,8 +124,18 @@ static ScopeSet *ops_apply(ScopeSet *set, const StxOps *o) {
 
 static bool compound(val_t d) { return vis_pair(d) || vis_vector(d); }
 
-static val_t mk(val_t datum, ScopeSet *set, uint32_t src, StxOps *ops) {
-    return stx_make_ops(datum, set, src, compound(datum) ? ops : NULL);
+/* A syntax object is "mixed" (STX_MIXED) when its datum holds syntax
+ * objects the expander put there; a datum as read holds none. Only a mixed
+ * object needs pending scope changes (they are for the syntax objects
+ * inside) or a walk to strip it: a pure one strips to its datum at once,
+ * which also keeps a circular quoted literal from being walked. */
+static bool is_mixed(const Stx *s) { return (s->hdr.flags & STX_MIXED) != 0; }
+
+static val_t mk(val_t datum, ScopeSet *set, uint32_t src, StxOps *ops, bool mixed) {
+    mixed = mixed && compound(datum);
+    val_t v = stx_make_ops(datum, set, src, mixed ? ops : NULL);
+    if (mixed) as_stx(v)->hdr.flags |= STX_MIXED;
+    return v;
 }
 
 /* v (a syntax object) with sc added, or flipped. */
@@ -129,12 +143,12 @@ static val_t stx_scope(val_t v, Scope *sc, bool flip) {
     Stx *s = as_stx(v);
     ScopeSet *set = flip ? sset_flip(s->scopes, sc) : sset_add(s->scopes, sc);
     StxOps *ops = NULL;
-    if (compound(s->datum)) {
+    if (is_mixed(s)) {
         StxOps *one = (StxOps *)gc_alloc(sizeof(StxOps) + sizeof(StxOp));
         one->n = 1; one->op[0].sc = sc; one->op[0].flip = flip;
         ops = ops_append(s->ops, one);
     }
-    return stx_make_ops(s->datum, set, s->src, ops);
+    return mk(s->datum, set, s->src, ops, is_mixed(s));
 }
 
 static val_t rev(val_t l) {
@@ -155,10 +169,10 @@ static val_t child(val_t x, const Stx *p, uint32_t src) {
     if (vis_stx(x)) {
         if (!p->ops) return x;
         Stx *c = as_stx(x);
-        return mk(c->datum, ops_apply(c->scopes, p->ops), c->src, ops_append(c->ops, p->ops));
+        return mk(c->datum, ops_apply(c->scopes, p->ops), c->src, ops_append(c->ops, p->ops), is_mixed(c));
     }
     uint32_t s = pair_src(x);
-    return mk(x, p->scopes, s ? s : src, p->ops);
+    return mk(x, p->scopes, s ? s : src, p->ops, is_mixed(p));
 }
 
 /* The elements of v (a syntax object whose datum is a pair), as a fresh
@@ -167,18 +181,24 @@ static val_t stx_list(val_t v, val_t *tail) {
     const Stx *ctx = as_stx(v);
     val_t d = ctx->datum, r = V_NIL;
     uint32_t src = ctx->src;
+    val_t slow = d;   /* a circular list in code is an error, not a hang */
+    bool step = false;
     for (;;) {
         while (vis_pair(d)) {
             uint32_t s = pair_src(d);
             if (s) src = s;
             r = scm_cons(child(vcar(d), ctx, src), r);
             d = vcdr(d);
+            if (step) slow = vcdr(slow);   /* half d's speed: they meet on a cycle */
+            step = !step;
+            if (d == slow && vis_pair(d)) scm_raise(V_FALSE, "a form is a circular list");
         }
         if (vis_nil(d)) { *tail = V_NIL; break; }
         val_t w = child(d, ctx, src);
         if (vis_pair(as_stx(w)->datum)) {   /* a list continued in a syntax object */
             ctx = as_stx(w);
             d = ctx->datum;
+            slow = d; step = false;
             continue;
         }
         if (vis_nil(as_stx(w)->datum)) { *tail = V_NIL; break; }
@@ -212,7 +232,10 @@ static bool has_stx(val_t x) {
 
 static val_t strip_raw(val_t x) {
     check_c_stack_depth("expand");
-    while (vis_stx(x)) x = as_stx(x)->datum;
+    while (vis_stx(x)) {
+        if (!is_mixed(as_stx(x))) return as_stx(x)->datum;
+        x = as_stx(x)->datum;
+    }
     if (!has_stx(x)) return x;
     if (vis_vector(x)) {
         Vector *vec = as_vec(x);
@@ -227,7 +250,7 @@ static val_t strip_raw(val_t x) {
         cars = scm_cons(strip_raw(vcar(x)), cars);
         srcs = scm_cons(vfix(pair_src(x)), srcs);
         x = vcdr(x);
-        while (vis_stx(x)) x = as_stx(x)->datum;
+        if (vis_stx(x)) break;   /* the rest is stripped as a whole, below */
     }
     val_t out = strip_raw(x);
     for (; vis_pair(cars); cars = vcdr(cars), srcs = vcdr(srcs))
@@ -236,6 +259,95 @@ static val_t strip_raw(val_t x) {
 }
 
 static val_t strip(val_t v) { return strip_raw(v); }
+
+static val_t resolve(val_t id);
+
+/* What the old expander takes as data: a macro transformer, or the operands
+ * of a use of an old-expander macro (both go when 2b moves macros here).
+ * A local of the context must still be reachable from it (#361), but the
+ * local has been renamed. So the locals it names outside quoted data are
+ * found first, and every occurrence of those, pattern and template alike
+ * (so pattern variables still match), becomes the renamed symbol. A name
+ * that appears only quoted stays as written.
+ *
+ * Read data (a pure syntax object) has one scope set throughout, so it is
+ * walked as raw data, each pair once (a shared structure stays linear, a
+ * circular one ends), and with no local to rename it is returned as it
+ * is, its sharing kept, as the old expander expects. */
+static bool memq_(val_t l, val_t x) {
+    for (; vis_pair(l); l = vcdr(l)) if (vcar(l) == x) return true;
+    return false;
+}
+
+/* The local the symbol names with these scopes, or V_FALSE. */
+static val_t local_of(val_t sym, const ScopeSet *set) {
+    val_t b;
+    if (scope_resolve(sym, set, &b) == RESOLVE_OK && vis_symbol(b) && !sym_is_interned(b)) return b;
+    return V_FALSE;
+}
+
+static void used_raw(val_t x, const ScopeSet *set, val_t *found, val_t seen) {
+    check_c_stack_depth("expand");
+    for (;;) {
+        if (vis_symbol(x)) {
+            val_t b = local_of(x, set);
+            if (b != V_FALSE && !memq_(*found, b)) *found = scm_cons(b, *found);
+            return;
+        }
+        if (vis_stx(x)) {   /* only inside a mixed object */
+            Stx *s = as_stx(x);
+            used_raw(s->datum, s->scopes, found, seen);
+            return;
+        }
+        if (vis_vector(x)) {
+            if (hash_has(seen, x)) return;
+            hash_set(seen, x, V_TRUE);
+            Vector *vec = as_vec(x);
+            for (uint32_t i = 0; i < vec->len; i++) used_raw(vec->data[i], set, found, seen);
+            return;
+        }
+        if (!vis_pair(x) || hash_has(seen, x)) return;
+        hash_set(seen, x, V_TRUE);
+        if (vcar(x) == S_QUOTE) return;
+        used_raw(vcar(x), set, found, seen);
+        x = vcdr(x);
+    }
+}
+
+static val_t rename_raw(val_t x, const ScopeSet *set, val_t found, val_t memo) {
+    check_c_stack_depth("expand");
+    if (vis_symbol(x)) {
+        val_t b = local_of(x, set);
+        return b != V_FALSE && memq_(found, b) ? b : x;
+    }
+    if (vis_stx(x)) return rename_raw(as_stx(x)->datum, as_stx(x)->scopes, found, memo);
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    val_t done = hash_ref(memo, x, V_FALSE);
+    if (done == V_VOID) scm_raise(V_FALSE, "a form is a circular list");
+    if (done != V_FALSE) return done;
+    hash_set(memo, x, V_VOID);   /* in progress */
+    val_t out;
+    if (vis_vector(x)) {
+        Vector *vec = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = rename_raw(vec->data[i], set, found, memo);
+        out = vptr(nv);
+    } else {
+        val_t a = rename_raw(vcar(x), set, found, memo);
+        out = scm_cons_src(a, rename_raw(vcdr(x), set, found, memo), pair_src(x));
+    }
+    hash_set(memo, x, out);
+    return out;
+}
+
+static val_t strip_locals(val_t v) {
+    Stx *s = as_stx(v);
+    val_t found = V_NIL;
+    used_raw(s->datum, s->scopes, &found, hash_make(SET_CMP_EQ));
+    if (vis_nil(found)) return strip(v);
+    return rename_raw(s->datum, s->scopes, found, hash_make(SET_CMP_EQ));
+}
 
 /* ---- Output lists ------------------------------------------------------ */
 
@@ -284,6 +396,7 @@ static val_t resolve_head(val_t id) {
 /* The variable id names in the output: a keyword's own name if it is one. */
 static val_t var_of(val_t id) {
     val_t b = resolve(id);
+    if (vis_pair(b)) return vcdr(b);   /* an old-expander macro: its name */
     return vis_fixnum(b) ? id_sym(id) : b;
 }
 
@@ -298,6 +411,12 @@ static val_t bind_local(val_t id) {
 /* Binds id to the global or compiler-handled name it is written as. */
 static void bind_plain(val_t id) {
     scope_bind(id_sym(id), as_stx(id)->scopes, id_sym(id));
+}
+
+/* Binds id to an old-expander macro of that name (until 2b): the binding is
+ * (define-syntax . name), so a use is passed through as data. */
+static void bind_macro(val_t id) {
+    scope_bind(id_sym(id), as_stx(id)->scopes, scm_cons(S_DEFINE_SYNTAX, id_sym(id)));
 }
 
 /* As bind_local, but an identifier equal to one already bound in the same
@@ -609,11 +728,30 @@ static val_t cond_expand_pick(val_t v, val_t items) {
 }
 
 typedef struct { val_t forms; val_t ctx; } IncludeRead;
+/* An (include "file" ...) form as read, with every name a string; its
+ * fold-case flag in *fold. */
+static bool raw_include(val_t x, bool *fold) {
+    if (!vis_pair(x) || (vcar(x) != S_INCLUDE && vcar(x) != S_INCLUDE_CI) || !vis_pair(vcdr(x)))
+        return false;
+    for (val_t p = vcdr(x); vis_pair(p); p = vcdr(p))
+        if (!vis_string(vcar(p))) return false;
+    *fold = vcar(x) == S_INCLUDE_CI;
+    return true;
+}
+
 static void include_collect(void *ud, val_t forms) {
     IncludeRead *r = ud;
     for (val_t p = forms; vis_pair(p); p = vcdr(p)) {
+        /* An include among the included forms is read now, while the
+         * reader's directory is this file's own, as the compiler does. */
+        bool fold;
+        if (raw_include(vcar(p), &fold)) {
+            for (val_t q = vcdr(vcar(p)); vis_pair(q); q = vcdr(q))
+                scm_with_included_forms(str_data(as_str(vcar(q))), fold, include_collect, r);
+            continue;
+        }
         Stx *c = as_stx(r->ctx);
-        r->forms = scm_cons(mk(vcar(p), c->scopes, pair_src(vcar(p)) ? pair_src(vcar(p)) : c->src, c->ops), r->forms);
+        r->forms = scm_cons(mk(vcar(p), c->scopes, pair_src(vcar(p)) ? pair_src(vcar(p)) : c->src, NULL, false), r->forms);
     }
 }
 
@@ -654,11 +792,11 @@ static void bind_definition(val_t f, int core) {
         return;
     }
     case K_DEFINE_SYNTAX:
+        if (is_id(target)) bind_macro(target);
+        return;
     case K_SYMBOLIC:
-        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
             if (is_id(vcar(p))) bind_plain(vcar(p));
-            if (core_forms[core].k == K_DEFINE_SYNTAX) break;
-        }
         return;
     case K_DEFINE_RECORD_TYPE: {
         /* R7RS: type name, (constructor field ...), predicate, (field accessor [modifier]) ... */
@@ -737,7 +875,6 @@ static val_t expand_core(val_t v, int core, val_t items) {
     switch (k) {
     case K_QUOTE:
     case K_RAW:
-    case K_DEFINE_SYNTAX:
     case K_SYMBOLIC:
     case K_DEFINE_RECORD_TYPE:
         return strip(v);
@@ -774,7 +911,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         Out fo = { V_NIL };
         for (val_t p = vcdr(ti); vis_pair(p); p = vcdr(p)) out_add(&fo, vcar(p), 0);
         val_t raw_formals = out_done(&fo, tt);
-        val_t lp = lambda_parts(mk(raw_formals, as_stx(target)->scopes, src_of(target), NULL), drop(items, 2));
+        val_t lp = lambda_parts(mk(raw_formals, as_stx(target)->scopes, src_of(target), NULL, true), drop(items, 2));
         if (lp == V_VOID) return strip(v);
         return form(v, core, scm_cons_src(scm_cons_src(name, vcar(lp), src_of(target)), vcdr(lp), src_of(target)));
     }
@@ -867,9 +1004,25 @@ static val_t expand_core(val_t v, int core, val_t items) {
                                           expand_body(drop(items, 2)), src_of(spec)));
     }
 
-    case K_LET_SYNTAX:
+    case K_DEFINE_SYNTAX:   /* (define-syntax name transformer): the name is plain */
+        if (n != 3 || !is_id(nth(items, 1))) return strip(v);
+        bind_macro(nth(items, 1));   /* at the top level, seen by later forms */
+        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(strip_locals(nth(items, 2)), V_NIL)));
+
+    case K_LET_SYNTAX: {
         if (n < 3) return strip(v);
-        return form(v, core, scm_cons(strip(nth(items, 1)), expand_body(drop(items, 2))));
+        val_t specs = strip_locals(nth(items, 1));
+        Scope *sc = scope_new();
+        if (is_list_stx(nth(items, 1))) {
+            val_t bt, bl = stx_list(nth(items, 1), &bt);
+            for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+                if (!is_list_stx(vcar(p))) continue;
+                val_t xt, xi = stx_list(vcar(p), &xt);
+                if (is_id(vcar(xi))) bind_macro(stx_scope(vcar(xi), sc, false));
+            }
+        }
+        return form(v, core, scm_cons(specs, expand_body(list_scope(drop(items, 2), sc))));
+    }
 
     case K_WITH_ASSUMPTIONS: {
         if (n < 3) return strip(v);
@@ -910,6 +1063,9 @@ static val_t expand_expr(val_t v) {
             if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
             return expand_core(v, (int)vunfix(b), items);
         }
+        /* a use of an old-expander macro: data to it, locals renamed */
+        if (vis_pair(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
+            return strip_locals(v);
     }
     if (!vis_nil(tail)) return strip(v);   /* a dotted call: the compiler's error */
     return expand_exprs(items);
@@ -918,5 +1074,7 @@ static val_t expand_expr(val_t v) {
 val_t expand_toplevel(val_t f) {
     pthread_once(&g_once, init_core);
     uint32_t src = pair_src(f);
-    return expand_expr(stx_make(f, g_top_set, src));
+    val_t out = expand_expr(stx_make(f, g_top_set, src));
+    if (getenv("CURRY_EXPAND_TRACE")) { scm_write(out, PORT_STDERR); fprintf(stderr, "\n"); }
+    return out;
 }

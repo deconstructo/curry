@@ -491,6 +491,18 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+/* Is name a macro of the old expander where the current form is compiled
+ * (the library being compiled, then the global environment)? The new
+ * expander passes a use of one through as data until 2b. */
+bool compiler_global_macro_p(val_t name) {
+    if (g_compile_target_env != V_VOID) {
+        val_t *slot = env_lookup_slot(g_compile_target_env, name);
+        if (slot) return vis_syntax(env_slot_load(slot));
+    }
+    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
+    return slot && vis_syntax(env_slot_load(slot));
+}
+
 /* ---- Top-level definitions that hide a form (#557) ----
  * R7RS lets a program or library define a variable with the name of a
  * syntactic keyword; from then on, in that scope, the name is a variable.
@@ -2259,14 +2271,21 @@ void compiler_check_finite_datum(val_t v, const char *what) {
     acyc_walk(&w, v);
 }
 
-val_t compiler_compile(val_t expr) {
+static val_t compile_entry(val_t expr, bool expand) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
-    if (expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
+    if (expand && expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
     CompileOne a = { expr };
     return compile_boxed(compile_one_pass, &a, expr);
 }
+
+val_t compiler_compile(val_t expr) { return compile_entry(expr, true); }
+
+/* The old expander's compile-time evaluation of a macro transformer: its
+ * syntax-rules templates are data to the old expander, not code, so the new
+ * one must not rename their variables. Goes when 2b moves macros. */
+val_t compiler_compile_unexpanded(val_t expr) { return compile_entry(expr, false); }
 
 typedef struct { val_t list; } CompileScript;
 static val_t compile_script_pass(void *arg) {

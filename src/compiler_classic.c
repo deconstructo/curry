@@ -526,7 +526,7 @@ val_t compile_time_eval(val_t expr) {
     val_t result = V_VOID;
     bool  raised = false;
     SCM_PROTECT(h, {
-        val_t cl_val  = compiler_compile(expr);
+        val_t cl_val  = compiler_compile_unexpanded(expr);
         BcClosure *cl = as_bcclosure(cl_val);
         vm_push(cl_val);
         result = vm_run(cl, 0);

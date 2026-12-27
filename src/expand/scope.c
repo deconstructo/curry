@@ -5,6 +5,7 @@
 
 #include "scope.h"
 #include "../gc.h"
+#include "../symbol.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -32,22 +33,19 @@ Scope *scope_new(void) {
     return sc;
 }
 
-/* ---- Scope sets ---- */
+/* ---- Scope sets ----
+ *
+ * A set is a chain of nodes, newest member first: node = (sc, rest), where
+ * sc has a higher id than every member of rest. Adding a scope newer than
+ * every member (the common case: a fresh scope for a body or a macro use)
+ * is one node that shares rest, so a body nested d deep costs O(1) per
+ * level, not O(d) as copying an array would (and O(d^2) memory in all).
+ * Adding an older scope or removing one below the head rebuilds the chain.
+ * The hash is the XOR of the members' mixed ids, so equal sets hash equal
+ * however they were built. */
 
-static uint32_t sset_hash_of(const ScopeSet *set) {
-    uint64_t h = 1469598103934665603ull;
-    for (uint32_t i = 0; i < set->n; i++) {
-        h ^= set->s[i]->id;
-        h *= 1099511628211ull;
-    }
-    return (uint32_t)(h ^ (h >> 32));
-}
-
-static ScopeSet *sset_alloc(uint32_t n) {
-    ScopeSet *set = (ScopeSet *)gc_alloc(sizeof(ScopeSet) + (size_t)n * sizeof(Scope *));
-    set->n = n;
-    set->hash = 0;
-    return set;
+static inline uint32_t mix_id(uint64_t id) {
+    return (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 32);
 }
 
 static ScopeSet *empty_set;   /* gc-ok: uncollectable */
@@ -56,8 +54,7 @@ static pthread_once_t empty_once = PTHREAD_ONCE_INIT;
 static void empty_init(void) {
     /* No members, so no pointers; uncollectable so the static stays valid. */
     ScopeSet *e = (ScopeSet *)gc_alloc_uncollectable(sizeof(ScopeSet));
-    e->n = 0;
-    e->hash = sset_hash_of(e);
+    e->n = 0; e->hash = 0; e->sc = NULL; e->rest = NULL; e->min = NULL;
     empty_set = e;
 }
 
@@ -66,67 +63,86 @@ ScopeSet *sset_empty(void) {
     return empty_set;
 }
 
-/* Index of sc in set, or where it would go (as a negative: -(pos+1)). */
-static long sset_find(const ScopeSet *set, const Scope *sc) {
-    uint32_t lo = 0, hi = set->n;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        uint64_t id = set->s[mid]->id;
-        if (id == sc->id) return (long)mid;
-        if (id < sc->id) lo = mid + 1; else hi = mid;
-    }
-    return -(long)lo - 1;
+/* rest plus sc, which is newer than every member of rest. */
+static ScopeSet *sset_node(Scope *sc, ScopeSet *rest) {
+    ScopeSet *s = (ScopeSet *)gc_alloc(sizeof(ScopeSet));
+    s->n = rest->n + 1;
+    s->hash = rest->hash ^ mix_id(sc->id);
+    s->sc = sc;
+    s->rest = rest;
+    s->min = rest->n ? rest->min : sc;
+    return s;
 }
 
-bool sset_has(const ScopeSet *set, const Scope *sc) { return sset_find(set, sc) >= 0; }
+bool sset_has(const ScopeSet *set, const Scope *sc) {
+    if (set->n == 0 || sc->id < set->min->id) return false;
+    if (sc == set->min || sc == set->sc) return true;   /* the oldest or newest: no walk */
+    for (const ScopeSet *p = set; p->n; p = p->rest) {
+        if (p->sc == sc) return true;
+        if (p->sc->id < sc->id) return false;
+    }
+    return false;
+}
+
+/* The set with these members (ascending ids, distinct). */
+static ScopeSet *sset_build(Scope **asc, uint32_t n) {
+    ScopeSet *s = sset_empty();
+    for (uint32_t i = 0; i < n; i++) s = sset_node(asc[i], s);
+    return s;
+}
+
+/* set's members in ascending order, sc inserted (add) or left out (!add). */
+static ScopeSet *sset_rebuild(const ScopeSet *set, Scope *sc, bool add) {
+    uint32_t n = set->n + (add ? 1 : 0);
+    Scope **asc = (Scope **)gc_alloc((size_t)(n ? n : 1) * sizeof(Scope *));
+    uint32_t k = n;
+    bool placed = !add;
+    for (const ScopeSet *p = set; p->n; p = p->rest) {
+        if (!placed && sc->id > p->sc->id) { asc[--k] = sc; placed = true; }
+        if (!add && p->sc == sc) continue;
+        asc[--k] = p->sc;
+    }
+    if (!placed) asc[--k] = sc;
+    return sset_build(asc + k, n - k);
+}
 
 ScopeSet *sset_add(ScopeSet *set, Scope *sc) {
-    long at = sset_find(set, sc);
-    if (at >= 0) return set;
-    uint32_t pos = (uint32_t)(-at - 1);
-    ScopeSet *r = sset_alloc(set->n + 1);
-    memcpy(r->s, set->s, pos * sizeof(Scope *));
-    r->s[pos] = sc;
-    memcpy(r->s + pos + 1, set->s + pos, (set->n - pos) * sizeof(Scope *));
-    r->hash = sset_hash_of(r);
-    return r;
+    if (set->n == 0 || sc->id > set->sc->id) return sset_node(sc, set);
+    if (sset_has(set, sc)) return set;
+    return sset_rebuild(set, sc, true);
 }
 
 ScopeSet *sset_remove(ScopeSet *set, Scope *sc) {
-    long at = sset_find(set, sc);
-    if (at < 0) return set;
-    uint32_t pos = (uint32_t)at;
-    if (set->n == 1) return sset_empty();
-    ScopeSet *r = sset_alloc(set->n - 1);
-    memcpy(r->s, set->s, pos * sizeof(Scope *));
-    memcpy(r->s + pos, set->s + pos + 1, (set->n - pos - 1) * sizeof(Scope *));
-    r->hash = sset_hash_of(r);
-    return r;
+    if (set->n && set->sc == sc) return set->rest;
+    if (!sset_has(set, sc)) return set;
+    return sset_rebuild(set, sc, false);
 }
 
 ScopeSet *sset_flip(ScopeSet *set, Scope *sc) {
     return sset_has(set, sc) ? sset_remove(set, sc) : sset_add(set, sc);
 }
 
-/* Both sorted by id: one merge pass. */
+/* Both newest first: one merge pass, which stops at a shared tail. */
 bool sset_subset(const ScopeSet *a, const ScopeSet *b) {
-    if (a == b) return true;
     if (a->n > b->n) return false;
-    uint32_t j = 0;
-    for (uint32_t i = 0; i < a->n; i++) {
-        uint64_t id = a->s[i]->id;
-        while (j < b->n && b->s[j]->id < id) j++;
-        if (j == b->n || b->s[j] != a->s[i]) return false;
-        j++;
+    if (a->n == 1) return sset_has(b, a->sc);   /* e.g. a binding at the top level */
+    while (a->n) {
+        if (a == b) return true;
+        if (b->n < a->n) return false;
+        if (b->sc->id > a->sc->id) { b = b->rest; continue; }
+        if (b->sc != a->sc) return false;
+        a = a->rest;
+        b = b->rest;
     }
     return true;
 }
 
 bool sset_equal(const ScopeSet *a, const ScopeSet *b) {
-    if (a == b) return true;
     if (a->n != b->n || a->hash != b->hash) return false;
-    for (uint32_t i = 0; i < a->n; i++)
-        if (a->s[i] != b->s[i]) return false;
+    for (; a->n; a = a->rest, b = b->rest) {
+        if (a == b) return true;
+        if (a->sc != b->sc) return false;
+    }
     return true;
 }
 
@@ -154,12 +170,18 @@ static void scope_rehash(Scope *sc, BindEntry **fresh, uint32_t cap) {
     sc->cap = cap;
 }
 
+static Scope *root_scope;   /* gc-ok: also expand.c's g_top, a static */
+
+void scope_set_root(Scope *root) { root_scope = root; }
+
 void scope_bind(val_t sym, ScopeSet *set, val_t binding) {
     if (set->n == 0) return;   /* see scope.h: refused */
     /* The binding lives in the set's newest scope; any member would do,
      * since resolution looks in every scope of the identifier's set, which
      * contains this set whenever the binding can apply. */
-    Scope *home = set->s[set->n - 1];
+    Scope *home = set->sc;
+    if (home != root_scope && vis_symbol(sym))   /* before the entry can be seen */
+        __atomic_fetch_or(&as_sym(sym)->hdr.flags, SYM_SCOPE_BOUND, __ATOMIC_RELEASE);
 
     /* Allocate outside the lock: a new entry, and a bigger table if one
      * may be needed. */
@@ -195,29 +217,43 @@ void scope_bind(val_t sym, ScopeSet *set, val_t binding) {
     pthread_mutex_unlock(&bind_lock);
 }
 
+/* sym's entries in sc's table that apply to set: the best so far in *best,
+ * and whether two of them conflict. */
+static void scan_scope(const Scope *sc, val_t sym, const ScopeSet *set, const BindEntry **best) {
+    if (sc->cap == 0) return;
+    for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
+        if (e->sym != sym || !sset_subset(e->set, set)) continue;
+        if (!*best || e->set->n > (*best)->set->n) *best = e;
+    }
+}
+
+static bool conflicts_in(const Scope *sc, val_t sym, const ScopeSet *set, const BindEntry *best) {
+    if (sc->cap == 0) return false;
+    for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
+        if (e->sym != sym || e == best || !sset_subset(e->set, set)) continue;
+        if (!sset_subset(e->set, best->set)) return true;
+    }
+    return false;
+}
+
 ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out) {
     const BindEntry *best = NULL;
     bool ambiguous = false;
+    bool only_root = root_scope && vis_symbol(sym) &&
+        !(__atomic_load_n(&as_sym(sym)->hdr.flags, __ATOMIC_ACQUIRE) & SYM_SCOPE_BOUND);
     pthread_mutex_lock(&bind_lock);
-    /* Pass 1: the largest candidate set. */
-    for (uint32_t i = 0; i < set->n; i++) {
-        const Scope *sc = set->s[i];
-        if (sc->cap == 0) continue;
-        for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
-            if (e->sym != sym || !sset_subset(e->set, set)) continue;
-            if (!best || e->set->n > best->set->n) best = e;
-        }
-    }
-    /* Pass 2: it must contain every other candidate. */
-    if (best) {
-        for (uint32_t i = 0; i < set->n && !ambiguous; i++) {
-            const Scope *sc = set->s[i];
-            if (sc->cap == 0) continue;
-            for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
-                if (e->sym != sym || e == best || !sset_subset(e->set, set)) continue;
-                if (!sset_subset(e->set, best->set)) { ambiguous = true; break; }
-            }
-        }
+    if (only_root) {
+        /* Every binding of sym has the set {root}: one candidate at most, and
+         * it applies if root is a member (the oldest one, so set->min). */
+        bool member = set->n && (set->min == root_scope || sset_has(set, root_scope));
+        if (member) scan_scope(root_scope, sym, set, &best);
+    } else {
+        /* Pass 1: the largest candidate set. */
+        for (const ScopeSet *p = set; p->n; p = p->rest) scan_scope(p->sc, sym, set, &best);
+        /* Pass 2: it must contain every other candidate. */
+        if (best)
+            for (const ScopeSet *p = set; p->n && !ambiguous; p = p->rest)
+                ambiguous = conflicts_in(p->sc, sym, set, best);
     }
     val_t found = best ? best->binding : V_FALSE;
     pthread_mutex_unlock(&bind_lock);
