@@ -38,13 +38,22 @@ typedef struct Scope {
 } Scope;
 
 typedef struct ScopeSet {
-    uint32_t n;
-    uint32_t hash;
-    Scope   *s[];          /* n scopes, ascending id, no duplicates */
+    uint32_t         n;      /* members */
+    uint32_t         hash;   /* the same for equal sets, however built */
+    Scope           *sc;     /* the newest member (highest id); NULL if empty */
+    struct ScopeSet *rest;   /* the other members, shared; NULL if empty */
+    Scope           *min;    /* the oldest member; NULL if empty */
+    struct ScopeSet *jump;   /* an older tail, for O(log n) access by size; the empty set's is itself */
+    struct SetMemo  *memo;   /* atomic: the last set made from this one by adding a newer scope */
 } ScopeSet;
 
 /* A fresh scope, distinct from every other. */
 Scope    *scope_new(void);
+
+/* The top-level scope (expand.c). A symbol never bound in any other scope
+ * (SYM_SCOPE_BOUND clear) resolves with one lookup in this scope's table,
+ * at any depth of nesting. Must be older than every other scope in use. */
+void      scope_set_root(Scope *root);
 
 /* The empty set (shared; it is immutable). */
 ScopeSet *sset_empty(void);
@@ -70,15 +79,27 @@ ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out);
 
 /* ---- Syntax objects ---- */
 
+/* Scope changes made to a syntax object after its children were made, not
+ * yet applied to them (Racket's lazy propagation): taking a child applies
+ * them (expand.c, stx_list). In order, oldest first. */
+typedef struct { struct Scope *sc; uint32_t flip; } StxOp;
+typedef struct StxOps { uint32_t n; StxOp op[]; } StxOps;
+
+/* hdr.flags of a syntax object: its datum holds syntax objects the expander
+ * put there (expand.c, mk). */
+#define STX_MIXED 0x1u
+
 typedef struct {
     Hdr       hdr;          /* T_STX */
     val_t     datum;        /* a symbol, a pair or vector (of syntax objects or
                                plain data), or any other datum */
     ScopeSet *scopes;
     uint32_t  src;          /* source position, as pair_src (0: none) */
+    StxOps   *ops;          /* pending for the children; NULL for none */
 } Stx;
 
 val_t stx_make(val_t datum, ScopeSet *scopes, uint32_t src);
+val_t stx_make_ops(val_t datum, ScopeSet *scopes, uint32_t src, StxOps *ops);
 #define vis_stx(v)  vis_type(v, T_STX)
 #define as_stx(v)   vunptr(Stx, v)
 

@@ -526,7 +526,7 @@ val_t compile_time_eval(val_t expr) {
     val_t result = V_VOID;
     bool  raised = false;
     SCM_PROTECT(h, {
-        val_t cl_val  = compiler_compile(expr);
+        val_t cl_val  = compiler_compile_unexpanded(expr);
         BcClosure *cl = as_bcclosure(cl_val);
         vm_push(cl_val);
         result = vm_run(cl, 0);
@@ -893,6 +893,7 @@ static void compile_begin(Compiler *c, val_t body, bool tail, int line) {
 typedef struct { Compiler *c; bool tail; int line; } IncludeCompile;
 static volatile bool g_included_file = false;
 bool compiler_included_file(void) { return g_included_file; }
+void compiler_note_included_file(void) { g_included_file = true; }
 static void include_compile_forms(void *ud, val_t forms) {
     IncludeCompile *ic = ud;
     compile_begin(ic->c, forms, ic->tail, ic->line);

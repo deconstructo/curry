@@ -28,12 +28,19 @@ typedef struct Compiler Compiler;
 
 /* Compile a single top-level expression; returns a Closure (val_t). */
 val_t compiler_compile(val_t expr);
+val_t compiler_compile_unexpanded(val_t expr);   /* without the new expander */
+bool  compiler_global_macro_p(val_t name);       /* an old-expander macro (expand.c) */
+bool  compiler_form_hidden(val_t name);          /* #557, for expand.c */
+void  compiler_note_form_defined(val_t name);    /* #557, for expand.c */
 
 /* True once any (include ...) or (include-ci ...) was compiled in this process.
  * The .scc cache is keyed on the script's own text, so code that has another
  * file's forms compiled into it must not be cached: the file could change
  * and the cache would still run the old forms. */
 bool compiler_included_file(void);
+/* The new expander read an include file (expand/expand.c): the script's
+ * .scc must not be kept, as for one the compiler included. */
+void compiler_note_included_file(void);
 
 /* Set the source name (file path, "<repl>", "<expr>", ...) stamped onto
    every chunk compiled from this point on, for use in backtraces. The

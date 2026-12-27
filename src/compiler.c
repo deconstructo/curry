@@ -86,6 +86,7 @@
 #include "sx_pattern.h"
 #include "curry_features.h"
 #include "set.h"
+#include "expand/expand.h"
 
 /* ── Compiler lifecycle ──────────────────────────────────────────────── */
 
@@ -490,6 +491,18 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+/* Is name a macro of the old expander where the current form is compiled
+ * (the library being compiled, then the global environment)? The new
+ * expander passes a use of one through as data until 2b. */
+bool compiler_global_macro_p(val_t name) {
+    if (g_compile_target_env != V_VOID) {
+        val_t *slot = env_lookup_slot(g_compile_target_env, name);
+        if (slot) return vis_syntax(env_slot_load(slot));
+    }
+    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
+    return slot && vis_syntax(env_slot_load(slot));
+}
+
 /* ---- Top-level definitions that hide a form (#557) ----
  * R7RS lets a program or library define a variable with the name of a
  * syntactic keyword; from then on, in that scope, the name is a variable.
@@ -596,6 +609,18 @@ bool compiler_global_hides_form(val_t name) {
         found = g_shadow_entries[i].env == GLOBAL_ENV && g_shadow_entries[i].name == name;
     pthread_mutex_unlock(&g_shadow_lock);
     return found;
+}
+
+/* For the new expander (expand.c), which classifies heads before the
+ * compiler sees them: does a top-level definition where the current form is
+ * compiled hide the form name? And: record one, met while expanding a
+ * script whose earlier forms are not compiled yet. */
+bool compiler_form_hidden(val_t name) {
+    return vis_symbol(name) && form_name_overridable(name) &&
+           compiler_name_defined_in(g_compile_target_env, name);
+}
+void compiler_note_form_defined(val_t name) {
+    compiler_note_defined_name(g_compile_target_env, name);
 }
 
 /* Called as a top-level (define ...) is compiled, before its value, so the
@@ -2258,13 +2283,21 @@ void compiler_check_finite_datum(val_t v, const char *what) {
     acyc_walk(&w, v);
 }
 
-val_t compiler_compile(val_t expr) {
+static val_t compile_entry(val_t expr, bool expand) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
+    if (expand && expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
     CompileOne a = { expr };
     return compile_boxed(compile_one_pass, &a, expr);
 }
+
+val_t compiler_compile(val_t expr) { return compile_entry(expr, true); }
+
+/* The old expander's compile-time evaluation of a macro transformer: its
+ * syntax-rules templates are data to the old expander, not code, so the new
+ * one must not rename their variables. Goes when 2b moves macros. */
+val_t compiler_compile_unexpanded(val_t expr) { return compile_entry(expr, false); }
 
 typedef struct { val_t list; } CompileScript;
 static val_t compile_script_pass(void *arg) {
@@ -2298,6 +2331,14 @@ static val_t compile_script_pass(void *arg) {
 
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
+    if (expand_enabled()) {   /* the new expander, form by form (C2) */
+        val_t r = V_NIL;
+        for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
+            r = scm_cons_src(expand_toplevel(vcar(p)), r, pair_src(p));
+        val_t out = V_NIL;
+        for (; vis_pair(r); r = vcdr(r)) out = scm_cons_src(vcar(r), out, pair_src(r));
+        expr_list = out;
+    }
     CompileScript a = { expr_list };
     return compile_boxed(compile_script_pass, &a, expr_list);
 }

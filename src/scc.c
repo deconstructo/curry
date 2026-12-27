@@ -34,8 +34,10 @@
 #include "gc.h"
 #include "object.h"
 #include "symbol.h"
+#include "set.h"
 #include "numeric.h"
 #include "modules.h"
+#include "expand/expand.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -93,8 +95,10 @@
  * The build ID and opcode count already refuse an older file; the number is
  * raised to record the change.
  * v19: a list of the files the script depends on, after the source hash
- * (#859; see scc.h). */
-#define SCC_FMT_VER     '\x13'   /* v8: persist Chunk.uses_local_macro (issue
+ * (#859; see scc.h).
+ * v20: CTAG_RENAMED, a local renamed by the new expander (an uninterned
+ * symbol with SYM_RENAMED): its index in the file and its name. */
+#define SCC_FMT_VER     '\x14'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -164,6 +168,7 @@
 #define CTAG_VECTOR     11
 #define CTAG_BYTEVEC    12
 #define CTAG_RECORD_TYPE 13
+#define CTAG_RENAMED    14   /* v20: a local the new expander renamed (SYM_RENAMED) */
 
 /* ── Write helpers ──────────────────────────────────────────────────────── */
 
@@ -279,6 +284,20 @@ static bool write_const_body(FILE *f, val_t v);
 /* Set when the last write was refused for an uninterned symbol, so that
  * --compile can say why (scc_refused_gensym). */
 static CURRY_THREAD_LOCAL bool scc_saw_uninterned;
+/* The new expander's renamed locals (SYM_RENAMED) in the file being written
+ * or read: symbol -> index when writing, index -> symbol when reading. Each
+ * is written as its index in order of first appearance, and its name; the
+ * reader makes one fresh uninterned symbol per index, so two locals stay
+ * distinct and every use of one stays eq?. Unlike a symbol made by gensym
+ * (refused, #975), which running code makes and may compare with a cached
+ * constant, a renamed local comes only from expanding this file, so nothing
+ * outside the file can make it, and a fresh symbol per load cannot be told
+ * apart. (Until piece 2b one can become a value: an old-expander macro that
+ * quotes an operand naming a local. It is still made by this file alone.) V_FALSE outside a write or a load. */
+static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in the frame of the write or load that set it */
+/* A raise out of a write can leave it set; every use sets it first. */
+static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;
+#define SCC_MAX_RENAMED (1u << 24)
 static bool read_const_body(FILE *f, val_t *out);
 static bool verify_chunk(const Chunk *c);
 
@@ -319,7 +338,8 @@ static int const_kind(val_t v) {
         case T_QUATERNION:  return CTAG_QUAT;
         case T_OCTONION:    return CTAG_OCT;
         case T_STRING:      return CTAG_STRING;
-        case T_SYMBOL:      return CTAG_SYMBOL;
+        case T_SYMBOL:
+            return (as_sym(v)->hdr.flags & SYM_RENAMED) ? CTAG_RENAMED : CTAG_SYMBOL;
         case T_PAIR:        return CTAG_PAIR;
         case T_VECTOR:      return CTAG_VECTOR;
         case T_BYTEVECTOR:  return CTAG_BYTEVEC;
@@ -405,6 +425,17 @@ static bool write_const_body(FILE *f, val_t v) {
          * labels. */
         if (!sym_is_interned(v)) { scc_saw_uninterned = true; return false; }
         return wstr(f, s->data, s->len);
+    }
+    case CTAG_RENAMED: {
+        Symbol *s = as_sym(v);
+        if (scc_renamed == V_FALSE) { scc_saw_uninterned = true; return false; }
+        val_t idx = hash_ref(scc_renamed, v, V_FALSE);
+        if (idx == V_FALSE) {
+            if (scc_renamed_n >= SCC_MAX_RENAMED) return false;
+            idx = vfix(scc_renamed_n++);
+            hash_set(scc_renamed, v, idx);
+        }
+        return wu32(f, (uint32_t)vunfix(idx)) && wstr(f, s->data, s->len);
     }
     case CTAG_PAIR: {
         Pair *p = as_pair(v);
@@ -612,6 +643,26 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!buf) return false;
         gc_wb_slot(out, sym_intern(buf, len));
         free(buf);
+        return true;
+    }
+    case CTAG_RENAMED: {
+        uint32_t idx, len;
+        if (!ru32(f, &idx)) return false;
+        char *buf = rstr(f, &len);
+        if (!buf) return false;
+        val_t sym = V_FALSE;
+        if (scc_renamed != V_FALSE) {
+            if (idx < scc_renamed_n) sym = hash_ref(scc_renamed, vfix(idx), V_FALSE);
+            else if (idx == scc_renamed_n && idx < SCC_MAX_RENAMED) {   /* first use: in order */
+                sym = sym_make_uninterned(buf, len);
+                __atomic_fetch_or(&as_sym(sym)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+                hash_set(scc_renamed, vfix(idx), sym);
+                scc_renamed_n++;
+            }
+        }
+        free(buf);
+        if (sym == V_FALSE) return false;
+        gc_wb_slot(out, sym);
         return true;
     }
     case CTAG_PAIR: {
@@ -1457,6 +1508,13 @@ static char *cache_path(const char *src_path) {
 /* private_file: an automatic cache, readable and writable by its owner only.
  * It holds the source's constants and lambda forms, and whoever can write it
  * decides what runs. */
+/* The build ID a file records: the compiler's sources, and which expander
+ * compiled it (CURRY_EXPANDER=new), so neither loads the other's code. The
+ * two share a file name, so switching expanders recompiles. */
+static uint64_t scc_build_id(void) {
+    return (uint64_t)CURRY_SCC_BUILD_ID ^ (expand_enabled() ? 0x9e3779b97f4a7c15ull : 0);
+}
+
 static int write_scc(const char *scc_path, uint64_t hash,
                      Chunk **chunks, int n_chunks, bool executable,
                      bool private_file) {
@@ -1480,17 +1538,22 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ok = ok && wb(f, vlen);
     ok = ok && wbytes(f, CURRY_VERSION, vlen);
 
-    ok = ok && wu64(f, (uint64_t)CURRY_SCC_BUILD_ID);
+    ok = ok && wu64(f, scc_build_id());
     ok = ok && wu32(f, (uint32_t)OP_COUNT);
 
     ok = ok && wu64(f, hash);
     ok = ok && write_deps(f, private_file);   /* #859 */
 
+    volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
+    scc_renamed = renamed;
+    scc_renamed_n = 0;
     ok = ok && wu32(f, (uint32_t)n_chunks);
     scc_saw_uninterned = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
     for (int i = 0; i < n_chunks && ok; i++)
         ok = write_chunk(f, chunks[i]);
+    scc_renamed = V_FALSE;
+    (void)renamed;
 
     ok = ok && wu32(f, SCC_SENTINEL);
 
@@ -1539,7 +1602,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     /* v17: code compiled by a binary built from other sources, or with a
      * different opcode set, is not loaded (see SCC_FMT_VER). */
     uint64_t build_id;
-    if (!ru64(f, &build_id) || build_id != (uint64_t)CURRY_SCC_BUILD_ID) goto done;
+    if (!ru64(f, &build_id) || build_id != scc_build_id()) goto done;
     uint32_t op_count;
     if (!ru32(f, &op_count) || op_count != (uint32_t)OP_COUNT) goto done;
 
@@ -1561,6 +1624,9 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     chunks = gc_alloc(n_chunks * sizeof(Chunk *));
     if (!chunks && n_chunks > 0) goto done;
 
+    volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
+    scc_renamed = renamed;
+    scc_renamed_n = 0;
     for (uint32_t i = 0; i < n_chunks; i++) {
         GC_WB_PTR_AT(chunks[i], chunk_new());
         scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
@@ -1569,6 +1635,8 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
         if (chunks[i]->upval_count != 0) { n = (int)i; goto done; }
     }
     n = (int)n_chunks;
+    scc_renamed = V_FALSE;
+    (void)renamed;
 
     uint32_t sentinel;
     if (!ru32(f, &sentinel) || sentinel != SCC_SENTINEL) goto done;
@@ -1576,6 +1644,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     ok = true;
 
 done:
+    scc_renamed = V_FALSE;   /* the table dies with this frame */
     if (!ok) { chunks = NULL; n = 0; }
     *chunks_out = chunks;
     *n_out = n;
