@@ -333,6 +333,11 @@
 (check "syntax-case on a circular list with no syntax in it" (syntax-case (vector sc-circ2) () (#(a) (car #'a))) 1)
 (check "syntax->datum on shared structure"
        (pair? (syntax->datum (datum->syntax #'here (sc-dag 40)))) #t)
+(when new-expander?   ; the old expander unfolds the sharing (exponential)
+  (check "syntax->datum on shared structure with identifiers"
+         (let ((r (syntax->datum (let loop ((n 40)) (if (= n 0) (list #'foo) (let ((s (loop (- n 1)))) (list s s)))))))
+           (eq? (car r) (cadr r)))
+         #t))
 (define sc-k (list 1))
 (set-car! sc-k sc-k)
 (check "a cycle through a car keeps its shape"

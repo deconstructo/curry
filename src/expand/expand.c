@@ -1987,10 +1987,55 @@ static val_t copied(val_t x) {
 
 /* Any run-time data (it may be circular): only data holding syntax objects
  * is rebuilt, and a cycle in such data is refused first. */
+/* x with every syntax object replaced by its datum, as a copy (see
+ * copy_tree), each node once (memo), so shared structure costs its size. */
+static val_t strip_copy(val_t x, val_t memo) {
+    check_c_stack_depth("syntax");
+    if (vis_stx(x)) {
+        val_t d = as_stx(x)->datum;
+        if (!vis_pair(d) && !vis_vector(d) && !vis_stx(d)) return d;
+        val_t had = hash_ref(memo, x, V_VOID);
+        if (had != V_VOID) return had;
+        val_t r = strip_copy(d, memo);   /* a cycle back to x passes a pair or vector of d first */
+        hash_set(memo, x, r);
+        return r;
+    }
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    val_t had = hash_ref(memo, x, V_VOID);
+    if (had != V_VOID) return had;
+    if (vis_vector(x)) {
+        Vector *vec = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+        hash_set(memo, x, vptr(nv));
+        for (uint32_t i = 0; i < vec->len; i++) gc_wb_slot(&nv->data[i], strip_copy(vec->data[i], memo));
+        return vptr(nv);
+    }
+    val_t head = V_NIL, last = V_NIL;
+    while (vis_pair(x)) {
+        val_t again = hash_ref(memo, x, V_VOID);
+        if (again != V_VOID) { x = again; goto done; }
+        val_t cell = scm_cons_src(V_FALSE, V_NIL, pair_src(x));
+        hash_set(memo, x, cell);
+        gc_wb_slot(&as_pair(cell)->car, strip_copy(vcar(x), memo));
+        if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
+        last = cell;
+        x = vcdr(x);
+    }
+    x = strip_copy(x, memo);
+done:
+    if (vis_nil(head)) return x;
+    gc_wb_slot(&as_pair(last)->cdr, x);
+    return head;
+}
+
 val_t expand_syntax_to_datum(val_t v) {
+    if (vis_stx(v) && !vis_pair(as_stx(v)->datum) && !vis_vector(as_stx(v)->datum) && !vis_stx(as_stx(v)->datum))
+        return as_stx(v)->datum;   /* an identifier or a constant */
     if (!vis_stx(v) && !has_stx_any(v)) return v;
     compiler_check_finite_datum(v, "syntax->datum");
-    return copied(strip_raw(v));
+    return strip_copy(v, hash_make(SET_CMP_EQ));
 }
 
 val_t expand_datum_to_syntax(val_t ctx, val_t d) {
