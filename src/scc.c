@@ -10,8 +10,8 @@
  *   T_QUATERNION— four doubles
  *   T_OCTONION  — eight doubles
  *   T_STRING    — uint32_t len + UTF-8 bytes
- *   T_SYMBOL    — uint32_t len + UTF-8 bytes (re-interned on load); an
- *                 uninterned one: uint32_t index in the file, then the same
+ *   T_SYMBOL    — uint32_t len + UTF-8 bytes (re-interned on load; a file
+ *                 with an uninterned symbol in its constants is not written)
  *   T_PAIR      — two recursively-tagged constants (car, cdr); from quoted lists
  *   T_VECTOR    — uint32_t len + recursively-tagged elements; from quoted vectors
  *   T_BYTEVECTOR— uint32_t len + raw bytes; from #u8(...) literals
@@ -93,10 +93,8 @@
  * The build ID and opcode count already refuse an older file; the number is
  * raised to record the change.
  * v19: a list of the files the script depends on, after the source hash
- * (#859; see scc.h).
- * v20: uninterned symbols (CTAG_USYMBOL), written with their index in the
- * file so that constants sharing one share it again after loading. */
-#define SCC_FMT_VER     '\x14'   /* v8: persist Chunk.uses_local_macro (issue
+ * (#859; see scc.h). */
+#define SCC_FMT_VER     '\x13'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -166,7 +164,6 @@
 #define CTAG_VECTOR     11
 #define CTAG_BYTEVEC    12
 #define CTAG_RECORD_TYPE 13
-#define CTAG_USYMBOL    14   /* u32 index in this file, then the name */
 
 /* ── Write helpers ──────────────────────────────────────────────────────── */
 
@@ -307,35 +304,6 @@ static bool read_const(FILE *f, val_t *out) {
     return ok;
 }
 
-/* ── Uninterned symbols ────────────────────────────────────────────────────
- * An uninterned symbol is written as its index among the uninterned symbols
- * of the file (in order of first appearance) and its name. The reader makes
- * one fresh symbol per index, so constants that shared a symbol still share
- * it, and no constant can be eq? to a symbol of another file. The table is
- * per file, reset by write_scc and load_chunks_from_file. It is malloc'd: the
- * symbols in it are also reachable from the chunks being written or read
- * (the reader stores each one into its constant as soon as it is made). */
-static CURRY_THREAD_LOCAL val_t   *scc_usyms;   /* gc-ok: each also in a chunk being written or read */
-static CURRY_THREAD_LOCAL uint32_t scc_usyms_n, scc_usyms_cap;
-
-static void scc_usyms_reset(void) {
-    free(scc_usyms);
-    scc_usyms = NULL;
-    scc_usyms_n = scc_usyms_cap = 0;
-}
-
-static bool scc_usyms_add(val_t sym) {
-    if (scc_usyms_n == scc_usyms_cap) {
-        uint32_t cap = scc_usyms_cap ? scc_usyms_cap * 2 : 16;
-        val_t *p = realloc(scc_usyms, (size_t)cap * sizeof(val_t));
-        if (!p) return false;
-        scc_usyms = p;
-        scc_usyms_cap = cap;
-    }
-    scc_usyms[scc_usyms_n++] = sym;
-    return true;
-}
-
 /* ── Classify a constant-pool value ────────────────────────────────────── */
 
 static int const_kind(val_t v) {
@@ -348,7 +316,7 @@ static int const_kind(val_t v) {
         case T_QUATERNION:  return CTAG_QUAT;
         case T_OCTONION:    return CTAG_OCT;
         case T_STRING:      return CTAG_STRING;
-        case T_SYMBOL:      return sym_is_interned(v) ? CTAG_SYMBOL : CTAG_USYMBOL;
+        case T_SYMBOL:      return CTAG_SYMBOL;
         case T_PAIR:        return CTAG_PAIR;
         case T_VECTOR:      return CTAG_VECTOR;
         case T_BYTEVECTOR:  return CTAG_BYTEVEC;
@@ -427,14 +395,13 @@ static bool write_const_body(FILE *f, val_t v) {
     }
     case CTAG_SYMBOL: {
         Symbol *s = as_sym(v);
+        /* An uninterned symbol (gensym, #975) cannot be cached: the loader
+         * would have to make a new one, and code that made the symbol when
+         * it ran makes another, so the two would no longer be eq?. The file
+         * is not written and the script runs from source, as with datum
+         * labels. */
+        if (!sym_is_interned(v)) return false;
         return wstr(f, s->data, s->len);
-    }
-    case CTAG_USYMBOL: {
-        Symbol *s = as_sym(v);
-        uint32_t i = 0;
-        while (i < scc_usyms_n && scc_usyms[i] != v) i++;   /* few per file */
-        if (i == scc_usyms_n && !scc_usyms_add(v)) return false;
-        return wu32(f, i) && wstr(f, s->data, s->len);
     }
     case CTAG_PAIR: {
         Pair *p = as_pair(v);
@@ -642,21 +609,6 @@ static bool read_const_body(FILE *f, val_t *out) {
         if (!buf) return false;
         gc_wb_slot(out, sym_intern(buf, len));
         free(buf);
-        return true;
-    }
-    case CTAG_USYMBOL: {
-        uint32_t idx, len;
-        if (!ru32(f, &idx) || idx > scc_usyms_n) return false;   /* only the next new one */
-        char *buf = rstr(f, &len);
-        if (!buf) return false;
-        val_t sym;
-        if (idx < scc_usyms_n) sym = scc_usyms[idx];
-        else {
-            sym = sym_make_uninterned(buf, len);
-            if (!scc_usyms_add(sym)) { free(buf); return false; }
-        }
-        free(buf);
-        gc_wb_slot(out, sym);
         return true;
     }
     case CTAG_PAIR: {
@@ -1533,11 +1485,9 @@ static int write_scc(const char *scc_path, uint64_t hash,
 
     ok = ok && wu32(f, (uint32_t)n_chunks);
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
-    scc_usyms_reset();
     for (int i = 0; i < n_chunks && ok; i++)
         ok = write_chunk(f, chunks[i]);
 
-    scc_usyms_reset();
     ok = ok && wu32(f, SCC_SENTINEL);
 
     if (executable)
@@ -1606,7 +1556,6 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
 
     chunks = gc_alloc(n_chunks * sizeof(Chunk *));
     if (!chunks && n_chunks > 0) goto done;
-    scc_usyms_reset();
 
     for (uint32_t i = 0; i < n_chunks; i++) {
         GC_WB_PTR_AT(chunks[i], chunk_new());
@@ -1623,7 +1572,6 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     ok = true;
 
 done:
-    scc_usyms_reset();
     if (!ok) { chunks = NULL; n = 0; }
     *chunks_out = chunks;
     *n_out = n;

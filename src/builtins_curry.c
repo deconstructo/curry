@@ -2966,7 +2966,8 @@ static val_t prim_gensym(int ac, val_t *av, void *ud) {
         while (plen > 0 && ((unsigned char)pfx[plen] & 0xC0) == 0x80) plen--;   /* UTF-8 continuation */
     }
     unsigned long n = atomic_fetch_add_explicit(&counter, 1, memory_order_relaxed);
-    int len = snprintf(buf, sizeof(buf), "%.*s%lu", (int)plen, pfx, n);
+    memcpy(buf, pfx, plen);   /* by length: a NUL in the prefix is kept */
+    int len = (int)plen + snprintf(buf + plen, sizeof(buf) - plen, "%lu", n);
     return sym_make_uninterned(buf, (uint32_t)len);
 }
 

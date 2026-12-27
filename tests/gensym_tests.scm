@@ -26,6 +26,7 @@
 (check "a string prefix" (substring (symbol->string p) 0 3) "tmp")
 (check "a symbol prefix" (substring (symbol->string (gensym 'loop)) 0 4) "loop")
 (check "a non-ASCII prefix" (substring (symbol->string (gensym "šumma")) 0 5) "šumma")
+(check "a NUL in the prefix is kept" (substring (symbol->string (gensym "a\x0;b")) 0 3) "a\x0;b")
 (check "a long prefix is cut"
        (<= (string-length (symbol->string (gensym (make-string 200 #\a)))) 90) #t)
 (check "a prefix of another type is an error"

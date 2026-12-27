@@ -146,7 +146,7 @@ static void scope_rehash(Scope *sc, BindEntry **fresh, uint32_t cap) {
             BindEntry *next = e->next;
             uint32_t b = sym_bucket(e->sym, cap);
             GC_WB_PTR(e, next, fresh[b]);
-            fresh[b] = e;   /* fresh is not published yet: no barrier */
+            GC_WB_PTR_AT(fresh[b], e);   /* fresh was allocated before the lock: other threads may have collected since */
             e = next;
         }
     }
