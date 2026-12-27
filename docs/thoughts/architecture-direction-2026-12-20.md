@@ -226,7 +226,7 @@ Libraries and top-level programs become compilation units. A binding imported in
 
 A softer version is possible: such a redefinition is allowed, but only takes effect in code compiled after it, as in Chez. Its cost is that the same name can mean two things during one run.
 
-**Decided 2026-12-22 (Scáth): follow Chez.** A redefinition is allowed and takes effect only in code compiled after it.
+**Decided 2026-12-22 (Scáth): follow Chez.** A redefinition is allowed and takes effect only in code compiled after it. The details are in `closed-units-2026-12-27.md`.
 
 ### Step 2. Compile procedures from the IR to native code (fixes W2, W3)
 
