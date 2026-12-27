@@ -320,7 +320,7 @@ struct Emitter {
 
     Type *i64, *i32, *ptr, *voidt;
     Function *fn = nullptr;
-    Value *self = nullptr, *slots = nullptr, *entry_sp = nullptr, *sp_addr = nullptr,
+    Value *self = nullptr, *vmp = nullptr, *slots = nullptr, *entry_sp = nullptr, *sp_addr = nullptr,
           *ip_addr = nullptr;
     /* vm->sp is known to be at least slots + sp_h. The collector scans the
      * VM stack only up to sp + VM_GC_SLACK (16) while native code pushes
@@ -381,7 +381,7 @@ struct Emitter {
     }
 
     void leave_and_return(Value *result) {
-        call("bcjit_leave", voidt, {ptr, ptr}, {slots, entry_sp});
+        call("bcjit_leave", voidt, {ptr, ptr}, {vmp, entry_sp});
         B.CreateRet(result);
     }
 
@@ -389,8 +389,8 @@ struct Emitter {
      * again from the first instruction. */
     void self_tail(int h, int argc) {
         set_sp(h);
-        call("bcjit_self_tail", voidt, {ptr, ptr, i32, ptr},
-             {self, slots, c32(argc), slot(h - argc)});
+        call("bcjit_self_tail", voidt, {ptr, ptr, ptr, i32, ptr},
+             {vmp, self, slots, c32(argc), slot(h - argc)});
         B.CreateBr(block[0]);
     }
 
@@ -407,8 +407,8 @@ struct Emitter {
         self_tail(h, argc);
 
         B.SetInsertPoint(other_bb);
-        Value *r = call("bcjit_call", i64, {i64, i32, ptr},
-                        {callee, c32(argc), slot(h - argc)});
+        Value *r = call("bcjit_call", i64, {ptr, i64, i32, ptr},
+                        {vmp, callee, c32(argc), slot(h - argc)});
         leave_and_return(r);
     }
 
@@ -672,8 +672,8 @@ struct Emitter {
         case OP_CALL: {
             /* [callee, arg0 .. argN-1] → [result] */
             set_sp(h);
-            Value *r = call("bcjit_call", i64, {i64, i32, ptr},
-                            {get(h - in.a - 1), c32(in.a), slot(h - in.a)});
+            Value *r = call("bcjit_call", i64, {ptr, i64, i32, ptr},
+                            {vmp, get(h - in.a - 1), c32(in.a), slot(h - in.a)});
             put(h - in.a - 1, r);
             break;
         }
@@ -682,8 +682,8 @@ struct Emitter {
              * the arguments were evaluated, as in the interpreter. */
             set_sp(h);
             Value *callee = call("bcjit_load_global", i64, {ptr, i32}, {chunk_ptr(), c32(in.a)});
-            Value *r = call("bcjit_call", i64, {i64, i32, ptr},
-                            {callee, c32(in.b), slot(h - in.b)});
+            Value *r = call("bcjit_call", i64, {ptr, i64, i32, ptr},
+                            {vmp, callee, c32(in.b), slot(h - in.b)});
             put(h - in.b, r);
             break;
         }
@@ -720,12 +720,13 @@ struct Emitter {
     }
 
     void run(const std::string &name) {
-        auto *ft = FunctionType::get(i64, {i32, ptr, ptr}, false);
+        auto *ft = FunctionType::get(i64, {i32, ptr, ptr, ptr}, false);   /* bcjit_rt.h */
         fn = Function::Create(ft, Function::ExternalLinkage, name, M);
         fn->addFnAttr(Attribute::NoUnwind);
         Value *argc = fn->getArg(0);
         Value *args = fn->getArg(1);
         self        = fn->getArg(2);
+        vmp         = fn->getArg(3);   /* VM *: passed on to the helpers */
 
         auto *entry = BasicBlock::Create(ctx, "entry", fn);
         block.assign(L.insns.size(), nullptr);
@@ -739,8 +740,8 @@ struct Emitter {
         static_assert(offsetof(BcJitFrame, sp_addr) == sizeof(void *), "BcJitFrame layout");
         static_assert(offsetof(BcJitFrame, ip_addr) == 2 * sizeof(void *), "BcJitFrame layout");
         Value *frame = B.CreateAlloca(frame_ty, nullptr, "frame");
-        slots = call("bcjit_enter", ptr, {ptr, i32, ptr, ptr, i32},
-                     {self, argc, args, frame, c32(L.max_height)});
+        slots = call("bcjit_enter", ptr, {ptr, ptr, i32, ptr, ptr, i32},
+                     {vmp, self, argc, args, frame, c32(L.max_height)});
         entry_sp = B.CreateLoad(ptr, B.CreateConstInBoundsGEP2_32(frame_ty, frame, 0, 0), "entry_sp");
         sp_addr  = B.CreateLoad(ptr, B.CreateConstInBoundsGEP2_32(frame_ty, frame, 0, 1), "sp_addr");
         ip_addr  = B.CreateLoad(ptr, B.CreateConstInBoundsGEP2_32(frame_ty, frame, 0, 2), "ip_addr");

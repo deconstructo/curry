@@ -175,6 +175,12 @@ typedef struct VM {
      * holds only its default; a call looks here first. It is here, not in a
      * thread-local variable, for the same reason as the two fields above. */
     val_t         param_bindings;
+
+    /* &g_jit_call_depth of this VM's thread. Native code is handed its VM
+     * (bcjit_rt.h) and reaches the counter through it: a thread-local
+     * variable is a function call on macOS, and the call path read three
+     * of them per call. */
+    int          *jit_depth;
 } VM;
 
 /* Per-thread VM instance — each thread must call vm_init() before use */

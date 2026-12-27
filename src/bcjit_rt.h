@@ -12,7 +12,10 @@
  * defined at the end of vm.c so they run the interpreter's own code
  * (load_global_cached, open_coded_binary2, vm_bind_args, ...), not a copy.
  *
- * Native function:  val_t fn(int32_t argc, val_t *args, BcClosure *self)
+ * Native function:  val_t fn(int32_t argc, val_t *args, BcClosure *self, VM *v)
+ * v is the VM of the running thread. The function passes it on to the
+ * helpers that need it, so the call path reads no thread-local variable
+ * (each is a function call on macOS); C callers pass `vm`.
  *
  * This is the same C signature as the source-based JIT's functions
  * (src/llvm/codegen.cpp), which take a capture array as third argument.
@@ -46,17 +49,17 @@ typedef struct {
 /* Function entry: copy the arguments to the top of the VM stack, check
  * that max_height slots fit there, push a CallFrame, check arity and build
  * the rest list (vm_bind_args). Returns the frame's slots. */
-val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
+val_t *bcjit_enter(VM *v, BcClosure *self, int32_t argc, val_t *args,
                    BcJitFrame *out, int32_t max_height);
 
 /* Function exit: pop the CallFrame, put vm->sp back where it was at
  * entry. */
-void bcjit_leave(val_t *slots, val_t *entry_sp);
+void bcjit_leave(VM *v, val_t *entry_sp);
 
 /* Tail call to the function itself: what OP_SELF_TAIL_CALL does. Moves the
  * argc values at new_args to slots[0..], rebinds them, polls for an
  * interrupt. The native code then jumps to its first instruction. */
-void bcjit_self_tail(BcClosure *self, val_t *slots, int32_t argc, val_t *new_args);
+void bcjit_self_tail(VM *v, BcClosure *self, val_t *slots, int32_t argc, val_t *new_args);
 
 /* Backward jump: the interpreter's between-instructions interrupt check. */
 void bcjit_poll(void);
@@ -75,7 +78,7 @@ void  bcjit_box_local(val_t *slot);
 void  bcjit_box_set(val_t box, val_t v);
 val_t bcjit_unbox_slow(val_t x);   /* UNBOX of a non-box: raises */
 
-val_t bcjit_call(val_t callee, int32_t argc, val_t *args);
+val_t bcjit_call(VM *v, val_t callee, int32_t argc, val_t *args);
 
 /* OP_CLOSURE at code offset pc (the opcode byte). */
 val_t bcjit_closure(BcClosure *self, val_t *slots, int32_t pc);
@@ -92,14 +95,20 @@ void  bcjit_fix_free(val_t *slots, int32_t t, int32_t i, int32_t s);
  * T_JITCLOSURE). Used by every call site: vm.c's call opcodes and
  * apply_arr. */
 static inline val_t jit_invoke(BcClosure *cl, int argc, val_t *args) {
-    typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
     JitClosure *jc = as_jitclos(cl->jit_val);
-    uint64_t *third = (jc->hdr.flags & JITC_BYTECODE) ? (uint64_t *)cl
-                                                      : (uint64_t *)jc->caps;
-    g_jit_call_depth++;
-    val_t r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))((int32_t)argc,
-                                                            (uint64_t *)args, third);
-    g_jit_call_depth--;
+    VM *v = vm;
+    val_t r;
+    (*v->jit_depth)++;
+    if (jc->hdr.flags & JITC_BYTECODE) {
+        typedef uint64_t (*bc_fn_t)(int32_t, uint64_t *, uint64_t *, VM *);
+        r = (val_t)((bc_fn_t)gc_reveal_pointer(jc->fn))((int32_t)argc, (uint64_t *)args,
+                                                         (uint64_t *)cl, v);
+    } else {
+        typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
+        r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))((int32_t)argc, (uint64_t *)args,
+                                                          (uint64_t *)jc->caps);
+    }
+    (*v->jit_depth)--;
     return r;
 }
 
