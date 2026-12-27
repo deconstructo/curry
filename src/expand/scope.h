@@ -70,15 +70,23 @@ ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out);
 
 /* ---- Syntax objects ---- */
 
+/* Scope changes made to a syntax object after its children were made, not
+ * yet applied to them (Racket's lazy propagation): taking a child applies
+ * them (expand.c, stx_list). In order, oldest first. */
+typedef struct { struct Scope *sc; uint32_t flip; } StxOp;
+typedef struct StxOps { uint32_t n; StxOp op[]; } StxOps;
+
 typedef struct {
     Hdr       hdr;          /* T_STX */
     val_t     datum;        /* a symbol, a pair or vector (of syntax objects or
                                plain data), or any other datum */
     ScopeSet *scopes;
     uint32_t  src;          /* source position, as pair_src (0: none) */
+    StxOps   *ops;          /* pending for the children; NULL for none */
 } Stx;
 
 val_t stx_make(val_t datum, ScopeSet *scopes, uint32_t src);
+val_t stx_make_ops(val_t datum, ScopeSet *scopes, uint32_t src, StxOps *ops);
 #define vis_stx(v)  vis_type(v, T_STX)
 #define as_stx(v)   vunptr(Stx, v)
 

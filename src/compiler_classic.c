@@ -893,6 +893,7 @@ static void compile_begin(Compiler *c, val_t body, bool tail, int line) {
 typedef struct { Compiler *c; bool tail; int line; } IncludeCompile;
 static volatile bool g_included_file = false;
 bool compiler_included_file(void) { return g_included_file; }
+void compiler_note_included_file(void) { g_included_file = true; }
 static void include_compile_forms(void *ud, val_t forms) {
     IncludeCompile *ic = ud;
     compile_begin(ic->c, forms, ic->tail, ic->line);

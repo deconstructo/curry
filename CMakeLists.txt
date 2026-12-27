@@ -136,6 +136,7 @@ set(CORE_SOURCES
   src/ir.c
   src/symbol.c
   src/expand/scope.c
+  src/expand/expand.c
   src/curry_features.c
   src/numeric.c
   src/numtheory.c

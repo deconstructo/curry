@@ -1,0 +1,922 @@
+/*
+ * The new expander, piece 2a (see expand.h and
+ * docs/thoughts/expander-design-2026-12-27.md).
+ *
+ * Input: a datum as the reader makes it (source pairs carry lines). It is
+ * wrapped as a syntax object with the top-level scope.
+ *
+ * Output: the same forms, with every local variable renamed to a fresh
+ * uninterned symbol that prints as its source name, and every form's
+ * operands expanded. Core form heads come out as the interned English
+ * symbol, so the compiler's classify_head sees them whatever name or alias
+ * the source used; a local named like a keyword is uninterned, so the
+ * compiler cannot take it for the keyword. A free identifier comes out as
+ * its symbol: a global, found by the compiler as now (step 1 turns these
+ * into cells).
+ *
+ * Scopes are added lazily, as in Racket: adding a scope to a syntax object
+ * records it in the object's ops, and taking the object apart (stx_list)
+ * applies the ops to the children. So adding the body scope of a lambda
+ * costs the same however large the body is.
+ *
+ * Errors: where a form is malformed, it is passed through unexpanded (its
+ * syntax stripped) and the compiler raises the error it raises today. The
+ * expander itself raises only what only it can see (an ambiguous
+ * identifier, no matching cond-expand clause).
+ */
+
+#include "expand.h"
+#include "scope.h"
+#include "../symbol.h"
+#include "../gc.h"
+#include "../eval.h"
+#include "../builtins.h"
+#include "../compiler.h"
+#include "../curry_features.h"
+#include "../lang_registry.h"
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- The core forms -------------------------------------------------- */
+
+typedef enum {
+    K_QUOTE = 1, K_QUASIQUOTE, K_EXPRS, K_BEGIN, K_COND_EXPAND, K_INCLUDE, K_RAW,
+    K_DEFINE, K_DEFINE_VALUES, K_DEFINED_P, K_SET, K_LAMBDA, K_LET, K_LET_STAR,
+    K_LETREC, K_LET_VALUES, K_LET_STAR_VALUES, K_COND, K_CASE, K_DO,
+    K_PARAMETERIZE, K_GUARD, K_RECEIVE, K_DEFINE_RECORD_TYPE, K_DEFINE_SYNTAX,
+    K_LET_SYNTAX, K_SYMBOLIC, K_WITH_ASSUMPTIONS, K_DEFINE_ALGEBRA,
+} Kind;
+
+/* Every head classify_head (compiler_classic.c) treats as a special form.
+ * The binding of each name is its index here, as a fixnum. K_EXPRS: every
+ * operand is an expression. K_RAW: passed through as written. */
+static const struct { val_t *sym; Kind k; } core_forms[] = {
+    { &S_QUOTE, K_QUOTE }, { &S_QUASIQUOTE, K_QUASIQUOTE }, { &S_IF, K_EXPRS },
+    { &S_BEGIN, K_BEGIN }, { &S_COND_EXPAND, K_COND_EXPAND },
+    { &S_INCLUDE, K_INCLUDE }, { &S_INCLUDE_CI, K_INCLUDE },
+    { &S_SYNTAX_ERROR, K_RAW }, { &S_DEFINE, K_DEFINE },
+    { &S_DEFINE_VALUES, K_DEFINE_VALUES }, { &S_DEFINED_P, K_DEFINED_P },
+    { &S_SET, K_SET }, { &S_LAMBDA, K_LAMBDA }, { &S_LET, K_LET },
+    { &S_LET_STAR, K_LET_STAR }, { &S_LETREC, K_LETREC }, { &S_LETREC_STAR, K_LETREC },
+    { &S_LET_VALUES, K_LET_VALUES }, { &S_LET_STAR_VALUES, K_LET_STAR_VALUES },
+    { &S_AND, K_EXPRS }, { &S_OR, K_EXPRS }, { &S_COND, K_COND }, { &S_CASE, K_CASE },
+    { &S_WHEN, K_EXPRS }, { &S_UNLESS, K_EXPRS }, { &S_DELAY, K_EXPRS },
+    { &S_DELAY_FORCE, K_EXPRS }, { &S_DO, K_DO }, { &S_VALUES, K_EXPRS },
+    { &S_APPLY, K_EXPRS }, { &S_CALL_WITH_VALUES, K_EXPRS },
+    { &S_PARAMETERIZE, K_PARAMETERIZE }, { &S_GUARD, K_GUARD },
+    { &S_WITH_EXCEPTION_HANDLER, K_EXPRS }, { &S_GUARD_WEH, K_EXPRS },
+    { &S_GUARD_RERAISE, K_EXPRS }, { &S_GUARD_EQ, K_EXPRS }, { &S_GUARD_CALL_CC, K_EXPRS },
+    { &S_RECEIVE, K_RECEIVE }, { &S_DEFINE_RECORD_TYPE, K_DEFINE_RECORD_TYPE },
+    { &S_DEFINE_SYNTAX, K_DEFINE_SYNTAX }, { &S_LET_SYNTAX, K_LET_SYNTAX },
+    { &S_LETREC_SYNTAX, K_LET_SYNTAX }, { &S_SYMBOLIC, K_SYMBOLIC },
+    { &S_WITH_ASSUMPTIONS, K_WITH_ASSUMPTIONS }, { &S_DEFINE_RULE, K_RAW },
+    { &S_DEFINE_RULESET, K_RAW }, { &S_DEFINE_ALGEBRA, K_DEFINE_ALGEBRA },
+    { &S_IMPORT, K_RAW }, { &S_DEFINE_LIBRARY, K_RAW }, { &S_LIBRARY, K_RAW },
+};
+#define N_CORE ((int)(sizeof core_forms / sizeof core_forms[0]))
+
+/* The top-level scope: the core forms are bound in it. Reached from these
+ * statics, which the collector scans (curry's own image). */
+static Scope    *g_top;
+static ScopeSet *g_top_set;
+static pthread_once_t g_once = PTHREAD_ONCE_INIT;
+
+static void init_core(void) {
+    g_top = scope_new();
+    g_top_set = sset_add(sset_empty(), g_top);
+    for (int i = 0; i < N_CORE; i++)
+        scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
+}
+
+bool expand_enabled(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("CURRY_EXPANDER");
+        on = e && strcmp(e, "new") == 0;
+    }
+    return on != 0;
+}
+
+/* ---- Syntax objects: lazy scopes ------------------------------------- */
+
+static StxOps *ops_append(StxOps *a, StxOps *b) {   /* a, then b */
+    uint32_t na = a ? a->n : 0, nb = b ? b->n : 0;
+    if (nb == 0) return a;
+    if (na == 0) return b;
+    StxOps *r = (StxOps *)gc_alloc(sizeof(StxOps) + (size_t)(na + nb) * sizeof(StxOp));
+    r->n = na + nb;
+    memcpy(r->op, a->op, na * sizeof(StxOp));
+    memcpy(r->op + na, b->op, nb * sizeof(StxOp));
+    return r;
+}
+
+static ScopeSet *ops_apply(ScopeSet *set, const StxOps *o) {
+    if (o)
+        for (uint32_t i = 0; i < o->n; i++)
+            set = o->op[i].flip ? sset_flip(set, o->op[i].sc) : sset_add(set, o->op[i].sc);
+    return set;
+}
+
+static bool compound(val_t d) { return vis_pair(d) || vis_vector(d); }
+
+static val_t mk(val_t datum, ScopeSet *set, uint32_t src, StxOps *ops) {
+    return stx_make_ops(datum, set, src, compound(datum) ? ops : NULL);
+}
+
+/* v (a syntax object) with sc added, or flipped. */
+static val_t stx_scope(val_t v, Scope *sc, bool flip) {
+    Stx *s = as_stx(v);
+    ScopeSet *set = flip ? sset_flip(s->scopes, sc) : sset_add(s->scopes, sc);
+    StxOps *ops = NULL;
+    if (compound(s->datum)) {
+        StxOps *one = (StxOps *)gc_alloc(sizeof(StxOps) + sizeof(StxOp));
+        one->n = 1; one->op[0].sc = sc; one->op[0].flip = flip;
+        ops = ops_append(s->ops, one);
+    }
+    return stx_make_ops(s->datum, set, s->src, ops);
+}
+
+static val_t rev(val_t l) {
+    val_t r = V_NIL;
+    for (; vis_pair(l); l = vcdr(l)) r = scm_cons(vcar(l), r);
+    return r;
+}
+
+/* A list of syntax objects, each with sc added. */
+static val_t list_scope(val_t l, Scope *sc) {
+    val_t r = V_NIL;
+    for (; vis_pair(l); l = vcdr(l)) r = scm_cons(stx_scope(vcar(l), sc, false), r);
+    return rev(r);
+}
+
+/* The syntax object for x, a part of p's datum. */
+static val_t child(val_t x, const Stx *p, uint32_t src) {
+    if (vis_stx(x)) {
+        if (!p->ops) return x;
+        Stx *c = as_stx(x);
+        return mk(c->datum, ops_apply(c->scopes, p->ops), c->src, ops_append(c->ops, p->ops));
+    }
+    uint32_t s = pair_src(x);
+    return mk(x, p->scopes, s ? s : src, p->ops);
+}
+
+/* The elements of v (a syntax object whose datum is a pair), as a fresh
+ * list of syntax objects. *tail: the syntax of a dotted tail, or V_NIL. */
+static val_t stx_list(val_t v, val_t *tail) {
+    const Stx *ctx = as_stx(v);
+    val_t d = ctx->datum, r = V_NIL;
+    uint32_t src = ctx->src;
+    for (;;) {
+        while (vis_pair(d)) {
+            uint32_t s = pair_src(d);
+            if (s) src = s;
+            r = scm_cons(child(vcar(d), ctx, src), r);
+            d = vcdr(d);
+        }
+        if (vis_nil(d)) { *tail = V_NIL; break; }
+        val_t w = child(d, ctx, src);
+        if (vis_pair(as_stx(w)->datum)) {   /* a list continued in a syntax object */
+            ctx = as_stx(w);
+            d = ctx->datum;
+            continue;
+        }
+        if (vis_nil(as_stx(w)->datum)) { *tail = V_NIL; break; }
+        *tail = w;
+        break;
+    }
+    return rev(r);
+}
+
+static bool is_list_stx(val_t v) { return vis_stx(v) && vis_pair(as_stx(v)->datum); }
+static bool is_id(val_t v) { return stx_is_identifier(v); }
+static val_t id_sym(val_t v) { return as_stx(v)->datum; }
+
+/* ---- syntax->datum ---------------------------------------------------- */
+
+static bool has_stx(val_t x) {
+    check_c_stack_depth("expand");
+    for (;;) {
+        if (vis_stx(x)) return true;
+        if (vis_vector(x)) {
+            Vector *vec = as_vec(x);
+            for (uint32_t i = 0; i < vec->len; i++)
+                if (has_stx(vec->data[i])) return true;
+            return false;
+        }
+        if (!vis_pair(x)) return false;
+        if (has_stx(vcar(x))) return true;
+        x = vcdr(x);
+    }
+}
+
+static val_t strip_raw(val_t x) {
+    check_c_stack_depth("expand");
+    while (vis_stx(x)) x = as_stx(x)->datum;
+    if (!has_stx(x)) return x;
+    if (vis_vector(x)) {
+        Vector *vec = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = strip_raw(vec->data[i]);
+        return vptr(nv);
+    }
+    /* a pair: rebuild the spine, keeping each pair's source */
+    val_t cars = V_NIL, srcs = V_NIL;
+    while (vis_pair(x)) {
+        cars = scm_cons(strip_raw(vcar(x)), cars);
+        srcs = scm_cons(vfix(pair_src(x)), srcs);
+        x = vcdr(x);
+        while (vis_stx(x)) x = as_stx(x)->datum;
+    }
+    val_t out = strip_raw(x);
+    for (; vis_pair(cars); cars = vcdr(cars), srcs = vcdr(srcs))
+        out = scm_cons_src(vcar(cars), out, (uint32_t)vunfix(vcar(srcs)));
+    return out;
+}
+
+static val_t strip(val_t v) { return strip_raw(v); }
+
+/* ---- Output lists ------------------------------------------------------ */
+
+typedef struct { val_t rev; } Out;   /* reversed (value . src) */
+
+static void out_add(Out *o, val_t v, uint32_t src) {
+    o->rev = scm_cons(scm_cons(v, vfix(src)), o->rev);
+}
+static uint32_t src_of(val_t stx) { return vis_stx(stx) ? as_stx(stx)->src : 0; }
+static void out_stx(Out *o, val_t v, val_t from) { out_add(o, v, src_of(from)); }
+static val_t out_done(Out *o, val_t tail) {
+    val_t r = tail;
+    for (val_t p = o->rev; vis_pair(p); p = vcdr(p))
+        r = scm_cons_src(vcar(vcar(p)), r, (uint32_t)vunfix(vcdr(vcar(p))));
+    return r;
+}
+
+/* ---- Bindings ----------------------------------------------------------- */
+
+/* What id refers to: a fixnum (a core form), an uninterned symbol (a local)
+ * or an interned symbol (a global, bound or not). */
+static val_t resolve(val_t id) {
+    Stx *s = as_stx(id);
+    val_t b;
+    switch (scope_resolve(s->datum, s->scopes, &b)) {
+    case RESOLVE_OK:        return b;
+    case RESOLVE_AMBIGUOUS: scm_raise(V_FALSE, "%s: the identifier is ambiguous here",
+                                      sym_cstr(s->datum));
+    default:                return s->datum;
+    }
+}
+
+/* As resolve, for the head of a form: an Akkadian or cuneiform name of a
+ * core form is that form (until piece 3 binds the aliases themselves). */
+static val_t resolve_head(val_t id) {
+    val_t b = resolve(id);
+    if (b == id_sym(id) && vis_symbol(b)) {
+        val_t en = lang_translate(b);
+        val_t eb;
+        if (en != b && scope_resolve(en, as_stx(id)->scopes, &eb) == RESOLVE_OK && vis_fixnum(eb))
+            return eb;
+    }
+    return b;
+}
+
+/* The variable id names in the output: a keyword's own name if it is one. */
+static val_t var_of(val_t id) {
+    val_t b = resolve(id);
+    return vis_fixnum(b) ? id_sym(id) : b;
+}
+
+/* Binds id (already carrying the new scope) to a fresh local; the symbol. */
+static val_t bind_local(val_t id) {
+    Symbol *sy = as_sym(id_sym(id));
+    val_t u = sym_make_uninterned(sy->data, sy->len);
+    scope_bind(id_sym(id), as_stx(id)->scopes, u);
+    return u;
+}
+
+/* Binds id to the global or compiler-handled name it is written as. */
+static void bind_plain(val_t id) {
+    scope_bind(id_sym(id), as_stx(id)->scopes, id_sym(id));
+}
+
+/* As bind_local, but an identifier equal to one already bound in the same
+ * list (*seen: (id . u) ...) gets the same symbol, so the compiler reports
+ * the duplicate as it does today. */
+static val_t bind_unique(val_t id, val_t *seen) {
+    Stx *s = as_stx(id);
+    for (val_t p = *seen; vis_pair(p); p = vcdr(p)) {
+        Stx *o = as_stx(vcar(vcar(p)));
+        if (o->datum == s->datum && sset_equal(o->scopes, s->scopes)) return vcdr(vcar(p));
+    }
+    val_t u = bind_local(id);
+    *seen = scm_cons(scm_cons(id, u), *seen);
+    return u;
+}
+
+/* Binds formals (an identifier, or a possibly dotted list of them) with sc
+ * added; the renamed formals, or V_VOID if they are not identifiers. */
+static val_t bind_formals(val_t f, Scope *sc, val_t *seen) {
+    if (is_id(f)) return bind_unique(stx_scope(f, sc, false), seen);
+    if (vis_nil(as_stx(f)->datum)) return V_NIL;
+    if (!vis_pair(as_stx(f)->datum)) return V_VOID;
+    val_t tail, items = stx_list(f, &tail);
+    for (val_t p = items; vis_pair(p); p = vcdr(p))
+        if (!is_id(vcar(p))) return V_VOID;
+    if (!vis_nil(tail) && !is_id(tail)) return V_VOID;
+    Out o = { V_NIL };
+    for (val_t p = items; vis_pair(p); p = vcdr(p))
+        out_stx(&o, bind_unique(stx_scope(vcar(p), sc, false), seen), vcar(p));
+    val_t t = vis_nil(tail) ? V_NIL : bind_unique(stx_scope(tail, sc, false), seen);
+    return out_done(&o, t);
+}
+
+/* ---- Expansion ---------------------------------------------------------- */
+
+static val_t expand_expr(val_t v);
+static val_t expand_body(val_t forms);
+
+static val_t expand_exprs(val_t items) {   /* a list of syntax objects */
+    Out o = { V_NIL };
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, expand_expr(vcar(p)), vcar(p));
+    return out_done(&o, V_NIL);
+}
+
+static val_t head_out(int core) { return *core_forms[core].sym; }
+
+/* (head . rest-out), sourced as v. */
+static val_t form(val_t v, int core, val_t rest) {
+    return scm_cons_src(head_out(core), rest, src_of(v));
+}
+
+static int list_len(val_t l) { int n = 0; for (; vis_pair(l); l = vcdr(l)) n++; return n; }
+static val_t nth(val_t l, int i) { while (i-- > 0) l = vcdr(l); return vcar(l); }
+static val_t drop(val_t l, int i) { while (i-- > 0 && vis_pair(l)) l = vcdr(l); return l; }
+
+/* The core form v's head names, or -1. */
+static int core_of(val_t v) {
+    if (!is_list_stx(v)) return -1;
+    val_t d = as_stx(v)->datum;
+    val_t h = vcar(d);
+    val_t hs = vis_stx(h) ? h : child(h, as_stx(v), src_of(v));
+    if (!is_id(hs)) return -1;
+    val_t b = resolve_head(hs);
+    return vis_fixnum(b) ? (int)vunfix(b) : -1;
+}
+
+/* (formals body ...) of a lambda, a define's procedure form, or a named
+ * let's loop: the renamed formals consed onto the expanded body, or V_VOID
+ * if the formals are malformed. */
+static val_t lambda_parts(val_t formals, val_t body) {
+    Scope *sc = scope_new();
+    val_t seen = V_NIL;
+    val_t f = bind_formals(formals, sc, &seen);
+    if (f == V_VOID) return V_VOID;
+    return scm_cons(f, expand_body(list_scope(body, sc)));
+}
+
+/* A binding (var init), (var) or var of let-like forms. *var and *init get
+ * its parts (init V_VOID if absent); false if it is not one. */
+static bool binding_parts(val_t b, val_t *var, val_t *init) {
+    if (is_id(b)) { *var = b; *init = V_VOID; return true; }
+    if (!is_list_stx(b)) return false;
+    val_t tail, items = stx_list(b, &tail);
+    int n = list_len(items);
+    if (!vis_nil(tail) || n < 1 || n > 2 || !is_id(vcar(items))) return false;
+    *var = vcar(items);
+    *init = n == 2 ? nth(items, 1) : V_VOID;
+    return true;
+}
+
+/* Output of a binding with renamed var u and expanded init (V_VOID: none),
+ * in the shape of the input b. */
+static val_t binding_out(val_t b, val_t u, val_t init_out) {
+    if (is_id(b)) return u;
+    val_t rest = init_out == V_VOID ? V_NIL : scm_cons(init_out, V_NIL);
+    return scm_cons_src(u, rest, src_of(b));
+}
+
+/* (let bindings body ...) and (let name bindings body ...). */
+static val_t expand_let(val_t v, int core, val_t items) {
+    val_t bindings, body, name = V_FALSE;
+    if (list_len(items) >= 3 && is_id(nth(items, 1))) {
+        name = nth(items, 1); bindings = nth(items, 2); body = drop(items, 3);
+    } else if (list_len(items) >= 2) {
+        bindings = nth(items, 1); body = drop(items, 2);
+    } else return strip(v);
+    val_t bl = V_NIL, tail = V_NIL;
+    if (is_list_stx(bindings)) { bl = stx_list(bindings, &tail); if (!vis_nil(tail)) return strip(v); }
+    else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
+
+    Scope *s1 = scope_new(), *s2 = scope_new();
+    val_t seen = V_NIL;
+    val_t name_out = V_FALSE;
+    if (name != V_FALSE) name_out = bind_local(stx_scope(name, s1, false));
+    Out o = { V_NIL };
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t var, init;
+        if (!binding_parts(vcar(p), &var, &init)) return strip(v);
+        val_t init_out = init == V_VOID ? V_VOID : expand_expr(init);   /* outside */
+        val_t vs = stx_scope(var, s2, false);
+        if (name != V_FALSE) vs = stx_scope(vs, s1, false);
+        out_stx(&o, binding_out(vcar(p), bind_unique(vs, &seen), init_out), vcar(p));
+    }
+    val_t b = list_scope(body, s2);
+    if (name != V_FALSE) b = list_scope(b, s1);
+    val_t rest = scm_cons_src(out_done(&o, V_NIL), expand_body(b), src_of(bindings));
+    if (name != V_FALSE) rest = scm_cons_src(name_out, rest, src_of(name));
+    return form(v, core, rest);
+}
+
+/* let* and letrec / letrec*: sequential scopes, or one scope for all. */
+static val_t expand_let_seq(val_t v, int core, val_t items, bool rec) {
+    if (list_len(items) < 2) return strip(v);
+    val_t bindings = nth(items, 1), body = drop(items, 2);
+    val_t bl = V_NIL, tail = V_NIL;
+    if (is_list_stx(bindings)) { bl = stx_list(bindings, &tail); if (!vis_nil(tail)) return strip(v); }
+    else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
+    Out o = { V_NIL };
+    if (rec) {
+        Scope *sc = scope_new();
+        val_t seen = V_NIL;
+        bl = list_scope(bl, sc);
+        body = list_scope(body, sc);
+        val_t us = V_NIL;
+        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {   /* bind every var first */
+            val_t var, init;
+            if (!binding_parts(vcar(p), &var, &init)) return strip(v);
+            us = scm_cons(bind_unique(var, &seen), us);
+        }
+        us = rev(us);
+        for (val_t p = bl; vis_pair(p); p = vcdr(p), us = vcdr(us)) {
+            val_t var, init;
+            binding_parts(vcar(p), &var, &init);
+            out_stx(&o, binding_out(vcar(p), vcar(us), init == V_VOID ? V_VOID : expand_expr(init)), vcar(p));
+        }
+    } else {
+        for (val_t p = bl; vis_pair(p); ) {
+            val_t var, init;
+            if (!binding_parts(vcar(p), &var, &init)) return strip(v);
+            val_t init_out = init == V_VOID ? V_VOID : expand_expr(init);
+            Scope *sc = scope_new();
+            val_t seen = V_NIL;
+            val_t u = bind_unique(stx_scope(var, sc, false), &seen);
+            out_stx(&o, binding_out(vcar(p), u, init_out), vcar(p));
+            p = list_scope(vcdr(p), sc);
+            body = list_scope(body, sc);
+        }
+    }
+    return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
+}
+
+/* let-values and let*-values: ((formals init) ...) body. */
+static val_t expand_let_values(val_t v, int core, val_t items, bool seq) {
+    if (list_len(items) < 2) return strip(v);
+    val_t bindings = nth(items, 1), body = drop(items, 2);
+    val_t bl = V_NIL, tail = V_NIL;
+    if (is_list_stx(bindings)) { bl = stx_list(bindings, &tail); if (!vis_nil(tail)) return strip(v); }
+    else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
+    Scope *all = seq ? NULL : scope_new();
+    Out o = { V_NIL };
+    for (val_t p = bl; vis_pair(p); ) {
+        val_t b = vcar(p);
+        if (!is_list_stx(b)) return strip(v);
+        val_t bt, bi = stx_list(b, &bt);
+        if (!vis_nil(bt) || list_len(bi) != 2) return strip(v);
+        val_t init_out = expand_expr(nth(bi, 1));
+        Scope *sc = seq ? scope_new() : all;
+        val_t seen = V_NIL;
+        val_t f = bind_formals(vcar(bi), sc, &seen);
+        if (f == V_VOID) return strip(v);
+        out_stx(&o, scm_cons_src(f, scm_cons(init_out, V_NIL), src_of(b)), b);
+        p = vcdr(p);
+        if (seq) { p = list_scope(p, sc); body = list_scope(body, sc); }
+    }
+    if (!seq) body = list_scope(body, all);
+    return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
+}
+
+/* (do ((var init [step]) ...) (test res ...) command ...) */
+static val_t expand_do(val_t v, int core, val_t items) {
+    if (list_len(items) < 3) return strip(v);
+    val_t specs = nth(items, 1), test = nth(items, 2), cmds = drop(items, 3);
+    val_t sl = V_NIL, tail = V_NIL;
+    if (is_list_stx(specs)) { sl = stx_list(specs, &tail); if (!vis_nil(tail)) return strip(v); }
+    else if (!vis_nil(as_stx(specs)->datum)) return strip(v);
+    if (!is_list_stx(test)) return strip(v);
+    Scope *sc = scope_new();
+    val_t seen = V_NIL;
+    val_t inits = V_NIL, us = V_NIL;
+    for (val_t p = sl; vis_pair(p); p = vcdr(p)) {   /* inits outside; vars bound */
+        if (!is_list_stx(vcar(p))) return strip(v);
+        val_t st, si = stx_list(vcar(p), &st);
+        int n = list_len(si);
+        if (!vis_nil(st) || n < 2 || n > 3 || !is_id(vcar(si))) return strip(v);
+        inits = scm_cons(expand_expr(nth(si, 1)), inits);
+        us = scm_cons(bind_unique(stx_scope(vcar(si), sc, false), &seen), us);
+    }
+    inits = rev(inits); us = rev(us);
+    Out o = { V_NIL };
+    for (val_t p = sl; vis_pair(p); p = vcdr(p), inits = vcdr(inits), us = vcdr(us)) {
+        val_t st, si = stx_list(vcar(p), &st);
+        val_t rest = scm_cons(vcar(inits), V_NIL);
+        if (list_len(si) == 3)
+            rest = scm_cons(vcar(inits), scm_cons(expand_expr(stx_scope(nth(si, 2), sc, false)), V_NIL));
+        out_stx(&o, scm_cons_src(vcar(us), rest, src_of(vcar(p))), vcar(p));
+    }
+    val_t tt, ti = stx_list(stx_scope(test, sc, false), &tt);
+    if (!vis_nil(tt)) return strip(v);
+    val_t test_out = scm_cons_src(vcar(expand_exprs(ti)), vcdr(expand_exprs(ti)), src_of(test));
+    return form(v, core, scm_cons_src(out_done(&o, V_NIL),
+                scm_cons_src(test_out, expand_exprs(list_scope(cmds, sc)), src_of(test)),
+                src_of(specs)));
+}
+
+/* A clause of cond or of guard: every part an expression (else and => come
+ * out as their symbols when nothing binds them, as the compiler expects). */
+static val_t expand_clause(val_t c, bool case_clause) {
+    if (!is_list_stx(c)) return strip(c);
+    val_t t, items = stx_list(c, &t);
+    if (!vis_nil(t)) return strip(c);
+    val_t head = vcar(items);
+    val_t h = case_clause && !is_id(head) ? strip(head) : expand_expr(head);
+    return scm_cons_src(h, expand_exprs(vcdr(items)), src_of(c));
+}
+
+static val_t expand_clauses(val_t items, bool case_clause) {
+    Out o = { V_NIL };
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, expand_clause(vcar(p), case_clause), vcar(p));
+    return out_done(&o, V_NIL);
+}
+
+/* quasiquote at depth n. */
+static bool is_named(val_t v, val_t sym) {
+    return is_id(v) && id_sym(v) == sym && !vis_fixnum(resolve(v)) && resolve(v) == sym;
+}
+
+static val_t qq(val_t v, int depth) {
+    check_c_stack_depth("expand");
+    Stx *s = as_stx(v);
+    if (vis_vector(s->datum)) {
+        Vector *vec = as_vec(s->datum);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = qq(child(vec->data[i], s, s->src), depth);
+        return vptr(nv);
+    }
+    if (!vis_pair(s->datum)) return strip(v);
+    val_t tail, items = stx_list(v, &tail);
+    val_t h = vcar(items);
+    if (vis_nil(tail) && list_len(items) == 2) {
+        if (is_named(h, S_UNQUOTE) || is_named(h, S_UNQUOTE_SPLICING)) {
+            val_t arg = nth(items, 1);
+            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1);
+            return scm_cons_src(id_sym(h), scm_cons(a, V_NIL), s->src);
+        }
+        if (is_named(h, S_QUASIQUOTE))
+            return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1), V_NIL), s->src);
+    }
+    Out o = { V_NIL };
+    val_t t = V_NIL;
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
+        /* (a . ,b) reads as (a unquote b) */
+        if (vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) &&
+            (is_named(vcar(p), S_UNQUOTE) || is_named(vcar(p), S_UNQUOTE_SPLICING)) && p != items) {
+            val_t arg = vcar(vcdr(p));
+            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1);
+            t = scm_cons(id_sym(vcar(p)), scm_cons(a, V_NIL));
+            break;
+        }
+        out_stx(&o, qq(vcar(p), depth), vcar(p));
+    }
+    if (!vis_nil(tail)) t = qq(tail, depth);
+    return out_done(&o, t);
+}
+
+/* ---- Bodies -------------------------------------------------------------- */
+
+/* The body of a cond-expand clause that matches, as syntax. */
+static val_t cond_expand_pick(val_t v, val_t items) {
+    for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        if (!is_list_stx(c)) continue;
+        bool matched = false;
+        cond_expand_choose(scm_cons(strip(c), V_NIL), &matched);
+        if (matched) { val_t t; return vcdr(stx_list(c, &t)); }
+    }
+    (void)v;
+    scm_raise(V_FALSE, "cond-expand: no matching clause");
+}
+
+typedef struct { val_t forms; val_t ctx; } IncludeRead;
+static void include_collect(void *ud, val_t forms) {
+    IncludeRead *r = ud;
+    for (val_t p = forms; vis_pair(p); p = vcdr(p)) {
+        Stx *c = as_stx(r->ctx);
+        r->forms = scm_cons(mk(vcar(p), c->scopes, pair_src(vcar(p)) ? pair_src(vcar(p)) : c->src, c->ops), r->forms);
+    }
+}
+
+/* The forms of (include file ...), as syntax with the include form's
+ * scopes (R7RS: the forms are read as if written in its place). A malformed
+ * include gives V_VOID. */
+static val_t include_forms(val_t v, val_t items, bool fold) {
+    if (!vis_pair(vcdr(items))) return V_VOID;
+    for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
+        if (!vis_string(as_stx(vcar(p))->datum)) return V_VOID;
+    compiler_note_included_file();
+    IncludeRead r = { V_NIL, v };
+    for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
+        scm_with_included_forms(str_data(as_str(as_stx(vcar(p))->datum)), fold, include_collect, &r);
+    return rev(r.forms);
+}
+
+/* Binds the names a definition introduces into a body. */
+static void bind_definition(val_t f, int core) {
+    val_t t, items = stx_list(f, &t);
+    if (!vis_nil(t) || list_len(items) < 2) return;
+    val_t target = nth(items, 1);
+    switch (core_forms[core].k) {
+    case K_DEFINE:
+        if (is_id(target)) { bind_local(target); return; }
+        if (is_list_stx(target)) {
+            val_t tt, ti = stx_list(target, &tt);
+            if (is_id(vcar(ti))) bind_local(vcar(ti));
+        }
+        return;
+    case K_DEFINE_VALUES: {
+        val_t seen = V_NIL;
+        if (is_id(target)) { bind_unique(target, &seen); return; }
+        if (!is_list_stx(target)) return;
+        val_t tt, ti = stx_list(target, &tt);
+        for (val_t p = ti; vis_pair(p); p = vcdr(p)) if (is_id(vcar(p))) bind_unique(vcar(p), &seen);
+        if (is_id(tt)) bind_unique(tt, &seen);
+        return;
+    }
+    case K_DEFINE_SYNTAX:
+    case K_SYMBOLIC:
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
+            if (is_id(vcar(p))) bind_plain(vcar(p));
+            if (core_forms[core].k == K_DEFINE_SYNTAX) break;
+        }
+        return;
+    case K_DEFINE_RECORD_TYPE: {
+        /* R7RS: type name, (constructor field ...), predicate, (field accessor [modifier]) ... */
+        if (is_id(target)) bind_plain(target);
+        for (val_t p = drop(items, 2); vis_pair(p); p = vcdr(p)) {
+            val_t x = vcar(p);
+            if (is_id(x)) { bind_plain(x); continue; }
+            if (!is_list_stx(x)) continue;
+            val_t xt, xi = stx_list(x, &xt);
+            bool ctor = p == drop(items, 2);
+            for (val_t q = ctor ? xi : vcdr(xi); vis_pair(q); q = vcdr(q)) {
+                if (is_id(vcar(q))) bind_plain(vcar(q));
+                if (ctor) break;
+            }
+        }
+        return;
+    }
+    case K_DEFINE_ALGEBRA:
+        if (is_list_stx(target)) {   /* 'name */
+            val_t tt, ti = stx_list(target, &tt);
+            if (list_len(ti) == 2 && is_id(vcar(ti)) && vis_fixnum(resolve(vcar(ti))) &&
+                core_forms[vunfix(resolve(vcar(ti)))].k == K_QUOTE && is_id(nth(ti, 1)))
+                bind_plain(nth(ti, 1));
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+/* A body: definitions are found first (splicing begin, include and
+ * cond-expand), so every name a body defines is bound before any of its
+ * expressions are expanded (R7RS 5.3.2, letrec* semantics). */
+static val_t expand_body(val_t forms) {
+    Scope *b = scope_new();
+    val_t todo = list_scope(forms, b), flat = V_NIL;
+    while (vis_pair(todo)) {
+        val_t f = vcar(todo);
+        todo = vcdr(todo);
+        int core = core_of(f);
+        if (core >= 0) {
+            val_t t, items = stx_list(f, &t);
+            Kind k = core_forms[core].k;
+            if (vis_nil(t) && k == K_BEGIN) {
+                val_t r = rev(vcdr(items));
+                for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                continue;
+            }
+            if (vis_nil(t) && k == K_COND_EXPAND) {
+                val_t r = rev(cond_expand_pick(f, items));
+                for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                continue;
+            }
+            if (vis_nil(t) && k == K_INCLUDE) {
+                val_t got = include_forms(f, items, *core_forms[core].sym == S_INCLUDE_CI);
+                if (got != V_VOID) {
+                    val_t r = rev(got);
+                    for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                    continue;
+                }
+            }
+            bind_definition(f, core);
+        }
+        flat = scm_cons(f, flat);
+    }
+    Out o = { V_NIL };
+    for (val_t p = rev(flat); vis_pair(p); p = vcdr(p)) out_stx(&o, expand_expr(vcar(p)), vcar(p));
+    return out_done(&o, V_NIL);
+}
+
+/* ---- Core forms ------------------------------------------------------------ */
+
+static val_t expand_core(val_t v, int core, val_t items) {
+    Kind k = core_forms[core].k;
+    int n = list_len(items);
+    switch (k) {
+    case K_QUOTE:
+    case K_RAW:
+    case K_DEFINE_SYNTAX:
+    case K_SYMBOLIC:
+    case K_DEFINE_RECORD_TYPE:
+        return strip(v);
+
+    case K_QUASIQUOTE:
+        if (n != 2) return strip(v);
+        return form(v, core, scm_cons(qq(nth(items, 1), 1), V_NIL));
+
+    case K_EXPRS:
+    case K_BEGIN:
+        return form(v, core, expand_exprs(vcdr(items)));
+
+    case K_COND_EXPAND: {
+        val_t body = cond_expand_pick(v, items);
+        return scm_cons_src(S_BEGIN, expand_exprs(body), src_of(v));
+    }
+
+    case K_INCLUDE: {
+        val_t got = include_forms(v, items, *core_forms[core].sym == S_INCLUDE_CI);
+        if (got == V_VOID) return strip(v);
+        return scm_cons_src(S_BEGIN, expand_exprs(got), src_of(v));
+    }
+
+    case K_DEFINE: {
+        if (n < 2) return strip(v);
+        val_t target = nth(items, 1);
+        if (is_id(target))
+            return form(v, core, scm_cons_src(var_of(target), expand_exprs(drop(items, 2)), src_of(target)));
+        if (!is_list_stx(target)) return strip(v);
+        val_t tt, ti = stx_list(target, &tt);
+        if (!is_id(vcar(ti))) return strip(v);   /* curried define: the compiler's error */
+        val_t name = var_of(vcar(ti));
+        /* the formals: what follows the name, as syntax */
+        Out fo = { V_NIL };
+        for (val_t p = vcdr(ti); vis_pair(p); p = vcdr(p)) out_add(&fo, vcar(p), 0);
+        val_t raw_formals = out_done(&fo, tt);
+        val_t lp = lambda_parts(mk(raw_formals, as_stx(target)->scopes, src_of(target), NULL), drop(items, 2));
+        if (lp == V_VOID) return strip(v);
+        return form(v, core, scm_cons_src(scm_cons_src(name, vcar(lp), src_of(target)), vcdr(lp), src_of(target)));
+    }
+
+    case K_DEFINE_VALUES: {
+        if (n != 3) return strip(v);
+        val_t target = nth(items, 1);
+        val_t f;
+        if (is_id(target)) f = var_of(target);
+        else if (vis_nil(as_stx(target)->datum)) f = V_NIL;
+        else if (is_list_stx(target)) {
+            val_t tt, ti = stx_list(target, &tt);
+            Out o = { V_NIL };
+            for (val_t p = ti; vis_pair(p); p = vcdr(p)) {
+                if (!is_id(vcar(p))) return strip(v);
+                out_stx(&o, var_of(vcar(p)), vcar(p));
+            }
+            if (!vis_nil(tt) && !is_id(tt)) return strip(v);
+            f = out_done(&o, vis_nil(tt) ? V_NIL : var_of(tt));
+        } else return strip(v);
+        return form(v, core, scm_cons_src(f, scm_cons(expand_expr(nth(items, 2)), V_NIL), src_of(target)));
+    }
+
+    case K_DEFINED_P:
+        if (n != 2 || !is_id(nth(items, 1))) return strip(v);
+        return form(v, core, scm_cons(var_of(nth(items, 1)), V_NIL));
+
+    case K_SET:
+        if (n != 3 || !is_id(nth(items, 1))) return strip(v);
+        return form(v, core, scm_cons_src(var_of(nth(items, 1)),
+                                          scm_cons(expand_expr(nth(items, 2)), V_NIL), src_of(nth(items, 1))));
+
+    case K_LAMBDA: {
+        if (n < 3) return strip(v);
+        val_t lp = lambda_parts(nth(items, 1), drop(items, 2));
+        if (lp == V_VOID) return strip(v);
+        return form(v, core, lp);
+    }
+
+    case K_LET:               return expand_let(v, core, items);
+    case K_LET_STAR:          return expand_let_seq(v, core, items, false);
+    case K_LETREC:            return expand_let_seq(v, core, items, true);
+    case K_LET_VALUES:        return expand_let_values(v, core, items, false);
+    case K_LET_STAR_VALUES:   return expand_let_values(v, core, items, true);
+    case K_DO:                return expand_do(v, core, items);
+
+    case K_COND:
+        return form(v, core, expand_clauses(vcdr(items), false));
+
+    case K_CASE:
+        if (n < 2) return strip(v);
+        return form(v, core, scm_cons(expand_expr(nth(items, 1)), expand_clauses(drop(items, 2), true)));
+
+    case K_RECEIVE: {
+        if (n < 4) return form(v, core, expand_exprs(vcdr(items)));   /* not the form: a call */
+        val_t e = expand_expr(nth(items, 2));
+        Scope *sc = scope_new();
+        val_t seen = V_NIL;
+        val_t f = bind_formals(nth(items, 1), sc, &seen);
+        if (f == V_VOID) return strip(v);
+        return form(v, core, scm_cons(f, scm_cons(e, expand_body(list_scope(drop(items, 3), sc)))));
+    }
+
+    case K_PARAMETERIZE: {
+        if (n < 3) return strip(v);
+        val_t ps = nth(items, 1);
+        val_t pl = V_NIL, pt = V_NIL;
+        if (is_list_stx(ps)) { pl = stx_list(ps, &pt); if (!vis_nil(pt)) return strip(v); }
+        else if (!vis_nil(as_stx(ps)->datum)) return strip(v);
+        Out o = { V_NIL };
+        for (val_t p = pl; vis_pair(p); p = vcdr(p)) {
+            if (!is_list_stx(vcar(p))) return strip(v);
+            val_t bt, bi = stx_list(vcar(p), &bt);
+            if (!vis_nil(bt) || list_len(bi) != 2) return strip(v);
+            out_stx(&o, scm_cons_src(expand_expr(vcar(bi)), scm_cons(expand_expr(nth(bi, 1)), V_NIL),
+                                     src_of(vcar(p))), vcar(p));
+        }
+        return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(drop(items, 2)), src_of(ps)));
+    }
+
+    case K_GUARD: {
+        if (n < 3 || !is_list_stx(nth(items, 1))) return strip(v);
+        val_t spec = nth(items, 1);
+        val_t st, si = stx_list(spec, &st);
+        if (!vis_nil(st) || !is_id(vcar(si))) return strip(v);
+        Scope *sc = scope_new();
+        val_t u = bind_local(stx_scope(vcar(si), sc, false));
+        val_t clauses = expand_clauses(list_scope(vcdr(si), sc), false);
+        return form(v, core, scm_cons_src(scm_cons_src(u, clauses, src_of(spec)),
+                                          expand_body(drop(items, 2)), src_of(spec)));
+    }
+
+    case K_LET_SYNTAX:
+        if (n < 3) return strip(v);
+        return form(v, core, scm_cons(strip(nth(items, 1)), expand_body(drop(items, 2))));
+
+    case K_WITH_ASSUMPTIONS: {
+        if (n < 3) return strip(v);
+        val_t cs = nth(items, 1);
+        if (!is_list_stx(cs)) return strip(v);
+        val_t ct, ci = stx_list(cs, &ct);
+        if (!vis_nil(ct)) return strip(v);
+        Out o = { V_NIL };
+        for (val_t p = ci; vis_pair(p); p = vcdr(p)) {
+            val_t c = vcar(p);
+            if (!is_list_stx(c)) { out_stx(&o, strip(c), c); continue; }
+            val_t xt, xi = stx_list(c, &xt);
+            val_t var = is_id(vcar(xi)) ? var_of(vcar(xi)) : strip(vcar(xi));
+            Out ko = { V_NIL };
+            for (val_t q = vcdr(xi); vis_pair(q); q = vcdr(q)) out_stx(&ko, strip(vcar(q)), vcar(q));
+            out_stx(&o, scm_cons_src(var, out_done(&ko, vis_nil(xt) ? V_NIL : strip(xt)), src_of(c)), c);
+        }
+        return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(drop(items, 2)), src_of(cs)));
+    }
+
+    case K_DEFINE_ALGEBRA:
+        return form(v, core, expand_exprs(vcdr(items)));
+    }
+    return strip(v);
+}
+
+static val_t expand_expr(val_t v) {
+    check_c_stack_depth("expand");
+    Stx *s = as_stx(v);
+    val_t d = s->datum;
+    if (vis_symbol(d)) return var_of(v);
+    if (!vis_pair(d)) return strip(v);
+    val_t tail, items = stx_list(v, &tail);
+    val_t head = vcar(items);
+    if (is_id(head)) {
+        val_t b = resolve_head(head);
+        if (vis_fixnum(b)) {
+            if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
+            return expand_core(v, (int)vunfix(b), items);
+        }
+    }
+    if (!vis_nil(tail)) return strip(v);   /* a dotted call: the compiler's error */
+    return expand_exprs(items);
+}
+
+val_t expand_toplevel(val_t f) {
+    pthread_once(&g_once, init_core);
+    uint32_t src = pair_src(f);
+    return expand_expr(stx_make(f, g_top_set, src));
+}

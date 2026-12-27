@@ -86,6 +86,7 @@
 #include "sx_pattern.h"
 #include "curry_features.h"
 #include "set.h"
+#include "expand/expand.h"
 
 /* ── Compiler lifecycle ──────────────────────────────────────────────── */
 
@@ -2262,6 +2263,7 @@ val_t compiler_compile(val_t expr) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
+    if (expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
     CompileOne a = { expr };
     return compile_boxed(compile_one_pass, &a, expr);
 }
@@ -2298,6 +2300,14 @@ static val_t compile_script_pass(void *arg) {
 
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
+    if (expand_enabled()) {   /* the new expander, form by form (C2) */
+        val_t r = V_NIL;
+        for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
+            r = scm_cons_src(expand_toplevel(vcar(p)), r, pair_src(p));
+        val_t out = V_NIL;
+        for (; vis_pair(r); r = vcdr(r)) out = scm_cons_src(vcar(r), out, pair_src(r));
+        expr_list = out;
+    }
     CompileScript a = { expr_list };
     return compile_boxed(compile_script_pass, &a, expr_list);
 }

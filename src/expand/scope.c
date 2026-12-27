@@ -230,7 +230,12 @@ ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out) {
 /* ---- Syntax objects ---- */
 
 val_t stx_make(val_t datum, ScopeSet *scopes, uint32_t src) {
+    return stx_make_ops(datum, scopes, src, NULL);
+}
+
+val_t stx_make_ops(val_t datum, ScopeSet *scopes, uint32_t src, StxOps *ops) {
     Stx *s = CURRY_NEW(Stx);
+    s->ops = ops;
     s->hdr.type = T_STX;
     s->hdr.flags = 0;
     s->datum = datum;
