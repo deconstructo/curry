@@ -1,6 +1,6 @@
 # D3: a new macro expander, in detail
 
-Status: **draft, decisions open** (section 8). Nothing in the code has changed. D3 = B was decided on 2026-12-27: a new expander built on sets of scopes (Flatt, "Binding as Sets of Scopes", POPL 2016), written in C. It comes before step 1 (`closed-units-2026-12-27.md`, C4 = B), so that step 1 builds on it. This is phase 2, item 1 of `core-rebuild-2026-12-25.md`.
+Status: **decided 2026-12-27** (section 8: E1–E4 all A). Nothing in the code has changed. D3 = B was decided on 2026-12-27: a new expander built on sets of scopes (Flatt, "Binding as Sets of Scopes", POPL 2016), written in C. It comes before step 1 (`closed-units-2026-12-27.md`, C4 = B), so that step 1 builds on it. This is phase 2, item 1 of `core-rebuild-2026-12-25.md`.
 
 Counts and timings are from `pre-2.0` at 1edbb36e (Release, LLVM, FFI, own collector).
 
@@ -181,14 +181,22 @@ This is the largest piece of C in phase 2. My guess is 4,000 to 6,000 lines in a
 - *A. Core forms as pairs, with unique uninterned symbols for locals (recommended).* For: the compiler's model does not change; `macroexpand` output is readable; step 1's high IR can take the same input. Against: a later IR pass re-walks pairs, which is a little slower than walking structs.
 - *B. A new tree of C structs (an AST) with resolved bindings.* For: faster to walk; bindings are explicit. Against: both compilers would have to be rewritten now, which is step 1's job (C4 = B put the expander first so that step 1 builds on it, not so that the expander does step 1's work).
 
+**Decided 2026-12-27 (Scáth): A.**
+
 **E2. Which forms the compiler keeps.**
 - *A. Derived forms become C transformers; a form stays in the compiler only where expanding it measurably slows the gate (recommended).* For: a small compiler; one place that defines each form; the rule is "measured", not a guess. Against: some forms are moved and maybe moved back.
 - *B. Keep today's 50 special forms in the compiler; the expander only expands macros and resolves names.* For: least change to the compiler. Against: the compiler keeps its desugarings by name (#526) and `classify_head`; two places know about forms.
+
+**Decided 2026-12-27 (Scáth): A.**
 
 **E3. Phases.**
 - *A. Implicit phasing, as Chez does (recommended).* For: no `(for … expand)` in R7RS code; one instance of each library. Against: a library imported only for its macros is still instantiated at run time.
 - *B. Explicit R6RS phases.* For: exact. Against: R7RS has no syntax for them; more work in the expander for no gain that curry code needs.
 
+**Decided 2026-12-27 (Scáth): A.**
+
 **E4. Capture across library boundaries** (section 4, second row).
 - *A. Hygienic: a template's free names resolve where the macro was defined (recommended).* For: the R7RS meaning; it is what makes the "export every helper" rule unnecessary. Against: a library macro that deliberately used a name the importer defines breaks, and must use `datum->syntax`.
 - *B. Fall back to the use site when the definition site does not bind the name.* For: today's behaviour survives. Against: the fall-back is exactly the non-hygiene of today; a typo in a macro resolves to whatever the user happens to define.
+
+**Decided 2026-12-27 (Scáth): A.**
