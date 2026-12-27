@@ -437,7 +437,16 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_
                       sym_cstr(as_stx(in->rule->ids[drv0])->datum), sym_cstr(as_stx(in->rule->ids[v])->datum),
                       reps, len);
     }
-    if (drv0 < 0) return;   /* no variable to repeat over: nothing, as in the old expander */
+    if (drv0 < 0) {
+        /* A variable with depth left, all of it used by ellipses inside:
+         * it is under more ellipses than in its pattern (R7RS: an error).
+         * With no variable at all, nothing, as in the old expander. */
+        for (uint32_t j = 0; j < n->nvars; j++)
+            if (rd[n->vars[j]] > 0)
+                scm_raise(V_FALSE, "syntax-rules: the pattern variable %s is used under more ellipses than in its pattern",
+                          sym_cstr(as_stx(in->rule->ids[n->vars[j]])->datum));
+        return;
+    }
     val_t   *v2  = (val_t *)gc_alloc(nv * sizeof(val_t));
     val_t   *cur = (val_t *)gc_alloc(nv * sizeof(val_t));
     uint8_t *r2  = (uint8_t *)gc_alloc_atomic(nv);

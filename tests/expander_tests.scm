@@ -217,6 +217,9 @@
 (check "a macro that walks a list one element a step"
        (length (eval `(rv8 ,(make-list 5000 'a) ()) (interaction-environment))) 5000)
 
+;; ---- re-review of 2b ------------------------------------------------------
+(define-syntax cnt9 (syntax-rules () ((_) 0) ((_ x . r) (+ 1 (cnt9 . r)))))
+
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound
 ;; locally at the use is not the literal; a free name in a vector template
@@ -236,7 +239,15 @@
   (check "a vector template" (vec-tmpl 1 2) #(1 2 end))
   (check "x ... ... flattens" (flat (1 2) (3)) '(1 2 3))
   (check "a quoted name in a nested template (#863)" (nested-quote) 'k)
+  ;; the old expander's C stack runs out at this depth
+  (check "a macro walking its operands in expression position"
+         (eval `(cnt9 ,@(make-list 3000 'a)) (interaction-environment)) 3000)
   (check "a variable goes with its own, inner ellipsis" (all-get (a b) (1 2)) '((a 1 2) (b 1 2)))
+  (check "a variable under more ellipses than in its pattern raises"
+         (guard (e (#t 'raised))
+           (eval '(let-syntax ((t10 (syntax-rules () ((_ a (b ...)) '((a b ...) ...))))) (t10 1 (2 3)))
+                 (interaction-environment)))
+         'raised)
   (check "inner ellipsis, lengths differ" (inner-own (1 2) (x y z)) '((1 x y z) (2 x y z))))
 
 (newline)

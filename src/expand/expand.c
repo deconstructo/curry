@@ -1123,12 +1123,17 @@ static val_t expand_body(val_t forms) {
     Scope *b = scope_new();
     val_t todo = list_scope(forms, b), flat = V_NIL;
     bool used = false;   /* a macro was used here: definitions drop use-site scopes */
-    /* One count for the whole body, splices included: a macro that expands
-     * to (begin (m)) would otherwise splice for ever. */
-    unsigned steps = 0;
+    /* Each form's count of the expansions and splices that made it, beside
+     * todo: a form spliced out of a begin (include, cond-expand) starts at
+     * its parent's count plus one. So a macro that expands to (begin (m))
+     * or (begin 1 (m)) still ends, and a body of many uses is not limited. */
+    val_t counts = V_NIL;
+    for (val_t p = todo; vis_pair(p); p = vcdr(p)) counts = scm_cons(vfix(0), counts);
     while (vis_pair(todo)) {
         val_t f = vcar(todo);
         todo = vcdr(todo);
+        unsigned steps = (unsigned)vunfix(vcar(counts));
+        counts = vcdr(counts);
         SrMacro *m;
         while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
             count_expansion(&steps, f);
@@ -1143,19 +1148,19 @@ static val_t expand_body(val_t forms) {
                 count_expansion(&steps, f);
             if (vis_nil(t) && k == K_BEGIN) {
                 val_t r = rev(vcdr(items));
-                for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                for (; vis_pair(r); r = vcdr(r)) { todo = scm_cons(vcar(r), todo); counts = scm_cons(vfix(steps), counts); }
                 continue;
             }
             if (vis_nil(t) && k == K_COND_EXPAND) {
                 val_t r = rev(cond_expand_pick(f, items));
-                for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                for (; vis_pair(r); r = vcdr(r)) { todo = scm_cons(vcar(r), todo); counts = scm_cons(vfix(steps), counts); }
                 continue;
             }
             if (vis_nil(t) && k == K_INCLUDE) {
                 val_t got = include_forms(f, items, *core_forms[core].sym == S_INCLUDE_CI);
                 if (got != V_VOID) {
                     val_t r = rev(got);
-                    for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
+                    for (; vis_pair(r); r = vcdr(r)) { todo = scm_cons(vcar(r), todo); counts = scm_cons(vfix(steps), counts); }
                     continue;
                 }
             }
@@ -1395,18 +1400,22 @@ static val_t expand_expr(val_t v) {
         val_t d = s->datum;
         if (vis_symbol(d)) return var_of(v);
         if (!vis_pair(d)) return strip(v);
+        /* the head first: a macro use is not taken apart (that would cost
+         * the length of its operands at every step of a macro walking them) */
+        val_t h = vcar(d);
+        val_t hs = vis_stx(h) ? h : child(h, s, src_of(v));
+        val_t b = is_id(hs) ? resolve_head(hs) : V_FALSE;
+        if (is_sr(b)) {
+            count_expansion(&steps, v);
+            v = expand_use(v, sr_of(b), NULL);
+            continue;
+        }
         val_t tail, items = stx_list(v, &tail);
         val_t head = vcar(items);
         if (is_id(head)) {
-            val_t b = resolve_head(head);
             if (vis_fixnum(b)) {
                 if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
                 return expand_core(v, (int)vunfix(b), items);
-            }
-            if (is_sr(b)) {
-                count_expansion(&steps, v);
-                v = expand_use(v, sr_of(b), NULL);
-                continue;
             }
             /* a use of an old-expander macro: data to it, locals renamed */
             if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
