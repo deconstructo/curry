@@ -36,8 +36,10 @@ val_t expand_temporary(void);                      /* a fresh identifier */
 /* A transformer expression this expander already evaluated: its procedure,
  * once (the compiler's compile-time evaluation takes it). */
 bool   expand_take_transformer(val_t expr, val_t *out);
-/* Around one compile: the transformers it did not take are dropped. */
-size_t expand_mark(void);
-void   expand_done(size_t mark);
+/* Around one compile: the transformers it did not take are dropped, and a
+ * macro procedure the expander was running is not taken as run by it. */
+typedef struct { size_t n; void *direct; } ExpandMark;
+ExpandMark expand_mark(void);
+void       expand_done(ExpandMark mark);
 
 #endif /* CURRY_EXPAND_EXPAND_H */

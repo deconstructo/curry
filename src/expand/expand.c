@@ -276,6 +276,8 @@ static val_t stx_list(val_t v, val_t *tail) {
     uint32_t src = ctx->src;
     val_t slow = d;   /* a circular list in code is an error, not a hang */
     bool step = false;
+    val_t entered = V_FALSE;   /* list datums entered through syntax objects, past a few */
+    int nentered = 0;
     for (;;) {
         while (vis_pair(d)) {
             uint32_t s = pair_src(d);
@@ -292,6 +294,13 @@ static val_t stx_list(val_t v, val_t *tail) {
             ctx = as_stx(w);
             d = ctx->datum;
             slow = d; step = false;
+            /* the list may come back here through syntax objects; the
+             * check above only sees cycles within one datum */
+            if (++nentered > 16) {
+                if (entered == V_FALSE) entered = hash_make(SET_CMP_EQ);
+                if (hash_has(entered, d)) scm_raise(V_FALSE, "a form is a circular list");
+                hash_set(entered, d, V_TRUE);
+            }
             continue;
         }
         if (vis_nil(as_stx(w)->datum)) { *tail = V_NIL; break; }
@@ -792,8 +801,15 @@ static void pre_record(val_t datum, val_t proc) {
     g_pre_keys[g_pre_n++] = datum;
 }
 
+/* Only this thread's keys: a key another thread recorded stays its own. */
 bool expand_take_transformer(val_t expr, val_t *out) {
     if (g_pre == V_FALSE) return false;
+    size_t i = g_pre_n;
+    while (i > 0 && g_pre_keys[i - 1] != expr) i--;
+    if (i == 0) return false;
+    /* the slot is cleared: the buffer is not seen by the collector, so a
+     * key no longer in the table must not stay in it */
+    g_pre_keys[i - 1] = V_FALSE;
     pthread_mutex_lock(&g_pre_lock);
     val_t v = hash_ref(g_pre, expr, V_VOID);
     if (v != V_VOID) hash_delete(g_pre, expr);
@@ -803,21 +819,28 @@ bool expand_take_transformer(val_t expr, val_t *out) {
     return true;
 }
 
-size_t expand_mark(void) { return g_pre_n; }
+ExpandMark expand_mark(void) {
+    ExpandMark m = { g_pre_n, g_direct };
+    g_direct = NULL;
+    return m;
+}
 
-void expand_done(size_t mark) {
-    if (g_pre_n <= mark) return;
+void expand_done(ExpandMark mark) {
+    g_direct = (MacroB *)mark.direct;
+    if (g_pre_n <= mark.n) return;
     pthread_mutex_lock(&g_pre_lock);
-    for (size_t i = mark; i < g_pre_n; i++) hash_delete(g_pre, g_pre_keys[i]);
+    for (size_t i = mark.n; i < g_pre_n; i++)
+        if (g_pre_keys[i] != V_FALSE) hash_delete(g_pre, g_pre_keys[i]);
     pthread_mutex_unlock(&g_pre_lock);
-    g_pre_n = mark;
+    g_pre_n = mark.n;
 }
 
 /* What the compiler gets for the transformer of the macro id names. */
 static val_t transformer_out(val_t id, val_t spec) {
     val_t b = is_id(id) ? resolve(id) : V_FALSE;
     val_t d = strip_transformer(spec);
-    if (is_sr_raw(b) && !mb_of(b)->m) pre_record(d, mb_of(b)->proc);
+    /* (an alias, a name, is evaluated by the compiler as before) */
+    if (is_sr_raw(b) && !mb_of(b)->m && !vis_symbol(d)) pre_record(d, mb_of(b)->proc);
     return d;
 }
 
@@ -878,11 +901,68 @@ static val_t proc_output(MacroB *mb, val_t out, val_t v) {
  * the old expander gave, so a transformer that takes its input apart with
  * car and cdr, or maps over #'(x ...), works as before. Only symbols carry
  * scopes, so nothing is lost. */
+/* The datum x of a syntax object ctx with no syntax objects in it, each
+ * symbol an identifier with ctx's scopes. Every node has the same scopes,
+ * so a node met again (shared structure, or a cycle: data at run time can
+ * be either) gives the same result: past a small size, *memo keeps them. */
+typedef struct { val_t memo; long budget; } Plain;
+
+static val_t plain_seen(Plain *pl, val_t x) {
+    if (pl->memo == V_FALSE) {
+        if (--pl->budget >= 0) return V_VOID;
+        pl->memo = hash_make(SET_CMP_EQ);
+    }
+    return hash_ref(pl->memo, x, V_VOID);
+}
+static void plain_note(Plain *pl, val_t x, val_t out) {
+    if (pl->memo != V_FALSE) hash_set(pl->memo, x, out);
+}
+
+static val_t unwrap_plain(val_t x, const Stx *ctx, uint32_t src, Plain *pl) {
+    check_c_stack_depth("syntax");
+    if (vis_symbol(x)) return child(x, ctx, src);
+    if (vis_vector(x)) {
+        val_t had = plain_seen(pl, x);
+        if (had != V_VOID) return had;
+        Vector *vec = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+        plain_note(pl, x, vptr(nv));
+        for (uint32_t i = 0; i < vec->len; i++) gc_wb_slot(&nv->data[i], unwrap_plain(vec->data[i], ctx, src, pl));
+        return vptr(nv);
+    }
+    if (!vis_pair(x)) return x;
+    /* a list: the spine in a loop */
+    val_t head = V_NIL, last = V_NIL;
+    while (vis_pair(x)) {
+        val_t had = plain_seen(pl, x);
+        if (had != V_VOID) { x = had; goto done; }   /* a shared tail, or the cycle closed */
+        uint32_t ps = pair_src(x);
+        if (ps) src = ps;
+        val_t cell = scm_cons_src(V_FALSE, V_NIL, ps);
+        plain_note(pl, x, cell);
+        gc_wb_slot(&as_pair(cell)->car, unwrap_plain(vcar(x), ctx, src, pl));
+        if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
+        last = cell;
+        x = vcdr(x);
+    }
+    x = unwrap_plain(x, ctx, src, pl);
+done:
+    if (vis_nil(head)) return x;
+    gc_wb_slot(&as_pair(last)->cdr, x);
+    return head;
+}
+
 val_t ex_unwrap(val_t v) {
     check_c_stack_depth("syntax");
     if (vis_stx(v)) {
         Stx *s = as_stx(v);
         if (vis_symbol(s->datum)) return v;
+        if (!is_mixed(s) && (vis_pair(s->datum) || vis_vector(s->datum))) {
+            Plain pl = { V_FALSE, 4096 };
+            return unwrap_plain(s->datum, s, s->src, &pl);
+        }
         if (vis_pair(s->datum)) {
             val_t tail, items = stx_list(v, &tail);
             Out o = { V_NIL };
@@ -1043,7 +1123,7 @@ static int core_of(val_t v) {
     if (!is_list_stx(v)) return -1;
     val_t d = as_stx(v)->datum;
     val_t h = vcar(d);
-    val_t hs = vis_stx(h) ? h : child(h, as_stx(v), src_of(v));
+    val_t hs = child(h, as_stx(v), src_of(v));   /* with the scopes v owes it */
     if (!is_id(hs)) return -1;
     val_t b = resolve_head(hs);
     return vis_fixnum(b) ? (int)vunfix(b) : -1;
@@ -1052,7 +1132,7 @@ static int core_of(val_t v) {
 static MacroB *macro_use(val_t v) {
     if (!is_list_stx(v)) return NULL;
     val_t h = vcar(as_stx(v)->datum);
-    val_t hs = vis_stx(h) ? h : child(h, as_stx(v), src_of(v));
+    val_t hs = child(h, as_stx(v), src_of(v));   /* with the scopes v owes it */
     if (!is_id(hs)) return NULL;
     val_t b = resolve_head(hs);
     return is_sr(b) ? mb_of(b) : NULL;
@@ -1485,7 +1565,7 @@ static val_t expand_body(val_t forms) {
         unsigned steps = (unsigned)vunfix(vcar(counts));
         counts = vcdr(counts);
         MacroB *m;
-        while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
+            while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
             count_expansion(&steps, f);
             f = expand_use(f, m, b);
             used = true;
@@ -1855,14 +1935,51 @@ static void init_syntax_case(void) {
 
 /* Any run-time data (it may be circular): only data holding syntax objects
  * is rebuilt, and a cycle in such data is refused first. */
-val_t expand_syntax_to_datum(val_t v) {
-    if (vis_stx(v)) {
-        if (!is_mixed(as_stx(v))) return as_stx(v)->datum;
-    } else if (!has_stx_any(v)) {
-        return v;
+/* A copy of the pairs and vectors of x (finite: checked), sharing kept
+ * (memo: old -> new), syntax objects and other data as they are. The
+ * syntax procedures give and take copies, so that user code never holds,
+ * and cannot mutate into a cycle, the lists inside a syntax object. */
+static val_t copy_tree(val_t x, val_t memo) {
+    check_c_stack_depth("syntax");
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    val_t had = hash_ref(memo, x, V_VOID);
+    if (had != V_VOID) return had;
+    if (vis_vector(x)) {
+        Vector *vec = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+        hash_set(memo, x, vptr(nv));
+        for (uint32_t i = 0; i < vec->len; i++) gc_wb_slot(&nv->data[i], copy_tree(vec->data[i], memo));
+        return vptr(nv);
     }
+    /* a list: its spine in a loop, so a long list needs no deep stack */
+    val_t head = V_NIL, last = V_NIL;
+    while (vis_pair(x)) {
+        val_t again = hash_ref(memo, x, V_VOID);
+        if (again != V_VOID) { x = again; break; }   /* a shared tail */
+        val_t cell = scm_cons_src(V_FALSE, V_NIL, pair_src(x));
+        hash_set(memo, x, cell);
+        gc_wb_slot(&as_pair(cell)->car, copy_tree(vcar(x), memo));
+        if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
+        last = cell;
+        x = vcdr(x);
+        if (!vis_pair(x)) x = copy_tree(x, memo);
+    }
+    if (vis_nil(head)) return x;
+    gc_wb_slot(&as_pair(last)->cdr, x);
+    return head;
+}
+static val_t copied(val_t x) {
+    return vis_pair(x) || vis_vector(x) ? copy_tree(x, hash_make(SET_CMP_EQ)) : x;
+}
+
+/* Any run-time data (it may be circular): only data holding syntax objects
+ * is rebuilt, and a cycle in such data is refused first. */
+val_t expand_syntax_to_datum(val_t v) {
+    if (!vis_stx(v) && !has_stx_any(v)) return v;
     compiler_check_finite_datum(v, "syntax->datum");
-    return strip_raw(v);
+    return copied(strip_raw(v));
 }
 
 val_t expand_datum_to_syntax(val_t ctx, val_t d) {
@@ -1871,6 +1988,7 @@ val_t expand_datum_to_syntax(val_t ctx, val_t d) {
     /* the syntax procedures rebuild their data, which a cycle makes endless */
     compiler_check_finite_datum(d, "datum->syntax");
     Stx *c = as_stx(ctx);
+    d = copied(d);
     return mk(d, c->scopes, c->src, NULL, has_stx_any(d));
 }
 
@@ -2126,7 +2244,7 @@ static val_t expand_expr(val_t v) {
         /* the head first: a macro use is not taken apart (that would cost
          * the length of its operands at every step of a macro walking them) */
         val_t h = vcar(d);
-        val_t hs = vis_stx(h) ? h : child(h, s, src_of(v));
+        val_t hs = child(h, s, src_of(v));
         val_t b = is_id(hs) ? resolve_head(hs) : V_FALSE;
         if (is_sr(b)) {
             count_expansion(&steps, v);

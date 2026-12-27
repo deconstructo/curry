@@ -295,9 +295,42 @@
 (check "syntax->datum of a circular list returns it" (eq? (syntax->datum sc-circ) sc-circ) #t)
 (when new-expander?   ; the old expander keeps such data as it is
   (check "syntax-case: a circular list before a syntax object is refused"
-         (guard (e (#t 'raised)) (syntax-case (list sc-circ #'a) () ((x y) #'(x y)))) 'raised))
+         (guard (e (#t 'raised)) (syntax-case (list sc-circ #'a) () ((x y) #'(x y)))) 'raised)
+  ;; datum->syntax and syntax->datum give copies: a list user code holds
+  ;; cannot be made into a cycle through a syntax object (the old expander
+  ;; loops for ever on the first)
+  (check "datum->syntax copies its list"
+         (let* ((d (list 1 2)) (s (datum->syntax #'z d)))
+           (set-cdr! (cdr d) s)
+           (syntax-case s () ((a ...) (length (syntax->datum #'(a ...))))))
+         2)
+  (check "syntax->datum gives a copy"
+         (let* ((s (datum->syntax #'z (list 1 2))) (d (syntax->datum s)))
+           (set-cdr! (cdr d) s)
+           (syntax->datum s))
+         '(1 2))
+  (check "syntax->datum keeps shared structure shared"
+         (let* ((t (list 1)) (d (syntax->datum (datum->syntax #'z (list t t))))) (eq? (car d) (cadr d)))
+         #t))
 (check "generate-temporaries of a circular list raises"
        (guard (e (#t 'raised)) (generate-temporaries sc-circ)) 'raised)
+
+;; A procedural macro made by a syntax-case template, in a body or a
+;; let-syntax, is a macro of the expander that made it.
+(define sc-vv 7)
+(define-syntax sc-mk-get
+  (lambda (x) (syntax-case x () ((_) #'(let () (define-syntax get (lambda (y) #'sc-vv)) (get))))))
+(check "a template defines a procedural macro in a body" (sc-mk-get) 7)
+(define-syntax sc-mk-let-get
+  (lambda (x) (syntax-case x () ((_ e) #'(let ((v e)) (let-syntax ((get (lambda (y) (syntax-case y () ((_) #'(+ v 0)))))) (get)))))))
+(when new-expander?   ; the old expander renames v and finds it unbound
+  (check "a template defines a procedural macro in a let-syntax" (sc-mk-let-get 5) 5))
+;; shared and circular data at run time take time in proportion to their size
+(define (sc-dag n) (if (= n 0) '(x) (let ((s (sc-dag (- n 1)))) (list s s))))
+(check "syntax-case on shared structure" (syntax-case (sc-dag 40) () (a (begin #'a 'built))) 'built)
+(define sc-circ2 (list 1 2))
+(set-cdr! (cdr sc-circ2) sc-circ2)
+(check "syntax-case on a circular list with no syntax in it" (syntax-case (vector sc-circ2) () (#(a) (car #'a))) 1)
 
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound

@@ -2287,14 +2287,20 @@ static val_t compile_entry(val_t expr, bool expand) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
-    size_t mark = expand_mark();
-    if (expand && expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
-    CompileOne a = { expr };
+    if (!expand) {   /* within a compile that has its own mark */
+        CompileOne a = { expr };
+        return compile_boxed(compile_one_pass, &a, expr);
+    }
+    ExpandMark mark = expand_mark();
     val_t r = V_VOID;
     ExnHandler h;
     bool raised = false;
-    SCM_PROTECT(h, r = compile_boxed(compile_one_pass, &a, expr), raised = true);
-    if (expand) expand_done(mark);
+    SCM_PROTECT(h, {
+        if (expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
+        CompileOne a = { expr };
+        r = compile_boxed(compile_one_pass, &a, expr);
+    }, raised = true);
+    expand_done(mark);
     if (raised) scm_raise_val(h.exn);
     return r;
 }
@@ -2338,20 +2344,22 @@ static val_t compile_script_pass(void *arg) {
 
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
-    size_t mark = expand_mark();
-    if (expand_enabled()) {   /* the new expander, form by form (C2) */
-        val_t r = V_NIL;
-        for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
-            r = scm_cons_src(expand_toplevel(vcar(p)), r, pair_src(p));
-        val_t out = V_NIL;
-        for (; vis_pair(r); r = vcdr(r)) out = scm_cons_src(vcar(r), out, pair_src(r));
-        expr_list = out;
-    }
-    CompileScript a = { expr_list };
+    ExpandMark mark = expand_mark();
     val_t r = V_VOID;
     ExnHandler h;
     bool raised = false;
-    SCM_PROTECT(h, r = compile_boxed(compile_script_pass, &a, expr_list), raised = true);
+    SCM_PROTECT(h, {
+        if (expand_enabled()) {   /* the new expander, form by form (C2) */
+            val_t e = V_NIL;
+            for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
+                e = scm_cons_src(expand_toplevel(vcar(p)), e, pair_src(p));
+            val_t out = V_NIL;
+            for (; vis_pair(e); e = vcdr(e)) out = scm_cons_src(vcar(e), out, pair_src(e));
+            expr_list = out;
+        }
+        CompileScript a = { expr_list };
+        r = compile_boxed(compile_script_pass, &a, expr_list);
+    }, raised = true);
     expand_done(mark);
     if (raised) scm_raise_val(h.exn);
     return r;
