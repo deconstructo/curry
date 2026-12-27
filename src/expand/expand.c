@@ -46,6 +46,7 @@
 #include "../builtins.h"
 #include "../compiler.h"
 #include "../compiler_internal.h"
+#include "../syntax_rules.h"
 #include "../curry_features.h"
 #include "../lang_registry.h"
 #include "../set.h"
@@ -98,21 +99,30 @@ static const struct { val_t *sym; Kind k; } core_forms[] = {
 };
 #define N_CORE ((int)(sizeof core_forms / sizeof core_forms[0]))
 
-/* The top-level scope: the core forms are bound in it. The forms of the
- * global environment (scripts, the REPL, eval in the interaction
- * environment) also have g_user, where their top-level macros are bound;
- * a library's forms do not, so a script's macros cannot reach into a
- * library or the reverse. Reached from these statics, which the collector
- * scans (curry's own image). */
-static Scope    *g_top, *g_user;
-static ScopeSet *g_top_set, *g_user_set;
+/* The top-level scope: the core forms are bound in it. Each top-level
+ * environment (the global one, each library's) has a scope of its own
+ * besides, which the forms compiled in it carry. A name no local binding
+ * claims is looked up by name in the environment of its scope (2d, L1):
+ * a macro there, a syntax-rules or procedural one, is this expander's
+ * (env_binding); anything else is a variable, referred to by name. So a
+ * library's macros are its environment's, and an import, which copies the
+ * values (modules.c), brings macros as it brings procedures. Reached from
+ * these statics, which the collector scans (curry's own image). */
+static Scope    *g_top;
+static ScopeSet *g_top_set;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
+static val_t g_env_scopes = V_FALSE;   /* environment -> its Scope (a CPtr) */
+static pthread_mutex_t g_env_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* syntax-case (2c): a pattern variable is bound as (g_pv_tag local . depth),
  * local holding its value when the clause runs. The procedures the output
  * calls are quoted into it, so they are reached whatever the environment
  * imports. */
 static val_t g_pv_tag, g_p_match, g_p_build, g_p_build_direct, g_p_nomatch, g_p_list, g_p_wsfail;
+/* 2d: a procedural transformer as an environment holds it (tagged_proc),
+ * and "look in the environment" (g_env_tag,
+ * a binding in a compile's own scope). */
+static val_t g_env_tag;
 static void init_syntax_case(void);
 
 static void init_core(void) {
@@ -121,15 +131,43 @@ static void init_core(void) {
     scope_set_root(g_top);
     for (int i = 0; i < N_CORE; i++)
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
-    g_user = scope_new();
-    g_user_set = sset_add(g_top_set, g_user);
+    g_env_scopes = hash_make(SET_CMP_EQ);
     init_syntax_case();
 }
 
+/* The scope of the top-level environment env. */
+static Scope *env_scope(val_t env) {
+    pthread_mutex_lock(&g_env_lock);
+    val_t c = hash_ref(g_env_scopes, env, V_VOID);
+    Scope *sc;
+    if (c == V_VOID) {
+        sc = scope_new();
+        sc->env = env;
+        CPtr *p = CURRY_NEW(CPtr);
+        p->hdr.type = T_CPTR; p->hdr.flags = 0;
+        p->ptr = sc;
+        hash_set(g_env_scopes, env, vptr(p));
+    } else {
+        sc = (Scope *)as_cptr(c)->ptr;
+    }
+    pthread_mutex_unlock(&g_env_lock);
+    return sc;
+}
+
+static val_t target_env(void) {
+    val_t env = compiler_get_target_env();
+    return env == V_VOID ? GLOBAL_ENV : env;
+}
+
+/* This compile's own scope (see expand_mark): the variables its forms
+ * define are bound in it, so that its later forms see them as variables
+ * before the definitions run. NULL outside a compile. */
+static CURRY_THREAD_LOCAL Scope *g_unit;
+
 /* The scopes of a top-level form compiled now. */
 static ScopeSet *top_set(void) {
-    val_t env = compiler_get_target_env();
-    return env == V_VOID || env == GLOBAL_ENV ? g_user_set : g_top_set;
+    ScopeSet *set = sset_add(g_top_set, env_scope(target_env()));
+    return g_unit ? sset_add(set, g_unit) : set;
 }
 
 bool expand_enabled(void) {
@@ -443,7 +481,8 @@ static bool memq_(val_t l, val_t x) {
 /* The local the symbol names with these scopes, or V_FALSE. */
 static val_t local_of(val_t sym, const ScopeSet *set) {
     val_t b;
-    if (scope_resolve(sym, set, &b) == RESOLVE_OK && vis_symbol(b) && !sym_is_interned(b)) return b;
+    if (scope_resolve(sym, set, &b) == RESOLVE_OK && vis_symbol(b) && !sym_is_interned(b)
+        && b != g_env_tag) return b;
     return V_FALSE;
 }
 
@@ -541,50 +580,35 @@ static val_t out_done(Out *o, val_t tail) {
 /* What id refers to: a fixnum (a core form), an uninterned symbol (a local),
  * an interned symbol (a global, bound or not), (syntax-rules . macro) or
  * (define-syntax . name) (an old-expander macro). */
+static val_t env_binding(val_t id);
+
 static val_t resolve(val_t id) {
     Stx *s = as_stx(id);
     val_t b;
     switch (scope_resolve(s->datum, s->scopes, &b)) {
-    case RESOLVE_OK:        return b;
+    case RESOLVE_OK:        return b == g_env_tag ? env_binding(id) : b;
     case RESOLVE_AMBIGUOUS: scm_raise(V_FALSE, "%s: the identifier is ambiguous here",
                                       sym_cstr(s->datum));
-    default:                return s->datum;
+    default:                return env_binding(id);
     }
 }
 val_t ex_resolve(val_t id) { return resolve(id); }
 
 static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SYNTAX; }
-/* What a (syntax-rules . #<cptr>) binding points to. A top-level macro
- * also notes the compiler's global of its name when it was bound: the
- * compiler can replace that global in ways this expander does not see (an
- * old-expander macro's define, a record type made by eval ...), and then
- * the macro is stale. */
+/* What a (syntax-rules . #<cptr>) binding points to. */
 typedef struct {
     SrMacro  *m;         /* a syntax-rules macro, or NULL */
     val_t     proc;      /* else a transformer procedure (2c) */
     ScopeSet *def_set;   /* the scopes of the name where it was defined: plain data in the output gets them */
-    bool      top, had;  /* had: the global was bound then, to v0 */
     bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
-    val_t     name, v0;
+    val_t     name;
+    val_t     out;       /* proc's expression, expanded (for the compiler); V_FALSE if none */
 } MacroB;
 
 static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
 static MacroB *mb_of(val_t b) { return (MacroB *)as_cptr(vcdr(b))->ptr; }
 
-static val_t *global_slot(val_t name) { return env_lookup_slot(GLOBAL_ENV, name); }
-
-/* A top-level macro whose global the compiler has since given another
- * value, not a macro. */
-static bool stale(const MacroB *mb) {
-    if (!mb->top) return false;
-    val_t *slot = global_slot(mb->name);
-    if (!slot) return false;
-    val_t cur = env_slot_load(slot);
-    if (vis_syntax(cur)) return false;
-    return !(mb->had && cur == mb->v0);
-}
-
-static bool is_sr(val_t b) { return is_sr_raw(b) && !stale(mb_of(b)); }
+static bool is_sr(val_t b) { return is_sr_raw(b); }
 
 static bool is_pvar(val_t b) { return vis_pair(b) && vcar(b) == g_pv_tag; }
 static val_t pvar_local(val_t b) { return vcar(vcdr(b)); }
@@ -715,6 +739,7 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     val_t val = compile_time_eval(out);
     if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val))) return false;
     mb->proc = val;
+    mb->out = out;
     return true;
 }
 
@@ -747,33 +772,41 @@ static bool is_rules_form(val_t spec) {
     return mentions_rules(strip(spec), hash_make(SET_CMP_EQ));
 }
 
-static void bind_macro(val_t id, val_t spec, bool top) {
-    SrMacro *m = spec == V_FALSE ? NULL : sr_parse(spec, id_sym(id));
-    val_t b = spec == V_FALSE ? V_FALSE : macro_alias(spec);
-    if (b != V_FALSE) { scope_bind(id_sym(id), as_stx(id)->scopes, b); return; }
+static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     MacroB *mb = CURRY_NEW(MacroB);
+    mb->m = NULL;
     mb->proc = V_FALSE;
     mb->direct = false;
-    mb->def_set = as_stx(id)->scopes;
-    if (m || (spec != V_FALSE && !is_rules_form(spec) && eval_transformer(mb, spec))) {
-        mb->m = m;
-        mb->top = top;
-        mb->name = id_sym(id);
-        val_t *slot = top ? global_slot(mb->name) : NULL;
-        mb->had = slot != NULL;
-        mb->v0 = slot ? env_slot_load(slot) : V_FALSE;
-        CPtr *c = CURRY_NEW(CPtr);
-        c->hdr.type = T_CPTR; c->hdr.flags = 0;
-        c->ptr = mb;
-        b = scm_cons(S_SYNTAX_RULES, vptr(c));
-    } else {   /* an old-expander macro */
-        b = scm_cons(S_DEFINE_SYNTAX, id_sym(id));
-    }
-    scope_bind(id_sym(id), as_stx(id)->scopes, b);
+    mb->def_set = def_set;
+    mb->name = name;
+    mb->out = V_FALSE;
+    return mb;
 }
 
-/* The identifier for sym at the top level of the global environment. */
-static val_t top_id(val_t sym, uint32_t src) { return mk(sym, g_user_set, src, NULL, false); }
+static val_t macro_binding(MacroB *mb) {
+    CPtr *c = CURRY_NEW(CPtr);
+    c->hdr.type = T_CPTR; c->hdr.flags = 0;
+    c->ptr = mb;
+    return scm_cons(S_SYNTAX_RULES, vptr(c));
+}
+
+/* The binding the macro spec defines, for id. */
+static val_t macro_of_spec(val_t id, val_t spec) {
+    if (spec == V_FALSE) return scm_cons(S_DEFINE_SYNTAX, id_sym(id));
+    val_t b = macro_alias(spec);
+    if (b != V_FALSE) return b;
+    MacroB *mb = new_macro(id_sym(id), as_stx(id)->scopes);
+    mb->m = sr_parse(spec, id_sym(id));
+    if (mb->m || (!is_rules_form(spec) && eval_transformer(mb, spec))) return macro_binding(mb);
+    return scm_cons(S_DEFINE_SYNTAX, id_sym(id));   /* an old-expander macro */
+}
+
+static void bind_macro(val_t id, val_t spec) {
+    scope_bind(id_sym(id), as_stx(id)->scopes, macro_of_spec(id, spec));
+}
+
+/* The identifier for sym at the top level of the environment compiled in. */
+static val_t top_id(val_t sym, uint32_t src) { return mk(sym, top_set(), src, NULL, false); }
 
 /* The transformers this expander evaluated, for the compiler: it gets each
  * as written (a top-level one is evaluated again when the code runs, so
@@ -820,13 +853,19 @@ bool expand_take_transformer(val_t expr, val_t *out) {
 }
 
 ExpandMark expand_mark(void) {
-    ExpandMark m = { g_pre_n, g_direct };
+    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL };
     g_direct = NULL;
+    if (expand_enabled()) {
+        pthread_once(&g_once, init_core);
+        g_unit = scope_new();
+        m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
+    }
     return m;
 }
 
 void expand_done(ExpandMark mark) {
     g_direct = (MacroB *)mark.direct;
+    g_unit = (Scope *)mark.prev_unit;
     if (g_pre_n <= mark.n) return;
     pthread_mutex_lock(&g_pre_lock);
     for (size_t i = mark.n; i < g_pre_n; i++)
@@ -835,44 +874,171 @@ void expand_done(ExpandMark mark) {
     g_pre_n = mark.n;
 }
 
+static val_t list2(val_t a, val_t b);
+static val_t list3(val_t a, val_t b, val_t c);
+
+/* A procedural transformer as an environment holds it: a primitive whose
+ * data is the procedure, the environment it was defined in, and whether it
+ * is direct. The compiler gets (%transformer <proc's expression, expanded>
+ * 'env 'direct) for it, so the procedure made again when the code runs (or
+ * from the .scc cache) is this expander's, not the old syntax-case's. The
+ * compiler, if it meets a use of it in code this expander passed through
+ * (inside an old-expander macro's transformer, say), calls the primitive
+ * on the form: that expands the form here, and gives the compiler the
+ * output, as for any form. */
+typedef struct { val_t proc, env; bool direct; } XProc;
+
+static val_t xt_call(int ac, val_t *av, void *ud);
+
+static val_t tagged_proc(val_t proc, val_t env, bool direct) {
+    XProc *x = CURRY_NEW(XProc);
+    x->proc = proc; x->env = env; x->direct = direct;
+    Primitive *p = CURRY_NEW(Primitive);
+    p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
+    p->name = "macro"; p->min_args = 1; p->max_args = 1;
+    p->fn = xt_call; p->ud = x;
+    return vptr(p);
+}
+static XProc *tagged_of(val_t t) {
+    return vis_prim(t) && as_prim(t)->fn == xt_call ? (XProc *)as_prim(t)->ud : NULL;
+}
+/* (%expander-transformer proc direct [env]): env, if not given, the
+ * global environment, so that a script's unit has nothing in it the .scc
+ * cache cannot hold. (A library's units are not cached: they quote their
+ * environment already, as %rebuild-syntax-rules does.) */
+static val_t prim_xt(int ac, val_t *av, void *ud) {
+    (void)ud;
+    if (!(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0])))
+        scm_raise(V_FALSE, "define-syntax: the transformer is not a procedure");
+    val_t env = ac > 2 ? av[2] : GLOBAL_ENV;
+    if (!vis_env(env)) scm_raise(V_FALSE, "%%expander-transformer: not an environment");
+    return tagged_proc(av[0], env, av[1] != V_FALSE);
+}
+
 /* What the compiler gets for the transformer of the macro id names. */
 static val_t transformer_out(val_t id, val_t spec) {
     val_t b = is_id(id) ? resolve(id) : V_FALSE;
-    val_t d = strip_transformer(spec);
-    /* (an alias, a name, is evaluated by the compiler as before) */
-    if (is_sr_raw(b) && !mb_of(b)->m && !vis_symbol(d)) pre_record(d, mb_of(b)->proc);
-    return d;
+    if (is_sr_raw(b) && !mb_of(b)->m && mb_of(b)->out != V_FALSE && !is_id(spec)) {
+        MacroB *mb = mb_of(b);
+        val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
+                        quoted(mb->direct ? V_TRUE : V_FALSE));
+        if (target_env() != GLOBAL_ENV) d = scm_append(d, scm_cons(quoted(target_env()), V_NIL));
+        pre_record(d, tagged_proc(mb->proc, target_env(), mb->direct));   /* not evaluated twice */
+        return d;
+    }
+    return strip_transformer(spec);   /* syntax-rules, an alias, or an old-expander macro */
+}
+
+/* The transformer to put in the Syntax this expander defines at the top
+ * level, for the compiler should it read it before it defines its own: a
+ * syntax-rules one the old expander can run, or the tagged procedure. */
+static val_t top_transformer(val_t b, val_t spec) {
+    if (!is_sr_raw(b)) return V_FALSE;
+    MacroB *mb = mb_of(b);
+    if (!mb->m) return tagged_proc(mb->proc, target_env(), mb->direct);
+    val_t d = strip(spec), r = V_FALSE;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, r = compile_time_eval(d), raised = true);   /* (syntax-rules ...): pure */
+    return raised ? V_FALSE : r;
+}
+
+/* The binding of a macro an environment holds (syn, under the name sym),
+ * made when first needed and kept on it: from a tagged procedure; or from
+ * a syntax-rules transformer's rules, read with the scopes of the
+ * environment it was made in, so that its templates are that library's;
+ * or else its name. */
+static val_t syntax_binding(Syntax *syn, val_t sym) {
+    if (syn->xb && syn->xb != V_FALSE) return syn->xb;
+    val_t t = syn->transformer, b = V_FALSE;
+    val_t lits, rules, ell;
+    XProc *x = tagged_of(t);
+    if (x) {
+        MacroB *mb = new_macro(sym, sset_add(g_top_set, env_scope(x->env)));
+        mb->proc = x->proc;
+        mb->direct = x->direct;
+        b = macro_binding(mb);
+    } else if (sr_transformer_data(t, &lits, &rules, &ell)) {
+        val_t env = sr_transformer_env(t);
+        if (!vis_env(env)) env = GLOBAL_ENV;
+        ScopeSet *ds = sset_add(g_top_set, env_scope(env));
+        val_t rs = V_NIL;
+        for (val_t p = rules; vis_pair(p); p = vcdr(p))
+            if (vis_pair(vcar(p))) rs = scm_cons(list2(vcar(vcar(p)), vcdr(vcar(p))), rs);
+        rs = rev(rs);
+        val_t spec = scm_cons(S_SYNTAX_RULES, ell != sr_default_ellipsis() && ell != V_FALSE
+                                              ? scm_cons(ell, scm_cons(lits, rs)) : scm_cons(lits, rs));
+        SrMacro *m = NULL;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, m = sr_parse(stx_make(spec, ds, 0), sym), raised = true);
+        if (!raised && m) {
+            MacroB *mb = new_macro(sym, ds);
+            mb->m = m;
+            b = macro_binding(mb);
+        }
+    }
+    /* any other macro (a keyword the compiler makes a macro, syntax-rules
+     * itself, an er-macro-transformer ...): its name, as before 2d, so the
+     * compiler, which finds it by name, expands its uses */
+    if (b == V_FALSE) return sym;
+    gc_wb_slot(&syn->xb, b);
+    return b;
+}
+
+/* The binding the environment of id's scopes has for its name (see
+ * g_env_scopes): a macro there, or else the name itself, a variable. As
+ * the compiler does, a library also sees the global environment's macros. */
+static val_t env_binding(val_t id) {
+    Stx *s = as_stx(id);
+    val_t sym = s->datum;
+    const Scope *home = s->scopes->env;   /* the newest environment scope */
+    if (!home) return sym;
+    val_t *slot = env_lookup_slot(home->env, sym);
+    if (!slot && home->env != GLOBAL_ENV) {
+        slot = env_lookup_slot(GLOBAL_ENV, sym);
+        if (slot && !vis_syntax(env_slot_load(slot))) slot = NULL;
+    }
+    if (!slot) return sym;
+    val_t v = env_slot_load(slot);
+    return vis_syntax(v) ? syntax_binding(as_syntax(v), sym) : sym;
 }
 
 /* A top-level define-syntax. A top-level name is one name, whatever scopes
  * it was written with (as the compiler's global definitions are), so the
- * macro is bound with the top-level scopes. A core form's name keeps the
- * form, as in the compiler, which reads the form before a global macro of
- * that name. In a library or an (environment ...) nothing is bound: the old
- * expander has the macro there (until 2d). */
+ * macro is defined in the environment compiled in, now, for the later
+ * forms of this compile; the compiler defines it again when it compiles
+ * the form, and when the code runs. A core form's name keeps the form, as
+ * in the compiler, which reads the form before a global macro of that
+ * name. An old-expander macro is not defined (the compiler does that) but
+ * noted in this compile's scope, so that its uses are passed through. */
 static void bind_top_macro(val_t id, val_t spec) {
-    if (top_set() != g_user_set) return;
     val_t t = top_id(id_sym(id), as_stx(id)->src);
     if (vis_fixnum(resolve(t))) return;
-    bind_macro(t, spec, true);
+    val_t b = macro_of_spec(t, spec);
+    if (is_old_macro(b)) {
+        if (g_unit) scope_bind(id_sym(id), top_set(), b);
+        return;
+    }
+    val_t tr = top_transformer(b, spec);
+    if (tr == V_FALSE) {   /* (the compiler raises the error when it defines it) */
+        if (g_unit) scope_bind(id_sym(id), top_set(), b);
+        return;
+    }
+    Syntax *syn = CURRY_NEW(Syntax);
+    syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+    syn->transformer = tr;
+    syn->xb = b;
+    env_define(target_env(), id_sym(id), vptr(syn));
+    if (g_unit) scope_bind(id_sym(id), top_set(), g_env_tag);   /* over a variable noted before */
 }
 
-/* A top-level definition of a variable: a macro of that name is gone. */
+/* A top-level definition of a variable: in this compile's later forms the
+ * name is a variable, though the definition has not run. */
 static void unbind_top_macro(val_t id) {
-    if (!is_id(id) || top_set() != g_user_set) return;
+    if (!is_id(id) || !g_unit) return;
     val_t b = resolve(top_id(id_sym(id), 0));
-    if (is_sr_raw(b) || is_old_macro(b)) scope_bind(id_sym(id), g_user_set, id_sym(id));
-}
-
-/* A top-level import: the names it brings may be macros' names, and this
- * expander cannot see which until imports are its own (2d). So the
- * global environment's top-level scope starts again: the macros defined
- * before go back to the old expander, which the compiler runs (it has
- * them, and the import's own) as it does today. */
-static void forget_top_macros(void) {
-    if (top_set() != g_user_set) return;
-    g_user = scope_new();
-    g_user_set = sset_add(g_top_set, g_user);
+    if (is_sr_raw(b) || is_old_macro(b)) scope_bind(id_sym(id), top_set(), id_sym(id));
 }
 
 /* id without the use-site scopes of the body owner: the name a definition
@@ -1522,7 +1688,7 @@ static void bind_definition(val_t f, int core, Scope *owner) {
         return;
     }
     case K_DEFINE_SYNTAX:
-        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE, false);
+        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE);
         return;
     case K_SYMBOLIC:
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
@@ -1937,6 +2103,7 @@ static void init_syntax_case(void) {
     g_p_match   = mkprim("syntax-case-match", prim_match, 2, 2);
     g_p_build   = mkprim("syntax", prim_build, 1, -1);
     g_p_build_direct = mkprim("syntax", prim_build_direct, 2, -1);
+    g_env_tag   = sym_make_uninterned("top-level", 9);
     g_p_nomatch = mkprim("syntax-case", prim_nomatch, 1, 1);
     g_p_wsfail  = mkprim("with-syntax", prim_wsfail, 1, 1);
     g_p_list    = mkprim("list", prim_list, 0, -1);
@@ -2236,8 +2403,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t xt, xi = stx_list(vcar(p), &xt);
             if (is_id(vcar(xi)))
                 bind_macro(stx_scope(vcar(xi), sc, false),
-                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1),
-                           false);
+                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
         }
         Out o = { V_NIL };
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
@@ -2362,8 +2528,6 @@ static val_t expand_top(val_t v) {
             for (int i = 0; i < spec.count; i++)
                 if (vis_symbol(spec.bindings[i].name))
                     unbind_top_macro(top_id(spec.bindings[i].name, src_of(v)));
-    } else if (*core_forms[core].sym == S_IMPORT) {
-        forget_top_macros();
     } else if (k == K_DEFINE_VALUES && n >= 2 && is_list_stx(nth(items, 1))) {
         val_t tt, ti = stx_list(nth(items, 1), &tt);
         for (; vis_pair(ti); ti = vcdr(ti)) unbind_top_macro(vcar(ti));
@@ -2372,6 +2536,27 @@ static val_t expand_top(val_t v) {
         unbind_top_macro(nth(items, 1));
     }
     return expand_core(v, core, items);
+}
+
+/* A use of a procedural macro that the compiler met (see tagged_proc):
+ * the form expanded here, as an expression of the environment compiled in. */
+static val_t xt_call(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    pthread_once(&g_once, init_core);
+    val_t f = av[0];
+    uint64_t lo = g_prune_lo;
+    g_prune_lo = scope_next_id();
+    val_t out = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, out = expand_expr(stx_make(f, top_set(), pair_src(f))), raised = true);
+    g_prune_lo = lo;
+    if (raised) scm_raise_val(h.exn);
+    return out;
+}
+
+void expand_register(val_t env) {
+    env_define(env, sym_intern_cstr("%expander-transformer"), mkprim("%expander-transformer", prim_xt, 2, 3));
 }
 
 val_t expand_toplevel(val_t f) {

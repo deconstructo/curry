@@ -24,6 +24,9 @@ bool  expand_enabled(void);
 /* One top-level form (of a script, the REPL, eval or a library body) as the
  * compiler takes it: core forms with renamed locals. */
 val_t expand_toplevel(val_t form);
+/* Defines %expander-transformer, which the output of a top-level procedural
+ * define-syntax calls (expand.c). */
+void  expand_register(val_t env);
 
 /* For the syntax procedures (syntax_case.c), on the new expander's syntax
  * objects (T_STX). The identifiers given are T_STX identifiers. */
@@ -38,7 +41,7 @@ val_t expand_temporary(void);                      /* a fresh identifier */
 bool   expand_take_transformer(val_t expr, val_t *out);
 /* Around one compile: the transformers it did not take are dropped, and a
  * macro procedure the expander was running is not taken as run by it. */
-typedef struct { size_t n; void *direct; } ExpandMark;
+typedef struct { size_t n; void *direct, *prev_unit, *unit; } ExpandMark;
 ExpandMark expand_mark(void);
 void       expand_done(ExpandMark mark);
 

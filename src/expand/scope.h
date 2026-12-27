@@ -37,6 +37,8 @@ typedef struct Scope {
     uint32_t      cap, n;
     struct Scope *use_of;    /* a use-site scope: the body whose definitions drop it (expand.c); else NULL */
     bool          binder;    /* made by a local binding form (expand.c): a syntax template drops it */
+    val_t         env;       /* a top-level environment's scope (expand.c): that environment, set
+                                before any set holds the scope; else V_FALSE */
 } Scope;
 
 typedef struct ScopeSet {
@@ -47,6 +49,7 @@ typedef struct ScopeSet {
     Scope           *min;    /* the oldest member; NULL if empty */
     struct ScopeSet *jump;   /* an older tail, for O(log n) access by size; the empty set's is itself */
     struct SetMemo  *memo;   /* atomic: the last set made from this one by adding a newer scope */
+    Scope           *env;    /* the newest member that is an environment's (Scope.env); NULL if none */
 } ScopeSet;
 
 /* A fresh scope, distinct from every other. */

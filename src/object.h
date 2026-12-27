@@ -726,6 +726,8 @@ typedef struct {
 typedef struct {
     Hdr   hdr;
     val_t transformer;  /* closure: (transformer form use-env def-env) */
+    val_t xb;           /* the new expander's binding for it, made when first
+                           needed (expand.c); 0 until then */
 } Syntax;
 
 /* An identifier introduced by a syntax-case template (src/syntax_case.c).
