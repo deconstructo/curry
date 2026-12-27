@@ -333,15 +333,22 @@ static bool has_stx(val_t x) {
 /* has_stx for data from anywhere (a transformer's result, a value given to
  * syntax-case at run time), which may share structure or be circular
  * under a quote: each pair and vector is visited once. */
+/* With big, the whole of x is walked (each node once), and *big says
+ * whether it took more than the budget: only then may it hold a cycle. */
 static bool has_stx_any_big(val_t x, bool *big) {
     val_t seen = V_FALSE, todo = scm_cons(x, V_NIL);
     long budget = 4096;   /* small data: no table */
+    bool found = false;
     if (big) *big = false;
     while (vis_pair(todo)) {
         val_t n = vcar(todo);
         todo = vcdr(todo);
         for (;;) {
-            if (vis_stx(n)) return true;
+            if (vis_stx(n)) {
+                if (!big) return true;
+                found = true;
+                break;
+            }
             if (!vis_pair(n) && !vis_vector(n)) break;
             if (--budget < 0) {
                 if (big) *big = true;
@@ -358,15 +365,15 @@ static bool has_stx_any_big(val_t x, bool *big) {
             n = vcdr(n);
         }
     }
-    return false;
+    return found;
 }
 
 static bool has_stx_any(val_t x) { return has_stx_any_big(x, NULL); }
 
 /* Data with syntax objects in it, which the syntax walks take apart: a
- * cycle there would be walked for ever. Small data (the walk above saw
- * each node once, within its budget) has none; only large or shared data
- * gets the exact check. */
+ * cycle there would be walked for ever. Data the whole walk above covered
+ * within its budget has none; only large or shared data gets the exact
+ * check. */
 static bool mixed_checked(val_t x, const char *what) {
     bool big;
     bool mixed = has_stx_any_big(x, &big);

@@ -293,6 +293,9 @@
 (define sc-circ (list 1 2))
 (set-cdr! (cdr sc-circ) sc-circ)
 (check "syntax->datum of a circular list returns it" (eq? (syntax->datum sc-circ) sc-circ) #t)
+(when new-expander?   ; the old expander keeps such data as it is
+  (check "syntax-case: a circular list before a syntax object is refused"
+         (guard (e (#t 'raised)) (syntax-case (list sc-circ #'a) () ((x y) #'(x y)))) 'raised))
 (check "generate-temporaries of a circular list raises"
        (guard (e (#t 'raised)) (generate-temporaries sc-circ)) 'raised)
 
