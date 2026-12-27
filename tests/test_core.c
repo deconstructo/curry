@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include "nesting_depth.h"
+#include "expand/scope.h"
 
 static int pass = 0, fail = 0;
 
@@ -1658,6 +1659,85 @@ static void test_box_opcodes(void) {
 
 #define RUN_TEST(fn) do { fprintf(stderr, ">> " #fn "\n"); fn(); fflush(stdout); } while(0)
 
+/* ---- The new expander's scopes (src/expand/scope.c) ---- */
+
+static ScopeSet *sset_of(Scope **sc, int n) {
+    ScopeSet *s = sset_empty();
+    for (int i = 0; i < n; i++) s = sset_add(s, sc[i]);
+    return s;
+}
+
+static void test_scopes(void) {
+    Scope *a = scope_new(), *b = scope_new(), *c = scope_new(), *d = scope_new();
+    val_t x = sym_intern_cstr("x"), y = sym_intern_cstr("y");
+    ScopeSet *A = sset_of(&a, 1);
+    ScopeSet *AB = sset_add(A, b), *AC = sset_add(A, c);
+    ScopeSet *ABC = sset_add(AB, c), *BA = sset_add(sset_add(sset_empty(), b), a);
+
+    /* sets */
+    CHECK(sset_equal(AB, BA) && AB != BA, "scope sets: equal by members, whatever the order of adding");
+    CHECK(sset_add(AB, a) == AB, "scope sets: adding a member gives back the set");
+    CHECK(sset_remove(AB, c) == AB, "scope sets: removing a non-member gives back the set");
+    CHECK(sset_equal(sset_remove(ABC, b), AC), "scope sets: remove");
+    CHECK(sset_equal(sset_flip(sset_flip(AB, d), d), AB), "scope sets: flipping twice gives the set again");
+    CHECK(sset_flip(AB, a)->n == 1 && sset_has(sset_flip(AB, a), b), "scope sets: flip removes a member");
+    CHECK(sset_subset(A, ABC) && sset_subset(AC, ABC) && !sset_subset(ABC, AC), "scope sets: subset");
+    CHECK(sset_subset(sset_empty(), A) && !sset_subset(AB, AC), "scope sets: subset, edge cases");
+    CHECK(sset_remove(A, a) == sset_empty(), "scope sets: removing the last member gives the empty set");
+
+    /* resolution: the largest subset wins */
+    val_t r = V_FALSE;
+    scope_bind(x, A, vfix(1));
+    scope_bind(x, AB, vfix(2));
+    CHECK(scope_resolve(x, ABC, &r) == RESOLVE_OK && r == vfix(2), "resolve: the largest subset wins");
+    CHECK(scope_resolve(x, AC, &r) == RESOLVE_OK && r == vfix(1), "resolve: a smaller set when the larger is not a subset");
+    CHECK(scope_resolve(x, sset_of(&c, 1), &r) == RESOLVE_UNBOUND, "resolve: unbound without a subset");
+    CHECK(scope_resolve(y, ABC, &r) == RESOLVE_UNBOUND, "resolve: another symbol is not bound");
+
+    /* two candidates of the same size, neither containing the other */
+    scope_bind(x, AC, vfix(3));
+    CHECK(scope_resolve(x, ABC, &r) == RESOLVE_AMBIGUOUS, "resolve: ambiguous between {a b} and {a c}");
+    CHECK(scope_resolve(x, AC, &r) == RESOLVE_OK && r == vfix(3), "resolve: {a c} alone is fine");
+
+    /* a redefinition replaces the binding */
+    scope_bind(x, BA, vfix(4));
+    CHECK(scope_resolve(x, AB, &r) == RESOLVE_OK && r == vfix(4), "resolve: rebinding the same set replaces it");
+
+    /* the macro flip: what a transformer introduced keeps the use scope */
+    Scope *use = scope_new();
+    ScopeSet *from_use = sset_flip(sset_add(A, use), use);    /* came in with the use, flipped back */
+    ScopeSet *introduced = sset_flip(A, use);                  /* introduced by the transformer */
+    CHECK(sset_equal(from_use, A) && sset_has(introduced, use), "flip: use-site syntax loses the scope, introduced syntax keeps it");
+
+    /* many bindings in one scope: the table grows */
+    Scope *top = scope_new();
+    ScopeSet *T = sset_of(&top, 1);
+    char nm[32];
+    for (int i = 0; i < 2000; i++) { snprintf(nm, sizeof nm, "v%d", i); scope_bind(sym_intern_cstr(nm), T, vfix(i)); }
+    bool all = true;
+    for (int i = 0; i < 2000 && all; i++) {
+        snprintf(nm, sizeof nm, "v%d", i);
+        all = scope_resolve(sym_intern_cstr(nm), T, &r) == RESOLVE_OK && r == vfix(i);
+    }
+    CHECK(all, "resolve: 2000 bindings in one scope");
+
+    /* an empty set binds nothing */
+    scope_bind(y, sset_empty(), vfix(9));
+    CHECK(scope_resolve(y, ABC, &r) == RESOLVE_UNBOUND, "bind: an empty scope set is refused");
+
+    /* syntax objects */
+    val_t s = stx_make(x, AB, 0);
+    CHECK(stx_is_identifier(s) && !stx_is_identifier(stx_make(vfix(1), AB, 0)), "syntax objects: identifier?");
+}
+
+/* gensym (#975): a fresh uninterned symbol */
+static void test_uninterned_symbols(void) {
+    val_t u = sym_make_uninterned("x", 1);
+    CHECK(vis_symbol(u) && !sym_is_interned(u), "uninterned: a symbol, not interned");
+    CHECK(u != sym_intern_cstr("x") && u != sym_make_uninterned("x", 1), "uninterned: eq? to no other symbol");
+    CHECK(strcmp(sym_cstr(u), "x") == 0 && sym_is_interned(sym_intern_cstr("x")), "uninterned: keeps its name");
+}
+
 int main(void) {
     init();
 
@@ -1699,6 +1779,8 @@ int main(void) {
     RUN_TEST(test_compiler_ir_session);
     RUN_TEST(test_special_form_arity_crashes);
     RUN_TEST(test_nesting_depth_tracker);
+    RUN_TEST(test_scopes);
+    RUN_TEST(test_uninterned_symbols);
 
     printf("\n%d passed, %d failed\n", pass, fail);
     return fail > 0 ? 1 : 0;

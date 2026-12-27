@@ -88,6 +88,22 @@ val_t sym_intern_cstr(const char *name) {
 const char *sym_cstr(val_t v) { return as_sym(v)->data; }
 uint32_t    sym_len(val_t v)  { return as_sym(v)->len;  }
 
+val_t sym_make_uninterned(const char *name, uint32_t len) {
+    /* No table and no lock: the symbol is reachable only through whoever
+     * made it, and the collector frees it with the last reference. A
+     * symbol holds no pointers. */
+    Symbol *sym = (Symbol *)gc_alloc_atomic(sizeof(Symbol) + len + 1);
+    sym->hdr.type  = T_SYMBOL;
+    sym->hdr.flags = SYM_UNINTERNED;
+    sym->len  = len;
+    sym->hash = hash_str(name, len);
+    memcpy(sym->data, name, len);
+    sym->data[len] = '\0';
+    return vptr(sym);
+}
+
+bool sym_is_interned(val_t v) { return !(as_sym(v)->hdr.flags & SYM_UNINTERNED); }
+
 /* ---- Pre-interned symbols ---- */
 #define SYM(var, str) val_t var;
 #include "symbol_list.h"

@@ -2079,7 +2079,7 @@ val_t type_of_val(val_t v) {
         [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
         [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
         [T_TYPEDVEC] = "typed-vector",
-        [T_SYNTAX_OBJ] = "syntax-object",
+        [T_SYNTAX_OBJ] = "syntax-object", [T_STX] = "syntax",
     };
     uint32_t t = vtype(v);
     const char *nm = (t < sizeof(names)/sizeof(names[0]) && names[t]) ? names[t] : "unknown";
@@ -2946,12 +2946,29 @@ static val_t prim_procedure_closure(int ac, val_t *av, void *ud) {
 }
 
 /* ---- Misc ---- */
+/* (gensym [prefix]): a fresh uninterned symbol named prefix followed by a
+ * number (#975). It is eq? to no other symbol, even one with the same name,
+ * and the counter is shared by all threads. A long prefix is cut at a
+ * character boundary. */
 static val_t prim_gensym(int ac, val_t *av, void *ud) {
-    (void)ud; static int counter = 0;
-    char buf[32];
-    const char *pfx = (ac>0 && vis_string(av[0])) ? str_data(as_str(av[0])) : "g";
-    snprintf(buf, sizeof(buf), "%s%d", pfx, counter++);
-    return sym_intern_cstr(buf);
+    (void)ud;
+    static _Atomic unsigned long counter = 0;
+    char buf[96];
+    const char *pfx = "g";
+    uint32_t plen = 1;
+    if (ac > 0) {
+        if (vis_string(av[0])) pfx = str_view(as_str(av[0]), &plen);
+        else if (vis_symbol(av[0])) { pfx = sym_cstr(av[0]); plen = sym_len(av[0]); }
+        else scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "gensym: the prefix must be a string or a symbol");
+    }
+    if (plen > 64) {
+        plen = 64;
+        while (plen > 0 && ((unsigned char)pfx[plen] & 0xC0) == 0x80) plen--;   /* UTF-8 continuation */
+    }
+    unsigned long n = atomic_fetch_add_explicit(&counter, 1, memory_order_relaxed);
+    memcpy(buf, pfx, plen);   /* by length: a NUL in the prefix is kept */
+    int len = (int)plen + snprintf(buf + plen, sizeof(buf) - plen, "%lu", n);
+    return sym_make_uninterned(buf, (uint32_t)len);
 }
 
 static val_t prim_void(int ac, val_t *av, void *ud) {(void)ac;(void)av;(void)ud; return V_VOID;}

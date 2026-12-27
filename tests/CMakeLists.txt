@@ -35,6 +35,8 @@ add_test(NAME json           COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_
 add_test(NAME llm_json       COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/llm_json_tests.scm ${CMAKE_SOURCE_DIR}/lib/curry/modules/curry/llm.scm)
 add_test(NAME sqlite         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/sqlite_tests.scm)
 add_test(NAME scheme_r7rs    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_tests.scm)
+add_test(NAME gensym         COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/gensym_tests.scm)
+add_test(NAME gensym_scc     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gensym_scc_test.sh $<TARGET_FILE:curry>)
 add_test(NAME cxxxr_accessors COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/cxxxr_accessor_tests.scm)
 add_test(NAME scheme_r6rs    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r6rs_tests.scm)
 add_test(NAME cond_expand    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/cond_expand_tests.scm)

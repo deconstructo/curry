@@ -14,12 +14,26 @@
 
 #include "value.h"
 #include <stdint.h>
+#include <stdbool.h>
 
 void       sym_init(void);
 val_t      sym_intern(const char *name, uint32_t len);
 val_t      sym_intern_cstr(const char *name);
 const char *sym_cstr(val_t sym);   /* NUL-terminated name */
 uint32_t   sym_len(val_t sym);
+
+/* An uninterned symbol: a fresh symbol that is eq? to no other, whatever its
+ * name. The name is kept for printing (display, write and error messages print
+ * it as it is), so two uninterned symbols can print the same and still differ.
+ * Unlike an interned symbol it is collected when nothing refers to it. Made by
+ * gensym, and by the expander for the variables it renames
+ * (docs/thoughts/expander-design-2026-12-27.md, section 3.3). */
+/* Bits of a symbol's hdr.flags. 0x1 is SYM_BOUND_LOCAL (compiler_internal.h) and
+ * 0x2 is SYM_DEFINED_GLOBAL (compiler.c); both are set on interned symbols as
+ * the compiler meets them. */
+#define SYM_UNINTERNED 0x4u
+val_t      sym_make_uninterned(const char *name, uint32_t len);
+bool       sym_is_interned(val_t sym);
 
 /* ---- Pre-interned special-form symbols ---- */
 extern val_t

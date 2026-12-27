@@ -292,7 +292,8 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
  * cannot be shadowed, so every place that binds one marks the symbol, and
  * those two functions skip the walk for an unmarked head. The mark is never
  * cleared (a later form with the same head takes the slow path, which is
- * correct, only slower). Symbol::hdr.flags has no other use. */
+ * correct, only slower). Bit 0x1 of Symbol::hdr.flags; the other bits are
+ * listed in symbol.h. */
 #define SYM_BOUND_LOCAL 0x1u
 static inline void mark_name_bound(val_t name) {
     if (vis_symbol(name))
