@@ -52,9 +52,11 @@ static ScopeSet *empty_set;   /* gc-ok: uncollectable */
 static pthread_once_t empty_once = PTHREAD_ONCE_INIT;
 
 static void empty_init(void) {
-    /* No members, so no pointers; uncollectable so the static stays valid. */
+    /* Uncollectable so the static stays valid; it is scanned, so its memo
+     * (sset_node) stays alive. */
     ScopeSet *e = (ScopeSet *)gc_alloc_uncollectable(sizeof(ScopeSet));
     e->n = 0; e->hash = 0; e->sc = NULL; e->rest = NULL; e->min = NULL;
+    e->jump = e; e->memo = NULL;
     empty_set = e;
 }
 
@@ -63,15 +65,38 @@ ScopeSet *sset_empty(void) {
     return empty_set;
 }
 
-/* rest plus sc, which is newer than every member of rest. */
+/* rest plus sc, which is newer than every member of rest. The same rest and
+ * sc give the same node while rest's memo holds it, so the sets of the
+ * syntax objects one binding form makes share their nodes, and
+ * sset_subset and sset_equal end at the first shared node. */
+typedef struct SetMemo { Scope *sc; ScopeSet *set; } SetMemo;
+
 static ScopeSet *sset_node(Scope *sc, ScopeSet *rest) {
+    SetMemo *m = __atomic_load_n(&rest->memo, __ATOMIC_ACQUIRE);
+    if (m && m->sc == sc) return m->set;
     ScopeSet *s = (ScopeSet *)gc_alloc(sizeof(ScopeSet));
     s->n = rest->n + 1;
     s->hash = rest->hash ^ mix_id(sc->id);
     s->sc = sc;
     s->rest = rest;
     s->min = rest->n ? rest->min : sc;
+    /* Skew-binary jumps (Myers 1983): a tail of any size in O(log n). */
+    const ScopeSet *j = rest->jump;
+    s->jump = (rest->n - j->n == j->n - j->jump->n) ? j->jump : rest;
+    s->memo = NULL;
+    SetMemo *nm = (SetMemo *)gc_alloc(sizeof(SetMemo));
+    nm->sc = sc;
+    nm->set = s;
+    /* A pointer store into an older object. gc.h's pointer barrier is a
+     * plain store; atomic here, as other threads read it without the lock. */
+    __atomic_store_n(&rest->memo, nm, __ATOMIC_RELEASE);
     return s;
+}
+
+/* set's tail with n members (n <= set->n). */
+static const ScopeSet *sset_at(const ScopeSet *set, uint32_t n) {
+    while (set->n > n) set = set->jump->n >= n ? set->jump : set->rest;
+    return set;
 }
 
 bool sset_has(const ScopeSet *set, const Scope *sc) {
@@ -125,6 +150,7 @@ ScopeSet *sset_flip(ScopeSet *set, Scope *sc) {
 /* Both newest first: one merge pass, which stops at a shared tail. */
 bool sset_subset(const ScopeSet *a, const ScopeSet *b) {
     if (a->n > b->n) return false;
+    if (sset_at(b, a->n) == a) return true;   /* a shared tail of b */
     if (a->n == 1) return sset_has(b, a->sc);   /* e.g. a binding at the top level */
     while (a->n) {
         if (a == b) return true;
@@ -219,18 +245,28 @@ void scope_bind(val_t sym, ScopeSet *set, val_t binding) {
 
 /* sym's entries in sc's table that apply to set: the best so far in *best,
  * and whether two of them conflict. */
-static void scan_scope(const Scope *sc, val_t sym, const ScopeSet *set, const BindEntry **best) {
+/* An entry in the table of p->sc has that scope as its set's newest member
+ * (scope_bind), so it applies to a set whose tail from p on is p exactly
+ * when the rest of its set is a subset of p->rest: every other member is
+ * older than p->sc. */
+static bool applies_at(const BindEntry *e, const ScopeSet *p) {
+    return e->set->sc == p->sc && sset_subset(e->set->rest, p->rest);
+}
+
+static void scan_scope(const ScopeSet *p, val_t sym, const BindEntry **best) {
+    const Scope *sc = p->sc;
     if (sc->cap == 0) return;
     for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
-        if (e->sym != sym || !sset_subset(e->set, set)) continue;
+        if (e->sym != sym || !applies_at(e, p)) continue;
         if (!*best || e->set->n > (*best)->set->n) *best = e;
     }
 }
 
-static bool conflicts_in(const Scope *sc, val_t sym, const ScopeSet *set, const BindEntry *best) {
+static bool conflicts_in(const ScopeSet *p, val_t sym, const BindEntry *best) {
+    const Scope *sc = p->sc;
     if (sc->cap == 0) return false;
     for (const BindEntry *e = sc->buckets[sym_bucket(sym, sc->cap)]; e; e = e->next) {
-        if (e->sym != sym || e == best || !sset_subset(e->set, set)) continue;
+        if (e->sym != sym || e == best || !applies_at(e, p)) continue;
         if (!sset_subset(e->set, best->set)) return true;
     }
     return false;
@@ -246,14 +282,20 @@ ResolveResult scope_resolve(val_t sym, const ScopeSet *set, val_t *out) {
         /* Every binding of sym has the set {root}: one candidate at most, and
          * it applies if root is a member (the oldest one, so set->min). */
         bool member = set->n && (set->min == root_scope || sset_has(set, root_scope));
-        if (member) scan_scope(root_scope, sym, set, &best);
+        if (member) scan_scope(sset_at(set, 1), sym, &best);   /* the tail {root} */
     } else {
-        /* Pass 1: the largest candidate set. */
-        for (const ScopeSet *p = set; p->n; p = p->rest) scan_scope(p->sc, sym, set, &best);
-        /* Pass 2: it must contain every other candidate. */
-        if (best)
+        /* Pass 1: the largest candidate set. A candidate found at p has at
+         * most p->n members, so once the best has that many, none further
+         * on can beat it. */
+        for (const ScopeSet *p = set; p->n; p = p->rest) {
+            if (best && best->set->n >= p->n) break;
+            scan_scope(p, sym, &best);
+        }
+        /* Pass 2: it must contain every other candidate. It does when it is
+         * the whole set, since every candidate is a subset of that. */
+        if (best && best->set->n < set->n)
             for (const ScopeSet *p = set; p->n && !ambiguous; p = p->rest)
-                ambiguous = conflicts_in(p->sc, sym, set, best);
+                ambiguous = conflicts_in(p, sym, best);
     }
     val_t found = best ? best->binding : V_FALSE;
     pthread_mutex_unlock(&bind_lock);

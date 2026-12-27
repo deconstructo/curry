@@ -35,6 +35,7 @@
 #include "../curry_features.h"
 #include "../lang_registry.h"
 #include "../set.h"
+#include "../record_type.h"
 #include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -160,6 +161,47 @@ static val_t rev(val_t l) {
 static val_t list_scope(val_t l, Scope *sc) {
     val_t r = V_NIL;
     for (; vis_pair(l); l = vcdr(l)) r = scm_cons(stx_scope(vcar(l), sc, false), r);
+    return rev(r);
+}
+
+/* Scopes added in turn to the parts of a sequential binding form (let*,
+ * let*-values): part k gets the first k, met as k grows. Adding each new
+ * scope to every later part would cost O(n^2) for n bindings. Parts with
+ * the same starting set (all of one form's, unless a macro made them) share
+ * one running set, so each costs O(1). */
+typedef struct {
+    Scope   **sc;
+    uint32_t  n, cap;
+    ScopeSet *base, *set;   /* set = base with sc[0..k) */
+    uint32_t  k;
+} Adds;
+
+static void adds_push(Adds *a, Scope *sc) {
+    if (a->n == a->cap) {
+        uint32_t cap = a->cap ? a->cap * 2 : 8;
+        Scope **ns = (Scope **)gc_alloc((size_t)cap * sizeof(Scope *));
+        if (a->n) memcpy(ns, a->sc, a->n * sizeof(Scope *));
+        a->sc = ns;
+        a->cap = cap;
+    }
+    a->sc[a->n++] = sc;
+}
+
+static val_t adds_apply(Adds *a, val_t v) {
+    if (a->n == 0) return v;
+    Stx *s = as_stx(v);
+    if (is_mixed(s)) {   /* its parts need the scopes too: one by one */
+        for (uint32_t i = 0; i < a->n; i++) v = stx_scope(v, a->sc[i], false);
+        return v;
+    }
+    if (s->scopes != a->base) { a->base = s->scopes; a->set = s->scopes; a->k = 0; }
+    while (a->k < a->n) a->set = sset_add(a->set, a->sc[a->k++]);
+    return mk(s->datum, a->set, s->src, NULL, false);
+}
+
+static val_t adds_list(Adds *a, val_t l) {
+    val_t r = V_NIL;
+    for (; vis_pair(l); l = vcdr(l)) r = scm_cons(adds_apply(a, vcar(l)), r);
     return rev(r);
 }
 
@@ -425,8 +467,14 @@ static void bind_plain(val_t id) {
 }
 
 /* Binds id to an old-expander macro of that name (until 2b): the binding is
- * (define-syntax . name), so a use is passed through as data. */
+ * (define-syntax . name), so a use is passed through as data. At the top
+ * level a core form's name keeps the form, as in the compiler, which reads
+ * the form before a global macro of that name; binding it would also make
+ * one library's macro hide the form from every later expansion (until 2d
+ * gives each library its scope). In a body a macro shadows the form, as
+ * the compiler's local macros do. */
 static void bind_macro(val_t id) {
+    if (as_stx(id)->scopes == g_top_set && vis_fixnum(resolve(id))) return;
     scope_bind(id_sym(id), as_stx(id)->scopes, scm_cons(S_DEFINE_SYNTAX, id_sym(id)));
 }
 
@@ -584,17 +632,19 @@ static val_t expand_let_seq(val_t v, int core, val_t items, bool rec) {
             out_stx(&o, binding_out(vcar(p), vcar(us), init == V_VOID ? V_VOID : expand_expr(init)), vcar(p));
         }
     } else {
-        for (val_t p = bl; vis_pair(p); ) {
+        Adds ad = { 0 };
+        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+            val_t b = adds_apply(&ad, vcar(p));   /* the scopes of the earlier bindings */
             val_t var, init;
-            if (!binding_parts(vcar(p), &var, &init)) return strip(v);
+            if (!binding_parts(b, &var, &init)) return strip(v);
             val_t init_out = init == V_VOID ? V_VOID : expand_expr(init);
             Scope *sc = scope_new();
             val_t seen = V_NIL;
             val_t u = bind_unique(stx_scope(var, sc, false), &seen);
-            out_stx(&o, binding_out(vcar(p), u, init_out), vcar(p));
-            p = list_scope(vcdr(p), sc);
-            body = list_scope(body, sc);
+            out_stx(&o, binding_out(b, u, init_out), b);
+            adds_push(&ad, sc);
         }
+        body = adds_list(&ad, body);
     }
     return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
 }
@@ -608,21 +658,22 @@ static val_t expand_let_values(val_t v, int core, val_t items, bool seq) {
     else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
     Scope *all = seq ? NULL : scope_new();
     Out o = { V_NIL };
-    for (val_t p = bl; vis_pair(p); ) {
-        val_t b = vcar(p);
+    val_t seen = V_NIL;   /* let-values: a name twice in all the formals is one variable, as in the compiler */
+    Adds ad = { 0 };
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t b = seq ? adds_apply(&ad, vcar(p)) : vcar(p);
         if (!is_list_stx(b)) return strip(v);
         val_t bt, bi = stx_list(b, &bt);
         if (!vis_nil(bt) || list_len(bi) != 2) return strip(v);
         val_t init_out = expand_expr(nth(bi, 1));
         Scope *sc = seq ? scope_new() : all;
-        val_t seen = V_NIL;
+        if (seq) seen = V_NIL;   /* let*-values may rebind */
         val_t f = bind_formals(vcar(bi), sc, &seen);
         if (f == V_VOID) return strip(v);
         out_stx(&o, scm_cons_src(f, scm_cons(init_out, V_NIL), src_of(b)), b);
-        p = vcdr(p);
-        if (seq) { p = list_scope(p, sc); body = list_scope(body, sc); }
+        if (seq) adds_push(&ad, sc);
     }
-    if (!seq) body = list_scope(body, all);
+    body = seq ? adds_list(&ad, body) : list_scope(body, all);
     return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
 }
 
@@ -656,7 +707,8 @@ static val_t expand_do(val_t v, int core, val_t items) {
     }
     val_t tt, ti = stx_list(stx_scope(test, sc, false), &tt);
     if (!vis_nil(tt)) return strip(v);
-    val_t test_out = scm_cons_src(vcar(expand_exprs(ti)), vcdr(expand_exprs(ti)), src_of(test));
+    val_t te = expand_exprs(ti);   /* once: an include in it is read once */
+    val_t test_out = scm_cons_src(vcar(te), vcdr(te), src_of(test));
     return form(v, core, scm_cons_src(out_done(&o, V_NIL),
                 scm_cons_src(test_out, expand_exprs(list_scope(cmds, sc)), src_of(test)),
                 src_of(specs)));
@@ -688,38 +740,68 @@ static bool is_named(val_t v, val_t sym) {
     return b == sym || (vis_fixnum(b) && *core_forms[vunfix(b)].sym == sym);
 }
 
-/* Does the read datum x hold unquote, unquote-splicing or quasiquote
- * anywhere? Each pair and vector once, so a circular or shared constant
- * is scanned in linear time and ends. */
-static bool has_qq_marker(val_t x, val_t seen) {
-    check_c_stack_depth("expand");
-    for (;;) {
-        if (vis_symbol(x)) return x == S_UNQUOTE || x == S_UNQUOTE_SPLICING || x == S_QUASIQUOTE;
-        if (vis_stx(x)) return true;   /* only in a mixed object: walk it */
-        if (!vis_pair(x) && !vis_vector(x)) return false;
-        if (hash_has(seen, x)) return false;
-        hash_set(seen, x, V_TRUE);
-        if (vis_vector(x)) {
-            Vector *vec = as_vec(x);
-            for (uint32_t i = 0; i < vec->len; i++) if (has_qq_marker(vec->data[i], seen)) return true;
-            return false;
-        }
-        if (has_qq_marker(vcar(x), seen)) return true;
-        x = vcdr(x);
-    }
+/* Which pairs and vectors of a quasiquote template hold unquote,
+ * unquote-splicing or quasiquote (or, in a mixed object, a syntax object)
+ * anywhere: memo gets V_TRUE or V_FALSE for each node reachable from x
+ * that it does not hold yet. The nodes are collected, those holding a
+ * marker directly are found, and the answer is carried to their parents:
+ * linear in the nodes, exact for cycles and shared parts. One quasiquote
+ * form shares memo across its levels, so each node is analysed once. */
+static bool qq_leaf_marker(val_t c) {
+    return vis_stx(c) || c == S_UNQUOTE || c == S_UNQUOTE_SPLICING || c == S_QUASIQUOTE;
 }
 
-static val_t qq(val_t v, int depth) {
+static void qq_analyse(val_t x, val_t memo) {
+    if (!compound(x) || hash_has(memo, x)) return;
+    val_t parents = hash_make(SET_CMP_EQ);   /* a node found now -> its parents */
+    val_t found = V_NIL, todo = scm_cons(x, V_NIL), up = V_NIL;
+    hash_set(parents, x, V_NIL);
+    while (vis_pair(todo)) {
+        val_t n = vcar(todo);
+        todo = vcdr(todo);
+        found = scm_cons(n, found);
+        bool direct = false;
+        uint32_t len = vis_pair(n) ? 2 : as_vec(n)->len;
+        for (uint32_t i = 0; i < len; i++) {
+            val_t c = vis_pair(n) ? (i ? vcdr(n) : vcar(n)) : as_vec(n)->data[i];
+            if (qq_leaf_marker(c)) { direct = true; continue; }
+            if (!compound(c)) continue;
+            val_t m = hash_ref(memo, c, V_NIL);   /* analysed before */
+            if (m != V_NIL) { direct = direct || m == V_TRUE; continue; }
+            val_t ps = hash_ref(parents, c, V_VOID);
+            if (ps == V_VOID) { todo = scm_cons(c, todo); ps = V_NIL; }
+            hash_set(parents, c, scm_cons(n, ps));
+        }
+        if (direct) up = scm_cons(n, up);
+    }
+    while (vis_pair(up)) {
+        val_t n = vcar(up);
+        up = vcdr(up);
+        if (hash_ref(memo, n, V_NIL) == V_TRUE) continue;
+        hash_set(memo, n, V_TRUE);
+        for (val_t ps = hash_ref(parents, n, V_NIL); vis_pair(ps); ps = vcdr(ps))
+            up = scm_cons(vcar(ps), up);
+    }
+    for (; vis_pair(found); found = vcdr(found))
+        if (!hash_has(memo, vcar(found))) hash_set(memo, vcar(found), V_FALSE);
+}
+
+static bool has_qq_marker(val_t x, val_t memo) {
+    qq_analyse(x, memo);
+    return hash_ref(memo, x, V_FALSE) == V_TRUE;
+}
+
+static val_t qq(val_t v, int depth, val_t memo) {
     check_c_stack_depth("expand");
     Stx *s = as_stx(v);
     /* a part with nothing unquoted is a constant, as written */
-    if (!is_mixed(s) && compound(s->datum) && !has_qq_marker(s->datum, hash_make(SET_CMP_EQ)))
+    if (!is_mixed(s) && compound(s->datum) && !has_qq_marker(s->datum, memo))
         return s->datum;
     if (vis_vector(s->datum)) {
         Vector *vec = as_vec(s->datum);
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
         nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = qq(child(vec->data[i], s, s->src), depth);
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = qq(child(vec->data[i], s, s->src), depth, memo);
         return vptr(nv);
     }
     if (!vis_pair(s->datum)) return strip(v);
@@ -728,11 +810,11 @@ static val_t qq(val_t v, int depth) {
     if (vis_nil(tail) && list_len(items) == 2) {
         if (is_named(h, S_UNQUOTE) || is_named(h, S_UNQUOTE_SPLICING)) {
             val_t arg = nth(items, 1);
-            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1);
+            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
             return scm_cons_src(id_sym(h), scm_cons(a, V_NIL), s->src);
         }
         if (is_named(h, S_QUASIQUOTE))
-            return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1), V_NIL), s->src);
+            return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1, memo), V_NIL), s->src);
     }
     Out o = { V_NIL };
     val_t t = V_NIL;
@@ -741,13 +823,13 @@ static val_t qq(val_t v, int depth) {
         if (vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) &&
             (is_named(vcar(p), S_UNQUOTE) || is_named(vcar(p), S_UNQUOTE_SPLICING)) && p != items) {
             val_t arg = vcar(vcdr(p));
-            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1);
+            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
             t = scm_cons(id_sym(vcar(p)), scm_cons(a, V_NIL));
             break;
         }
-        out_stx(&o, qq(vcar(p), depth), vcar(p));
+        out_stx(&o, qq(vcar(p), depth, memo), vcar(p));
     }
-    if (!vis_nil(tail)) t = qq(tail, depth);
+    if (!vis_nil(tail)) t = qq(tail, depth, memo);
     return out_done(&o, t);
 }
 
@@ -757,7 +839,7 @@ static val_t qq(val_t v, int depth) {
 static val_t cond_expand_pick(val_t v, val_t items) {
     for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
-        if (!is_list_stx(c)) continue;
+        if (!is_list_stx(c)) scm_raise(V_FALSE, "cond-expand: malformed clause (not a list)");
         bool matched = false;
         cond_expand_choose(scm_cons(strip(c), V_NIL), &matched);
         if (matched) { val_t t; return vcdr(stx_list(c, &t)); }
@@ -789,6 +871,7 @@ static void include_collect(void *ud, val_t forms) {
                 scm_with_included_forms(str_data(as_str(vcar(q))), fold, include_collect, r);
             continue;
         }
+        compiler_check_acyclic(vcar(p));   /* a file's datum labels can make a cycle */
         Stx *c = as_stx(r->ctx);
         r->forms = scm_cons(mk(vcar(p), c->scopes, pair_src(vcar(p)) ? pair_src(vcar(p)) : c->src, NULL, false), r->forms);
     }
@@ -838,19 +921,19 @@ static void bind_definition(val_t f, int core) {
             if (is_id(vcar(p))) bind_plain(vcar(p));
         return;
     case K_DEFINE_RECORD_TYPE: {
-        /* R7RS: type name, (constructor field ...), predicate, (field accessor [modifier]) ... */
-        if (is_id(target)) bind_plain(target);
-        for (val_t p = drop(items, 2); vis_pair(p); p = vcdr(p)) {
-            val_t x = vcar(p);
-            if (is_id(x)) { bind_plain(x); continue; }
-            if (!is_list_stx(x)) continue;
-            val_t xt, xi = stx_list(x, &xt);
-            bool ctor = p == drop(items, 2);
-            for (val_t q = ctor ? xi : vcdr(xi); vis_pair(q); q = vcdr(q)) {
-                if (is_id(vcar(q))) bind_plain(vcar(q));
-                if (ctor) break;
-            }
-        }
+        /* The names the compiler will define, R7RS or R6RS (where make-NAME,
+         * NAME? and NAME-field are made up), from its own parser. They take
+         * the scopes of the type name. A malformed form binds nothing; the
+         * compiler reports it. */
+        RecordTypeSpec spec;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, record_type_build_spec(vcdr(strip(f)), V_FALSE, &spec), raised = true);
+        if (raised) return;
+        Stx *ts = as_stx(target);
+        for (int i = 0; i < spec.count; i++)
+            if (vis_symbol(spec.bindings[i].name))
+                bind_plain(mk(spec.bindings[i].name, ts->scopes, ts->src, NULL, false));
         return;
     }
     case K_DEFINE_ALGEBRA:
@@ -925,7 +1008,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
 
     case K_QUASIQUOTE:
         if (n != 2) return strip(v);
-        return form(v, core, scm_cons(qq(nth(items, 1), 1), V_NIL));
+        return form(v, core, scm_cons(qq(nth(items, 1), 1, hash_make(SET_CMP_EQ)), V_NIL));
 
     case K_EXPRS:
     case K_BEGIN:

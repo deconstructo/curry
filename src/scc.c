@@ -37,6 +37,7 @@
 #include "set.h"
 #include "numeric.h"
 #include "modules.h"
+#include "expand/expand.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -288,10 +289,13 @@ static CURRY_THREAD_LOCAL bool scc_saw_uninterned;
  * is written as its index in order of first appearance, and its name; the
  * reader makes one fresh uninterned symbol per index, so two locals stay
  * distinct and every use of one stays eq?. Unlike a symbol made by gensym
- * (refused, #975), a renamed local is never a value the program can hold,
- * only a name in code (Chunk.src_lambda), so a fresh symbol per load is the
- * same symbol for every purpose. V_FALSE outside a write or a load. */
+ * (refused, #975), which running code makes and may compare with a cached
+ * constant, a renamed local comes only from expanding this file, so nothing
+ * outside the file can make it, and a fresh symbol per load cannot be told
+ * apart. (Until piece 2b one can become a value: an old-expander macro that
+ * quotes an operand naming a local. It is still made by this file alone.) V_FALSE outside a write or a load. */
 static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in the frame of the write or load that set it */
+/* A raise out of a write can leave it set; every use sets it first. */
 static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;
 #define SCC_MAX_RENAMED (1u << 24)
 static bool read_const_body(FILE *f, val_t *out);
@@ -1504,6 +1508,13 @@ static char *cache_path(const char *src_path) {
 /* private_file: an automatic cache, readable and writable by its owner only.
  * It holds the source's constants and lambda forms, and whoever can write it
  * decides what runs. */
+/* The build ID a file records: the compiler's sources, and which expander
+ * compiled it (CURRY_EXPANDER=new), so neither loads the other's code. The
+ * two share a file name, so switching expanders recompiles. */
+static uint64_t scc_build_id(void) {
+    return (uint64_t)CURRY_SCC_BUILD_ID ^ (expand_enabled() ? 0x9e3779b97f4a7c15ull : 0);
+}
+
 static int write_scc(const char *scc_path, uint64_t hash,
                      Chunk **chunks, int n_chunks, bool executable,
                      bool private_file) {
@@ -1527,7 +1538,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ok = ok && wb(f, vlen);
     ok = ok && wbytes(f, CURRY_VERSION, vlen);
 
-    ok = ok && wu64(f, (uint64_t)CURRY_SCC_BUILD_ID);
+    ok = ok && wu64(f, scc_build_id());
     ok = ok && wu32(f, (uint32_t)OP_COUNT);
 
     ok = ok && wu64(f, hash);
@@ -1591,7 +1602,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     /* v17: code compiled by a binary built from other sources, or with a
      * different opcode set, is not loaded (see SCC_FMT_VER). */
     uint64_t build_id;
-    if (!ru64(f, &build_id) || build_id != (uint64_t)CURRY_SCC_BUILD_ID) goto done;
+    if (!ru64(f, &build_id) || build_id != scc_build_id()) goto done;
     uint32_t op_count;
     if (!ru32(f, &op_count) || op_count != (uint32_t)OP_COUNT) goto done;
 
@@ -1633,6 +1644,7 @@ static bool load_chunks_from_file(FILE *f, const char *src_path,
     ok = true;
 
 done:
+    scc_renamed = V_FALSE;   /* the table dies with this frame */
     if (!ok) { chunks = NULL; n = 0; }
     *chunks_out = chunks;
     *n_out = n;

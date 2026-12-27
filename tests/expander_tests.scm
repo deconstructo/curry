@@ -109,6 +109,44 @@
                          (interaction-environment)))
        #t)
 
+;; ---- the first review's findings (piece 2a) -----------------------------
+(check "an included circular form raises"
+       (guard (e (#t 'raised))
+         (eval '(define (inc-circ) (include "include_data/circular.scm")) (interaction-environment))
+         'no-error)
+       'raised)
+(define (long-let* n)
+  (let loop ((i 1) (bs '((x 0))))
+    (if (= i n) `(let* ,(reverse bs) x) (loop (+ i 1) (cons '(x (+ x 1)) bs)))))
+(check "let* with 1000 bindings of one name" (eval (long-let* 1000) (interaction-environment)) 999)
+(define (rec6) (define-record-type pt (fields px py)) (pt-py (make-pt 1 2)))
+(check "an R6RS record type in a body" (rec6) 2)
+(check "do with an include in its test"
+       (do ((i 0 (+ i 1))) ((> i (begin (include "include_data/expr.scm"))) i)) 13)
+(define circ2 (list 'c 'd))
+(set-cdr! (cdr circ2) circ2)
+(check "quasiquote around a circular constant (in a vector: eval refuses a circular list)"
+       (let ((t (eval (list 'quasiquote (list 'a (list 'unquote 1) (vector circ2))) (interaction-environment))))
+         (list (car t) (cadr t) (car (vector-ref (caddr t) 0))))
+       '(a 1 c))
+(check "nested quasiquote, unquote at the inner level"
+       (let ((y 5)) `(a `(b ,(c ,y) ,z))) '(a `(b ,(c 5) ,z)))
+
+;; ---- known gap until piece 2b (decided 2026-12-27) -------------------------
+;; An old-expander macro gets its operands with enclosing locals already
+;; renamed, so a quote or a datum the macro makes of one holds the renamed
+;; symbol. Under the new expander these give the wrong answer until 2b runs
+;; syntax-rules itself; 2b must make them pass and drop the condition.
+(define-syntax field-of (syntax-rules () ((_ n) (cons 'n n))))
+(define-syntax pass-through (syntax-rules () ((_ e) e)))
+(define gap-1 (let ((age 3)) (eq? (car (field-of age)) 'age)))
+(define gap-2 (let ((a 1)) (pass-through (case 'a ((a) 'yes) (else 'no)))))
+(define gap-3 (let ((a 1)) (eq? (car (pass-through `(a ,a))) 'a)))
+(if new-expander?
+    (check "known gap (2b): all three still wrong" (list gap-1 gap-2 gap-3) '(#f no #f))
+    (check "quoted operand, case datum, quasiquote in a macro use"
+           (list gap-1 gap-2 gap-3) '(#t yes #t)))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

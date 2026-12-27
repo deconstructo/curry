@@ -43,6 +43,8 @@ typedef struct ScopeSet {
     Scope           *sc;     /* the newest member (highest id); NULL if empty */
     struct ScopeSet *rest;   /* the other members, shared; NULL if empty */
     Scope           *min;    /* the oldest member; NULL if empty */
+    struct ScopeSet *jump;   /* an older tail, for O(log n) access by size; the empty set's is itself */
+    struct SetMemo  *memo;   /* atomic: the last set made from this one by adding a newer scope */
 } ScopeSet;
 
 /* A fresh scope, distinct from every other. */
