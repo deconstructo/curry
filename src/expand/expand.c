@@ -34,7 +34,6 @@
 #include "../compiler.h"
 #include "../curry_features.h"
 #include "../lang_registry.h"
-#include "../port.h"
 #include "../set.h"
 #include <stdio.h>
 #include <pthread.h>
@@ -681,8 +680,12 @@ static val_t expand_clauses(val_t items, bool case_clause) {
 }
 
 /* quasiquote at depth n. */
+/* v is the identifier sym, meaning what sym means at the top level: unbound
+ * (unquote), or the core form of that name (quasiquote), not a local. */
 static bool is_named(val_t v, val_t sym) {
-    return is_id(v) && id_sym(v) == sym && !vis_fixnum(resolve(v)) && resolve(v) == sym;
+    if (!is_id(v) || id_sym(v) != sym) return false;
+    val_t b = resolve(v);
+    return b == sym || (vis_fixnum(b) && *core_forms[vunfix(b)].sym == sym);
 }
 
 /* Does the read datum x hold unquote, unquote-splicing or quasiquote
@@ -1141,7 +1144,5 @@ static val_t expand_expr(val_t v) {
 val_t expand_toplevel(val_t f) {
     pthread_once(&g_once, init_core);
     uint32_t src = pair_src(f);
-    val_t out = expand_expr(stx_make(f, g_top_set, src));
-    if (getenv("CURRY_EXPAND_TRACE")) { scm_write(out, PORT_STDERR); fprintf(stderr, "\n"); }
-    return out;
+    return expand_expr(stx_make(f, g_top_set, src));
 }
