@@ -112,7 +112,7 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
  * local holding its value when the clause runs. The procedures the output
  * calls are quoted into it, so they are reached whatever the environment
  * imports. */
-static val_t g_pv_tag, g_p_match, g_p_build, g_p_nomatch, g_p_list, g_p_wsfail;
+static val_t g_pv_tag, g_p_match, g_p_build, g_p_build_direct, g_p_nomatch, g_p_list, g_p_wsfail;
 static void init_syntax_case(void);
 
 static void init_core(void) {
@@ -333,9 +333,10 @@ static bool has_stx(val_t x) {
 /* has_stx for data from anywhere (a transformer's result, a value given to
  * syntax-case at run time), which may share structure or be circular
  * under a quote: each pair and vector is visited once. */
-static bool has_stx_any(val_t x) {
+static bool has_stx_any_big(val_t x, bool *big) {
     val_t seen = V_FALSE, todo = scm_cons(x, V_NIL);
     long budget = 4096;   /* small data: no table */
+    if (big) *big = false;
     while (vis_pair(todo)) {
         val_t n = vcar(todo);
         todo = vcdr(todo);
@@ -343,6 +344,7 @@ static bool has_stx_any(val_t x) {
             if (vis_stx(n)) return true;
             if (!vis_pair(n) && !vis_vector(n)) break;
             if (--budget < 0) {
+                if (big) *big = true;
                 if (seen == V_FALSE) seen = hash_make(SET_CMP_EQ);
                 if (hash_has(seen, n)) break;
                 hash_set(seen, n, V_TRUE);
@@ -357,6 +359,19 @@ static bool has_stx_any(val_t x) {
         }
     }
     return false;
+}
+
+static bool has_stx_any(val_t x) { return has_stx_any_big(x, NULL); }
+
+/* Data with syntax objects in it, which the syntax walks take apart: a
+ * cycle there would be walked for ever. Small data (the walk above saw
+ * each node once, within its budget) has none; only large or shared data
+ * gets the exact check. */
+static bool mixed_checked(val_t x, const char *what) {
+    bool big;
+    bool mixed = has_stx_any_big(x, &big);
+    if (mixed && big) compiler_check_finite_datum(x, what);
+    return mixed;
 }
 
 static val_t strip_raw(val_t x) {
@@ -533,6 +548,7 @@ typedef struct {
     val_t     proc;      /* else a transformer procedure (2c) */
     ScopeSet *def_set;   /* the scopes of the name where it was defined: plain data in the output gets them */
     bool      top, had;  /* had: the global was bound then, to v0 */
+    bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
     val_t     name, v0;
 } MacroB;
 
@@ -605,6 +621,64 @@ static void bind_plain(val_t id) {
 static val_t expand_expr(val_t v);
 static val_t quoted(val_t x);
 
+static int core_of(val_t v);
+static int list_len(val_t l);
+static val_t nth(val_t l, int i);
+
+/* The commonest procedural macro, (lambda (x) (syntax-case x lits clause
+ * ...)) where nothing else names x, never sees its input but through
+ * syntax-case, and a clause whose body is only #'template returns straight
+ * to this expander. Such a transformer is given its input as syntax, and
+ * those clauses give theirs as syntax: neither is unwrapped into lists
+ * (ex_unwrap) only to be wrapped again. Its procedure is called this way
+ * only by expand_use (g_direct). */
+/* A quoted constant in the code may be circular, or merely large: past
+ * *budget nodes the answer is yes, which only costs the direct path. */
+static bool names_sym(val_t x, val_t sym, long *budget) {
+    check_c_stack_depth("expand");
+    for (;;) {
+        if (--*budget < 0) return true;
+        if (vis_stx(x)) x = as_stx(x)->datum;   /* only its own symbols count */
+        if (vis_symbol(x)) return x == sym;
+        if (vis_vector(x)) {
+            Vector *vec = as_vec(x);
+            for (uint32_t i = 0; i < vec->len; i++) if (names_sym(vec->data[i], sym, budget)) return true;
+            return false;
+        }
+        if (!vis_pair(x)) return false;
+        if (names_sym(vcar(x), sym, budget)) return true;
+        x = vcdr(x);
+    }
+}
+
+static Kind kind_of(val_t v) { int c = core_of(v); return c < 0 ? (Kind)-1 : core_forms[c].k; }
+
+static bool direct_spec(val_t spec) {
+    if (kind_of(spec) != K_LAMBDA) return false;
+    val_t t, items = stx_list(spec, &t);
+    if (!vis_nil(t) || list_len(items) != 3) return false;
+    val_t fs = nth(items, 1);
+    if (!is_list_stx(fs)) return false;
+    val_t ft, fl = stx_list(fs, &ft);
+    if (!vis_nil(ft) || list_len(fl) != 1 || !is_id(vcar(fl))) return false;
+    val_t body = nth(items, 2);
+    if (kind_of(body) != K_SYNTAX_CASE) return false;
+    val_t bt, bl = stx_list(body, &bt);
+    if (!vis_nil(bt) || list_len(bl) < 3) return false;
+    val_t subj = nth(bl, 1), x = vcar(fl);
+    if (!is_id(subj) || id_sym(subj) != id_sym(x)) return false;
+    /* the literals and clauses: x is not named there (by its symbol, so
+     * also not by a binder of the same name: kept simple) */
+    long budget = 100000;
+    return !names_sym(vcdr(vcdr(bl)), id_sym(x), &budget);
+}
+
+/* The macro whose spec is being expanded, when its syntax-case is to give
+ * syntax from its #' clause bodies; taken by the first syntax-case. */
+static CURRY_THREAD_LOCAL MacroB *g_tail_for;
+/* The macro expand_use is running the procedure of, directly. */
+static CURRY_THREAD_LOCAL MacroB *g_direct;
+
 /* What spec, a transformer that is not syntax-rules, evaluates to, now
  * (implicit phasing, E3), into mb->proc; an error it raises is raised now,
  * as the compiler does. False if it is not a procedure: the old
@@ -615,7 +689,11 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     val_t out = V_VOID;
     ExnHandler h;
     bool raised = false;
+    mb->direct = direct_spec(spec);
+    MacroB *tail0 = g_tail_for;
+    g_tail_for = mb->direct ? mb : NULL;
     SCM_PROTECT(h, out = expand_expr(spec), raised = true);
+    g_tail_for = tail0;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     val_t val = compile_time_eval(out);
@@ -659,6 +737,7 @@ static void bind_macro(val_t id, val_t spec, bool top) {
     if (b != V_FALSE) { scope_bind(id_sym(id), as_stx(id)->scopes, b); return; }
     MacroB *mb = CURRY_NEW(MacroB);
     mb->proc = V_FALSE;
+    mb->direct = false;
     mb->def_set = as_stx(id)->scopes;
     if (m || (spec != V_FALSE && !is_rules_form(spec) && eval_transformer(mb, spec))) {
         mb->m = m;
@@ -783,10 +862,7 @@ static val_t unuse(val_t id, Scope *owner) {
 static val_t proc_output(MacroB *mb, val_t out, val_t v) {
     if (vis_stx(out)) return out;
     compiler_check_acyclic(out);   /* #546: a transformer can return any data */
-    bool mixed = has_stx_any(out);
-    /* syntax inside a cycle (under a quote) would be walked for ever */
-    if (mixed) compiler_check_finite_datum(out, "macro expansion");
-    return mk(out, mb->def_set, src_of(v), NULL, mixed);
+    return mk(out, mb->def_set, src_of(v), NULL, mixed_checked(out, "macro expansion"));
 }
 
 /* Syntax as syntax-case code sees it: pairs, vectors and other data as
@@ -875,7 +951,12 @@ static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
     val_t out = V_VOID, exn = V_FALSE;
     ExnHandler h;
     if (mb->m) SCM_PROTECT(h, out = sr_apply(mb->m, in), exn = h.exn);
-    else SCM_PROTECT(h, out = proc_output(mb, apply(mb->proc, scm_cons(proc_input(in), V_NIL)), v), exn = h.exn);
+    else {
+        MacroB *d0 = g_direct;
+        g_direct = mb->direct ? mb : NULL;
+        SCM_PROTECT(h, out = proc_output(mb, apply(mb->proc, scm_cons(mb->direct ? in : proc_input(in), V_NIL)), v), exn = h.exn);
+        g_direct = d0;
+    }
     /* No rule matched (or the like): raised when the use runs, as the
      * compiler does, so that a guard around the use catches it. */
     if (exn != V_FALSE) return mk(compiler_deferred_raise(exn), g_top_set, src_of(v), NULL, false);
@@ -1508,8 +1589,10 @@ static val_t sc_clause(val_t x, const ScPattern *p, val_t us, val_t fender_out, 
 
 static val_t pvar_of(val_t id) { val_t b = resolve(id); return is_pvar(b) ? b : V_FALSE; }
 
-/* (syntax template), the template as syntax. */
-static val_t expand_template(val_t t) {
+/* (syntax template), the template as syntax; for (direct) the clause body
+ * of a direct macro (direct_spec), the template built as syntax when that
+ * macro's procedure is run by expand_use. */
+static val_t expand_template_for(val_t t, MacroB *direct) {
     ScTemplate *st = sc_template(t, pvar_of, pvar_depth);
     if (!st) scm_raise(V_FALSE, "syntax: malformed template (a misplaced ellipsis)");
     val_t c = sc_template_const(st);
@@ -1517,8 +1600,11 @@ static val_t expand_template(val_t t) {
     val_t args = V_NIL;
     for (uint32_t i = sc_template_nvars(st); i-- > 0; )
         args = scm_cons(pvar_local(sc_template_bind(st, i)), args);
+    if (direct) return scm_cons(quoted(g_p_build_direct),
+                                scm_cons(quoted(cptr_of(st)), scm_cons(quoted(cptr_of(direct)), args)));
     return scm_cons(quoted(g_p_build), scm_cons(quoted(cptr_of(st)), args));
 }
+static val_t expand_template(val_t t) { return expand_template_for(t, NULL); }
 
 static val_t literal_syms(val_t ls) {
     if (vis_nil(as_stx(ls)->datum)) return V_NIL;
@@ -1533,6 +1619,8 @@ static val_t literal_syms(val_t ls) {
 }
 
 static val_t expand_syntax_case(val_t v, val_t items) {
+    MacroB *direct = g_tail_for;   /* the direct macro's own syntax-case, or NULL */
+    g_tail_for = NULL;
     int n = list_len(items);
     if (n < 3) scm_raise(V_FALSE, "syntax-case: expected (syntax-case expr (literal ...) clause ...)");
     val_t e_out = expand_expr(nth(items, 1));
@@ -1551,7 +1639,10 @@ static val_t expand_syntax_case(val_t v, val_t items) {
         val_t us;
         Scope *sc = bind_pvars(pat, &us);
         val_t fender_out = cn == 3 ? expand_expr(stx_scope(nth(ci, 1), sc, false)) : V_VOID;
-        val_t body_out = expand_expr(stx_scope(nth(ci, cn - 1), sc, false));
+        val_t body = stx_scope(nth(ci, cn - 1), sc, false);
+        val_t bt = V_NIL, bi = direct && kind_of(body) == K_SYNTAX ? stx_list(body, &bt) : V_NIL;
+        val_t body_out = vis_nil(bt) && list_len(bi) == 2 ? expand_template_for(nth(bi, 1), direct)
+                                                          : expand_expr(body);
         done = scm_cons(list4(cptr_of(pat), us, fender_out, scm_cons(body_out, V_NIL)), done);
     }
     val_t chain = list2(quoted(g_p_nomatch), x);
@@ -1701,9 +1792,7 @@ static val_t expand_quasisyntax(val_t v, val_t items) {
 /* Any value as syntax: data that is not syntax has no scopes. */
 static val_t to_syntax(val_t x) {
     if (vis_stx(x)) return x;
-    bool mixed = has_stx_any(x);
-    if (mixed) compiler_check_finite_datum(x, "syntax-case");
-    return mk(x, sset_empty(), 0, NULL, mixed);
+    return mk(x, sset_empty(), 0, NULL, mixed_checked(x, "syntax-case"));
 }
 
 static val_t prim_match(int ac, val_t *av, void *ud) {
@@ -1713,6 +1802,14 @@ static val_t prim_match(int ac, val_t *av, void *ud) {
 static val_t prim_build(int ac, val_t *av, void *ud) {
     (void)ud;
     return sc_build((ScTemplate *)as_cptr(av[0])->ptr, ac - 1, av + 1);
+}
+/* (tmpl macro value ...): as syntax only when expand_use runs that macro
+ * (not, say, when the old expander calls the procedure). */
+static val_t prim_build_direct(int ac, val_t *av, void *ud) {
+    (void)ud;
+    ScTemplate *st = (ScTemplate *)as_cptr(av[0])->ptr;
+    if (g_direct == (MacroB *)as_cptr(av[1])->ptr) return sc_build_stx(st, ac - 2, av + 2);
+    return sc_build(st, ac - 2, av + 2);
 }
 static val_t prim_nomatch(int ac, val_t *av, void *ud) {
     (void)ac; (void)av; (void)ud;
@@ -1741,6 +1838,7 @@ static void init_syntax_case(void) {
     g_pv_tag    = sym_make_uninterned("pattern-variable", 16);
     g_p_match   = mkprim("syntax-case-match", prim_match, 2, 2);
     g_p_build   = mkprim("syntax", prim_build, 1, -1);
+    g_p_build_direct = mkprim("syntax", prim_build_direct, 2, -1);
     g_p_nomatch = mkprim("syntax-case", prim_nomatch, 1, 1);
     g_p_wsfail  = mkprim("with-syntax", prim_wsfail, 1, 1);
     g_p_list    = mkprim("list", prim_list, 0, -1);
@@ -1748,7 +1846,17 @@ static void init_syntax_case(void) {
 
 /* ---- For the syntax procedures of syntax_case.c ---- */
 
-val_t expand_syntax_to_datum(val_t v) { return strip_raw(v); }
+/* Any run-time data (it may be circular): only data holding syntax objects
+ * is rebuilt, and a cycle in such data is refused first. */
+val_t expand_syntax_to_datum(val_t v) {
+    if (vis_stx(v)) {
+        if (!is_mixed(as_stx(v))) return as_stx(v)->datum;
+    } else if (!has_stx_any(v)) {
+        return v;
+    }
+    compiler_check_finite_datum(v, "syntax->datum");
+    return strip_raw(v);
+}
 
 val_t expand_datum_to_syntax(val_t ctx, val_t d) {
     pthread_once(&g_once, init_core);

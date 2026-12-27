@@ -652,7 +652,9 @@ val_t sc_match(const ScPattern *p, val_t input) {
     val_t *vals = (val_t *)gc_alloc((p->nvars ? p->nvars : 1) * sizeof(val_t));
     if (!pmatch(p->pat, input, vals)) return V_FALSE;
     val_t r = V_NIL;
-    for (uint32_t i = p->nvars; i-- > 0; ) r = scm_cons(ex_unwrap(vals[i]), r);
+    /* left as syntax: a pattern variable is only seen through a template,
+     * and sc_build unwraps what it builds */
+    for (uint32_t i = p->nvars; i-- > 0; ) r = scm_cons(vals[i], r);
     return r;
 }
 
@@ -725,7 +727,7 @@ uint32_t sc_template_nvars(const ScTemplate *t) { return t->r.nvars; }
 val_t    sc_template_bind(const ScTemplate *t, uint32_t i) { return t->binds[i]; }
 val_t    sc_template_const(const ScTemplate *t) { return t->t->k == T_CONST ? t->t->stx : V_VOID; }
 
-val_t sc_build(const ScTemplate *t, int nvals, const val_t *vals) {
+static val_t sc_build_raw(const ScTemplate *t, int nvals, const val_t *vals) {
     uint32_t nv = t->r.nvars;
     if ((uint32_t)nvals != nv) scm_raise(V_FALSE, "syntax: internal error: %d values for %u variables", nvals, nv);
     val_t *v = (val_t *)gc_alloc((nv ? nv : 1) * sizeof(val_t));
@@ -737,5 +739,9 @@ val_t sc_build(const ScTemplate *t, int nvals, const val_t *vals) {
     uint8_t *rd = (uint8_t *)gc_alloc_atomic(nv ? nv : 1);
     memcpy(rd, t->r.depth, nv);
     Inst in = { &t->r, V_FALSE, vis_stx(t->t->stx) ? as_stx(t->t->stx)->src : 0, "syntax" };
-    return ex_unwrap(tinst(&in, t->t, v, rd));
+    return tinst(&in, t->t, v, rd);
 }
+
+/* The template built: as syntax (sc_build_stx), or unwrapped (sc_build). */
+val_t sc_build_stx(const ScTemplate *t, int nvals, const val_t *vals) { return sc_build_raw(t, nvals, vals); }
+val_t sc_build(const ScTemplate *t, int nvals, const val_t *vals) { return ex_unwrap(sc_build_raw(t, nvals, vals)); }

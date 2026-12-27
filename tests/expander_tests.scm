@@ -290,6 +290,12 @@
 (check "syntax-case: no matching clause is caught"
        (guard (e (#t 'raised)) (syntax-case 5 () ((a b) 1))) 'raised)
 
+(define sc-circ (list 1 2))
+(set-cdr! (cdr sc-circ) sc-circ)
+(check "syntax->datum of a circular list returns it" (eq? (syntax->datum sc-circ) sc-circ) #t)
+(check "generate-temporaries of a circular list raises"
+       (guard (e (#t 'raised)) (generate-temporaries sc-circ)) 'raised)
+
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound
 ;; locally at the use is not the literal; a free name in a vector template

@@ -65,6 +65,7 @@ val_t       sc_template_bind(const ScTemplate *t, uint32_t i);
 val_t       sc_template_const(const ScTemplate *t);
 /* The syntax object the template builds from the variables' values. */
 val_t       sc_build(const ScTemplate *t, int nvals, const val_t *vals);
+val_t       sc_build_stx(const ScTemplate *t, int nvals, const val_t *vals);   /* the same, as syntax */
 
 /* Two bindings are the same (free-identifier=? of the identifiers that
  * resolve to them). */
