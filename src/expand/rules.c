@@ -423,7 +423,9 @@ typedef struct {
 static val_t tinst(const Inst *in, const TNode *n, val_t *vals, uint8_t *rd);
 
 /* The outputs of n followed by k ellipses, consed onto *out (reversed). */
-static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_t *rd, val_t *out) {
+/* sub: an inner one of the ellipses after one item (x ... ...): a variable
+ * of n was used up by the outer ones. */
+static void tell(const Inst *in, const TNode *n, uint32_t k, bool sub, val_t *vals, uint8_t *rd, val_t *out) {
     uint32_t nv = in->rule->nvars;
     int32_t drv0 = -1;
     uint32_t reps = 0;
@@ -442,7 +444,7 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_
          * it is under more ellipses than in its pattern (R7RS: an error).
          * With no variable at all, nothing, as in the old expander. */
         for (uint32_t j = 0; j < n->nvars; j++)
-            if (rd[n->vars[j]] > 0)
+            if (sub || rd[n->vars[j]] > 0)
                 scm_raise(V_FALSE, "syntax-rules: the pattern variable %s is used under more ellipses than in its pattern",
                           sym_cstr(as_stx(in->rule->ids[n->vars[j]])->datum));
         return;
@@ -465,7 +467,7 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_
             v2[v] = vcar(cur[v]);
             cur[v] = vcdr(cur[v]);
         }
-        if (k > 1) tell(in, n, k - 1, v2, r2, out);
+        if (k > 1) tell(in, n, k - 1, true, v2, r2, out);
         else *out = scm_cons(tinst(in, n, v2, r2), *out);
     }
 }
@@ -485,7 +487,7 @@ static val_t tinst(const Inst *in, const TNode *n, val_t *vals, uint8_t *rd) {
         val_t r = V_NIL;
         for (uint32_t i = 0; i < n->n; i++) {
             if (n->ell[i] == 0) r = scm_cons(tinst(in, n->item[i], vals, rd), r);
-            else tell(in, n->item[i], n->ell[i], vals, rd, &r);
+            else tell(in, n->item[i], n->ell[i], false, vals, rd, &r);
         }
         Stx *t = as_stx(n->stx);
         if (n->k == T_VEC) {

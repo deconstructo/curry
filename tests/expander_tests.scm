@@ -248,6 +248,11 @@
            (eval '(let-syntax ((t10 (syntax-rules () ((_ a (b ...)) '((a b ...) ...))))) (t10 1 (2 3)))
                  (interaction-environment)))
          'raised)
+  (check "x ... ... with x at depth 1 raises"
+         (guard (e (#t 'raised))
+           (eval '(let-syntax ((a1 (syntax-rules () ((_ x ...) '(x ... ...))))) (a1 1 2))
+                 (interaction-environment)))
+         'raised)
   (check "inner ellipsis, lengths differ" (inner-own (1 2) (x y z)) '((1 x y z) (2 x y z))))
 
 (newline)
