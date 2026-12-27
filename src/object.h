@@ -114,19 +114,58 @@ static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
 _Static_assert(sizeof(Hdr) == 8, "Hdr is 8 bytes");
 #endif
 
-/* Get the type of a heap value (0 if not a heap pointer) */
-static inline uint32_t vtype(val_t v) {
+#ifdef __cplusplus
+#define CURRY_C_DECL extern "C"
+#else
+#define CURRY_C_DECL
+#endif
+#ifndef NDEBUG
+CURRY_C_DECL void curry_bad_header_value(val_t v, uint32_t type);   /* builtins.c; aborts */
+#endif
+
+/* Get the type of a heap value (0 if not a heap pointer). Pairs, flonums
+ * and bytecode closures are told by their tag (value.h) with no load: the
+ * tag, times two, is the shift that picks their type out of
+ * VTYPE_BY_TAG. Kept small and forced inline: every numeric dispatch
+ * calls it, and an out-of-line call cost oct-add 40%. */
+#define VTYPE_BY_TAG ((uint32_t)T_PAIR << 8 | (uint32_t)T_FLONUM << 16 | (uint32_t)T_BCCLOSURE << 24)
+#ifdef __cplusplus
+static_assert(T_PAIR < 256 && T_FLONUM < 256 && T_BCCLOSURE < 256, "VTYPE_BY_TAG holds bytes");
+#else
+_Static_assert(T_PAIR < 256 && T_FLONUM < 256 && T_BCCLOSURE < 256, "VTYPE_BY_TAG holds bytes");
+#endif
+static inline __attribute__((always_inline)) uint32_t vtype(val_t v) {
     if (!vis_ptr(v)) return 0;
-    return ((Hdr *)(uintptr_t)v)->type;
+    if (vptag(v) != VPTAG_HDR) return (VTYPE_BY_TAG >> ((v & VPTAG_MASK) << 1)) & 0xFF;
+    uint32_t t = ((Hdr *)(uintptr_t)v)->type;
+#ifndef NDEBUG
+    /* A bytecode closure reached through an untagged value: a pointer
+     * was turned into a value without its tag (vptr from void *). */
+    if (t == T_BCCLOSURE) curry_bad_header_value(v, t);
+#endif
+    return t;
 }
 
-/* Type predicates */
-#define vis_type(v,t)   (vis_ptr(v) && vtype(v) == (uint32_t)(t))
-#define vis_pair(v)     vis_type(v, T_PAIR)
+/* Type predicates. Pairs, flonums and bytecode closures are told by the
+ * tag alone, with no load. */
+/* For a type with a header (every type but the three tagged kinds, whose
+ * own tests follow), vis_type is the old cost: a bit test and one load.
+ * The conditional folds away when t is a constant. */
+#ifdef NDEBUG
+#define vis_hdr_type(v,t) (vis_hdrptr(v) && ((Hdr *)(uintptr_t)(v))->type == (uint32_t)(t))
+#else
+/* Debug: also stop on an untagged bytecode closure, as vtype does. */
+#define vis_hdr_type(v,t) (vis_hdrptr(v) && vtype(v) == (uint32_t)(t))
+#endif
+#define vis_type(v,t)   ((uint32_t)(t) == T_PAIR      ? vptag(v) == VPTAG_PAIR : \
+                         (uint32_t)(t) == T_FLONUM    ? vptag(v) == VPTAG_FLO  : \
+                         (uint32_t)(t) == T_BCCLOSURE ? vptag(v) == VPTAG_BCC  : \
+                         vis_hdr_type(v, t))
+#define vis_pair(v)     (vptag(v) == VPTAG_PAIR)
 #define vis_vector(v)   vis_type(v, T_VECTOR)
 #define vis_string(v)   vis_type(v, T_STRING)
 #define vis_symbol(v)   vis_type(v, T_SYMBOL)
-#define vis_flonum(v)   vis_type(v, T_FLONUM)
+#define vis_flonum(v)   (vptag(v) == VPTAG_FLO)
 #define vis_bignum(v)   vis_type(v, T_BIGNUM)
 #define vis_rational(v) vis_type(v, T_RATIONAL)
 #define vis_complex(v)  vis_type(v, T_COMPLEX)
@@ -187,8 +226,8 @@ static inline uint32_t vtype(val_t v) {
 
 /* ---- Concrete heap types ---- */
 
+/* A pair has no header; its value carries VPTAG_PAIR. */
 typedef struct {
-    Hdr    hdr;
     val_t  car;
     val_t  cdr;
 } Pair;
@@ -303,8 +342,9 @@ typedef struct {
     char     data[];  /* UTF-8, NUL-terminated */
 } Symbol;
 
+/* A flonum has no header; its value carries VPTAG_FLO. 8 bytes, in a
+ * 16-byte slot of a flonum segment. */
 typedef struct {
-    Hdr    hdr;
     double value;
 } Flonum;
 
@@ -1007,12 +1047,57 @@ static inline double *tensor_data(Tensor *t) {
     return (double *)((char *)t + tensor_data_offset(t->ndim));
 }
 
+/* ---- From a pointer to a value ----
+ * vptr tags by the pointer's static type: Pair *, Flonum * and
+ * BcClosure * get their tag, anything else (an object with a header)
+ * none. A pair or flonum must therefore never reach vptr as void * or
+ * Hdr *; Debug builds check the segment kind there, and vtype checks for
+ * an untagged bytecode closure. */
+typedef struct BcClosure BcClosure;     /* vm.h */
+CURRY_C_DECL bool gc_is_headerless(const void *p);  /* gc/own_heap.c: a pair or flonum segment */
+#ifndef NDEBUG
+CURRY_C_DECL void curry_bad_vptr(const void *p);    /* builtins.c; aborts */
+#endif
+static inline val_t vptr_pair(const Pair *p)       { return (val_t)(uintptr_t)p + VPTAG_PAIR; }
+static inline val_t vptr_flo(const Flonum *p)      { return (val_t)(uintptr_t)p + VPTAG_FLO; }
+static inline val_t vptr_bcclo(const BcClosure *p) { return (val_t)(uintptr_t)p + VPTAG_BCC; }
+static inline val_t vptr_hdr(const void *p) {
+#ifndef NDEBUG
+    if (p && gc_is_headerless(p)) curry_bad_vptr(p);
+#endif
+    return (val_t)(uintptr_t)p;
+}
+#undef vptr
+#ifdef __cplusplus
+/* Overloads cannot have C linkage, and some C++ files include this header
+ * inside extern "C". */
+extern "C++" {
+static inline val_t curry_vptr(const Pair *p)      { return vptr_pair(p); }
+static inline val_t curry_vptr(const Flonum *p)    { return vptr_flo(p); }
+static inline val_t curry_vptr(const BcClosure *p) { return vptr_bcclo(p); }
+static inline val_t curry_vptr(const void *p)      { return vptr_hdr(p); }
+}
+#define vptr(p) curry_vptr(p)
+#else
+#define vptr(p) _Generic((p),                                   \
+    Pair *: vptr_pair,           const Pair *: vptr_pair,       \
+    Flonum *: vptr_flo,          const Flonum *: vptr_flo,      \
+    BcClosure *: vptr_bcclo,     const BcClosure *: vptr_bcclo, \
+    default: vptr_hdr)(p)
+#endif
+
+/* ---- From a value to a pointer ----
+ * The tagged kinds subtract their tag, which folds into the load's offset.
+ * Functions rather than macros, so that passing a pointer by mistake is
+ * diagnosed (an error in clang and gcc 14 or later, a -Wint-conversion
+ * warning in older gcc) rather than silent pointer arithmetic. */
+static inline Pair   *as_pair(val_t v) { return (Pair *)(uintptr_t)(v - VPTAG_PAIR); }
+static inline Flonum *as_flo(val_t v)  { return (Flonum *)(uintptr_t)(v - VPTAG_FLO); }
+
 /* ---- Convenience casts ---- */
-#define as_pair(v)    vunptr(Pair,       v)
 #define as_vec(v)     vunptr(Vector,     v)
 #define as_str(v)     vunptr(String,     v)
 #define as_sym(v)     vunptr(Symbol,     v)
-#define as_flo(v)     vunptr(Flonum,     v)
 #define as_big(v)     vunptr(Bignum,     v)
 #define as_rat(v)     vunptr(Rational,   v)
 #define as_cpx(v)     vunptr(Complex,    v)

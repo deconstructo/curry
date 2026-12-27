@@ -140,6 +140,7 @@ void *gc_with_alloc_lock(void *(*fn)(void *), void *arg);
 
 /* Whether p points into a source-pair segment (gc_alloc_srcpair). */
 bool gc_is_srcpair(const void *p);
+bool gc_is_headerless(const void *p);   /* a pair or flonum segment */
 
 #define CURRY_NEW(T)              ((T *)gc_alloc(sizeof(T)))
 #define CURRY_NEW_PAIR()          ((Pair *)gc_alloc_pair(sizeof(Pair)))

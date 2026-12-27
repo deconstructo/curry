@@ -339,7 +339,14 @@ from the discussion that led to removing the generational backend (see
 
 The value layout of 2.0 (`docs/thoughts/value-layout-2026-12-27.md`) gives
 pairs and flonums no header at all; the header of every other object is
-8 bytes since the unused forwarding word was removed.
+8 bytes since the unused forwarding word was removed. A pair, flonum or
+bytecode closure value is the object's address plus a tag of 4, 8 or 12
+(`src/value.h`), so it points inside the object. The marker needs nothing
+for this: it already finds the start of an object from any address inside
+it (`seg_object_start`). C code must make such values with `vptr` on a
+`Pair *`, `Flonum *` or `BcClosure *`, never through `void *`; Debug
+builds stop at once if a pair or flonum reaches `vptr` untyped
+(`gc_is_headerless`).
 
 ## Stress mode
 

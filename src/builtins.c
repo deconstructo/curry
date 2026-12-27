@@ -51,16 +51,31 @@ void defprim(val_t env, const char *name, PrimFn fn, int min, int max) {
 
 /* ---- List helpers ---- */
 
+#ifndef NDEBUG
+/* Debug checks of the value layout (object.h): a pointer to a pair or
+ * flonum made into a value without its tag, or a bytecode closure seen
+ * through an untagged value. Either is a bug in the C code that made the
+ * value, so stop at once rather than read a header that is not there. */
+void curry_bad_vptr(const void *p) {
+    fprintf(stderr, "curry: internal error: vptr of %p, a pair or flonum, as an object with a header\n", p);
+    abort();
+}
+void curry_bad_header_value(val_t v, uint32_t type) {
+    fprintf(stderr, "curry: internal error: value %#lx is untagged but its object has type %u\n",
+            (unsigned long)v, (unsigned)type);
+    abort();
+}
+#endif
+
 val_t scm_cons(val_t car, val_t cdr) {
     Pair *p = CURRY_NEW_PAIR();
-    p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=car; p->cdr=cdr;
+    p->car=car; p->cdr=cdr;
     return vptr(p);
 }
 
 val_t scm_cons_src(val_t car, val_t cdr, uint32_t src) {
     if (!src) return scm_cons(car, cdr);
     SrcPair *s = (SrcPair *)gc_alloc_srcpair(sizeof(SrcPair));
-    s->pair.hdr.type = T_PAIR; s->pair.hdr.flags = 0;
     s->pair.car = car; s->pair.cdr = cdr;
     s->src = src;
     return vptr(&s->pair);
@@ -433,7 +448,6 @@ val_t prim_equal(int ac, val_t *av, void *ud) {
 val_t prim_cons(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     Pair *p = CURRY_NEW_PAIR();
-    p->hdr.type = T_PAIR; p->hdr.flags = 0;
     p->car = av[0]; p->cdr = av[1];
     return vptr(p);
 }
@@ -545,7 +559,7 @@ static val_t prim_list_copy(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     val_t lst = av[0], r = V_NIL, *tail = &r;
     while (vis_pair(lst)) {
-        Pair *p = CURRY_NEW_PAIR(); p->hdr.type=T_PAIR; p->hdr.flags=0; p->car=vcar(lst); p->cdr=V_NIL;
+        Pair *p = CURRY_NEW_PAIR(); p->car=vcar(lst); p->cdr=V_NIL;
         gc_wb_slot(tail, vptr(p)); tail = &p->cdr; lst = vcdr(lst);
     }
     gc_wb_slot(tail, lst); return r;

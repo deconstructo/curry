@@ -272,7 +272,6 @@ static val_t prim_spinor_to_list(int argc, val_t *av, void *ud) {
     Spinor *s=as_spinor(av[0]); val_t lst=V_NIL;
     for (int i=s->ncomp-1;i>=0;i--) {
         Pair *p=CURRY_NEW_PAIR();
-        p->hdr.type=T_PAIR; p->hdr.flags=0;
         GC_WB(p, car, make_cpx(spinor_re(s,i),spinor_im(s,i))); GC_WB(p, cdr, lst); lst=vptr(p);
     }
     return lst;

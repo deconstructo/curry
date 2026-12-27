@@ -131,6 +131,10 @@ The 240 call sites do not change. A call through `void *` or `Hdr *` takes the h
 
 The 20 places that allocate a pair and write `hdr.type = T_PAIR` themselves (`scm_cons` is one) drop the header writes and return `vptr(p)` with `p` a `Pair *`, which the `_Generic` tags.
 
+Done in step 4, with two changes from the text above:
+- `vunptr(T, v)` is unchanged and is for objects with a header (tag 0). The tagged kinds have their own accessors, `as_pair`, `as_flo` and `as_bcclosure`, which subtract the known tag: `(Pair *)(v - 4)`. A constant subtraction folds into the load's offset, so `vcar` stays one load; clearing the low bits would add an instruction to every access.
+- `vtype` returns `T_BCCLOSURE` from the tag as well, with no load. In Debug builds it stops if an untagged value points to a bytecode closure, which catches a closure made into a value through `void *` (closures live in ordinary object segments, so the segment check cannot).
+
 ### 5.3 The LLVM back end
 
 `bcjit.cpp`: the inline `pair?` test reads the header today (`pair_hdr` block); it becomes a mask and compare with no load. `car`/`cdr` offsets become `-4` and `+4`. `jit.cpp` builds rest-argument lists by hand; its header writes go too.

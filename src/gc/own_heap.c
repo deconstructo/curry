@@ -531,6 +531,13 @@ void   gc_enable_incremental(void)      {}
 _Static_assert((int)GC_K_SRCPAIR == (int)SEG_SRCPAIR && (int)GC_K_N == (int)SEG_KIND_N,
                "gc_own.h's kinds follow SegKind");
 
+/* For the Debug check in vptr_hdr (object.h): pairs and flonums have no
+ * header and must be turned into values through their typed pointers. */
+bool gc_is_headerless(const void *p) {
+    SegDesc *d = seg_lookup((uintptr_t)p);
+    return d && (d->kind == SEG_PAIR || d->kind == SEG_SRCPAIR || d->kind == SEG_FLONUM);
+}
+
 bool gc_is_srcpair(const void *p) {
     SegDesc *d = seg_lookup((uintptr_t)p);
     return d && d->kind == SEG_SRCPAIR;
