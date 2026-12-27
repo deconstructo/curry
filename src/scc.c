@@ -1626,6 +1626,7 @@ void scc_key_free(SccKey *key) {
 bool scc_refused_gensym(void) { return scc_saw_uninterned; }
 
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
+    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     char *p = malloc(strlen(src_path) + 5);
@@ -1638,6 +1639,7 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
 
 bool scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
+    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     return write_scc(out_path, hash, chunks, n_chunks, executable, false) == 0;
