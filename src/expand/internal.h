@@ -28,6 +28,13 @@ val_t ex_strip(val_t v);
 /* What identifier id refers to (see expand.c, resolve). */
 val_t ex_resolve(val_t id);
 
+/* ---- Derived forms (derived.c) ---- */
+
+/* The core forms that the derived form (head . ops) means, ops its
+ * expanded operands; V_FALSE if head is not a derived form this file
+ * rewrites, or ops are malformed. src: the form's source word. */
+val_t dv_lower(val_t head, val_t ops, uint32_t src);
+
 /* ---- syntax-rules (rules.c) ---- */
 
 typedef struct SrMacro SrMacro;

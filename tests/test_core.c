@@ -374,7 +374,6 @@ static void test_ir_self_check(void) {
         "(begin)",
         "(begin 1)",
         "(begin 1 2 3)",
-        "((lambda (x) (if x (+ x 1) 0)) 5)",
         "(if (if #t #f #t) 'a (begin 'b 'c))",
         /* set! -- widened in the second landing */
         "(set! some-global 5)",
@@ -416,7 +415,6 @@ static void test_ir_self_check(void) {
         "(f)",
         "(f 1)",
         "(f 1 2 3)",
-        "((lambda (x) x) 5)",
         /* let / let-star / letrec / letrec-star / named-let -- widened
          * in the sixth landing. Plain let/let-star/letrec are pure
          * ir_lower-time desugaring into IR_CALL{callee=IR_LAMBDA{...}}
@@ -461,9 +459,6 @@ static void test_ir_self_check(void) {
          * (lowered AND emitted) against a real child Compiler created at
          * ir_emit time -- see IR_LAMBDA in ir.h. */
         "(lambda (x) x)",
-        "((lambda (x) x) 5)",
-        "((lambda (x y) (+ x y)) 3 4)",
-        "((lambda () 42))",
         "((lambda () ))",
         /* dotted (rest) params -- compile_params' negative-arity path. */
         "((lambda (a . rest) rest) 1 2 3)",
@@ -471,23 +466,20 @@ static void test_ir_self_check(void) {
          * emits, at the SPINE cell's own line, not the item's -- the same
          * class of bug an earlier landing's IR_SEQ caught (see ir.h's
          * pop_lines comment). */
-        "((lambda (x) (+ x 1) (+ x 2) (+ x 3)) 5)",
         /* nested lambda closing over the outer's parameter -- upvalue
          * capture across the child/parent Compiler boundary. */
-        "((lambda (n) (lambda (x) (+ x n))) 3)",
-        "(((lambda (n) (lambda (x) (+ x n))) 3) 4)",
         /* internal define -- letrec* self-recursion: `fact` (itself a
          * nested lambda, sugar-defined) calling itself from within its
          * OWN body, which is a DIFFERENT child Compiler one level deeper
          * than the internal define's own scope. */
-        "((lambda (n) (define (fact k acc) (if (= k 0) acc (fact (- k 1) (* k acc)))) (fact n 1)) 5)",
+        "(lambda (n) (define (fact k acc) (if (= k 0) acc (fact (- k 1) (* k acc)))) (fact n 1))",
         /* internal define-syntax registered mid-body, used by a LATER
          * form in the SAME body -- the exact scoping hazard IR_LAMBDA's
          * own design comment (ir.h) exists to avoid: a naively bulk-
          * lowered body would classify the later use as an ordinary call
          * instead of expanding it, since a proxy Compiler would never see
          * the registration in the right order. */
-        "((lambda () (define-syntax my-const (syntax-rules () ((_) 42))) (my-const)))",
+        "(lambda () (define-syntax my-const (syntax-rules () ((_) 42))) (my-const))",
         /* the SAME hazard, but for a plain `begin` (IR_SEQ) rather than a
          * lambda body -- IR_SEQ's own body is ALSO raw val_t, walked via
          * the same interleaved lower-then-emit design as IR_LAMBDA's, for
@@ -505,10 +497,10 @@ static void test_ir_self_check(void) {
         "(begin (define-syntax my-const2 (syntax-rules () ((_) 43))) (my-const2))",
         /* internal define-record-type -- one of lambda_prescan's
          * multi-binding cases (constructor + predicate + accessor). */
-        "((lambda () (define-record-type point (make-point x y) point? (x point-x) (y point-y)) (point-x (make-point 1 2))))",
+        "(lambda () (define-record-type point (make-point x y) point? (x point-x) (y point-y)) (point-x (make-point 1 2)))",
         /* internal (symbolic ...) -- reserves a local slot without R7RS's
          * definitions-must-precede-expressions restriction. */
-        "((lambda () (symbolic x) x))",
+        "(lambda () (symbolic x) x)",
         /* define lambda-sugar -- now natively lowered as IR_DEFINE{value
          * = IR_LAMBDA} instead of falling back whole (see
          * ir_lower_define_lambda_sugar's comment). */
@@ -517,6 +509,11 @@ static void test_ir_self_check(void) {
         /* self-recursive top-level define lambda-sugar -- `fact` resolves
          * as a fused-global call from within its own IR_LAMBDA body. */
         "(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))",
+        /* A call whose operator is a literal lambda is lowered as a let
+         * (2e, lambda_call_as_let), so its bytecode differs from
+         * classic's: those cases are in test_ir_optimize_check. The cases
+         * above whose point is the lambda's body make the lambda without
+         * calling it. */
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));
@@ -853,6 +850,20 @@ static void test_ir_optimize_check(void) {
          * lowered forms, the exact shape that caught real ordering bugs
          * in earlier landings. */
         "(+ 1 (let loop ((i 0)) (if (= i 3) i (loop (+ i 1)))))",
+        /* A call whose operator is a literal lambda, lowered as the let it
+         * means (2e): moved here from test_ir_self_check. */
+        "((lambda (x) x) 5)",
+        "((lambda (x) (if x (+ x 1) 0)) 5)",
+        "((lambda (x y) (+ x y)) 3 4)",
+        "((lambda () 42))",
+        "((lambda (x) (+ x 1) (+ x 2) (+ x 3)) 5)",
+        "(((lambda (n) (lambda (x) (+ x n))) 3) 4)",
+        "((lambda (n) (define (fact k acc) (if (= k 0) acc (fact (- k 1) (* k acc)))) (fact n 1)) 5)",
+        /* a captured variable that is assigned keeps its box in the frame */
+        "(let ((f ((lambda (n) (lambda () (set! n (+ n 1)) n)) 0))) (f) (f))",
+        /* not lowered as a let: rest parameters, and a count that differs */
+        "((lambda (a . rest) rest) 1 2 3)",
+        "(guard (e (#t 'arity)) ((lambda (x) x) 1 2))",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));

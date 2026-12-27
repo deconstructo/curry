@@ -138,6 +138,7 @@ set(CORE_SOURCES
   src/expand/scope.c
   src/expand/expand.c
   src/expand/rules.c
+  src/expand/derived.c
   src/curry_features.c
   src/numeric.c
   src/numtheory.c

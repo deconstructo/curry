@@ -1,0 +1,343 @@
+/*
+ * derived.c — the derived forms, as the core forms they mean (expander
+ * piece 2e-1).
+ *
+ * expand.c expands a derived form's operands as it always did: it binds
+ * the variables (each local becomes an uninterned symbol) and expands the
+ * subforms. dv_lower then rewrites the result into core forms: if, lambda,
+ * a named let, letrec, begin, set!, quote, and/or, call-with-values, the
+ * %guard-... forms, and calls to the core's %-procedures. So the compiler
+ * never sees cond, case, let, let*, do, when, unless, receive,
+ * let-values, let*-values, delay, delay-force, parameterize or guard from
+ * the new expander.
+ *
+ * Hygiene comes free: every local in the input is uninterned, and so is
+ * every temporary made here, so nothing here can capture a user's name or
+ * be captured by one. Every pair whose head is a core form or a
+ * %-procedure is marked generated (PAIR_GENERATED), so the compiler takes
+ * the head as the core's whatever the program defines (#557, #560).
+ *
+ * What stays a core form (decisions 2e, 2026-12-28): and, or, letrec,
+ * letrec*, named let (the compiler's loop code beats a letrec expansion
+ * by 10%). A plain let becomes ((lambda (x ...) body ...) e ...), which
+ * the compiler lowers as it lowered let (ir_lower, lambda_call_as_let).
+ *
+ * Malformed operands: dv_lower returns V_FALSE, and expand.c passes the
+ * form to the compiler, which raises the error it raises today.
+ */
+
+#include "internal.h"
+#include "../symbol.h"
+#include "../object.h"
+#include "../builtins.h"
+#include <stdio.h>
+#include <string.h>
+
+static uint32_t g_src;   /* the form's own source word, for what is built */
+
+static val_t gen(val_t head, val_t rest) {
+    return scm_cons_src(head, rest, PAIR_GENERATED | (uint32_t)PAIR_LINE(g_src));
+}
+static val_t l1(val_t a) { return scm_cons(a, V_NIL); }
+static val_t l2(val_t a, val_t b) { return scm_cons(a, l1(b)); }
+static val_t l3(val_t a, val_t b, val_t c) { return scm_cons(a, l2(b, c)); }
+
+static val_t temp(const char *name) {
+    val_t u = sym_make_uninterned(name, (uint32_t)strlen(name));
+    __atomic_fetch_or(&as_sym(u)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+    return u;
+}
+
+static bool proper(val_t l) { return scm_list_length(l) >= 0; }
+static int len(val_t l) { int n = 0; for (; vis_pair(l); l = vcdr(l)) n++; return n; }
+static val_t rev(val_t l) { val_t r = V_NIL; for (; vis_pair(l); l = vcdr(l)) r = scm_cons(vcar(l), r); return r; }
+
+static val_t quote(val_t x) { return gen(S_QUOTE, l1(x)); }
+static val_t lambda(val_t formals, val_t body) { return gen(S_LAMBDA, scm_cons(formals, body)); }
+static val_t thunk(val_t body) { return lambda(V_NIL, body); }
+static val_t iff(val_t t, val_t a, val_t b) { return gen(S_IF, l3(t, a, b)); }
+
+/* A sequence of expressions as one. */
+static val_t seq(val_t body) {
+    if (vis_pair(body) && vis_nil(vcdr(body))) return vcar(body);
+    return gen(S_BEGIN, body);
+}
+
+/* (let ((v e) ...) body ...) as the call the compiler lowers as a let. */
+static val_t let(val_t vars, val_t inits, val_t body) {
+    return scm_cons_src(lambda(vars, body), inits, PAIR_GENERATED | (uint32_t)PAIR_LINE(g_src));
+}
+static val_t let1(val_t var, val_t init, val_t body) { return let(l1(var), l1(init), body); }
+
+/* ---- cond ------------------------------------------------------------- */
+
+/* The clauses, the first ones first, as nested ifs; V_FALSE if one is
+ * malformed. An else clause ends the chain (the clauses after it are
+ * never reached, as before). */
+static val_t cond_chain(val_t clauses) {
+    val_t upto = V_NIL;   /* the clauses up to an else, reversed */
+    val_t acc = V_VOID;   /* no clause matched: void */
+    for (val_t p = clauses; vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        if (!vis_pair(c) || !proper(c)) return V_FALSE;
+        if (vcar(c) == S_ELSE) {
+            if (!vis_pair(vcdr(c))) return V_FALSE;   /* (else) */
+            acc = seq(vcdr(c));
+            break;
+        }
+        upto = scm_cons(c, upto);
+    }
+    for (val_t p = upto; vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p), test = vcar(c), body = vcdr(c);
+        int n = len(body);
+        if (n == 0) {                                   /* (test) */
+            acc = gen(S_OR, l2(test, acc));
+        } else if (n == 2 && vcar(body) == S_ARROW) {  /* (test => f) */
+            val_t t = temp("t");
+            acc = let1(t, test, l1(iff(t, l2(vcar(vcdr(body)), t), acc)));
+        } else if (n == 3 && vcar(vcdr(body)) == S_ARROW) {   /* SRFI 61: (gen guard => f) */
+            val_t vs = temp("vals");
+            val_t guard = gen(S_APPLY, l2(vcar(body), vs));
+            val_t recv  = gen(S_APPLY, l2(vcar(vcdr(vcdr(body))), vs));
+            acc = gen(S_CALL_WITH_VALUES, l2(thunk(l1(test)), lambda(vs, l1(iff(guard, recv, acc)))));
+        } else if (vcar(body) == S_ARROW) {
+            return V_FALSE;                             /* (test =>), (test => a b) */
+        } else {
+            acc = iff(test, seq(body), acc);
+        }
+    }
+    return acc;
+}
+
+/* ---- case ------------------------------------------------------------- */
+
+static val_t case_form(val_t ops) {
+    if (!vis_pair(ops) || !proper(ops)) return V_FALSE;
+    val_t key = vcar(ops), k = temp("key");
+    val_t clauses = V_NIL;   /* as cond clauses, reversed */
+    for (val_t p = vcdr(ops); vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        if (!vis_pair(c) || !proper(c) || !vis_pair(vcdr(c))) return V_FALSE;
+        val_t datums = vcar(c), body = vcdr(c);
+        val_t test = datums == S_ELSE ? S_ELSE
+                   : gen(sym_intern_cstr("%memv"), l2(k, quote(datums)));
+        if (vcar(body) == S_ARROW) {                    /* (datums => f) */
+            if (len(body) != 2) return V_FALSE;
+            body = l1(l2(vcar(vcdr(body)), k));
+        }
+        clauses = scm_cons(scm_cons(test, body), clauses);
+    }
+    val_t chain = cond_chain(rev(clauses));
+    if (chain == V_FALSE) return V_FALSE;
+    return let1(k, key, l1(chain));
+}
+
+/* ---- let, let*, let-values, let*-values, receive ------------------------ */
+
+/* The variables and inits of ((v e) ...); false if one has no init. */
+static bool split_bindings(val_t bl, val_t *vars, val_t *inits) {
+    if (!proper(bl)) return false;
+    val_t vs = V_NIL, es = V_NIL;
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t b = vcar(p);
+        if (!vis_pair(b) || !vis_pair(vcdr(b)) || !vis_nil(vcdr(vcdr(b)))) return false;
+        vs = scm_cons(vcar(b), vs);
+        es = scm_cons(vcar(vcdr(b)), es);
+    }
+    *vars = rev(vs); *inits = rev(es);
+    return true;
+}
+
+/* (let ((v e) ...) body ...), not a named let. */
+static val_t let_form(val_t ops) {
+    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops)) return V_FALSE;
+    val_t vars, inits;
+    if (!split_bindings(vcar(ops), &vars, &inits)) return V_FALSE;
+    return let(vars, inits, vcdr(ops));
+}
+
+/* let*: one let per binding, each inside the one before. */
+static val_t let_star(val_t ops) {
+    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops)) return V_FALSE;
+    val_t vars, inits;
+    if (!split_bindings(vcar(ops), &vars, &inits)) return V_FALSE;
+    if (vis_nil(vars)) return let(V_NIL, V_NIL, vcdr(ops));
+    val_t body = vcdr(ops);
+    for (val_t v = rev(vars), e = rev(inits); vis_pair(v); v = vcdr(v), e = vcdr(e))
+        body = l1(let1(vcar(v), vcar(e), body));
+    return vcar(body);
+}
+
+/* (call-with-values (lambda () e) (lambda formals body ...)) */
+static val_t cwv(val_t e, val_t formals, val_t body) {
+    return gen(S_CALL_WITH_VALUES, l2(thunk(l1(e)), lambda(formals, body)));
+}
+
+/* let-values and let*-values alike: the variables are distinct uninterned
+ * symbols, so an init cannot see a variable of the same form by name, and
+ * nesting the calls gives let-values's scoping too. */
+static val_t let_values(val_t ops) {
+    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
+    val_t bl = rev(vcar(ops));
+    val_t body = vcdr(ops);
+    if (vis_nil(bl)) return let(V_NIL, V_NIL, body);
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t b = vcar(p);
+        if (!vis_pair(b) || !vis_pair(vcdr(b)) || !vis_nil(vcdr(vcdr(b)))) return V_FALSE;
+        body = l1(cwv(vcar(vcdr(b)), vcar(b), body));
+    }
+    return vcar(body);
+}
+
+/* (receive formals e body ...) */
+static val_t receive(val_t ops) {
+    if (len(ops) < 3 || !proper(ops)) return V_FALSE;
+    return cwv(vcar(vcdr(ops)), vcar(ops), vcdr(vcdr(ops)));
+}
+
+/* ---- do --------------------------------------------------------------- */
+
+/* (do ((v init [step]) ...) (test res ...) cmd ...) as
+ *   (let loop ((v init) ...) (if test (begin res ...) (begin cmd ... (loop step ...))))
+ * with void for no res. The named let is the compiler's loop, which
+ * tier-up counts by its self tail calls (#644). */
+static val_t do_form(val_t ops) {
+    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
+    val_t specs = vcar(ops), term = vcar(vcdr(ops)), cmds = vcdr(vcdr(ops));
+    if (!proper(specs) || !vis_pair(term) || !proper(term)) return V_FALSE;
+    val_t binds = V_NIL, steps = V_NIL;
+    for (val_t p = specs; vis_pair(p); p = vcdr(p)) {
+        val_t s = vcar(p);
+        int n = vis_pair(s) && proper(s) ? len(s) : 0;
+        if (n < 2 || n > 3) return V_FALSE;
+        binds = scm_cons(l2(vcar(s), vcar(vcdr(s))), binds);
+        steps = scm_cons(n == 3 ? vcar(vcdr(vcdr(s))) : vcar(s), steps);
+    }
+    val_t loop = temp("<do>");   /* the profilers leave a chunk of this name out (vm.c) */
+    val_t again = scm_cons(loop, rev(steps));
+    val_t res = vis_nil(vcdr(term)) ? V_VOID : seq(vcdr(term));
+    val_t more = vis_nil(cmds) ? again : gen(S_BEGIN, rev(scm_cons(again, rev(cmds))));
+    return gen(S_LET, l3(loop, rev(binds), iff(vcar(term), res, more)));
+}
+
+/* ---- when, unless, delay, delay-force, parameterize --------------------- */
+
+static val_t when_form(val_t ops, bool unless) {
+    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
+    val_t body = seq(vcdr(ops));
+    return unless ? iff(vcar(ops), V_VOID, body) : iff(vcar(ops), body, V_VOID);
+}
+
+static val_t delay_form(val_t ops, bool force) {
+    if (len(ops) < 1 || !proper(ops)) return V_FALSE;
+    val_t mk = sym_intern_cstr(force ? "%delay-force-promise" : "%delay-promise");
+    return gen(mk, l1(thunk(ops)));
+}
+
+/* (%parameterize (lambda () body ...) p1 v1 p2 v2 ...), see
+ * builtins_curry.c */
+static val_t parameterize(val_t ops) {
+    if (len(ops) < 2 || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
+    val_t body = vcdr(ops);
+    if (vis_nil(vcar(ops))) return let(V_NIL, V_NIL, body);
+    val_t r = V_NIL;
+    for (val_t p = vcar(ops); vis_pair(p); p = vcdr(p)) {
+        val_t b = vcar(p);
+        if (!vis_pair(b) || !vis_pair(vcdr(b)) || !vis_nil(vcdr(vcdr(b)))) return V_FALSE;
+        r = scm_cons(vcar(vcdr(b)), scm_cons(vcar(b), r));
+    }
+    return gen(sym_intern_cstr("%parameterize"), scm_cons(thunk(body), rev(r)));
+}
+
+/* ---- guard ------------------------------------------------------------ */
+
+/* (guard (var clause ...) body ...), as the compiler's compile_guard built
+ * it (see there for why each part is so):
+ *   ((lambda (sel exn tv)
+ *      ((lambda (v)
+ *         (if (%guard-eq v 'tok)
+ *             ((lambda (var) <dispatch on sel>) exn)
+ *             v))
+ *       (%guard-call/cc
+ *         (lambda (k)
+ *           (%guard-with-exception-handler
+ *             (lambda (var . unwound) <cond picking a clause>)
+ *             (lambda () body ...))))))
+ *    #f #f #f)
+ * A clause is picked with (set! exn var) (set! sel i) (k 'tok); its body
+ * runs after the escape (#431). tok is an uninterned symbol, so no value
+ * of the program's is eq? to it. */
+static val_t guard(val_t ops) {
+    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
+    val_t spec = vcar(ops), body = vcdr(ops);
+    if (!vis_pair(spec) || !proper(spec) || !vis_symbol(vcar(spec))) return V_FALSE;
+    val_t var = vcar(spec);
+    val_t sel = temp("guard-sel"), exn = temp("guard-exn"), tv = temp("guard-tv");
+    val_t val = temp("guard-v"), k = temp("guard-k"), unwound = temp("guard-unwound");
+    val_t tok = quote(temp("guard-tok"));
+
+    val_t picks = V_NIL, dispatch = V_NIL;   /* cond clauses, reversed */
+    bool has_else = false;
+    int ni = 0;
+    for (val_t p = vcdr(spec); vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        if (!vis_pair(c) || !proper(c)) return V_FALSE;
+        val_t test = vcar(c), cbody = vcdr(c);
+        if (test == S_ELSE) has_else = true;
+        val_t pick = l3(gen(S_SET, l2(exn, var)), gen(S_SET, l2(sel, vfix(ni))), l2(k, tok));
+        val_t is_ni = gen(S_GUARD_EQ, l2(sel, vfix(ni)));
+        val_t rest;
+        if (!vis_pair(cbody)) {
+            if (test == S_ELSE) {   /* (else): the guard's value is void */
+                rest = pick;
+                dispatch = scm_cons(l2(is_ni, V_VOID), dispatch);
+                ni++;
+            } else {
+                rest = l2(S_ARROW, k);   /* (test): the test's value is the guard's */
+            }
+        } else if (vcar(cbody) == S_ARROW) {
+            if (len(cbody) != 2 || test == S_ELSE) return V_FALSE;
+            val_t a = temp("guard-a");
+            rest = l2(S_ARROW, lambda(l1(a), scm_cons(gen(S_SET, l2(tv, a)), pick)));
+            dispatch = scm_cons(l2(is_ni, l2(vcar(vcdr(cbody)), tv)), dispatch);
+            ni++;
+        } else {
+            rest = pick;
+            dispatch = scm_cons(scm_cons(is_ni, cbody), dispatch);
+            ni++;
+        }
+        picks = scm_cons(scm_cons(test, rest), picks);
+    }
+    if (!has_else)
+        picks = scm_cons(l2(S_ELSE, gen(S_GUARD_RERAISE, l2(var, unwound))), picks);
+    val_t pick_cond = cond_chain(rev(picks));
+    val_t run_cond = cond_chain(rev(dispatch));
+    if (pick_cond == V_FALSE || run_cond == V_FALSE) return V_FALSE;
+
+    val_t handler = lambda(scm_cons(var, unwound), l1(pick_cond));
+    val_t weh = gen(S_GUARD_WEH, l2(handler, thunk(body)));
+    val_t callcc = gen(S_GUARD_CALL_CC, l1(lambda(l1(k), l1(weh))));
+    val_t finish = iff(gen(S_GUARD_EQ, l2(val, tok)), let1(var, exn, l1(run_cond)), val);
+    val_t inner = let1(val, callcc, l1(finish));
+    return let(l3(sel, exn, tv), l3(V_FALSE, V_FALSE, V_FALSE), l1(inner));
+}
+
+/* ---- Entry ------------------------------------------------------------ */
+
+val_t dv_lower(val_t head, val_t ops, uint32_t src) {
+    g_src = src;
+    if (head == S_COND)          return proper(ops) ? cond_chain(ops) : V_FALSE;
+    if (head == S_CASE)          return case_form(ops);
+    if (head == S_LET)           return vis_pair(ops) && vis_symbol(vcar(ops)) ? V_FALSE : let_form(ops);
+    if (head == S_LET_STAR)      return let_star(ops);
+    if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) return let_values(ops);
+    if (head == S_RECEIVE)       return receive(ops);
+    if (head == S_DO)            return do_form(ops);
+    if (head == S_WHEN)          return when_form(ops, false);
+    if (head == S_UNLESS)        return when_form(ops, true);
+    if (head == S_DELAY)         return delay_form(ops, false);
+    if (head == S_DELAY_FORCE)   return delay_form(ops, true);
+    if (head == S_PARAMETERIZE)  return parameterize(ops);
+    if (head == S_GUARD)         return guard(ops);
+    return V_FALSE;
+}

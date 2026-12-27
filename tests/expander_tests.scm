@@ -424,6 +424,83 @@
   (check "an imported macro reaches its library's unexported macro" (lib-twice 3) '(helped (3 3)))
   (check "an imported procedural macro" (lib-pair 1 2) '(1 . 2)))
 
+;;; Derived forms as core forms (2e-1): the new expander rewrites cond, case,
+;;; let, let*, do, when, unless, receive, let-values, let*-values, delay,
+;;; delay-force, parameterize and guard into core forms (src/expand/derived.c).
+;;; Every check holds under both expanders.
+(check "cond: test only" (cond (#f) ((+ 1 2)) (else 'no)) 3)
+(check "cond: no clause matches" (if (eq? (cond (#f 1)) (if #f #f)) 'void 'other) 'void)
+(check "cond: else ends it" (cond (#f 1) (else 2) (#t 3)) 2)
+(check "cond: => sees no temporary" (let ((t 5)) (cond ((assv 1 '((1 . 2))) => (lambda (p) (+ t (cdr p)))))) 7)
+(check "cond: SRFI 61" (cond ((values 1 2) (lambda (a b) (> b a)) => (lambda (a b) (list a b))) (else 'no)) '(1 2))
+(check "cond: SRFI 61, guard false" (cond ((values 2 1) (lambda (a b) (> b a)) => list) (else 'no)) 'no)
+(check "cond: a body of several" (let ((x 0)) (cond (#t (set! x 1) (+ x 1)))) 2)
+(check "case: the key once" (let ((n 0)) (case (begin (set! n (+ n 1)) 2) ((1) 'a) ((2) 'b)) n) 1)
+(check "case: no clause" (if (eq? (case 9 ((1) 'a)) (if #f #f)) 'void 'other) 'void)
+(check "case: chars and symbols" (list (case #\a ((#\a) 'ch)) (case 'x ((y) 1) ((x z) 2))) '(ch 2))
+(check "case: => in a clause" (case 3 ((3) => (lambda (k) (* k k))) (else 'no)) 9)
+(check "case: a local named memv" (let ((memv (lambda a #f)) (%memv (lambda a #f))) (case 1 ((1) 'one) (else 'other))) 'one)
+(check "case: a local named key" (let ((key 7)) (case 1 ((1) key))) 7)
+(check "let: parallel" (let ((x 1)) (let ((x 2) (y x)) (list x y))) '(2 1))
+(check "let: no bindings, a body with definitions" (let () (define a 1) (define (b) (+ a 1)) (b)) 2)
+(check "let: a closure keeps an assigned variable"
+       (let ((f (let ((n 0)) (lambda () (set! n (+ n 1)) n)))) (f) (f)) 2)
+(check "let: closures see separate variables"
+       (let ((fs (map (lambda (i) (let ((j i)) (lambda () j))) '(1 2 3)))) (map (lambda (f) (f)) fs)) '(1 2 3))
+(check "let*: empty" (let* () 5) 5)
+(check "let*: each sees the ones before" (let* ((a 1) (b (+ a 1)) (c (* b 3))) (list a b c)) '(1 2 6))
+(check "do: no step, no result" (if (eq? (do ((i 0 (+ i 1)) (k 'k)) ((= i 2))) (if #f #f)) 'void 'other) 'void)
+(check "do: commands run" (let ((v (make-vector 3 0))) (do ((i 0 (+ i 1))) ((= i 3) v) (vector-set! v i (* i i)))) #(0 1 4))
+(check "do: a variable named do-loop" (do ((do-loop 0 (+ do-loop 1))) ((= do-loop 3) do-loop)) 3)
+(check "do: each iteration has its own variable"
+       (let ((fs '())) (do ((i 0 (+ i 1))) ((= i 3)) (set! fs (cons (lambda () i) fs))) (map (lambda (f) (f)) fs)) '(2 1 0))
+(check "do: long loop in a body" (let () (do ((i 0 (+ i 1))) ((= i 300000) i))) 300000)
+(check "when: the last value" (when #t 1 2) 2)
+(check "unless: the last value" (unless #f 1 2) 2)
+(check "when: false is void" (if (eq? (when #f 1) (if #f #f)) 'void 'other) 'void)
+(check "receive" (receive (a . rest) (values 1 2 3) (list a rest)) '(1 (2 3)))
+(check "let-values: parallel" (let ((a 1)) (let-values (((a) (values 2)) ((b) (values a))) (list a b))) '(2 1))
+(check "let-values: rest formals" (let-values (((a . r) (values 1 2 3)) (all (values 4 5))) (list a r all)) '(1 (2 3) (4 5)))
+(check "let*-values: sequential" (let*-values (((a b) (values 1 2)) ((c) (values (+ a b)))) c) 3)
+(check "let-values: empty" (let-values () 4) 4)
+(check "delay" (let* ((n 0) (p (delay (begin (set! n (+ n 1)) n)))) (force p) (force p)) 1)
+(check "delay-force" (force (delay-force (delay 'x))) 'x)
+(check "make-promise and delay" (promise? (delay 1)) #t)
+(define p2 (make-parameter 10 (lambda (x) (* x 2))))
+(check "parameterize: the converter" (parameterize ((p2 3)) (p2)) 6)
+(check "parameterize: restored" (begin (parameterize ((p2 3)) 'x) (p2)) 20)
+(check "parameterize: empty" (parameterize () 'empty) 'empty)
+(check "parameterize: restored after an escape"
+       (begin (call/cc (lambda (k) (parameterize ((p2 4)) (k 'out)))) (p2)) 20)
+(check "guard: =>" (guard (e ((assq 'a e) => cdr) (else 'no)) (raise '((a . 42)))) 42)
+(check "guard: test only" (guard (e ((memq e '(x y)))) (raise 'y)) '(y))
+(check "guard: no clause, raised again"
+       (guard (outer (#t (list 'outer outer))) (guard (inner ((number? inner) 'num)) (raise 'sym))) '(outer sym))
+(check "guard: else with no body" (if (eq? (guard (e (else)) (raise 1)) (if #f #f)) 'void 'other) 'void)
+(check "guard: no raise" (guard (e (#t 'no)) 'body) 'body)
+(check "guard: raise-continuable passes through to the outer handler"
+       (with-exception-handler (lambda (c) 10)
+         (lambda () (guard (e ((string? e) 's)) (+ 1 (raise-continuable 'c))))) 11)
+(check "guard: dynamic-wind after runs before the clause"
+       (let ((log '()))
+         (guard (e (#t (set! log (cons 'clause log))))
+           (dynamic-wind (lambda () #f) (lambda () (raise 'x)) (lambda () (set! log (cons 'after log)))))
+         (reverse log)) '(after clause))
+(check "guard: locals named like its temporaries"
+       (let ((guard-k 1) (guard-sel 2) (guard-exn 3)) (guard (e (#t (+ guard-k guard-sel guard-exn))) (raise 0))) 6)
+(define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
+(check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
+(define-syntax swap-case
+  (syntax-rules () ((_ k a b) (case k ((a) 'first) ((b) 'second) (else 'neither)))))
+(check "a macro whose template is a case" (list (swap-case 'x x y) (swap-case 'y x y)) '(first second))
+;; tail position: these loops would use a frame per turn otherwise
+(define (tail-cond n) (cond ((= n 0) 'done) (else (tail-cond (- n 1)))))
+(define (tail-case n) (case n ((0) 'done) (else (tail-case (- n 1)))))
+(define (tail-when n) (if (= n 0) 'done (when #t (tail-when (- n 1)))))
+(define (tail-guard n) (if (= n 0) 'done (let* ((m (- n 1))) (tail-guard m))))
+(check "tail calls in cond, case, when, let*"
+       (list (tail-cond 200000) (tail-case 200000) (tail-when 200000) (tail-guard 200000)) '(done done done done))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

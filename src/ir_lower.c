@@ -1032,6 +1032,30 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
     return n;
 }
 
+/* (bindings . body) of the let that the call ((lambda params . body) .
+ * args) means, or V_FALSE when it is not one: head must be a lambda form
+ * whose name no local hides, with a proper list of symbols as params, as
+ * many as args (a proper list), and a body. Anything else stays a call,
+ * whose errors (arity, malformed lambda) are raised as before. */
+static val_t lambda_call_as_let(Compiler *c, val_t head, val_t args) {
+    if (!vis_symbol(vcar(head)) || !vis_pair(vcdr(head)) || !vis_pair(vcdr(vcdr(head))))
+        return V_FALSE;
+    if (keyword_shadowed(c, head) || lang_translate(vcar(head)) != S_LAMBDA) return V_FALSE;
+    val_t params = vcar(vcdr(head)), body = vcdr(vcdr(head));
+    if (scm_list_length(body) < 0) return V_FALSE;
+    int n = 0;
+    val_t p = params, a = args;
+    for (; vis_pair(p) && vis_pair(a) && n <= MAX_CALL_ARGS; p = vcdr(p), a = vcdr(a), n++)
+        if (!vis_symbol(vcar(p))) return V_FALSE;
+    if (!vis_nil(p) || !vis_nil(a)) return V_FALSE;   /* rest params, a count that differs */
+    val_t rb = V_NIL;
+    for (p = params, a = args; vis_pair(p); p = vcdr(p), a = vcdr(a))
+        rb = scm_cons(scm_cons(vcar(p), scm_cons(vcar(a), V_NIL)), rb);
+    val_t bindings = V_NIL;
+    for (; vis_pair(rb); rb = vcdr(rb)) bindings = scm_cons(vcar(rb), bindings);
+    return scm_cons(bindings, body);
+}
+
 IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     check_c_stack_depth("compile");
     if (pair_line(expr))
@@ -1186,6 +1210,15 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
         val_t target = vcar(args);
         if (vis_symbol(target)) return ir_lower_define(c, args, line);
         if (vis_pair(target))   return ir_lower_define_lambda_sugar(c, args, line);
+    }
+
+    /* ((lambda (x ...) body ...) e ...) is (let ((x e) ...) body ...), and
+     * gets let's lowering: the lambda is called once, here, so its
+     * variables go in this frame and no closure is made. The new expander
+     * outputs let this way (2e). */
+    if (vis_pair(head)) {
+        val_t lam = lambda_call_as_let(c, head, args);
+        if (lam != V_FALSE) return ir_lower_let(c, lam, tail, line);
     }
 
     /* Anything else compile() would treat as a special form or macro use
