@@ -467,8 +467,35 @@ static val_t resolve(val_t id) {
 val_t ex_resolve(val_t id) { return resolve(id); }
 
 static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SYNTAX; }
-static bool is_sr(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
-static SrMacro *sr_of(val_t b) { return (SrMacro *)as_cptr(vcdr(b))->ptr; }
+/* What a (syntax-rules . #<cptr>) binding points to. A top-level macro
+ * also notes the compiler's global of its name when it was bound: the
+ * compiler can replace that global in ways this expander does not see (an
+ * old-expander macro's define, a record type made by eval ...), and then
+ * the macro is stale. */
+typedef struct {
+    SrMacro *m;
+    bool     top, had;   /* had: the global was bound then, to v0 */
+    val_t    name, v0;
+} MacroB;
+
+static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
+static MacroB *mb_of(val_t b) { return (MacroB *)as_cptr(vcdr(b))->ptr; }
+
+static val_t *global_slot(val_t name) { return env_lookup_slot(GLOBAL_ENV, name); }
+
+/* A top-level macro whose global the compiler has since given another
+ * value, not a macro. */
+static bool stale(const MacroB *mb) {
+    if (!mb->top) return false;
+    val_t *slot = global_slot(mb->name);
+    if (!slot) return false;
+    val_t cur = env_slot_load(slot);
+    if (vis_syntax(cur)) return false;
+    return !(mb->had && cur == mb->v0);
+}
+
+static bool is_sr(val_t b) { return is_sr_raw(b) && !stale(mb_of(b)); }
+static SrMacro *sr_of(val_t b) { return mb_of(b)->m; }
 
 /* As resolve, for the head of a form: an Akkadian or cuneiform name of a
  * core form is that form (until piece 3 binds the aliases themselves). */
@@ -511,13 +538,20 @@ static void bind_plain(val_t id) {
  * or else an old-expander macro, bound as (define-syntax . name), whose
  * uses are passed through as data. In a body a macro shadows a core form
  * of its name, as the compiler's local macros do. */
-static void bind_macro(val_t id, val_t spec) {
+static void bind_macro(val_t id, val_t spec, bool top) {
     SrMacro *m = sr_parse(spec, id_sym(id));
     val_t b;
     if (m) {
+        MacroB *mb = CURRY_NEW(MacroB);
+        mb->m = m;
+        mb->top = top;
+        mb->name = id_sym(id);
+        val_t *slot = top ? global_slot(mb->name) : NULL;
+        mb->had = slot != NULL;
+        mb->v0 = slot ? env_slot_load(slot) : V_FALSE;
         CPtr *c = CURRY_NEW(CPtr);
         c->hdr.type = T_CPTR; c->hdr.flags = 0;
-        c->ptr = m;
+        c->ptr = mb;
         b = scm_cons(S_SYNTAX_RULES, vptr(c));
     } else {
         b = scm_cons(S_DEFINE_SYNTAX, id_sym(id));
@@ -538,14 +572,25 @@ static void bind_top_macro(val_t id, val_t spec) {
     if (top_set() != g_user_set) return;
     val_t t = top_id(id_sym(id), as_stx(id)->src);
     if (vis_fixnum(resolve(t))) return;
-    bind_macro(t, spec);
+    bind_macro(t, spec, true);
 }
 
 /* A top-level definition of a variable: a macro of that name is gone. */
 static void unbind_top_macro(val_t id) {
     if (!is_id(id) || top_set() != g_user_set) return;
     val_t b = resolve(top_id(id_sym(id), 0));
-    if (is_sr(b) || is_old_macro(b)) scope_bind(id_sym(id), g_user_set, id_sym(id));
+    if (is_sr_raw(b) || is_old_macro(b)) scope_bind(id_sym(id), g_user_set, id_sym(id));
+}
+
+/* A top-level import: the names it brings may be macros' names, and this
+ * expander cannot see which until imports are its own (2d). So the
+ * global environment's top-level scope starts again: the macros defined
+ * before go back to the old expander, which the compiler runs (it has
+ * them, and the import's own) as it does today. */
+static void forget_top_macros(void) {
+    if (top_set() != g_user_set) return;
+    g_user = scope_new();
+    g_user_set = sset_add(g_top_set, g_user);
 }
 
 /* id without the use-site scopes of the body owner: the name a definition
@@ -1036,7 +1081,7 @@ static void bind_definition(val_t f, int core, Scope *owner) {
         return;
     }
     case K_DEFINE_SYNTAX:
-        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE);
+        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE, false);
         return;
     case K_SYMBOLIC:
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
@@ -1078,11 +1123,13 @@ static val_t expand_body(val_t forms) {
     Scope *b = scope_new();
     val_t todo = list_scope(forms, b), flat = V_NIL;
     bool used = false;   /* a macro was used here: definitions drop use-site scopes */
+    /* One count for the whole body, splices included: a macro that expands
+     * to (begin (m)) would otherwise splice for ever. */
+    unsigned steps = 0;
     while (vis_pair(todo)) {
         val_t f = vcar(todo);
         todo = vcdr(todo);
         SrMacro *m;
-        unsigned steps = 0;
         while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
             count_expansion(&steps, f);
             f = expand_use(f, m, b);
@@ -1092,6 +1139,8 @@ static val_t expand_body(val_t forms) {
         if (core >= 0) {
             val_t t, items = stx_list(f, &t);
             Kind k = core_forms[core].k;
+            if (vis_nil(t) && (k == K_BEGIN || k == K_COND_EXPAND || k == K_INCLUDE))
+                count_expansion(&steps, f);
             if (vis_nil(t) && k == K_BEGIN) {
                 val_t r = rev(vcdr(items));
                 for (; vis_pair(r); r = vcdr(r)) todo = scm_cons(vcar(r), todo);
@@ -1295,7 +1344,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t xt, xi = stx_list(vcar(p), &xt);
             if (is_id(vcar(xi)))
                 bind_macro(stx_scope(vcar(xi), sc, false),
-                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
+                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1),
+                           false);
         }
         Out o = { V_NIL };
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
@@ -1399,6 +1449,17 @@ static val_t expand_top(val_t v) {
         val_t t = nth(items, 1);
         if (is_list_stx(t)) { val_t tt; t = vcar(stx_list(t, &tt)); }
         unbind_top_macro(t);
+    } else if (k == K_DEFINE_RECORD_TYPE) {
+        RecordTypeSpec spec;
+        ExnHandler h;
+        bool raised = false;
+        SCM_PROTECT(h, record_type_build_spec(vcdr(strip(v)), V_FALSE, &spec), raised = true);
+        if (!raised)
+            for (int i = 0; i < spec.count; i++)
+                if (vis_symbol(spec.bindings[i].name))
+                    unbind_top_macro(top_id(spec.bindings[i].name, src_of(v)));
+    } else if (*core_forms[core].sym == S_IMPORT) {
+        forget_top_macros();
     } else if (k == K_DEFINE_VALUES && n >= 2 && is_list_stx(nth(items, 1))) {
         val_t tt, ti = stx_list(nth(items, 1), &tt);
         for (; vis_pair(ti); ti = vcdr(ti)) unbind_top_macro(vcar(ti));

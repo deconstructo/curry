@@ -128,13 +128,13 @@
 ;;; continued" here, not specific result shapes.
 (define-syntax mixed-depth-1
   (syntax-rules () ((_ (a b ...) ...) '(((a b) ...) ...))))
-(mixed-depth-1 (1 10))
+(guard (e (#t 'raised)) (mixed-depth-1 (1 10)))   ; the new expander raises (R7RS: an error)
 (check "nested ellipsis: mixed-depth macro use does not crash the process"
        'still-alive 'still-alive)
 
 (define-syntax mixed-depth-2
   (syntax-rules () ((_ (a b ...) ...) '(((a . b) ...) ...))))
-(mixed-depth-2 (1 10 20))
+(guard (e (#t 'raised)) (mixed-depth-2 (1 10 20)))   ; the new expander raises (R7RS: an error)
 (check "nested ellipsis: mixed-depth dotted-tail use does not crash the process"
        'still-alive 'still-alive)
 

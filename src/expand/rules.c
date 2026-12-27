@@ -54,7 +54,12 @@ typedef struct TNode {
     uint8_t       *ell;     /* per item: the ellipses after it */
     uint32_t       n;
     struct TNode  *tail;    /* T_LIST: a dotted tail, or NULL */
-    int32_t       *vars;    /* the pattern variables used under this node */
+    /* An item followed by an ellipsis: the pattern variables used under it,
+     * each with the fewest ellipses between this node and a use of it.
+     * A variable drives the ellipsis if its depth left is more than that
+     * (R7RS 4.3.2: in ((a b ...) ...), b's own ellipsis is inside). */
+    int32_t       *vars;
+    uint8_t       *inner;
     uint32_t       nvars;
 } TNode;
 
@@ -221,6 +226,35 @@ static bool mseq(const PNode *n, val_t items, val_t tail, val_t ctx, val_t *vals
     return mtail(n, items, tail, ctx, vals);
 }
 
+/* f (a syntax object), its first skip elements passed over, against the
+ * items and tail of n, which has no ellipsis. Only the elements the
+ * pattern names are made into syntax objects, and the rest of the list is
+ * one: so (x . r) costs O(1), not the length of the list. */
+static bool mwalk(const PNode *n, val_t f, uint32_t skip, val_t *vals) {
+    const Stx *ctx = as_stx(f);
+    val_t d = ctx->datum;
+    uint32_t src = ctx->src;
+    for (uint32_t i = 0; i < skip + n->n; i++) {
+        while (vis_stx(d)) {   /* a list continued in a syntax object */
+            val_t w = ex_child(d, ctx, src);
+            ctx = as_stx(w);
+            d = ctx->datum;
+        }
+        if (!vis_pair(d)) return false;
+        uint32_t s = pair_src(d);
+        if (s) src = s;
+        if (i >= skip && !pmatch(n->item[i - skip], ex_child(vcar(d), ctx, src), vals)) return false;
+        d = vcdr(d);
+    }
+    while (vis_stx(d)) {
+        val_t w = ex_child(d, ctx, src);
+        ctx = as_stx(w);
+        d = ctx->datum;
+    }
+    if (!n->tail) return vis_nil(d);
+    return pmatch(n->tail, ex_child(d, ctx, src), vals);
+}
+
 static bool pmatch(const PNode *n, val_t f, val_t *vals) {
     check_c_stack_depth("syntax-rules");
     switch (n->k) {
@@ -230,14 +264,18 @@ static bool pmatch(const PNode *n, val_t f, val_t *vals) {
     case P_DATUM: return scm_equal(ex_strip(f), n->datum);
     case P_LIST: {
         val_t d = as_stx(f)->datum;
+        if (!vis_nil(d) && !vis_pair(d)) return false;
+        if (n->ell < 0) return mwalk(n, f, 0, vals);
         if (vis_nil(d)) return mseq(n, V_NIL, V_NIL, f, vals);
-        if (!vis_pair(d)) return false;
         val_t tail, items = ex_stx_list(f, &tail);
         return mseq(n, items, tail, f, vals);
     }
-    case P_VEC:
-        if (!vis_vector(as_stx(f)->datum)) return false;
+    case P_VEC: {
+        val_t d = as_stx(f)->datum;
+        if (!vis_vector(d)) return false;
+        if (n->ell < 0 && as_vec(d)->len != n->n) return false;
         return mseq(n, vec_items(f), V_NIL, f, vals);
+    }
     }
     return false;
 }
@@ -245,10 +283,14 @@ static bool pmatch(const PNode *n, val_t f, val_t *vals) {
 /* ---- Templates ----------------------------------------------------------- */
 
 typedef struct {
-    val_t    ell;
-    val_t   *ids;     /* the rule's variables, oldest first */
-    uint32_t nvars;
-    bool     bad;
+    val_t     ell;
+    val_t    *ids;     /* the rule's variables, oldest first */
+    uint32_t  nvars;
+    bool      bad;
+    uint32_t *stamp;   /* per variable: the collect() round that saw it last */
+    uint8_t  *inner;   /* per variable: its fewest ellipses in that round */
+    int32_t  *found;   /* the variables that round saw */
+    uint32_t  round, nfound;
 } TCtx;
 
 /* The variable the identifier t is (bound-identifier=?), or -1. The last of
@@ -270,21 +312,46 @@ static TNode *tnode(TKind k, val_t stx) {
     return n;
 }
 
-/* The union of the children's variables. */
-static void tvars(TNode *n) {
-    uint32_t cap = 0;
-    for (uint32_t i = 0; i < n->n; i++) cap += n->item[i]->nvars;
-    if (n->tail) cap += n->tail->nvars;
-    if (!cap) return;
-    n->vars = (int32_t *)gc_alloc_atomic(cap * sizeof(int32_t));
-    for (uint32_t i = 0; i <= n->n; i++) {
-        TNode *c = i < n->n ? n->item[i] : n->tail;
-        if (!c) continue;
-        for (uint32_t j = 0; j < c->nvars; j++) {
-            bool seen = false;
-            for (uint32_t k = 0; k < n->nvars && !seen; k++) seen = n->vars[k] == c->vars[j];
-            if (!seen) n->vars[n->nvars++] = c->vars[j];
+/* The variables used under n, each with the fewest ellipses between n
+ * and a use of it, into cx->found / cx->inner (one round per call of
+ * set_vars). */
+static void collect(TCtx *cx, const TNode *n, uint32_t inner) {
+    check_c_stack_depth("syntax-rules");
+    switch (n->k) {
+    case T_CONST:
+        return;
+    case T_VAR: {
+        uint32_t v = (uint32_t)n->var;
+        uint8_t in = inner > 255 ? 255 : (uint8_t)inner;
+        if (cx->stamp[v] != cx->round) {
+            cx->stamp[v] = cx->round;
+            cx->inner[v] = in;
+            cx->found[cx->nfound++] = (int32_t)v;
+        } else if (in < cx->inner[v]) {
+            cx->inner[v] = in;
         }
+        return;
+    }
+    case T_LIST:
+    case T_VEC:
+        for (uint32_t i = 0; i < n->n; i++) collect(cx, n->item[i], inner + n->ell[i]);
+        if (n->tail) collect(cx, n->tail, inner);
+        return;
+    }
+}
+
+/* n is followed by an ellipsis: record its variables. */
+static void set_vars(TCtx *cx, TNode *n) {
+    cx->round++;
+    cx->nfound = 0;
+    collect(cx, n, 0);
+    if (!cx->nfound) return;
+    n->nvars = cx->nfound;
+    n->vars = (int32_t *)gc_alloc_atomic(cx->nfound * sizeof(int32_t));
+    n->inner = (uint8_t *)gc_alloc_atomic(cx->nfound);
+    for (uint32_t k = 0; k < cx->nfound; k++) {
+        n->vars[k] = cx->found[k];
+        n->inner[k] = cx->inner[cx->found[k]];
     }
 }
 
@@ -314,7 +381,8 @@ static TNode *tseq(TCtx *cx, TKind k, val_t t, val_t items, val_t tail, bool esc
         n->tail = tcomp(cx, tail, esc);
         if (n->tail->k != T_CONST || n->tail->stx != tail) changed = true;
     }
-    tvars(n);
+    for (uint32_t i = 0; i < cnt; i++)
+        if (n->ell[i]) set_vars(cx, n->item[i]);
     /* nothing substituted, repeated or escaped, here or below: the part as
      * written */
     bool plain = !changed;
@@ -331,9 +399,6 @@ static TNode *tcomp(TCtx *cx, val_t t, bool esc) {
         if (v < 0) return tnode(T_CONST, t);
         TNode *n = tnode(T_VAR, t);
         n->var = v;
-        n->vars = (int32_t *)gc_alloc_atomic(sizeof(int32_t));
-        n->vars[0] = v;
-        n->nvars = 1;
         return n;
     }
     if (vis_pair(d)) {
@@ -364,7 +429,7 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_
     uint32_t reps = 0;
     for (uint32_t j = 0; j < n->nvars; j++) {
         int32_t v = n->vars[j];
-        if (rd[v] == 0) continue;   /* a constant here */
+        if (rd[v] <= n->inner[j]) continue;   /* a constant here, or repeated inside */
         uint32_t len = list_len(vals[v]);
         if (drv0 < 0) { drv0 = v; reps = len; }
         else if (len != reps)
@@ -380,14 +445,14 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, val_t *vals, uint8_
     memcpy(r2, rd, nv);
     for (uint32_t j = 0; j < n->nvars; j++) {
         int32_t v = n->vars[j];
-        if (rd[v] == 0) continue;
+        if (rd[v] <= n->inner[j]) continue;
         r2[v] = rd[v] - 1;
         cur[v] = vals[v];
     }
     for (uint32_t i = 0; i < reps; i++) {
         for (uint32_t j = 0; j < n->nvars; j++) {
             int32_t v = n->vars[j];
-            if (rd[v] == 0) continue;
+            if (rd[v] <= n->inner[j]) continue;
             v2[v] = vcar(cur[v]);
             cur[v] = vcdr(cur[v]);
         }
@@ -460,7 +525,11 @@ static bool rule_comp(Rule *r, val_t rs, val_t ell, val_t lits) {
         if (dep > 255) return false;
         r->depth[i] = (uint8_t)dep;
     }
-    TCtx tc = { ell, r->ids, r->nvars, false };
+    uint32_t nv1 = r->nvars ? r->nvars : 1;
+    TCtx tc = { ell, r->ids, r->nvars, false,
+                (uint32_t *)gc_alloc_atomic(nv1 * sizeof(uint32_t)), (uint8_t *)gc_alloc_atomic(nv1),
+                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0 };
+    memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
     r->tmpl = tcomp(&tc, tmpl, false);
     return !tc.bad;
 }
@@ -507,13 +576,13 @@ SrMacro *sr_parse(val_t spec, val_t name) {
 }
 
 val_t sr_apply(SrMacro *m, val_t use) {
-    val_t tail, items = ex_stx_list(use, &tail);
-    val_t args = vcdr(items);
+    val_t tail = V_NIL, args = V_VOID;   /* the operands, made only for a rule with an ellipsis */
     for (uint32_t i = 0; i < m->nrules; i++) {
         Rule *r = &m->rule[i];
         if (!r->pat) continue;
         val_t *vals = (val_t *)gc_alloc((r->nvars ? r->nvars : 1) * sizeof(val_t));
-        if (!mseq(r->pat, args, tail, use, vals)) continue;
+        if (r->pat->ell >= 0 && args == V_VOID) args = vcdr(ex_stx_list(use, &tail));
+        if (r->pat->ell < 0 ? !mwalk(r->pat, use, 1, vals) : !mseq(r->pat, args, tail, use, vals)) continue;
         uint8_t *rd = (uint8_t *)gc_alloc_atomic(r->nvars ? r->nvars : 1);
         memcpy(rd, r->depth, r->nvars);
         Inst in = { r, use, as_stx(use)->src };

@@ -197,22 +197,47 @@
 (check "a macro that expands to itself raises"
        (guard (e (#t 'raised)) (eval '(forever) (interaction-environment)) 'ended) 'raised)
 
+;; ---- review of 2b: a top-level macro the compiler has replaced ------------
+(define-syntax pt7? (syntax-rules () ((_ x) 'macro)))
+(define-record-type pt7 (mk-pt7) pt7?)
+(check "a record type replaces a top-level macro" (pt7? (mk-pt7)) #t)
+(define-syntax baz7 (syntax-rules () ((_ x) 'macro)))
+(define-values (baz7) (values (lambda (x) 'proc)))
+(check "define-values replaces a top-level macro" (baz7 1) 'proc)
+(define-syntax ev7 (syntax-rules () ((_ x) 'macro)))
+(eval '(define (ev7 x) 'proc) (interaction-environment))
+(check "a define by eval replaces a top-level macro" (eval '(ev7 1) (interaction-environment)) 'proc)
+
+;; ---- security review of 2b: costs that must stay linear ------------------------
+(define-syntax splice-self (syntax-rules () ((_) (begin (splice-self)))))
+(check "a body macro that splices itself raises"
+       (guard (e (#t 'raised)) (eval '(define (f-splice) (splice-self)) (interaction-environment)) 'ended)
+       'raised)
+(define-syntax rv8 (syntax-rules () ((_ () acc) 'acc) ((_ (x . r) acc) (rv8 r (x . acc)))))
+(check "a macro that walks a list one element a step"
+       (length (eval `(rv8 ,(make-list 5000 'a) ()) (interaction-environment))) 5000)
+
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound
 ;; locally at the use is not the literal; a free name in a vector template
-;; is not renamed; x ... ... flattens; #863.
+;; is not renamed; x ... ... flattens; #863; a variable used under its own
+;; ellipsis inside a repeated part goes with that ellipsis (R7RS 4.3.2).
 (define outer-x 'outer)
 (define-syntax bind-it (syntax-rules () ((_ id) (let ((id 'inner)) outer-x))))
 (define-syntax lit-else (syntax-rules (else) ((_ else) 'literal) ((_ x) 'other)))
 (define-syntax vec-tmpl (syntax-rules () ((_ a ...) #(a ... end))))
 (define-syntax flat (syntax-rules () ((_ (a ...) ...) '(a ... ...))))
+(define-syntax all-get (syntax-rules () ((_ (name ...) (val ...)) '((name val ...) ...))))
+(define-syntax inner-own (syntax-rules () ((_ (a ...) (b ...)) '((a b ...) ...))))
 (define-syntax nested-quote (syntax-rules () ((_) (let-syntax ((m (syntax-rules () ((_ k) 'k)))) (m k)))))
 (when new-expander?
   (check "a use-site binder does not capture a template name" (bind-it outer-x) 'outer)
   (check "a literal bound at the use is not the literal" (let ((else 1)) (lit-else else)) 'other)
   (check "a vector template" (vec-tmpl 1 2) #(1 2 end))
   (check "x ... ... flattens" (flat (1 2) (3)) '(1 2 3))
-  (check "a quoted name in a nested template (#863)" (nested-quote) 'k))
+  (check "a quoted name in a nested template (#863)" (nested-quote) 'k)
+  (check "a variable goes with its own, inner ellipsis" (all-get (a b) (1 2)) '((a 1 2) (b 1 2)))
+  (check "inner ellipsis, lengths differ" (inner-own (1 2) (x y z)) '((1 x y z) (2 x y z))))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
