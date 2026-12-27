@@ -37,7 +37,7 @@ typedef enum {
     T_PAIR          =  1,
     T_VECTOR        =  2,
     T_STRING        =  3,
-    T_SYMBOL        =  4,  /* interned; pointer equality is identity */
+    T_SYMBOL        =  4,  /* pointer equality is identity; interned unless SYM_UNINTERNED (symbol.h) */
     T_FLONUM        =  5,
     T_BIGNUM        =  6,  /* GMP mpz_t internal limb pointer */
     T_RATIONAL      =  7,  /* GMP mpq_t internal limb pointer */
@@ -97,6 +97,7 @@ typedef enum {
     T_FOREIGN_CALLBACK = 56, /* libffi closure inside */
     T_FFI_STRUCT_TYPE  = 57, /* libffi struct ffi_type inside */
     T_SYNTAX_OBJ       = 58, /* an identifier introduced by a syntax-case template (src/syntax_case.c) */
+    T_STX              = 59, /* a syntax object of the new expander (src/expand/scope.h) */
 } ObjType;
 
 /*

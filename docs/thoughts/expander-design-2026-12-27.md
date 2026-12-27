@@ -54,7 +54,7 @@ Uses: 134 files in `tests/` and `lib/` define macros; `lib/` has 193 `define-syn
 ### 3.1 Syntax objects and scopes
 
 - A **syntax object** is `{datum, scopes, source}`. `datum` is a symbol, or a pair or vector whose elements are syntax objects (or wrapped lazily, as Racket does, so that a large quoted datum is not copied).
-- A **scope** is a number. A **scope set** is a small sorted array of them, interned, so that equal sets are `eq` and comparing two is one pointer compare. Most sets have fewer than eight scopes.
+- A **scope** is a number with its own table of bindings (as in Racket). A **scope set** is a small sorted array of scopes, with a hash, compared by hash and then member by member. Most sets have fewer than eight scopes. *Changed in piece 1:* sets are not interned. A global table of sets would keep every set made in a long REPL session alive; if comparing sets shows in a profile, a per-set cache of "this set plus that scope" can come later.
 - The **binding table** maps a symbol to a short list of (scope set, binding). To resolve an identifier: among the entries for its symbol whose set is a subset of the identifier's set, take the one with the largest set. Two equally large candidates make an "ambiguous" error.
 - A **binding** is one of: a local variable (a unique symbol), a global or library variable (library, name), a macro (a transformer), or a core form (an id the expander handles itself).
 
@@ -164,7 +164,7 @@ This is the largest piece of C in phase 2. My guess is 4,000 to 6,000 lines in a
 ## 6. Risks
 
 - **Capture across libraries** (section 4, second row). Code outside this repository may rely on it. Parallel running in piece 2 measures it in this repository first.
-- **Compile speed.** Resolving through scope sets does more work per identifier than today's renaming. Interned scope sets, small arrays and lazy wrapping are the answers. The exit criterion holds the line.
+- **Compile speed.** Resolving through scope sets does more work per identifier than today's renaming. Small sorted arrays, a hash per set and lazy wrapping are the answers. The exit criterion holds the line.
 - **Source lines through expansion.** Every syntax object carries its source, and the output pairs are source pairs. An error inside macro output should name the line of the macro use; piece 2 adds tests for it.
 - **Two expanders at once** for the length of piece 2. The switch is one place (`compiler_compile` and the library loader), and the old path is deleted in piece 5, not kept.
 - **Curry's own forms** (`symbolic`, `define-rule`, `define-algebra`) have little test coverage of their edge cases. Their transformers are ported one by one against today's output (`macroexpand` before and after).

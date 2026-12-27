@@ -1,4 +1,5 @@
 #include "port.h"
+#include "expand/scope.h"
 #include "spinlock.h"
 #include "object.h"
 #include "gc.h"
@@ -713,6 +714,12 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
         val_t nm = as_synobj(v)->name;
         port_write_string(port, "#<syntax ", 9);
         port_write_string(port, as_sym(nm)->data, as_sym(nm)->len);
+        port_write_string(port, ">", 1);
+        return;
+    }
+    if (vis_type(v, T_STX)) {   /* the new expander's syntax object (src/expand/scope.h) */
+        port_write_string(port, "#<syntax ", 9);
+        scm_write_ctx(as_stx(v)->datum, port, true);
         port_write_string(port, ">", 1);
         return;
     }

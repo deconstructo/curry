@@ -293,7 +293,7 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
  * those two functions skip the walk for an unmarked head. The mark is never
  * cleared (a later form with the same head takes the slow path, which is
  * correct, only slower). Symbol::hdr.flags has no other use. */
-#define SYM_BOUND_LOCAL 0x1u
+#define SYM_BOUND_LOCAL 0x1u   /* the other bits of Symbol::hdr.flags: symbol.h */
 static inline void mark_name_bound(val_t name) {
     if (vis_symbol(name))
         __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_BOUND_LOCAL, __ATOMIC_RELAXED);
