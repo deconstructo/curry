@@ -146,7 +146,9 @@ static Scope *env_scope(val_t env) {
     void *expected = NULL;
     if (__atomic_compare_exchange_n(&f->xscope, &expected, (void *)fresh, false,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        GC_WB_PTR(f, xscope, (void *)fresh);   /* the barrier, for the same value */
+        /* The CAS is the store; no barrier after it, which would be a plain
+         * store racing the atomic loads. The old value is NULL, so a
+         * snapshot barrier has nothing to log. */
         return fresh;
     }
     return (Scope *)expected;
@@ -991,8 +993,7 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
     if (!__atomic_compare_exchange_n(&syn->xb, &expected, b, false,
                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return expected;
-    gc_wb_slot(&syn->xb, b);   /* the barrier, for the same value */
-    return b;
+    return b;   /* (the CAS is the store: see env_scope) */
 }
 
 /* The binding the environment of id's scopes has for its name (see
