@@ -713,6 +713,10 @@ typedef struct EnvFrame {
     uint32_t        *hidx;   /* hash index: hcap slots → index in syms/vals, or UINT32_MAX */
     uint32_t         hcap;   /* power-of-2; 0 = no hash */
     uint32_t         version; /* bumped on frame_grow, used to invalidate glob caches */
+    void            *xscope;  /* the new expander's scope for this environment
+                                 (src/expand/expand.c, env_scope); NULL until
+                                 first needed. Kept here, not in a table, so
+                                 that it dies with the environment. */
 } EnvFrame;
 
 /* Multiple return values */

@@ -111,8 +111,7 @@ static const struct { val_t *sym; Kind k; } core_forms[] = {
 static Scope    *g_top;
 static ScopeSet *g_top_set;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
-static val_t g_env_scopes = V_FALSE;   /* environment -> its Scope (a CPtr) */
-static pthread_mutex_t g_env_lock = PTHREAD_MUTEX_INITIALIZER;
+
 
 /* syntax-case (2c): a pattern variable is bound as (g_pv_tag local . depth),
  * local holding its value when the clause runs. The procedures the output
@@ -131,27 +130,26 @@ static void init_core(void) {
     scope_set_root(g_top);
     for (int i = 0; i < N_CORE; i++)
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
-    g_env_scopes = hash_make(SET_CMP_EQ);
     init_syntax_case();
 }
 
-/* The scope of the top-level environment env. */
+/* The scope of the top-level environment env, kept on the environment
+ * (EnvFrame.xscope) so that the two are collected together. The first
+ * thread to need it makes it; another that loses the race uses the
+ * winner's. */
 static Scope *env_scope(val_t env) {
-    pthread_mutex_lock(&g_env_lock);
-    val_t c = hash_ref(g_env_scopes, env, V_VOID);
-    Scope *sc;
-    if (c == V_VOID) {
-        sc = scope_new();
-        sc->env = env;
-        CPtr *p = CURRY_NEW(CPtr);
-        p->hdr.type = T_CPTR; p->hdr.flags = 0;
-        p->ptr = sc;
-        hash_set(g_env_scopes, env, vptr(p));
-    } else {
-        sc = (Scope *)as_cptr(c)->ptr;
+    EnvFrame *f = as_env(env);
+    Scope *sc = __atomic_load_n((Scope **)&f->xscope, __ATOMIC_ACQUIRE);
+    if (sc) return sc;
+    Scope *fresh = scope_new();
+    fresh->env = env;
+    void *expected = NULL;
+    if (__atomic_compare_exchange_n(&f->xscope, &expected, (void *)fresh, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        GC_WB_PTR(f, xscope, (void *)fresh);   /* the barrier, for the same value */
+        return fresh;
     }
-    pthread_mutex_unlock(&g_env_lock);
-    return sc;
+    return (Scope *)expected;
 }
 
 static val_t target_env(void) {
@@ -949,7 +947,8 @@ static val_t top_transformer(val_t b, val_t spec) {
  * environment it was made in, so that its templates are that library's;
  * or else its name. */
 static val_t syntax_binding(Syntax *syn, val_t sym) {
-    if (syn->xb && syn->xb != V_FALSE) return syn->xb;
+    val_t had = __atomic_load_n(&syn->xb, __ATOMIC_ACQUIRE);
+    if (had) return had;
     val_t t = syn->transformer, b = V_FALSE;
     val_t lits, rules, ell;
     XProc *x = tagged_of(t);
@@ -958,7 +957,10 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
         mb->proc = x->proc;
         mb->direct = x->direct;
         b = macro_binding(mb);
-    } else if (sr_transformer_data(t, &lits, &rules, &ell)) {
+    } else if (sr_transformer_data(t, &lits, &rules, &ell)
+               /* proper lists: they are the caller's, who can change them
+                * after %rebuild-syntax-rules checked them */
+               && scm_list_length(rules) >= 0 && scm_list_length(lits) >= 0) {
         val_t env = sr_transformer_env(t);
         if (!vis_env(env)) env = GLOBAL_ENV;
         ScopeSet *ds = sset_add(g_top_set, env_scope(env));
@@ -982,12 +984,19 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
      * itself, an er-macro-transformer ...): its name, as before 2d, so the
      * compiler, which finds it by name, expands its uses */
     if (b == V_FALSE) return sym;
-    gc_wb_slot(&syn->xb, b);
+    /* Two threads may build it at once: the first one stored is used by
+     * both, so that one macro has one binding (free-identifier=? and
+     * literals compare bindings). */
+    val_t expected = 0;
+    if (!__atomic_compare_exchange_n(&syn->xb, &expected, b, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return expected;
+    gc_wb_slot(&syn->xb, b);   /* the barrier, for the same value */
     return b;
 }
 
 /* The binding the environment of id's scopes has for its name (see
- * g_env_scopes): a macro there, or else the name itself, a variable. As
+ * env_scope): a macro there, or else the name itself, a variable. As
  * the compiler does, a library also sees the global environment's macros. */
 static val_t env_binding(val_t id) {
     Stx *s = as_stx(id);
