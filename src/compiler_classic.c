@@ -44,6 +44,7 @@
 #include "record_type.h"
 #include "syntax_rules.h"
 #include "syntax_case.h"
+#include "expand/expand.h"
 #include "sx_algebra.h"
 #include "sx_pattern.h"
 #include "curry_features.h"
@@ -522,6 +523,10 @@ static void compile_symbolic(Compiler *c, val_t rest, int line) {
 val_t compile_time_eval(val_t expr) {
     val_t replayed;
     if (box_cte_replay(expr, &replayed)) return replayed;   /* a later pass of a boxed compile */
+    if (expand_take_transformer(expr, &replayed)) {   /* the new expander evaluated it (2c) */
+        box_cte_record(expr, replayed);
+        return replayed;
+    }
     ExnHandler h;
     val_t result = V_VOID;
     bool  raised = false;

@@ -45,6 +45,7 @@
 #include "../eval.h"
 #include "../builtins.h"
 #include "../compiler.h"
+#include "../compiler_internal.h"
 #include "../curry_features.h"
 #include "../lang_registry.h"
 #include "../set.h"
@@ -62,11 +63,14 @@ typedef enum {
     K_LETREC, K_LET_VALUES, K_LET_STAR_VALUES, K_COND, K_CASE, K_DO,
     K_PARAMETERIZE, K_GUARD, K_RECEIVE, K_DEFINE_RECORD_TYPE, K_DEFINE_SYNTAX,
     K_LET_SYNTAX, K_SYMBOLIC, K_WITH_ASSUMPTIONS, K_DEFINE_ALGEBRA,
+    K_SYNTAX_CASE, K_SYNTAX, K_QUASISYNTAX, K_WITH_SYNTAX,
 } Kind;
 
-/* Every head classify_head (compiler_classic.c) treats as a special form.
- * The binding of each name is its index here, as a fixnum. K_EXPRS: every
- * operand is an expression. K_RAW: passed through as written. */
+/* Every head classify_head (compiler_classic.c) treats as a special form,
+ * and the syntax-case forms (2c), which this expander turns into calls and
+ * which the compiler never sees. The binding of each name is its index
+ * here, as a fixnum. K_EXPRS: every operand is an expression. K_RAW:
+ * passed through as written. */
 static const struct { val_t *sym; Kind k; } core_forms[] = {
     { &S_QUOTE, K_QUOTE }, { &S_QUASIQUOTE, K_QUASIQUOTE }, { &S_IF, K_EXPRS },
     { &S_BEGIN, K_BEGIN }, { &S_COND_EXPAND, K_COND_EXPAND },
@@ -89,6 +93,8 @@ static const struct { val_t *sym; Kind k; } core_forms[] = {
     { &S_WITH_ASSUMPTIONS, K_WITH_ASSUMPTIONS }, { &S_DEFINE_RULE, K_RAW },
     { &S_DEFINE_RULESET, K_RAW }, { &S_DEFINE_ALGEBRA, K_DEFINE_ALGEBRA },
     { &S_IMPORT, K_RAW }, { &S_DEFINE_LIBRARY, K_RAW }, { &S_LIBRARY, K_RAW },
+    { &S_SYNTAX_CASE, K_SYNTAX_CASE }, { &S_SYNTAX, K_SYNTAX },
+    { &S_QUASISYNTAX, K_QUASISYNTAX }, { &S_WITH_SYNTAX, K_WITH_SYNTAX },
 };
 #define N_CORE ((int)(sizeof core_forms / sizeof core_forms[0]))
 
@@ -102,6 +108,13 @@ static Scope    *g_top, *g_user;
 static ScopeSet *g_top_set, *g_user_set;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
+/* syntax-case (2c): a pattern variable is bound as (g_pv_tag local . depth),
+ * local holding its value when the clause runs. The procedures the output
+ * calls are quoted into it, so they are reached whatever the environment
+ * imports. */
+static val_t g_pv_tag, g_p_match, g_p_build, g_p_nomatch, g_p_list, g_p_wsfail;
+static void init_syntax_case(void);
+
 static void init_core(void) {
     g_top = scope_new();
     g_top_set = sset_add(sset_empty(), g_top);
@@ -110,6 +123,7 @@ static void init_core(void) {
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
     g_user = scope_new();
     g_user_set = sset_add(g_top_set, g_user);
+    init_syntax_case();
 }
 
 /* The scopes of a top-level form compiled now. */
@@ -148,6 +162,19 @@ static ScopeSet *ops_apply(ScopeSet *set, const StxOps *o) {
 }
 
 static bool compound(val_t d) { return vis_pair(d) || vis_vector(d); }
+
+/* A scope of a local binding form (lambda, let, a body, a syntax-case
+ * clause ...). A syntax template drops those made since g_prune_lo: they
+ * are the bindings of the transformer's own code, which its output must
+ * not carry (Racket's quote-syntax does the same). Those made before (an
+ * enclosing body's, for a macro defined in it) stay, so the output can
+ * name the body's variables. */
+static Scope *binder_scope(void) {
+    Scope *sc = scope_new();
+    sc->binder = true;
+    return sc;
+}
+static CURRY_THREAD_LOCAL uint64_t g_prune_lo;
 
 /* A syntax object is "mixed" (STX_MIXED) when its datum holds syntax
  * objects the expander put there; a datum as read holds none. Only a mixed
@@ -301,6 +328,35 @@ static bool has_stx(val_t x) {
         if (has_stx(vcar(x))) return true;
         x = vcdr(x);
     }
+}
+
+/* has_stx for data from anywhere (a transformer's result, a value given to
+ * syntax-case at run time), which may share structure or be circular
+ * under a quote: each pair and vector is visited once. */
+static bool has_stx_any(val_t x) {
+    val_t seen = V_FALSE, todo = scm_cons(x, V_NIL);
+    long budget = 4096;   /* small data: no table */
+    while (vis_pair(todo)) {
+        val_t n = vcar(todo);
+        todo = vcdr(todo);
+        for (;;) {
+            if (vis_stx(n)) return true;
+            if (!vis_pair(n) && !vis_vector(n)) break;
+            if (--budget < 0) {
+                if (seen == V_FALSE) seen = hash_make(SET_CMP_EQ);
+                if (hash_has(seen, n)) break;
+                hash_set(seen, n, V_TRUE);
+            }
+            if (vis_vector(n)) {
+                Vector *vec = as_vec(n);
+                for (uint32_t i = 0; i < vec->len; i++) todo = scm_cons(vec->data[i], todo);
+                break;
+            }
+            todo = scm_cons(vcar(n), todo);
+            n = vcdr(n);
+        }
+    }
+    return false;
 }
 
 static val_t strip_raw(val_t x) {
@@ -473,9 +529,11 @@ static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SY
  * old-expander macro's define, a record type made by eval ...), and then
  * the macro is stale. */
 typedef struct {
-    SrMacro *m;
-    bool     top, had;   /* had: the global was bound then, to v0 */
-    val_t    name, v0;
+    SrMacro  *m;         /* a syntax-rules macro, or NULL */
+    val_t     proc;      /* else a transformer procedure (2c) */
+    ScopeSet *def_set;   /* the scopes of the name where it was defined: plain data in the output gets them */
+    bool      top, had;  /* had: the global was bound then, to v0 */
+    val_t     name, v0;
 } MacroB;
 
 static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
@@ -495,7 +553,10 @@ static bool stale(const MacroB *mb) {
 }
 
 static bool is_sr(val_t b) { return is_sr_raw(b) && !stale(mb_of(b)); }
-static SrMacro *sr_of(val_t b) { return mb_of(b)->m; }
+
+static bool is_pvar(val_t b) { return vis_pair(b) && vcar(b) == g_pv_tag; }
+static val_t pvar_local(val_t b) { return vcar(vcdr(b)); }
+static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
 
 /* As resolve, for the head of a form: an Akkadian or cuneiform name of a
  * core form is that form (until piece 3 binds the aliases themselves). */
@@ -514,6 +575,9 @@ static val_t resolve_head(val_t id) {
 /* The variable id names in the output: a keyword's own name if it is one. */
 static val_t var_of(val_t id) {
     val_t b = resolve(id);
+    if (is_pvar(b))
+        scm_raise(V_FALSE, "syntax-case: the pattern variable %s is used outside a syntax template",
+                  sym_cstr(id_sym(id)));
     if (is_old_macro(b)) return vcdr(b);   /* an old-expander macro: its name */
     if (vis_pair(b) || vis_fixnum(b)) return id_sym(id);
     return b;
@@ -538,11 +602,65 @@ static void bind_plain(val_t id) {
  * or else an old-expander macro, bound as (define-syntax . name), whose
  * uses are passed through as data. In a body a macro shadows a core form
  * of its name, as the compiler's local macros do. */
+static val_t expand_expr(val_t v);
+static val_t quoted(val_t x);
+
+/* What spec, a transformer that is not syntax-rules, evaluates to, now
+ * (implicit phasing, E3), into mb->proc; an error it raises is raised now,
+ * as the compiler does. False if it is not a procedure: the old
+ * expander's then. */
+static bool eval_transformer(MacroB *mb, val_t spec) {
+    uint64_t lo = g_prune_lo;
+    g_prune_lo = scope_next_id();
+    val_t out = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, out = expand_expr(spec), raised = true);
+    g_prune_lo = lo;
+    if (raised) scm_raise_val(h.exn);
+    val_t val = compile_time_eval(out);
+    if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val))) return false;
+    mb->proc = val;
+    return true;
+}
+
+/* spec names a macro: the binding it has. */
+static val_t macro_alias(val_t spec) {
+    if (!is_id(spec)) return V_FALSE;
+    val_t b = resolve(spec);
+    return is_sr_raw(b) ? b : V_FALSE;
+}
+
+/* A transformer with syntax-rules in it that sr_parse did not take, such
+ * as (begin (side-effect) (syntax-rules ...)): the old expander's, which
+ * evaluates it where its template can see the enclosing locals. */
+static bool mentions_rules(val_t x, val_t seen) {
+    check_c_stack_depth("expand");
+    for (;;) {
+        if (vis_symbol(x)) return x == S_SYNTAX_RULES || lang_translate(x) == S_SYNTAX_RULES;
+        if (vis_vector(x)) {
+            Vector *vec = as_vec(x);
+            for (uint32_t i = 0; i < vec->len; i++) if (mentions_rules(vec->data[i], seen)) return true;
+            return false;
+        }
+        if (!vis_pair(x) || hash_has(seen, x)) return false;
+        hash_set(seen, x, V_TRUE);
+        if (mentions_rules(vcar(x), seen)) return true;
+        x = vcdr(x);
+    }
+}
+static bool is_rules_form(val_t spec) {
+    return mentions_rules(strip(spec), hash_make(SET_CMP_EQ));
+}
+
 static void bind_macro(val_t id, val_t spec, bool top) {
-    SrMacro *m = sr_parse(spec, id_sym(id));
-    val_t b;
-    if (m) {
-        MacroB *mb = CURRY_NEW(MacroB);
+    SrMacro *m = spec == V_FALSE ? NULL : sr_parse(spec, id_sym(id));
+    val_t b = spec == V_FALSE ? V_FALSE : macro_alias(spec);
+    if (b != V_FALSE) { scope_bind(id_sym(id), as_stx(id)->scopes, b); return; }
+    MacroB *mb = CURRY_NEW(MacroB);
+    mb->proc = V_FALSE;
+    mb->def_set = as_stx(id)->scopes;
+    if (m || (spec != V_FALSE && !is_rules_form(spec) && eval_transformer(mb, spec))) {
         mb->m = m;
         mb->top = top;
         mb->name = id_sym(id);
@@ -553,7 +671,7 @@ static void bind_macro(val_t id, val_t spec, bool top) {
         c->hdr.type = T_CPTR; c->hdr.flags = 0;
         c->ptr = mb;
         b = scm_cons(S_SYNTAX_RULES, vptr(c));
-    } else {
+    } else {   /* an old-expander macro */
         b = scm_cons(S_DEFINE_SYNTAX, id_sym(id));
     }
     scope_bind(id_sym(id), as_stx(id)->scopes, b);
@@ -561,6 +679,61 @@ static void bind_macro(val_t id, val_t spec, bool top) {
 
 /* The identifier for sym at the top level of the global environment. */
 static val_t top_id(val_t sym, uint32_t src) { return mk(sym, g_user_set, src, NULL, false); }
+
+/* The transformers this expander evaluated, for the compiler: it gets each
+ * as written (a top-level one is evaluated again when the code runs, so
+ * that a run from the .scc cache has the macro too), and its compile-time
+ * evaluation takes the procedure made here instead of evaluating the
+ * expression a second time. Keyed by the output datum, taken once; the
+ * keys a compile did not take are dropped when it ends (expand_done). */
+static val_t g_pre = V_FALSE;   /* datum -> procedure */
+static pthread_mutex_t g_pre_lock = PTHREAD_MUTEX_INITIALIZER;
+static CURRY_THREAD_LOCAL val_t *g_pre_keys;   /* this thread's, kept alive by g_pre */
+static CURRY_THREAD_LOCAL size_t g_pre_n, g_pre_cap;
+
+static void pre_record(val_t datum, val_t proc) {
+    if (g_pre_n == g_pre_cap) {
+        size_t cap = g_pre_cap ? g_pre_cap * 2 : 16;
+        val_t *nk = (val_t *)realloc(g_pre_keys, cap * sizeof(val_t));
+        if (!nk) return;   /* evaluated again: no worse than before */
+        g_pre_keys = nk;
+        g_pre_cap = cap;
+    }
+    pthread_mutex_lock(&g_pre_lock);
+    if (g_pre == V_FALSE) g_pre = hash_make(SET_CMP_EQ);
+    hash_set(g_pre, datum, proc);
+    pthread_mutex_unlock(&g_pre_lock);
+    g_pre_keys[g_pre_n++] = datum;
+}
+
+bool expand_take_transformer(val_t expr, val_t *out) {
+    if (g_pre == V_FALSE) return false;
+    pthread_mutex_lock(&g_pre_lock);
+    val_t v = hash_ref(g_pre, expr, V_VOID);
+    if (v != V_VOID) hash_delete(g_pre, expr);
+    pthread_mutex_unlock(&g_pre_lock);
+    if (v == V_VOID) return false;
+    *out = v;
+    return true;
+}
+
+size_t expand_mark(void) { return g_pre_n; }
+
+void expand_done(size_t mark) {
+    if (g_pre_n <= mark) return;
+    pthread_mutex_lock(&g_pre_lock);
+    for (size_t i = mark; i < g_pre_n; i++) hash_delete(g_pre, g_pre_keys[i]);
+    pthread_mutex_unlock(&g_pre_lock);
+    g_pre_n = mark;
+}
+
+/* What the compiler gets for the transformer of the macro id names. */
+static val_t transformer_out(val_t id, val_t spec) {
+    val_t b = is_id(id) ? resolve(id) : V_FALSE;
+    val_t d = strip_transformer(spec);
+    if (is_sr_raw(b) && !mb_of(b)->m) pre_record(d, mb_of(b)->proc);
+    return d;
+}
 
 /* A top-level define-syntax. A top-level name is one name, whatever scopes
  * it was written with (as the compiler's global definitions are), so the
@@ -604,15 +777,105 @@ static val_t unuse(val_t id, Scope *owner) {
     return set == s->scopes ? id : mk(s->datum, set, s->src, NULL, false);
 }
 
-/* The expansion of v, a use of the syntax-rules macro m. owner: the body
- * whose definitions drop the use-site scope, or NULL. */
-static val_t expand_use(val_t v, SrMacro *m, Scope *owner) {
+/* What a transformer returned, as syntax: data that is not syntax (a
+ * symbol the transformer made with list or cons) gets the scopes of the
+ * macro's own name, as if the macro had written it (2c, option A). */
+static val_t proc_output(MacroB *mb, val_t out, val_t v) {
+    if (vis_stx(out)) return out;
+    compiler_check_acyclic(out);   /* #546: a transformer can return any data */
+    bool mixed = has_stx_any(out);
+    /* syntax inside a cycle (under a quote) would be walked for ever */
+    if (mixed) compiler_check_finite_datum(out, "macro expansion");
+    return mk(out, mb->def_set, src_of(v), NULL, mixed);
+}
+
+/* Syntax as syntax-case code sees it: pairs, vectors and other data as
+ * they are, each symbol an identifier (a syntax object with its scopes).
+ * R6RS allows a syntax object to be unwrapped this far, and it is the form
+ * the old expander gave, so a transformer that takes its input apart with
+ * car and cdr, or maps over #'(x ...), works as before. Only symbols carry
+ * scopes, so nothing is lost. */
+val_t ex_unwrap(val_t v) {
+    check_c_stack_depth("syntax");
+    if (vis_stx(v)) {
+        Stx *s = as_stx(v);
+        if (vis_symbol(s->datum)) return v;
+        if (vis_pair(s->datum)) {
+            val_t tail, items = stx_list(v, &tail);
+            Out o = { V_NIL };
+            for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, ex_unwrap(vcar(p)), vcar(p));
+            return out_done(&o, vis_nil(tail) ? V_NIL : ex_unwrap(tail));
+        }
+        if (vis_vector(s->datum)) {
+            Vector *vec = as_vec(s->datum);
+            Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+            nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+            for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_unwrap(child(vec->data[i], s, s->src));
+            return vptr(nv);
+        }
+        return is_mixed(s) ? ex_unwrap(s->datum) : s->datum;
+    }
+    if (vis_pair(v)) {
+        if (!has_stx_any(v)) return v;
+        Out o = { V_NIL };
+        for (; vis_pair(v); v = vcdr(v)) out_add(&o, ex_unwrap(vcar(v)), pair_src(v));
+        return out_done(&o, ex_unwrap(v));
+    }
+    if (vis_vector(v) && has_stx_any(v)) {
+        Vector *vec = as_vec(v);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_unwrap(vec->data[i]);
+        return vptr(nv);
+    }
+    return v;
+}
+
+static val_t proc_input(val_t in) { return ex_unwrap(in); }
+
+static ScopeSet *prune_set(ScopeSet *set) {
+    ScopeSet *r = set;
+    for (const ScopeSet *p = set; p && p->n && p->sc->id >= g_prune_lo; p = p->rest)
+        if (p->sc->binder) r = sset_remove(r, p->sc);
+    return r;
+}
+
+/* A template constant, unwrapped (ex_unwrap), each identifier without the
+ * binding scopes of the transformer's own code. */
+val_t ex_prune(val_t v) {
+    check_c_stack_depth("syntax");
+    v = ex_unwrap(v);
+    if (vis_stx(v)) {
+        Stx *s = as_stx(v);
+        ScopeSet *set = prune_set(s->scopes);
+        return set == s->scopes ? v : mk(s->datum, set, s->src, NULL, false);
+    }
+    if (vis_pair(v)) {
+        if (!has_stx_any(v)) return v;
+        Out o = { V_NIL };
+        for (; vis_pair(v); v = vcdr(v)) out_add(&o, ex_prune(vcar(v)), pair_src(v));
+        return out_done(&o, ex_prune(v));
+    }
+    if (vis_vector(v) && has_stx_any(v)) {
+        Vector *vec = as_vec(v);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_prune(vec->data[i]);
+        return vptr(nv);
+    }
+    return v;
+}
+
+/* The expansion of v, a use of the macro mb. owner: the body whose
+ * definitions drop the use-site scope, or NULL. */
+static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
     Scope *intro = scope_new(), *use = scope_new();
     use->use_of = owner;
     val_t in = stx_scope(stx_scope(v, intro, false), use, false);
     val_t out = V_VOID, exn = V_FALSE;
     ExnHandler h;
-    SCM_PROTECT(h, out = sr_apply(m, in), exn = h.exn);
+    if (mb->m) SCM_PROTECT(h, out = sr_apply(mb->m, in), exn = h.exn);
+    else SCM_PROTECT(h, out = proc_output(mb, apply(mb->proc, scm_cons(proc_input(in), V_NIL)), v), exn = h.exn);
     /* No rule matched (or the like): raised when the use runs, as the
      * compiler does, so that a guard around the use catches it. */
     if (exn != V_FALSE) return mk(compiler_deferred_raise(exn), g_top_set, src_of(v), NULL, false);
@@ -632,8 +895,8 @@ static void count_expansion(unsigned *n, val_t v) {
               vis_symbol(h) ? sym_cstr(h) : "macro", MAX_EXPANSIONS);
 }
 
-/* The syntax-rules macro v is a use of, or NULL. */
-static SrMacro *macro_use(val_t v);
+/* The macro v is a use of, or NULL. */
+static MacroB *macro_use(val_t v);
 
 /* As bind_local, but an identifier equal to one already bound in the same
  * list (*seen: (id . u) ...) gets the same symbol, so the compiler reports
@@ -668,7 +931,6 @@ static val_t bind_formals(val_t f, Scope *sc, val_t *seen) {
 
 /* ---- Expansion ---------------------------------------------------------- */
 
-static val_t expand_expr(val_t v);
 static val_t expand_body(val_t forms);
 
 static val_t expand_exprs(val_t items) {   /* a list of syntax objects */
@@ -699,20 +961,20 @@ static int core_of(val_t v) {
     return vis_fixnum(b) ? (int)vunfix(b) : -1;
 }
 
-static SrMacro *macro_use(val_t v) {
+static MacroB *macro_use(val_t v) {
     if (!is_list_stx(v)) return NULL;
     val_t h = vcar(as_stx(v)->datum);
     val_t hs = vis_stx(h) ? h : child(h, as_stx(v), src_of(v));
     if (!is_id(hs)) return NULL;
     val_t b = resolve_head(hs);
-    return is_sr(b) ? sr_of(b) : NULL;
+    return is_sr(b) ? mb_of(b) : NULL;
 }
 
 /* (formals body ...) of a lambda, a define's procedure form, or a named
  * let's loop: the renamed formals consed onto the expanded body, or V_VOID
  * if the formals are malformed. */
 static val_t lambda_parts(val_t formals, val_t body) {
-    Scope *sc = scope_new();
+    Scope *sc = binder_scope();
     val_t seen = V_NIL;
     val_t f = bind_formals(formals, sc, &seen);
     if (f == V_VOID) return V_VOID;
@@ -752,7 +1014,7 @@ static val_t expand_let(val_t v, int core, val_t items) {
     if (is_list_stx(bindings)) { bl = stx_list(bindings, &tail); if (!vis_nil(tail)) return strip(v); }
     else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
 
-    Scope *s1 = scope_new(), *s2 = scope_new();
+    Scope *s1 = binder_scope(), *s2 = binder_scope();
     val_t seen = V_NIL;
     val_t name_out = V_FALSE;
     if (name != V_FALSE) name_out = bind_local(stx_scope(name, s1, false));
@@ -781,7 +1043,7 @@ static val_t expand_let_seq(val_t v, int core, val_t items, bool rec) {
     else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
     Out o = { V_NIL };
     if (rec) {
-        Scope *sc = scope_new();
+        Scope *sc = binder_scope();
         val_t seen = V_NIL;
         bl = list_scope(bl, sc);
         body = list_scope(body, sc);
@@ -804,7 +1066,7 @@ static val_t expand_let_seq(val_t v, int core, val_t items, bool rec) {
             val_t var, init;
             if (!binding_parts(b, &var, &init)) return strip(v);
             val_t init_out = init == V_VOID ? V_VOID : expand_expr(init);
-            Scope *sc = scope_new();
+            Scope *sc = binder_scope();
             val_t seen = V_NIL;
             val_t u = bind_unique(stx_scope(var, sc, false), &seen);
             out_stx(&o, binding_out(b, u, init_out), b);
@@ -822,7 +1084,7 @@ static val_t expand_let_values(val_t v, int core, val_t items, bool seq) {
     val_t bl = V_NIL, tail = V_NIL;
     if (is_list_stx(bindings)) { bl = stx_list(bindings, &tail); if (!vis_nil(tail)) return strip(v); }
     else if (!vis_nil(as_stx(bindings)->datum)) return strip(v);
-    Scope *all = seq ? NULL : scope_new();
+    Scope *all = seq ? NULL : binder_scope();
     Out o = { V_NIL };
     val_t seen = V_NIL;   /* let-values: a name twice in all the formals is one variable, as in the compiler */
     Adds ad = { 0 };
@@ -832,7 +1094,7 @@ static val_t expand_let_values(val_t v, int core, val_t items, bool seq) {
         val_t bt, bi = stx_list(b, &bt);
         if (!vis_nil(bt) || list_len(bi) != 2) return strip(v);
         val_t init_out = expand_expr(nth(bi, 1));
-        Scope *sc = seq ? scope_new() : all;
+        Scope *sc = seq ? binder_scope() : all;
         if (seq) seen = V_NIL;   /* let*-values may rebind */
         val_t f = bind_formals(vcar(bi), sc, &seen);
         if (f == V_VOID) return strip(v);
@@ -851,7 +1113,7 @@ static val_t expand_do(val_t v, int core, val_t items) {
     if (is_list_stx(specs)) { sl = stx_list(specs, &tail); if (!vis_nil(tail)) return strip(v); }
     else if (!vis_nil(as_stx(specs)->datum)) return strip(v);
     if (!is_list_stx(test)) return strip(v);
-    Scope *sc = scope_new();
+    Scope *sc = binder_scope();
     val_t seen = V_NIL;
     val_t inits = V_NIL, us = V_NIL;
     for (val_t p = sl; vis_pair(p); p = vcdr(p)) {   /* inits outside; vars bound */
@@ -1120,7 +1382,7 @@ static void bind_definition(val_t f, int core, Scope *owner) {
  * cond-expand), so every name a body defines is bound before any of its
  * expressions are expanded (R7RS 5.3.2, letrec* semantics). */
 static val_t expand_body(val_t forms) {
-    Scope *b = scope_new();
+    Scope *b = binder_scope();
     val_t todo = list_scope(forms, b), flat = V_NIL;
     bool used = false;   /* a macro was used here: definitions drop use-site scopes */
     /* Each form's count of the expansions and splices that made it, beside
@@ -1134,7 +1396,7 @@ static val_t expand_body(val_t forms) {
         todo = vcdr(todo);
         unsigned steps = (unsigned)vunfix(vcar(counts));
         counts = vcdr(counts);
-        SrMacro *m;
+        MacroB *m;
         while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
             count_expansion(&steps, f);
             f = expand_use(f, m, b);
@@ -1171,6 +1433,344 @@ static val_t expand_body(val_t forms) {
     Out o = { V_NIL };
     for (val_t p = rev(flat); vis_pair(p); p = vcdr(p)) out_stx(&o, expand_expr(vcar(p)), vcar(p));
     return out_done(&o, V_NIL);
+}
+
+/* ---- syntax-case (piece 2c) -------------------------------------------------
+ *
+ * (syntax-case e (lit ...) clause ...) becomes
+ *
+ *   (let ((x e))
+ *     (let ((next (lambda () <the next clause, or (no-match x)>)))
+ *       (let ((m (match x 'pattern)))
+ *         (if m (apply (lambda (pvar ...) body) m) (next)))))
+ *
+ * with a fender as (if (apply (lambda (pvar ...) fender) m) <body> (next)).
+ * The clause's pattern variables are bound in a scope of its own to
+ * (g_pv_tag local . depth); a (syntax template) in the body is compiled
+ * with them (rules.c) and becomes (build 'template local ...). The
+ * compiled pattern and template are C structures quoted into the code; a
+ * unit holding them is not written to the .scc cache (until 2d writes
+ * syntax). with-syntax and quasisyntax are built on the same clause. */
+
+static val_t cptr_of(void *p) {
+    CPtr *c = CURRY_NEW(CPtr);
+    c->hdr.type = T_CPTR; c->hdr.flags = 0;
+    c->ptr = p;
+    return vptr(c);
+}
+
+static val_t quoted(val_t x) { return scm_cons(S_QUOTE, scm_cons(x, V_NIL)); }
+static val_t list2(val_t a, val_t b) { return scm_cons(a, scm_cons(b, V_NIL)); }
+static val_t list3(val_t a, val_t b, val_t c) { return scm_cons(a, list2(b, c)); }
+static val_t list4(val_t a, val_t b, val_t c, val_t d) { return scm_cons(a, list3(b, c, d)); }
+
+static val_t fresh_local(const char *name) {
+    val_t u = sym_make_uninterned(name, (uint32_t)strlen(name));
+    __atomic_fetch_or(&as_sym(u)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+    return u;
+}
+
+/* (let ((x e)) body) */
+static val_t let1(val_t x, val_t e, val_t body, uint32_t src) {
+    return scm_cons_src(S_LET, list2(scm_cons(list2(x, e), V_NIL), body), src);
+}
+
+/* The pattern variables of p bound, with a new scope, to fresh locals;
+ * the scope; the locals in *us, in order. */
+static Scope *bind_pvars(const ScPattern *p, val_t *us) {
+    Scope *sc = binder_scope();
+    val_t r = V_NIL;
+    for (uint32_t i = 0; i < sc_pattern_nvars(p); i++) {
+        val_t id = stx_scope(sc_pattern_id(p, i), sc, false);
+        Symbol *sy = as_sym(id_sym(id));
+        val_t u = fresh_local(sy->data);
+        scope_bind(id_sym(id), as_stx(id)->scopes,
+                   scm_cons(g_pv_tag, scm_cons(u, vfix(sc_pattern_depth(p, i)))));
+        r = scm_cons(u, r);
+    }
+    *us = rev(r);
+    return sc;
+}
+
+/* One clause: x holds the input; us the pattern's locals; fender_out (or
+ * V_VOID) and body (a list of expanded forms) already expanded; next_out
+ * what runs if it does not match. */
+static val_t sc_clause(val_t x, const ScPattern *p, val_t us, val_t fender_out, val_t body, val_t next_out, uint32_t src) {
+    val_t next = fresh_local("next"), m = fresh_local("m");
+    val_t call_next = scm_cons(next, V_NIL);
+    val_t run = list3(S_APPLY, scm_cons(S_LAMBDA, scm_cons(us, body)), m);
+    if (fender_out != V_VOID)
+        run = list4(S_IF, list3(S_APPLY, list3(S_LAMBDA, us, fender_out), m), run, call_next);
+    val_t test = list4(S_IF, m, run, call_next);
+    val_t match = list3(quoted(g_p_match), x, quoted(cptr_of((void *)p)));
+    return let1(next, list3(S_LAMBDA, V_NIL, next_out), let1(m, match, test, src), src);
+}
+
+static val_t pvar_of(val_t id) { val_t b = resolve(id); return is_pvar(b) ? b : V_FALSE; }
+
+/* (syntax template), the template as syntax. */
+static val_t expand_template(val_t t) {
+    ScTemplate *st = sc_template(t, pvar_of, pvar_depth);
+    if (!st) scm_raise(V_FALSE, "syntax: malformed template (a misplaced ellipsis)");
+    val_t c = sc_template_const(st);
+    if (c != V_VOID) return quoted(ex_unwrap(c));
+    val_t args = V_NIL;
+    for (uint32_t i = sc_template_nvars(st); i-- > 0; )
+        args = scm_cons(pvar_local(sc_template_bind(st, i)), args);
+    return scm_cons(quoted(g_p_build), scm_cons(quoted(cptr_of(st)), args));
+}
+
+static val_t literal_syms(val_t ls) {
+    if (vis_nil(as_stx(ls)->datum)) return V_NIL;
+    if (!is_list_stx(ls)) scm_raise(V_FALSE, "syntax-case: the literals must be a list");
+    val_t lt, li = stx_list(ls, &lt), r = V_NIL;
+    if (!vis_nil(lt)) scm_raise(V_FALSE, "syntax-case: the literals must be a list");
+    for (; vis_pair(li); li = vcdr(li)) {
+        if (!is_id(vcar(li))) scm_raise(V_FALSE, "syntax-case: a literal must be an identifier");
+        r = scm_cons(id_sym(vcar(li)), r);
+    }
+    return r;
+}
+
+static val_t expand_syntax_case(val_t v, val_t items) {
+    int n = list_len(items);
+    if (n < 3) scm_raise(V_FALSE, "syntax-case: expected (syntax-case expr (literal ...) clause ...)");
+    val_t e_out = expand_expr(nth(items, 1));
+    val_t lits = literal_syms(nth(items, 2));
+    val_t x = fresh_local("x");
+    /* each clause: (pattern us fender-out body-out), expanded in order */
+    val_t done = V_NIL;
+    for (val_t p = drop(items, 3); vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        val_t ct = V_NIL, ci = is_list_stx(c) ? stx_list(c, &ct) : V_NIL;
+        int cn = list_len(ci);
+        if (!vis_nil(ct) || (cn != 2 && cn != 3))
+            scm_raise(V_FALSE, "syntax-case: a clause is (pattern body) or (pattern fender body)");
+        ScPattern *pat = sc_pattern(vcar(ci), lits);
+        if (!pat) scm_raise(V_FALSE, "syntax-case: malformed pattern (a misplaced ellipsis)");
+        val_t us;
+        Scope *sc = bind_pvars(pat, &us);
+        val_t fender_out = cn == 3 ? expand_expr(stx_scope(nth(ci, 1), sc, false)) : V_VOID;
+        val_t body_out = expand_expr(stx_scope(nth(ci, cn - 1), sc, false));
+        done = scm_cons(list4(cptr_of(pat), us, fender_out, scm_cons(body_out, V_NIL)), done);
+    }
+    val_t chain = list2(quoted(g_p_nomatch), x);
+    for (; vis_pair(done); done = vcdr(done)) {
+        val_t c = vcar(done);
+        chain = sc_clause(x, (ScPattern *)as_cptr(nth(c, 0))->ptr, nth(c, 1), nth(c, 2), nth(c, 3), chain, src_of(v));
+    }
+    return let1(x, e_out, chain, src_of(v));
+}
+
+/* (with-syntax ((pattern e) ...) body ...): the patterns matched, as one
+ * list, against the list of the values. */
+static val_t expand_with_syntax(val_t v, val_t items) {
+    if (list_len(items) < 3) scm_raise(V_FALSE, "with-syntax: expected (with-syntax ((pattern expr) ...) body ...)");
+    val_t bs = nth(items, 1);
+    val_t bt = V_NIL, bl = is_list_stx(bs) ? stx_list(bs, &bt) : V_NIL;
+    if (!vis_nil(bt) || (!is_list_stx(bs) && !vis_nil(as_stx(bs)->datum)))
+        scm_raise(V_FALSE, "with-syntax: the bindings must be a list");
+    val_t pats = V_NIL, es = V_NIL;
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t xt = V_NIL, xi = is_list_stx(vcar(p)) ? stx_list(vcar(p), &xt) : V_NIL;
+        if (!vis_nil(xt) || list_len(xi) != 2) scm_raise(V_FALSE, "with-syntax: a binding is (pattern expr)");
+        pats = scm_cons(vcar(xi), pats);
+        es = scm_cons(expand_expr(nth(xi, 1)), es);
+    }
+    ScPattern *pat = sc_pattern(mk(rev(pats), g_top_set, src_of(bs), NULL, true), V_NIL);
+    if (!pat) scm_raise(V_FALSE, "with-syntax: malformed pattern (a misplaced ellipsis)");
+    val_t us;
+    Scope *sc = bind_pvars(pat, &us);
+    val_t body = expand_body(list_scope(drop(items, 2), sc));
+    val_t x = fresh_local("x");
+    val_t fail = list2(quoted(g_p_wsfail), x);
+    return let1(x, scm_cons(quoted(g_p_list), rev(es)),
+                sc_clause(x, pat, us, V_VOID, body, fail, src_of(v)), src_of(v));
+}
+
+/* quasisyntax: each (unsyntax e) at level 0 becomes a fresh pattern
+ * variable t bound to e, each (unsyntax-splicing e) t ... with (t ...)
+ * bound to e; the rest is the template. */
+typedef struct { val_t pats, es; } QsBinds;
+
+static val_t qs_temp(void) {
+    return mk(sym_intern_cstr("t"), sset_add(g_top_set, scope_new()), 0, NULL, false);
+}
+
+static bool qs_form(val_t items, val_t tail, val_t sym) {
+    return vis_nil(tail) && list_len(items) == 2 && is_named(vcar(items), sym);
+}
+
+static val_t qs_walk(val_t t, int level, QsBinds *b) {
+    check_c_stack_depth("quasisyntax");
+    Stx *s = as_stx(t);
+    if (vis_vector(s->datum)) {
+        Vector *vec = as_vec(s->datum);
+        val_t r = V_NIL;
+        bool changed = false;
+        for (uint32_t i = 0; i < vec->len; i++) {
+            val_t c = child(vec->data[i], s, s->src);
+            val_t w = qs_walk(c, level, b);
+            changed = changed || w != c;
+            r = scm_cons(w, r);
+        }
+        if (!changed) return t;
+        r = rev(r);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++, r = vcdr(r)) nv->data[i] = vcar(r);
+        return mk(vptr(nv), s->scopes, s->src, NULL, true);
+    }
+    if (!vis_pair(s->datum)) return t;
+    val_t tail, items = stx_list(t, &tail);
+    if (qs_form(items, tail, S_UNSYNTAX)) {
+        if (level == 0) {
+            val_t tv = qs_temp();
+            b->pats = scm_cons(tv, b->pats);
+            b->es = scm_cons(nth(items, 1), b->es);
+            return tv;
+        }
+        val_t a = qs_walk(nth(items, 1), level - 1, b);
+        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
+    }
+    if (qs_form(items, tail, S_QUASISYNTAX)) {
+        val_t a = qs_walk(nth(items, 1), level + 1, b);
+        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
+    }
+    Out o = { V_NIL };
+    bool changed = false;
+    val_t nt = V_VOID;
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        /* (a . #,e) reads as (a unsyntax e) */
+        if (p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_UNSYNTAX)) {
+            val_t e = vcar(vcdr(p));
+            if (level == 0) {
+                nt = qs_temp();
+                b->pats = scm_cons(nt, b->pats);
+                b->es = scm_cons(e, b->es);
+            } else {
+                val_t a = qs_walk(e, level - 1, b);
+                nt = mk(list2(c, a), s->scopes, s->src, NULL, true);
+            }
+            changed = true;
+            break;
+        }
+        if (level == 0 && is_list_stx(c)) {
+            val_t ct, ci = stx_list(c, &ct);
+            if (qs_form(ci, ct, S_UNSYNTAX_SPLICING)) {
+                val_t tv = qs_temp();
+                val_t ell = mk(S_REST, g_top_set, src_of(c), NULL, false);
+                b->pats = scm_cons(mk(list2(tv, ell), g_top_set, src_of(c), NULL, true), b->pats);
+                b->es = scm_cons(nth(ci, 1), b->es);
+                out_stx(&o, tv, c);
+                out_stx(&o, ell, c);
+                changed = true;
+                continue;
+            }
+        }
+        val_t w = qs_walk(c, level, b);
+        changed = changed || w != c;
+        out_stx(&o, w, c);
+    }
+    if (nt == V_VOID) nt = vis_nil(tail) ? V_NIL : qs_walk(tail, level, b);
+    if (!changed && nt == tail) return t;
+    return mk(out_done(&o, nt), s->scopes, s->src, NULL, true);
+}
+
+static val_t expand_quasisyntax(val_t v, val_t items) {
+    if (list_len(items) != 2) scm_raise(V_FALSE, "quasisyntax: expected (quasisyntax template)");
+    QsBinds b = { V_NIL, V_NIL };
+    val_t t = qs_walk(nth(items, 1), 0, &b);
+    if (vis_nil(b.pats)) return expand_template(t);
+    Out eo = { V_NIL };
+    for (val_t p = rev(b.es); vis_pair(p); p = vcdr(p)) out_stx(&eo, expand_expr(vcar(p)), vcar(p));
+    ScPattern *pat = sc_pattern(mk(rev(b.pats), g_top_set, src_of(v), NULL, true), V_NIL);
+    if (!pat) scm_raise(V_FALSE, "quasisyntax: internal error: malformed pattern");
+    val_t us;
+    Scope *sc = bind_pvars(pat, &us);
+    val_t body = scm_cons(expand_template(stx_scope(t, sc, false)), V_NIL);
+    val_t x = fresh_local("x");
+    val_t fail = list2(quoted(g_p_wsfail), x);
+    return let1(x, scm_cons(quoted(g_p_list), out_done(&eo, V_NIL)),
+                sc_clause(x, pat, us, V_VOID, body, fail, src_of(v)), src_of(v));
+}
+
+/* ---- The procedures the output calls ---- */
+
+/* Any value as syntax: data that is not syntax has no scopes. */
+static val_t to_syntax(val_t x) {
+    if (vis_stx(x)) return x;
+    bool mixed = has_stx_any(x);
+    if (mixed) compiler_check_finite_datum(x, "syntax-case");
+    return mk(x, sset_empty(), 0, NULL, mixed);
+}
+
+static val_t prim_match(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    return sc_match((ScPattern *)as_cptr(av[1])->ptr, to_syntax(av[0]));
+}
+static val_t prim_build(int ac, val_t *av, void *ud) {
+    (void)ud;
+    return sc_build((ScTemplate *)as_cptr(av[0])->ptr, ac - 1, av + 1);
+}
+static val_t prim_nomatch(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    scm_raise(V_FALSE, "syntax-case: no matching clause");
+}
+static val_t prim_wsfail(int ac, val_t *av, void *ud) {
+    (void)ac; (void)av; (void)ud;
+    scm_raise(V_FALSE, "with-syntax: a pattern does not match its value");
+}
+static val_t prim_list(int ac, val_t *av, void *ud) {
+    (void)ud;
+    val_t r = V_NIL;
+    for (int i = ac - 1; i >= 0; i--) r = scm_cons(av[i], r);
+    return r;
+}
+
+static val_t mkprim(const char *name, PrimFn fn, int min, int max) {
+    Primitive *p = CURRY_NEW(Primitive);
+    p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
+    p->name = name; p->min_args = min; p->max_args = max;
+    p->fn = fn; p->ud = NULL;
+    return vptr(p);
+}
+
+static void init_syntax_case(void) {
+    g_pv_tag    = sym_make_uninterned("pattern-variable", 16);
+    g_p_match   = mkprim("syntax-case-match", prim_match, 2, 2);
+    g_p_build   = mkprim("syntax", prim_build, 1, -1);
+    g_p_nomatch = mkprim("syntax-case", prim_nomatch, 1, 1);
+    g_p_wsfail  = mkprim("with-syntax", prim_wsfail, 1, 1);
+    g_p_list    = mkprim("list", prim_list, 0, -1);
+}
+
+/* ---- For the syntax procedures of syntax_case.c ---- */
+
+val_t expand_syntax_to_datum(val_t v) { return strip_raw(v); }
+
+val_t expand_datum_to_syntax(val_t ctx, val_t d) {
+    pthread_once(&g_once, init_core);
+    if (vis_stx(d)) return d;
+    /* the syntax procedures rebuild their data, which a cycle makes endless */
+    compiler_check_finite_datum(d, "datum->syntax");
+    Stx *c = as_stx(ctx);
+    return mk(d, c->scopes, c->src, NULL, has_stx_any(d));
+}
+
+bool expand_bound_identifier_eq(val_t a, val_t b) {
+    return id_sym(a) == id_sym(b) && sset_equal(as_stx(a)->scopes, as_stx(b)->scopes);
+}
+
+bool expand_free_identifier_eq(val_t a, val_t b) {
+    pthread_once(&g_once, init_core);
+    return ex_same_binding(resolve(a), resolve(b));
+}
+
+val_t expand_temporary(void) {
+    pthread_once(&g_once, init_core);
+    return qs_temp();
 }
 
 /* ---- Core forms ------------------------------------------------------------ */
@@ -1288,7 +1888,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_RECEIVE: {
         if (n < 4) return form(v, core, expand_exprs(vcdr(items)));   /* not the form: a call */
         val_t e = expand_expr(nth(items, 2));
-        Scope *sc = scope_new();
+        Scope *sc = binder_scope();
         val_t seen = V_NIL;
         val_t f = bind_formals(nth(items, 1), sc, &seen);
         if (f == V_VOID) return strip(v);
@@ -1317,7 +1917,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         val_t spec = nth(items, 1);
         val_t st, si = stx_list(spec, &st);
         if (!vis_nil(st) || !is_id(vcar(si))) return strip(v);
-        Scope *sc = scope_new();
+        Scope *sc = binder_scope();
         val_t u = bind_local(stx_scope(vcar(si), sc, false));
         val_t clauses = expand_clauses(list_scope(vcdr(si), sc), false);
         return form(v, core, scm_cons_src(scm_cons_src(u, clauses, src_of(spec)),
@@ -1330,7 +1930,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
          * gets the form: the old expander has the macro too, for uses it
          * gets as data (the operands of an old-expander macro use). */
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
-        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(strip_transformer(nth(items, 2)), V_NIL)));
+        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
 
     case K_LET_SYNTAX: {
         /* (let-syntax ((name transformer) ...) body ...): the names are
@@ -1342,7 +1942,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         bool rec = *core_forms[core].sym == S_LETREC_SYNTAX;
         val_t bindings = nth(items, 1);
         if (!is_list_stx(bindings)) return form(v, core, scm_cons(strip(bindings), expand_body(drop(items, 2))));
-        Scope *sc = scope_new();
+        Scope *sc = binder_scope();
         val_t bt, bl = stx_list(bindings, &bt);
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
             if (!is_list_stx(vcar(p))) continue;
@@ -1359,7 +1959,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t xt, xi = stx_list(b, &xt);
             Out so = { V_NIL };
             for (val_t q = vcdr(xi); vis_pair(q); q = vcdr(q))
-                out_stx(&so, strip_transformer(rec ? stx_scope(vcar(q), sc, false) : vcar(q)), vcar(q));
+                out_stx(&so, transformer_out(is_id(vcar(xi)) ? stx_scope(vcar(xi), sc, false) : V_FALSE,
+                                             rec ? stx_scope(vcar(q), sc, false) : vcar(q)), vcar(q));
             val_t name = is_id(vcar(xi)) ? id_sym(vcar(xi)) : strip(vcar(xi));
             out_stx(&o, scm_cons_src(name, out_done(&so, V_NIL), src_of(b)), b);
         }
@@ -1388,6 +1989,13 @@ static val_t expand_core(val_t v, int core, val_t items) {
 
     case K_DEFINE_ALGEBRA:
         return form(v, core, expand_exprs(vcdr(items)));
+
+    case K_SYNTAX_CASE: return expand_syntax_case(v, items);
+    case K_WITH_SYNTAX: return expand_with_syntax(v, items);
+    case K_QUASISYNTAX: return expand_quasisyntax(v, items);
+    case K_SYNTAX:
+        if (n != 2) scm_raise(V_FALSE, "syntax: expected (syntax template)");
+        return expand_template(nth(items, 1));
     }
     return strip(v);
 }
@@ -1407,7 +2015,7 @@ static val_t expand_expr(val_t v) {
         val_t b = is_id(hs) ? resolve_head(hs) : V_FALSE;
         if (is_sr(b)) {
             count_expansion(&steps, v);
-            v = expand_use(v, sr_of(b), NULL);
+            v = expand_use(v, mb_of(b), NULL);
             continue;
         }
         val_t tail, items = stx_list(v, &tail);
@@ -1432,7 +2040,7 @@ static val_t expand_expr(val_t v) {
 static val_t expand_top(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
-    SrMacro *m;
+    MacroB *m;
     while ((m = macro_use(v)) != NULL) {
         count_expansion(&steps, v);
         v = expand_use(v, m, NULL);
@@ -1482,5 +2090,13 @@ static val_t expand_top(val_t v) {
 val_t expand_toplevel(val_t f) {
     pthread_once(&g_once, init_core);
     uint32_t src = pair_src(f);
-    return expand_top(stx_make(f, top_set(), src));
+    uint64_t lo = g_prune_lo;
+    g_prune_lo = scope_next_id();   /* a template in run-time code drops this form's binding scopes */
+    val_t out = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, out = expand_top(stx_make(f, top_set(), src)), raised = true);
+    g_prune_lo = lo;
+    if (raised) scm_raise_val(h.exn);
+    return out;
 }

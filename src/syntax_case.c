@@ -7,6 +7,8 @@
 #include "env.h"
 #include "builtins.h"
 #include "compiler.h"
+#include "expand/expand.h"
+#include "expand/scope.h"
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -41,7 +43,9 @@ static CURRY_THREAD_LOCAL val_t sc_cur_def_env = V_FALSE;  /* gc-ok: also held b
 
 /* ---- Syntax objects ---- */
 
-static bool sc_is_ident(val_t v) { return vis_symbol(v) || vis_synobj(v); }
+/* The new expander's syntax objects (T_STX, CURRY_EXPANDER=new) are
+ * handled by expand.c; the procedures below take either kind. */
+static bool sc_is_ident(val_t v) { return vis_symbol(v) || vis_synobj(v) || stx_is_identifier(v); }
 
 static val_t sc_make_synobj(val_t name, long mark) {
     SynObj *o = CURRY_NEW(SynObj);
@@ -380,7 +384,8 @@ static val_t prim_sc_list(int ac, val_t *av, void *ud) {
 
 static val_t prim_syntax_to_datum(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    return sc_contains_synobj(av[0]) ? sc_rebuild(av[0], on_name, NULL, NULL) : av[0];
+    val_t v = expand_syntax_to_datum(av[0]);
+    return sc_contains_synobj(v) ? sc_rebuild(v, on_name, NULL, NULL) : v;
 }
 
 /* (datum->syntax context datum): the symbols of datum take the context
@@ -391,6 +396,7 @@ static val_t prim_datum_to_syntax(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!sc_is_ident(av[0]))
         scm_raise(V_FALSE, "datum->syntax: the context must be an identifier");
+    if (vis_stx(av[0])) return expand_datum_to_syntax(av[0], av[1]);
     if (!vis_synobj(av[0])) return av[1];
     long mark = (long)vunfix(as_synobj(av[0])->mark);
     if (mark == 0) return av[1];
@@ -405,12 +411,15 @@ static val_t prim_identifier_p(int ac, val_t *av, void *ud) {
 }
 
 static long sc_ident_mark(val_t v) { return vis_synobj(v) ? (long)vunfix(as_synobj(v)->mark) : 0; }
-static val_t sc_ident_name(val_t v) { return vis_synobj(v) ? as_synobj(v)->name : v; }
+static val_t sc_ident_name(val_t v) {
+    return vis_synobj(v) ? as_synobj(v)->name : vis_stx(v) ? as_stx(v)->datum : v;
+}
 
 static val_t prim_bound_identifier_eq(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!sc_is_ident(av[0]) || !sc_is_ident(av[1]))
         scm_raise(V_FALSE, "bound-identifier=?: expected two identifiers");
+    if (vis_stx(av[0]) && vis_stx(av[1])) return vbool(expand_bound_identifier_eq(av[0], av[1]));
     return vbool(sc_ident_name(av[0]) == sc_ident_name(av[1]) &&
                  sc_ident_mark(av[0]) == sc_ident_mark(av[1]));
 }
@@ -421,14 +430,19 @@ static val_t prim_free_identifier_eq(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!sc_is_ident(av[0]) || !sc_is_ident(av[1]))
         scm_raise(V_FALSE, "free-identifier=?: expected two identifiers");
+    if (vis_stx(av[0]) && vis_stx(av[1])) return vbool(expand_free_identifier_eq(av[0], av[1]));
     return vbool(sc_ident_name(av[0]) == sc_ident_name(av[1]));
 }
 
 static val_t prim_generate_temporaries(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    int n = scm_list_length(av[0]);
+    int n = scm_list_length(expand_syntax_to_datum(av[0]));
     if (n < 0) scm_raise(V_FALSE, "generate-temporaries: expected a list");
     val_t r = V_NIL;
+    if (expand_enabled()) {   /* fresh identifiers of the new expander */
+        for (int i = 0; i < n; i++) r = scm_cons(expand_temporary(), r);
+        return r;
+    }
     for (int i = 0; i < n; i++) {
         char buf[64];
         snprintf(buf, sizeof buf, "tmp\x01g%ld", (long)atomic_fetch_add(&sc_temp_counter, 1));
@@ -441,6 +455,7 @@ static const char *sc_text(val_t v, char *buf, size_t n) {
     if (vis_string(v)) { uint32_t sl; const char *sd = str_view(as_str(v), &sl); snprintf(buf, n, "%.*s", (int)sl, sd); return buf; }
     if (vis_symbol(v)) return sym_cstr(v);
     if (vis_synobj(v)) return sym_cstr(as_synobj(v)->name);
+    if (stx_is_identifier(v)) return sym_cstr(as_stx(v)->datum);
     return NULL;
 }
 

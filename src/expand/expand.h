@@ -14,6 +14,7 @@
  * compiler runs on this output; 2b moves them here.
  */
 
+#include <stddef.h>
 #include "../object.h"
 #include <stdbool.h>
 
@@ -23,5 +24,20 @@ bool  expand_enabled(void);
 /* One top-level form (of a script, the REPL, eval or a library body) as the
  * compiler takes it: core forms with renamed locals. */
 val_t expand_toplevel(val_t form);
+
+/* For the syntax procedures (syntax_case.c), on the new expander's syntax
+ * objects (T_STX). The identifiers given are T_STX identifiers. */
+val_t expand_syntax_to_datum(val_t v);             /* strips T_STX anywhere in v */
+val_t expand_datum_to_syntax(val_t ctx, val_t d);  /* d with ctx's scopes */
+bool  expand_bound_identifier_eq(val_t a, val_t b);
+bool  expand_free_identifier_eq(val_t a, val_t b);
+val_t expand_temporary(void);                      /* a fresh identifier */
+
+/* A transformer expression this expander already evaluated: its procedure,
+ * once (the compiler's compile-time evaluation takes it). */
+bool   expand_take_transformer(val_t expr, val_t *out);
+/* Around one compile: the transformers it did not take are dropped. */
+size_t expand_mark(void);
+void   expand_done(size_t mark);
 
 #endif /* CURRY_EXPAND_EXPAND_H */

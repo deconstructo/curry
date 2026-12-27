@@ -2287,9 +2287,16 @@ static val_t compile_entry(val_t expr, bool expand) {
     static bool lang_ready = false;
     if (!lang_ready) { lang_registry_init(); lang_ready = true; }
     compiler_check_acyclic(expr);   /* #546: eval of a form built at run time */
+    size_t mark = expand_mark();
     if (expand && expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
     CompileOne a = { expr };
-    return compile_boxed(compile_one_pass, &a, expr);
+    val_t r = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, r = compile_boxed(compile_one_pass, &a, expr), raised = true);
+    if (expand) expand_done(mark);
+    if (raised) scm_raise_val(h.exn);
+    return r;
 }
 
 val_t compiler_compile(val_t expr) { return compile_entry(expr, true); }
@@ -2331,6 +2338,7 @@ static val_t compile_script_pass(void *arg) {
 
 val_t compiler_compile_script(val_t expr_list) {
     compiler_check_acyclic(expr_list);   /* #546 */
+    size_t mark = expand_mark();
     if (expand_enabled()) {   /* the new expander, form by form (C2) */
         val_t r = V_NIL;
         for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
@@ -2340,5 +2348,11 @@ val_t compiler_compile_script(val_t expr_list) {
         expr_list = out;
     }
     CompileScript a = { expr_list };
-    return compile_boxed(compile_script_pass, &a, expr_list);
+    val_t r = V_VOID;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, r = compile_boxed(compile_script_pass, &a, expr_list), raised = true);
+    expand_done(mark);
+    if (raised) scm_raise_val(h.exn);
+    return r;
 }

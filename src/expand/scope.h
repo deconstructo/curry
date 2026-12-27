@@ -36,6 +36,7 @@ typedef struct Scope {
     BindEntry   **buckets;   /* symbol -> entries; NULL until the first binding */
     uint32_t      cap, n;
     struct Scope *use_of;    /* a use-site scope: the body whose definitions drop it (expand.c); else NULL */
+    bool          binder;    /* made by a local binding form (expand.c): a syntax template drops it */
 } Scope;
 
 typedef struct ScopeSet {
@@ -50,6 +51,8 @@ typedef struct ScopeSet {
 
 /* A fresh scope, distinct from every other. */
 Scope    *scope_new(void);
+/* The id the next scope_new will give (ids only grow). */
+uint64_t  scope_next_id(void);
 
 /* The top-level scope (expand.c). A symbol never bound in any other scope
  * (SYM_SCOPE_BOUND clear) resolves with one lookup in this scope's table,
