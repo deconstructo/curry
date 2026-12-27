@@ -378,6 +378,7 @@ void vm_init(void) {
      * though the only reference is a CURRY_THREAD_LOCAL pointer (TLS is not scanned
      * as a GC root).  GC still scans the struct's interior for live val_t refs. */
     vm = (VM *)gc_alloc_uncollectable(sizeof(VM));
+    vm->jit_depth = &g_jit_call_depth;
 
     /* Full size first; where address space is limited (Linux with strict
      * overcommit ignores MAP_NORESERVE and charges the whole reservation;
@@ -2912,9 +2913,8 @@ val_t vm_eval(val_t expr, val_t env) {
 
 #ifdef BUILD_LLVM
 
-val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
+val_t *bcjit_enter(VM *v, BcClosure *self, int32_t argc, val_t *args,
                    BcJitFrame *out, int32_t max_height) {
-    VM *v = vm;
     /* The translated code indexes self->free_vals[i] for i below the chunk's
      * upvalue count, which it checked at translation time. Make that
      * invariant local instead of relying on every closure's creator. */
@@ -2951,11 +2951,10 @@ val_t *bcjit_enter(BcClosure *self, int32_t argc, val_t *args,
     return base;
 }
 
-void bcjit_leave(val_t *slots, val_t *entry_sp) {
-    (void)slots;   /* flat closures: nothing points into the frame */
-    vm->frame_count--;
-    if (__builtin_expect(vm->frame_count < vm->cap_low, 0)) vm->cap_low = vm->frame_count;
-    vm->sp = entry_sp;
+void bcjit_leave(VM *v, val_t *entry_sp) {
+    v->frame_count--;
+    if (__builtin_expect(v->frame_count < v->cap_low, 0)) v->cap_low = v->frame_count;
+    v->sp = entry_sp;
 }
 
 void bcjit_poll(void) {
@@ -2967,10 +2966,11 @@ void bcjit_poll(void) {
  * change elsewhere in this file that moved it by a few bytes made such loops 20%
  * slower (5b: 7.9 against 6.6 ns an iteration, identical instructions). */
 __attribute__((aligned(64)))
-void bcjit_self_tail(BcClosure *self, val_t *slots, int32_t argc, val_t *new_args) {
+void bcjit_self_tail(VM *v, BcClosure *self, val_t *slots, int32_t argc, val_t *new_args) {
     memmove(slots, new_args, (size_t)argc * sizeof(val_t));
-    vm->sp = slots + argc;
-    vm->frames[vm->frame_count - 1].slot_count = vm_bind_args(self, slots, argc);
+    v->sp = slots + argc;
+    int n = vm_bind_args(self, slots, argc);
+    v->frames[v->frame_count - 1].slot_count = n;
     bcjit_poll();
 }
 
@@ -3047,10 +3047,10 @@ static val_t bcjit_call_cc_full(val_t *args) {
     if (!vis_proc(proc)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "call/cc-full: not a procedure");
     args[0] = k;
     if (pslot) args[-1] = proc;
-    return bcjit_call(proc, 1, args);
+    return bcjit_call(vm, proc, 1, args);
 }
 
-val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
+val_t bcjit_call(VM *v, val_t callee, int32_t argc, val_t *args) {
     /* One more level of C stack: apply_arr may run a nested vm_run, whose
      * frame is large (its handler table). Counting it here, as the source
      * backend's curry_jit_apply_arr does, makes the depth limit in
@@ -3058,12 +3058,13 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
      * before the C stack runs out.
      *
      * A thread-local variable is a function call on macOS, so this function
-     * looks g_jit_call_depth up once. The common case, a callee that already
-     * has native code, is called directly: it does what apply_arr and
-     * jit_invoke do for it (the same checks, the same two depth levels:
-     * one for this function, one for the invocation) without the two extra
-     * calls and the lookups they make. */
-    int *depth = &g_jit_call_depth;
+     * reads none: the caller passes its VM, which holds the address of the
+     * depth counter. The common case, a callee that already has native
+     * code, is called directly: it does what apply_arr and jit_invoke do
+     * for it (the same checks, the same two depth levels: one for this
+     * function, one for the invocation) without the two extra calls and
+     * the lookups they make. */
+    int *depth = v->jit_depth;
     vm_check_pending_call(argc);
     if (vis_bcclosure(callee)) {
         BcClosure *cl = as_bcclosure(callee);
@@ -3071,11 +3072,18 @@ val_t bcjit_call(val_t callee, int32_t argc, val_t *args) {
         if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
             && curry_profiling_level == 0) {
             vm_check_arity(cl, argc);
-            typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
             JitClosure *jc = as_jitclos(cl->jit_val);
-            uint64_t *third = (jc->hdr.flags & JITC_BYTECODE) ? (uint64_t *)cl : (uint64_t *)jc->caps;
+            val_t r;
             *depth += 2;
-            val_t r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))(argc, (uint64_t *)args, third);
+            if (jc->hdr.flags & JITC_BYTECODE) {
+                typedef uint64_t (*bc_fn_t)(int32_t, uint64_t *, uint64_t *, VM *);
+                r = (val_t)((bc_fn_t)gc_reveal_pointer(jc->fn))(argc, (uint64_t *)args,
+                                                                 (uint64_t *)cl, v);
+            } else {
+                typedef uint64_t (*jit_fn_t)(int32_t, uint64_t *, uint64_t *);
+                r = (val_t)((jit_fn_t)gc_reveal_pointer(jc->fn))(argc, (uint64_t *)args,
+                                                                  (uint64_t *)jc->caps);
+            }
             *depth -= 2;
             return r;
         }
