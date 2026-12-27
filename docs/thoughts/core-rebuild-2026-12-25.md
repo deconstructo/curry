@@ -316,6 +316,7 @@ ReleaseFast instead of ReleaseSafe: `mbrot` on the Kaappi VM 40.3 s instead of 5
 - *B. A new expander with sets of scopes (Flatt, 2016), in C.* For: hygiene across libraries by construction; fast start-up; no bootstrap problem. Against: a large new piece of C.
 - *C. The same, written in Scheme, compiled into a shipped image (as Chez and psyntax do).* For: a smaller C core; the expander benefits from the compiler. Against: curry must build itself from a previous build (a bootstrap image in the repository); start-up depends on loading that image.
 - *Assessment: B for 2.0;* C is possible later, once native compilation ahead of time exists, without changing the interface.
+- **Decided 2026-12-27 (Scáth): B.** It comes before step 1 (`closed-units-2026-12-27.md`, C4). Details in `expander-design-2026-12-27.md`.
 
 **D4. The collector** (the five open questions of the step 4 draft, section 12, still open):
 1. skip option B (an allocator under Boehm)? *Recommended: yes.*
