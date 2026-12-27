@@ -331,6 +331,12 @@
 (define sc-circ2 (list 1 2))
 (set-cdr! (cdr sc-circ2) sc-circ2)
 (check "syntax-case on a circular list with no syntax in it" (syntax-case (vector sc-circ2) () (#(a) (car #'a))) 1)
+(check "syntax->datum on shared structure"
+       (pair? (syntax->datum (datum->syntax #'here (sc-dag 40)))) #t)
+(define sc-k (list 1))
+(set-car! sc-k sc-k)
+(check "a cycle through a car keeps its shape"
+       (syntax-case (vector sc-k) () (#(a) (let ((l #'a)) (eq? l (car l))))) #t)
 
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound

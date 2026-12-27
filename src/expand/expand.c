@@ -804,12 +804,12 @@ static void pre_record(val_t datum, val_t proc) {
 /* Only this thread's keys: a key another thread recorded stays its own. */
 bool expand_take_transformer(val_t expr, val_t *out) {
     if (g_pre == V_FALSE) return false;
-    size_t i = g_pre_n;
-    while (i > 0 && g_pre_keys[i - 1] != expr) i--;
-    if (i == 0) return false;
-    /* the slot is cleared: the buffer is not seen by the collector, so a
+    /* its slots are cleared: the buffer is not seen by the collector, so a
      * key no longer in the table must not stay in it */
-    g_pre_keys[i - 1] = V_FALSE;
+    bool mine = false;
+    for (size_t i = 0; i < g_pre_n; i++)
+        if (g_pre_keys[i] == expr) { g_pre_keys[i] = V_FALSE; mine = true; }
+    if (!mine) return false;
     pthread_mutex_lock(&g_pre_lock);
     val_t v = hash_ref(g_pre, expr, V_VOID);
     if (v != V_VOID) hash_delete(g_pre, expr);
@@ -905,12 +905,16 @@ static val_t proc_output(MacroB *mb, val_t out, val_t v) {
  * symbol an identifier with ctx's scopes. Every node has the same scopes,
  * so a node met again (shared structure, or a cycle: data at run time can
  * be either) gives the same result: past a small size, *memo keeps them. */
-typedef struct { val_t memo; long budget; } Plain;
+typedef struct { val_t memo; long budget; bool over; } Plain;
 
+/* Past the budget without a memo, the walk stops (pl->over) and is done
+ * again from the start with one, so a cycle or shared part comes out with
+ * the same shape, not unrolled. */
 static val_t plain_seen(Plain *pl, val_t x) {
     if (pl->memo == V_FALSE) {
         if (--pl->budget >= 0) return V_VOID;
-        pl->memo = hash_make(SET_CMP_EQ);
+        pl->over = true;
+        return V_FALSE;   /* any value: the caller stops on pl->over */
     }
     return hash_ref(pl->memo, x, V_VOID);
 }
@@ -923,13 +927,15 @@ static val_t unwrap_plain(val_t x, const Stx *ctx, uint32_t src, Plain *pl) {
     if (vis_symbol(x)) return child(x, ctx, src);
     if (vis_vector(x)) {
         val_t had = plain_seen(pl, x);
+        if (pl->over) return V_FALSE;
         if (had != V_VOID) return had;
         Vector *vec = as_vec(x);
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
         nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
         for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
         plain_note(pl, x, vptr(nv));
-        for (uint32_t i = 0; i < vec->len; i++) gc_wb_slot(&nv->data[i], unwrap_plain(vec->data[i], ctx, src, pl));
+        for (uint32_t i = 0; i < vec->len && !pl->over; i++)
+            gc_wb_slot(&nv->data[i], unwrap_plain(vec->data[i], ctx, src, pl));
         return vptr(nv);
     }
     if (!vis_pair(x)) return x;
@@ -937,12 +943,14 @@ static val_t unwrap_plain(val_t x, const Stx *ctx, uint32_t src, Plain *pl) {
     val_t head = V_NIL, last = V_NIL;
     while (vis_pair(x)) {
         val_t had = plain_seen(pl, x);
+        if (pl->over) return V_FALSE;
         if (had != V_VOID) { x = had; goto done; }   /* a shared tail, or the cycle closed */
         uint32_t ps = pair_src(x);
         if (ps) src = ps;
         val_t cell = scm_cons_src(V_FALSE, V_NIL, ps);
         plain_note(pl, x, cell);
         gc_wb_slot(&as_pair(cell)->car, unwrap_plain(vcar(x), ctx, src, pl));
+        if (pl->over) return V_FALSE;
         if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
         last = cell;
         x = vcdr(x);
@@ -960,8 +968,11 @@ val_t ex_unwrap(val_t v) {
         Stx *s = as_stx(v);
         if (vis_symbol(s->datum)) return v;
         if (!is_mixed(s) && (vis_pair(s->datum) || vis_vector(s->datum))) {
-            Plain pl = { V_FALSE, 4096 };
-            return unwrap_plain(s->datum, s, s->src, &pl);
+            Plain pl = { V_FALSE, 4096, false };
+            val_t r = unwrap_plain(s->datum, s, s->src, &pl);
+            if (!pl.over) return r;
+            Plain all = { hash_make(SET_CMP_EQ), 0, false };
+            return unwrap_plain(s->datum, s, s->src, &all);
         }
         if (vis_pair(s->datum)) {
             val_t tail, items = stx_list(v, &tail);
@@ -1565,7 +1576,7 @@ static val_t expand_body(val_t forms) {
         unsigned steps = (unsigned)vunfix(vcar(counts));
         counts = vcdr(counts);
         MacroB *m;
-            while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
+        while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
             count_expansion(&steps, f);
             f = expand_use(f, m, b);
             used = true;
