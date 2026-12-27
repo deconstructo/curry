@@ -276,6 +276,9 @@ static char *rstr(FILE *f, uint32_t *len_out) {
 static bool write_chunk(FILE *f, const Chunk *c);
 static bool read_chunk(FILE *f, Chunk *c);
 static bool write_const_body(FILE *f, val_t v);
+/* Set when the last write was refused for an uninterned symbol, so that
+ * --compile can say why (scc_refused_gensym). */
+static CURRY_THREAD_LOCAL bool scc_saw_uninterned;
 static bool read_const_body(FILE *f, val_t *out);
 static bool verify_chunk(const Chunk *c);
 
@@ -400,7 +403,7 @@ static bool write_const_body(FILE *f, val_t v) {
          * it ran makes another, so the two would no longer be eq?. The file
          * is not written and the script runs from source, as with datum
          * labels. */
-        if (!sym_is_interned(v)) return false;
+        if (!sym_is_interned(v)) { scc_saw_uninterned = true; return false; }
         return wstr(f, s->data, s->len);
     }
     case CTAG_PAIR: {
@@ -1484,6 +1487,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ok = ok && write_deps(f, private_file);   /* #859 */
 
     ok = ok && wu32(f, (uint32_t)n_chunks);
+    scc_saw_uninterned = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
     for (int i = 0; i < n_chunks && ok; i++)
         ok = write_chunk(f, chunks[i]);
@@ -1618,6 +1622,8 @@ void scc_key_free(SccKey *key) {
     key->path = NULL;
     key->ok = false;
 }
+
+bool scc_refused_gensym(void) { return scc_saw_uninterned; }
 
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
     uint64_t hash;

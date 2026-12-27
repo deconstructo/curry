@@ -46,5 +46,10 @@ cat > "$dir/runtime.scm" <<'SCM'
 SCM
 check runtime "#t"
 
+# --compile says why it cannot write the file (the gensym of expand.scm is
+# made while expanding; runtime.scm's only when it runs, which -c does not)
+out=$("$curry" -c "$dir/expand.scm" 2>&1)
+case $out in *"made by gensym"*) ;; *) echo "FAIL: --compile gave: $out"; bad=1 ;; esac
+
 [ $bad = 0 ] && echo "PASS: gensym constants are not cached, and both runs agree"
 exit $bad
