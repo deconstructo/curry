@@ -158,9 +158,12 @@
                     (set! dup-out r) e))))
 (define dup-out #f)
 (define (h4) (dup r1 (shadowed)))
+;; The old expander lets the template's let-syntax capture the operand's
+;; shadowed (no rule then matches); the new one is hygienic: the operand's
+;; shadowed is the global macro, both times (Racket gives the same).
 (check "a cell reached again inside a let-syntax is expanded there"
        (guard (x (#t 'raised)) (list (h4) dup-out))
-       'raised)
+       (if (equal? (get-environment-variable "CURRY_EXPANDER") "new") '(global global) 'raised))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

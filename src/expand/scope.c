@@ -30,6 +30,7 @@ Scope *scope_new(void) {
     sc->id = atomic_fetch_add_explicit(&scope_counter, 1, memory_order_relaxed) + 1;
     sc->buckets = NULL;
     sc->cap = sc->n = 0;
+    sc->use_of = NULL;
     return sc;
 }
 
@@ -113,25 +114,20 @@ bool sset_has(const ScopeSet *set, const Scope *sc) {
 }
 
 /* The set with these members (ascending ids, distinct). */
-static ScopeSet *sset_build(Scope **asc, uint32_t n) {
-    ScopeSet *s = sset_empty();
-    for (uint32_t i = 0; i < n; i++) s = sset_node(asc[i], s);
-    return s;
-}
-
-/* set's members in ascending order, sc inserted (add) or left out (!add). */
-static ScopeSet *sset_rebuild(const ScopeSet *set, Scope *sc, bool add) {
-    uint32_t n = set->n + (add ? 1 : 0);
-    Scope **asc = (Scope **)gc_alloc((size_t)(n ? n : 1) * sizeof(Scope *));
-    uint32_t k = n;
-    bool placed = !add;
-    for (const ScopeSet *p = set; p->n; p = p->rest) {
-        if (!placed && sc->id > p->sc->id) { asc[--k] = sc; placed = true; }
-        if (!add && p->sc == sc) continue;
-        asc[--k] = p->sc;
-    }
-    if (!placed) asc[--k] = sc;
-    return sset_build(asc + k, n - k);
+/* set with sc inserted (add) or left out (!add; sc is a member). Only the
+ * members newer than sc are rebuilt: the tail below them is shared, so a
+ * scope just under the newest (a macro use's introduction scope, under its
+ * use-site scope) costs O(1), not O(n). */
+static ScopeSet *sset_rebuild(ScopeSet *set, Scope *sc, bool add) {
+    uint32_t k = 0;
+    ScopeSet *p = set;
+    for (; p->n && p->sc->id > sc->id; p = p->rest) k++;
+    Scope **above = (Scope **)gc_alloc((size_t)(k ? k : 1) * sizeof(Scope *));
+    p = set;
+    for (uint32_t i = 0; i < k; i++, p = p->rest) above[i] = p->sc;
+    ScopeSet *base = add ? sset_node(sc, p) : p->rest;   /* !add: p->sc == sc */
+    for (uint32_t i = k; i-- > 0; ) base = sset_node(above[i], base);
+    return base;
 }
 
 ScopeSet *sset_add(ScopeSet *set, Scope *sc) {

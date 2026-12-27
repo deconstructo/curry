@@ -32,9 +32,10 @@
 typedef struct BindEntry BindEntry;
 
 typedef struct Scope {
-    uint64_t    id;        /* unique, in creation order: sets are sorted by it */
-    BindEntry **buckets;   /* symbol -> entries; NULL until the first binding */
-    uint32_t    cap, n;
+    uint64_t      id;        /* unique, in creation order: sets are sorted by it */
+    BindEntry   **buckets;   /* symbol -> entries; NULL until the first binding */
+    uint32_t      cap, n;
+    struct Scope *use_of;    /* a use-site scope: the body whose definitions drop it (expand.c); else NULL */
 } Scope;
 
 typedef struct ScopeSet {

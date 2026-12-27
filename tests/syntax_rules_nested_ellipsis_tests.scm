@@ -143,7 +143,8 @@
 ;; used to crash the same way.
 (define-syntax unequal-length
   (syntax-rules () ((_ (a ...) (b ...)) '((b a) ...))))
-(unequal-length (1 2 3 4 5) (10 20))
+;; The new expander raises (R7RS: an error); the old one gives a short list.
+(guard (e (#t 'raised)) (unequal-length (1 2 3 4 5) (10 20)))
 (check "nested ellipsis: unequal-length same-depth vars do not crash the process"
        'still-alive 'still-alive)
 

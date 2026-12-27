@@ -19,6 +19,17 @@
  * applies the ops to the children. So adding the body scope of a lambda
  * costs the same however large the body is.
  *
+ * Macros (piece 2b): a syntax-rules macro is run here (rules.c). A use gets
+ * two fresh scopes: an introduction scope, flipped on the output so that
+ * only what the template introduced keeps it, and a use-site scope, kept,
+ * which a body drops again from the names its definitions bind (Flatt,
+ * section 4). A macro of any other kind (syntax-case, er-macro-transformer)
+ * is still the old expander's, which the compiler runs on this output: a
+ * use of one is passed through as data, enclosing locals renamed (until
+ * 2c). So are the macros of a library or of an (environment ...): a library
+ * is expanded with the top-level scope only, and its macros stay the old
+ * expander's until 2d gives each library its own scope.
+ *
  * Errors: where a form is malformed, it is passed through unexpanded (its
  * syntax stripped) and the compiler raises the error it raises today. The
  * expander itself raises only what only it can see (an ambiguous
@@ -27,7 +38,9 @@
 
 #include "expand.h"
 #include "scope.h"
+#include "internal.h"
 #include "../symbol.h"
+#include "../env.h"
 #include "../gc.h"
 #include "../eval.h"
 #include "../builtins.h"
@@ -79,10 +92,14 @@ static const struct { val_t *sym; Kind k; } core_forms[] = {
 };
 #define N_CORE ((int)(sizeof core_forms / sizeof core_forms[0]))
 
-/* The top-level scope: the core forms are bound in it. Reached from these
- * statics, which the collector scans (curry's own image). */
-static Scope    *g_top;
-static ScopeSet *g_top_set;
+/* The top-level scope: the core forms are bound in it. The forms of the
+ * global environment (scripts, the REPL, eval in the interaction
+ * environment) also have g_user, where their top-level macros are bound;
+ * a library's forms do not, so a script's macros cannot reach into a
+ * library or the reverse. Reached from these statics, which the collector
+ * scans (curry's own image). */
+static Scope    *g_top, *g_user;
+static ScopeSet *g_top_set, *g_user_set;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
 static void init_core(void) {
@@ -91,6 +108,14 @@ static void init_core(void) {
     scope_set_root(g_top);
     for (int i = 0; i < N_CORE; i++)
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
+    g_user = scope_new();
+    g_user_set = sset_add(g_top_set, g_user);
+}
+
+/* The scopes of a top-level form compiled now. */
+static ScopeSet *top_set(void) {
+    val_t env = compiler_get_target_env();
+    return env == V_VOID || env == GLOBAL_ENV ? g_user_set : g_top_set;
 }
 
 bool expand_enabled(void) {
@@ -253,6 +278,13 @@ static bool is_list_stx(val_t v) { return vis_stx(v) && vis_pair(as_stx(v)->datu
 static bool is_id(val_t v) { return stx_is_identifier(v); }
 static val_t id_sym(val_t v) { return as_stx(v)->datum; }
 
+val_t ex_mk(val_t datum, ScopeSet *set, uint32_t src, StxOps *ops, bool mixed) {
+    return mk(datum, set, src, ops, mixed);
+}
+val_t ex_child(val_t x, const Stx *p, uint32_t src) { return child(x, p, src); }
+val_t ex_stx_list(val_t v, val_t *tail) { return stx_list(v, tail); }
+val_t ex_scope(val_t v, Scope *sc, bool flip) { return stx_scope(v, sc, flip); }
+
 /* ---- syntax->datum ---------------------------------------------------- */
 
 static bool has_stx(val_t x) {
@@ -300,6 +332,7 @@ static val_t strip_raw(val_t x) {
 }
 
 static val_t strip(val_t v) { return strip_raw(v); }
+val_t ex_strip(val_t v) { return strip_raw(v); }
 
 static val_t resolve(val_t id);
 
@@ -418,8 +451,9 @@ static val_t out_done(Out *o, val_t tail) {
 
 /* ---- Bindings ----------------------------------------------------------- */
 
-/* What id refers to: a fixnum (a core form), an uninterned symbol (a local)
- * or an interned symbol (a global, bound or not). */
+/* What id refers to: a fixnum (a core form), an uninterned symbol (a local),
+ * an interned symbol (a global, bound or not), (syntax-rules . macro) or
+ * (define-syntax . name) (an old-expander macro). */
 static val_t resolve(val_t id) {
     Stx *s = as_stx(id);
     val_t b;
@@ -430,6 +464,11 @@ static val_t resolve(val_t id) {
     default:                return s->datum;
     }
 }
+val_t ex_resolve(val_t id) { return resolve(id); }
+
+static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SYNTAX; }
+static bool is_sr(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
+static SrMacro *sr_of(val_t b) { return (SrMacro *)as_cptr(vcdr(b))->ptr; }
 
 /* As resolve, for the head of a form: an Akkadian or cuneiform name of a
  * core form is that form (until piece 3 binds the aliases themselves). */
@@ -448,8 +487,9 @@ static val_t resolve_head(val_t id) {
 /* The variable id names in the output: a keyword's own name if it is one. */
 static val_t var_of(val_t id) {
     val_t b = resolve(id);
-    if (vis_pair(b)) return vcdr(b);   /* an old-expander macro: its name */
-    return vis_fixnum(b) ? id_sym(id) : b;
+    if (is_old_macro(b)) return vcdr(b);   /* an old-expander macro: its name */
+    if (vis_pair(b) || vis_fixnum(b)) return id_sym(id);
+    return b;
 }
 
 /* Binds id (already carrying the new scope) to a fresh local; the symbol. */
@@ -466,17 +506,89 @@ static void bind_plain(val_t id) {
     scope_bind(id_sym(id), as_stx(id)->scopes, id_sym(id));
 }
 
-/* Binds id to an old-expander macro of that name (until 2b): the binding is
- * (define-syntax . name), so a use is passed through as data. At the top
- * level a core form's name keeps the form, as in the compiler, which reads
- * the form before a global macro of that name; binding it would also make
- * one library's macro hide the form from every later expansion (until 2d
- * gives each library its scope). In a body a macro shadows the form, as
- * the compiler's local macros do. */
-static void bind_macro(val_t id) {
-    if (sset_equal(as_stx(id)->scopes, g_top_set) && vis_fixnum(resolve(id))) return;
-    scope_bind(id_sym(id), as_stx(id)->scopes, scm_cons(S_DEFINE_SYNTAX, id_sym(id)));
+/* Binds id to the macro spec (its transformer, as syntax) defines: a
+ * syntax-rules macro this expander runs, bound as (syntax-rules . macro),
+ * or else an old-expander macro, bound as (define-syntax . name), whose
+ * uses are passed through as data. In a body a macro shadows a core form
+ * of its name, as the compiler's local macros do. */
+static void bind_macro(val_t id, val_t spec) {
+    SrMacro *m = sr_parse(spec, id_sym(id));
+    val_t b;
+    if (m) {
+        CPtr *c = CURRY_NEW(CPtr);
+        c->hdr.type = T_CPTR; c->hdr.flags = 0;
+        c->ptr = m;
+        b = scm_cons(S_SYNTAX_RULES, vptr(c));
+    } else {
+        b = scm_cons(S_DEFINE_SYNTAX, id_sym(id));
+    }
+    scope_bind(id_sym(id), as_stx(id)->scopes, b);
 }
+
+/* The identifier for sym at the top level of the global environment. */
+static val_t top_id(val_t sym, uint32_t src) { return mk(sym, g_user_set, src, NULL, false); }
+
+/* A top-level define-syntax. A top-level name is one name, whatever scopes
+ * it was written with (as the compiler's global definitions are), so the
+ * macro is bound with the top-level scopes. A core form's name keeps the
+ * form, as in the compiler, which reads the form before a global macro of
+ * that name. In a library or an (environment ...) nothing is bound: the old
+ * expander has the macro there (until 2d). */
+static void bind_top_macro(val_t id, val_t spec) {
+    if (top_set() != g_user_set) return;
+    val_t t = top_id(id_sym(id), as_stx(id)->src);
+    if (vis_fixnum(resolve(t))) return;
+    bind_macro(t, spec);
+}
+
+/* A top-level definition of a variable: a macro of that name is gone. */
+static void unbind_top_macro(val_t id) {
+    if (!is_id(id) || top_set() != g_user_set) return;
+    val_t b = resolve(top_id(id_sym(id), 0));
+    if (is_sr(b) || is_old_macro(b)) scope_bind(id_sym(id), g_user_set, id_sym(id));
+}
+
+/* id without the use-site scopes of the body owner: the name a definition
+ * there binds, seen by the whole body (Flatt, section 4). */
+static val_t unuse(val_t id, Scope *owner) {
+    if (!owner) return id;
+    Stx *s = as_stx(id);
+    ScopeSet *set = s->scopes;
+    for (const ScopeSet *p = s->scopes; p && p->n; p = p->rest)
+        if (p->sc->use_of == owner) set = sset_remove(set, p->sc);
+    return set == s->scopes ? id : mk(s->datum, set, s->src, NULL, false);
+}
+
+/* The expansion of v, a use of the syntax-rules macro m. owner: the body
+ * whose definitions drop the use-site scope, or NULL. */
+static val_t expand_use(val_t v, SrMacro *m, Scope *owner) {
+    Scope *intro = scope_new(), *use = scope_new();
+    use->use_of = owner;
+    val_t in = stx_scope(stx_scope(v, intro, false), use, false);
+    val_t out = V_VOID, exn = V_FALSE;
+    ExnHandler h;
+    SCM_PROTECT(h, out = sr_apply(m, in), exn = h.exn);
+    /* No rule matched (or the like): raised when the use runs, as the
+     * compiler does, so that a guard around the use catches it. */
+    if (exn != V_FALSE) return mk(compiler_deferred_raise(exn), g_top_set, src_of(v), NULL, false);
+    return stx_scope(out, intro, true);
+}
+
+/* A chain of macro uses each expanding to the next ends here: a macro that
+ * expands to itself would otherwise run until memory ran out. */
+#define MAX_EXPANSIONS 100000
+
+static void count_expansion(unsigned *n, val_t v) {
+    if (++*n <= MAX_EXPANSIONS) return;
+    val_t h = vis_pair(as_stx(v)->datum) ? vcar(as_stx(v)->datum) : V_FALSE;
+    if (vis_stx(h)) h = as_stx(h)->datum;
+    /* the code a deep expansion raised when it ran out of C stack (#510) */
+    scm_raise_code(EC_STACK_OVERFLOW, "%s: macro expansion does not end (%d expansions in a row)",
+              vis_symbol(h) ? sym_cstr(h) : "macro", MAX_EXPANSIONS);
+}
+
+/* The syntax-rules macro v is a use of, or NULL. */
+static SrMacro *macro_use(val_t v);
 
 /* As bind_local, but an identifier equal to one already bound in the same
  * list (*seen: (id . u) ...) gets the same symbol, so the compiler reports
@@ -540,6 +652,15 @@ static int core_of(val_t v) {
     if (!is_id(hs)) return -1;
     val_t b = resolve_head(hs);
     return vis_fixnum(b) ? (int)vunfix(b) : -1;
+}
+
+static SrMacro *macro_use(val_t v) {
+    if (!is_list_stx(v)) return NULL;
+    val_t h = vcar(as_stx(v)->datum);
+    val_t hs = vis_stx(h) ? h : child(h, as_stx(v), src_of(v));
+    if (!is_id(hs)) return NULL;
+    val_t b = resolve_head(hs);
+    return is_sr(b) ? sr_of(b) : NULL;
 }
 
 /* (formals body ...) of a lambda, a define's procedure form, or a named
@@ -891,34 +1012,35 @@ static val_t include_forms(val_t v, val_t items, bool fold) {
     return rev(r.forms);
 }
 
-/* Binds the names a definition introduces into a body. */
-static void bind_definition(val_t f, int core) {
+/* Binds the names a definition introduces into a body, without the body's
+ * use-site scopes (owner: the body, or NULL if no macro was used in it). */
+static void bind_definition(val_t f, int core, Scope *owner) {
     val_t t, items = stx_list(f, &t);
     if (!vis_nil(t) || list_len(items) < 2) return;
     val_t target = nth(items, 1);
     switch (core_forms[core].k) {
     case K_DEFINE:
-        if (is_id(target)) { bind_local(target); return; }
+        if (is_id(target)) { bind_local(unuse(target, owner)); return; }
         if (is_list_stx(target)) {
             val_t tt, ti = stx_list(target, &tt);
-            if (is_id(vcar(ti))) bind_local(vcar(ti));
+            if (is_id(vcar(ti))) bind_local(unuse(vcar(ti), owner));
         }
         return;
     case K_DEFINE_VALUES: {
         val_t seen = V_NIL;
-        if (is_id(target)) { bind_unique(target, &seen); return; }
+        if (is_id(target)) { bind_unique(unuse(target, owner), &seen); return; }
         if (!is_list_stx(target)) return;
         val_t tt, ti = stx_list(target, &tt);
-        for (val_t p = ti; vis_pair(p); p = vcdr(p)) if (is_id(vcar(p))) bind_unique(vcar(p), &seen);
-        if (is_id(tt)) bind_unique(tt, &seen);
+        for (val_t p = ti; vis_pair(p); p = vcdr(p)) if (is_id(vcar(p))) bind_unique(unuse(vcar(p), owner), &seen);
+        if (is_id(tt)) bind_unique(unuse(tt, owner), &seen);
         return;
     }
     case K_DEFINE_SYNTAX:
-        if (is_id(target)) bind_macro(target);
+        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE);
         return;
     case K_SYMBOLIC:
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
-            if (is_id(vcar(p))) bind_plain(vcar(p));
+            if (is_id(vcar(p))) bind_plain(unuse(vcar(p), owner));
         return;
     case K_DEFINE_RECORD_TYPE: {
         /* The names the compiler will define, R7RS or R6RS (where make-NAME,
@@ -930,7 +1052,7 @@ static void bind_definition(val_t f, int core) {
         bool raised = false;
         SCM_PROTECT(h, record_type_build_spec(vcdr(strip(f)), V_FALSE, &spec), raised = true);
         if (raised) return;
-        Stx *ts = as_stx(target);
+        Stx *ts = as_stx(unuse(target, owner));
         for (int i = 0; i < spec.count; i++)
             if (vis_symbol(spec.bindings[i].name))
                 bind_plain(mk(spec.bindings[i].name, ts->scopes, ts->src, NULL, false));
@@ -941,7 +1063,7 @@ static void bind_definition(val_t f, int core) {
             val_t tt, ti = stx_list(target, &tt);
             if (list_len(ti) == 2 && is_id(vcar(ti)) && vis_fixnum(resolve(vcar(ti))) &&
                 core_forms[vunfix(resolve(vcar(ti)))].k == K_QUOTE && is_id(nth(ti, 1)))
-                bind_plain(nth(ti, 1));
+                bind_plain(unuse(nth(ti, 1), owner));
         }
         return;
     default:
@@ -955,9 +1077,17 @@ static void bind_definition(val_t f, int core) {
 static val_t expand_body(val_t forms) {
     Scope *b = scope_new();
     val_t todo = list_scope(forms, b), flat = V_NIL;
+    bool used = false;   /* a macro was used here: definitions drop use-site scopes */
     while (vis_pair(todo)) {
         val_t f = vcar(todo);
         todo = vcdr(todo);
+        SrMacro *m;
+        unsigned steps = 0;
+        while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
+            count_expansion(&steps, f);
+            f = expand_use(f, m, b);
+            used = true;
+        }
         int core = core_of(f);
         if (core >= 0) {
             val_t t, items = stx_list(f, &t);
@@ -980,7 +1110,7 @@ static val_t expand_body(val_t forms) {
                     continue;
                 }
             }
-            bind_definition(f, core);
+            bind_definition(f, core, used ? b : NULL);
         }
         flat = scm_cons(f, flat);
     }
@@ -1140,9 +1270,12 @@ static val_t expand_core(val_t v, int core, val_t items) {
                                           expand_body(drop(items, 2)), src_of(spec)));
     }
 
-    case K_DEFINE_SYNTAX:   /* (define-syntax name transformer): the name is plain */
+    case K_DEFINE_SYNTAX:
+        /* (define-syntax name transformer): bound already (a body's first
+         * pass, or expand_top). The name is plain, and the compiler still
+         * gets the form: the old expander has the macro too, for uses it
+         * gets as data (the operands of an old-expander macro use). */
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
-        bind_macro(nth(items, 1));   /* at the top level, seen by later forms */
         return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(strip_transformer(nth(items, 2)), V_NIL)));
 
     case K_LET_SYNTAX: {
@@ -1160,7 +1293,9 @@ static val_t expand_core(val_t v, int core, val_t items) {
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
             if (!is_list_stx(vcar(p))) continue;
             val_t xt, xi = stx_list(vcar(p), &xt);
-            if (is_id(vcar(xi))) bind_macro(stx_scope(vcar(xi), sc, false));
+            if (is_id(vcar(xi)))
+                bind_macro(stx_scope(vcar(xi), sc, false),
+                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
         }
         Out o = { V_NIL };
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
@@ -1204,28 +1339,78 @@ static val_t expand_core(val_t v, int core, val_t items) {
 
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
-    Stx *s = as_stx(v);
-    val_t d = s->datum;
-    if (vis_symbol(d)) return var_of(v);
-    if (!vis_pair(d)) return strip(v);
-    val_t tail, items = stx_list(v, &tail);
-    val_t head = vcar(items);
-    if (is_id(head)) {
-        val_t b = resolve_head(head);
-        if (vis_fixnum(b)) {
-            if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
-            return expand_core(v, (int)vunfix(b), items);
+    unsigned steps = 0;
+    for (;;) {
+        Stx *s = as_stx(v);
+        val_t d = s->datum;
+        if (vis_symbol(d)) return var_of(v);
+        if (!vis_pair(d)) return strip(v);
+        val_t tail, items = stx_list(v, &tail);
+        val_t head = vcar(items);
+        if (is_id(head)) {
+            val_t b = resolve_head(head);
+            if (vis_fixnum(b)) {
+                if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
+                return expand_core(v, (int)vunfix(b), items);
+            }
+            if (is_sr(b)) {
+                count_expansion(&steps, v);
+                v = expand_use(v, sr_of(b), NULL);
+                continue;
+            }
+            /* a use of an old-expander macro: data to it, locals renamed */
+            if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
+                return strip_locals(v);
         }
-        /* a use of an old-expander macro: data to it, locals renamed */
-        if (vis_pair(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
-            return strip_locals(v);
+        if (!vis_nil(tail)) return strip(v);   /* a dotted call: the compiler's error */
+        return expand_exprs(items);
     }
-    if (!vis_nil(tail)) return strip(v);   /* a dotted call: the compiler's error */
-    return expand_exprs(items);
+}
+
+/* A top-level form: macro uses are expanded until it is a core form;
+ * begin, cond-expand and include splice, so a define-syntax in them is a
+ * top-level one; a define-syntax binds its macro for the later forms. */
+static val_t expand_top(val_t v) {
+    check_c_stack_depth("expand");
+    unsigned steps = 0;
+    SrMacro *m;
+    while ((m = macro_use(v)) != NULL) {
+        count_expansion(&steps, v);
+        v = expand_use(v, m, NULL);
+    }
+    int core = core_of(v);
+    if (core < 0) return expand_expr(v);
+    val_t tail, items = stx_list(v, &tail);
+    if (!vis_nil(tail)) return expand_expr(v);
+    Kind k = core_forms[core].k;
+    val_t parts = V_VOID;
+    if (k == K_BEGIN) parts = vcdr(items);
+    else if (k == K_COND_EXPAND) parts = cond_expand_pick(v, items);
+    else if (k == K_INCLUDE) parts = include_forms(v, items, *core_forms[core].sym == S_INCLUDE_CI);
+    if (parts != V_VOID) {
+        Out o = { V_NIL };
+        for (val_t p = parts; vis_pair(p); p = vcdr(p)) out_stx(&o, expand_top(vcar(p)), vcar(p));
+        return scm_cons_src(S_BEGIN, out_done(&o, V_NIL), src_of(v));
+    }
+    int n = list_len(items);
+    if (k == K_DEFINE_SYNTAX && n == 3 && is_id(nth(items, 1)))
+        bind_top_macro(nth(items, 1), nth(items, 2));
+    else if (k == K_DEFINE && n >= 2) {
+        val_t t = nth(items, 1);
+        if (is_list_stx(t)) { val_t tt; t = vcar(stx_list(t, &tt)); }
+        unbind_top_macro(t);
+    } else if (k == K_DEFINE_VALUES && n >= 2 && is_list_stx(nth(items, 1))) {
+        val_t tt, ti = stx_list(nth(items, 1), &tt);
+        for (; vis_pair(ti); ti = vcdr(ti)) unbind_top_macro(vcar(ti));
+        unbind_top_macro(tt);
+    } else if (k == K_DEFINE_VALUES && n >= 2) {
+        unbind_top_macro(nth(items, 1));
+    }
+    return expand_core(v, core, items);
 }
 
 val_t expand_toplevel(val_t f) {
     pthread_once(&g_once, init_core);
     uint32_t src = pair_src(f);
-    return expand_expr(stx_make(f, g_top_set, src));
+    return expand_top(stx_make(f, top_set(), src));
 }

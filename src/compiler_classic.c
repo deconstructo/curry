@@ -588,6 +588,25 @@ static val_t deferred_plain_data(val_t v, int depth) {
     }
     }
 }
+
+/* A failed macro expansion, deferred to run time, so that a guard around
+ * the use catches it: the form that raises exn. An error object cannot go
+ * into the constant pool as it is: the .scc cache cannot store one (it
+ * printed "constant of type 26 ... (not written)" and skipped the cache,
+ * issue #380). Its message, irritants, kind and code go as plain data and
+ * %raise-deferred-error rebuilds it. Any other raised value is quoted. */
+val_t compiler_deferred_raise(val_t exn_val) {
+    if (vis_error(exn_val)) {
+        ErrorObj *eo = as_err(exn_val);
+        val_t desc = scm_cons(eo->message,
+                       scm_cons(deferred_plain_data(eo->irritants, 0),
+                         scm_cons(eo->kind, scm_cons(eo->code, V_NIL))));
+        return kw_cons(sym_intern_cstr("%raise-deferred-error"),
+                       scm_cons(kw_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
+    }
+    return kw_cons(sym_intern_cstr("%raise"),   /* #526 */
+                   scm_cons(kw_cons(S_QUOTE, scm_cons(exn_val, V_NIL)), V_NIL));
+}
 /* Names of the local variables visible where a macro is being defined: those
  * of this function and of every enclosing one (reachable from here as
  * upvalues). A macro template may refer to them, and sr_is_protected must
@@ -3023,28 +3042,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         if (curry_timings_enabled)
             curry_timing_expand_ns += profiling_now_ns() - _expand_t0;
         if (exn_val != V_FALSE) {
-            /* Expansion failed -- defer the error to run time. An error
-             * object cannot go into the constant pool as it is: the .scc
-             * cache cannot store one (it printed "constant of type 26 ...
-             * (not written)" and skipped the cache, issue #380). Hand over
-             * its message, irritants, kind and code as plain data and let
-             * %raise-deferred-error rebuild it. Any other raised value is
-             * quoted as before. */
-            val_t raise_form;
-            if (vis_error(exn_val)) {
-                ErrorObj *eo = as_err(exn_val);
-                val_t desc = scm_cons(eo->message,
-                               scm_cons(deferred_plain_data(eo->irritants, 0),
-                                 scm_cons(eo->kind, scm_cons(eo->code, V_NIL))));
-                raise_form = kw_cons(sym_intern_cstr("%raise-deferred-error"),
-                               scm_cons(kw_cons(S_QUOTE, scm_cons(desc, V_NIL)), V_NIL));
-            } else {
-                raise_form = kw_cons(sym_intern_cstr("%raise"),   /* #526 */
-                               scm_cons(kw_cons(S_QUOTE,
-                                            scm_cons(exn_val, V_NIL)),
-                                        V_NIL));
-            }
-            compile(c, raise_form, tail, line);
+            compile(c, compiler_deferred_raise(exn_val), tail, line);
         } else {
             compile(c, expanded, tail, line);
         }
