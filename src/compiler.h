@@ -30,6 +30,8 @@ typedef struct Compiler Compiler;
 val_t compiler_compile(val_t expr);
 val_t compiler_compile_unexpanded(val_t expr);   /* without the new expander */
 bool  compiler_global_macro_p(val_t name);       /* an old-expander macro (expand.c) */
+/* The form that raises exn, a failed macro expansion, at run time. */
+val_t compiler_deferred_raise(val_t exn);
 bool  compiler_form_hidden(val_t name);          /* #557, for expand.c */
 void  compiler_note_form_defined(val_t name);    /* #557, for expand.c */
 

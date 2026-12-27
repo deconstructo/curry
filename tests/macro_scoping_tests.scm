@@ -260,9 +260,12 @@
 
 ;; 18. Code review: a name a macro use defines hides a global macro in the
 ;;     rest of the body, also after an expression; a record type's names do.
+;;     The name comes from the use: one the template wrote itself is seen
+;;     only by the template's own code (hygiene, decided 2026-12-27; see
+;;     the end of this file).
 (define-syntax g-m (syntax-rules () ((_) (define gx 'g))))
-(define-syntax def-g-m (syntax-rules () ((_) (define (g-m) 'proc))))
-(define (r18) (def-g-m) (display "") (g-m))
+(define-syntax def-g-m (syntax-rules () ((_ n) (define (n) 'proc))))
+(define (r18) (def-g-m g-m) (display "") (g-m))
 (check "macro-made define hides a global macro" (r18) 'proc)
 (define-syntax mk (syntax-rules () ((_ . a) (define zz 1))))
 (define (r19) (define-record-type p (mk a) p? (a pa)) (display "") (pa (mk 8)))
@@ -288,10 +291,11 @@
 
 ;; 20. Re-review: a define inside a (begin ...) a macro produced hides a
 ;;     global macro; an R6RS record type's clause keyword is not a name.
+;;     The name comes from the use, as in 18.
 (define x20 'global-x)
 (define-syntax foo20 (syntax-rules () ((_ n) (define n 'from-macro))))
-(define-syntax mkfoo20 (syntax-rules () ((_) (begin (define foo20 (lambda (a) a))))))
-(define (r20) (mkfoo20) (foo20 x20))
+(define-syntax mkfoo20 (syntax-rules () ((_ n) (begin (define n (lambda (a) a))))))
+(define (r20) (mkfoo20 foo20) (foo20 x20))
 (check "define inside a macro-made begin hides a global macro" (r20) 'global-x)
 (define-syntax fields (syntax-rules () ((_ n v) (define n v))))
 (define (r21)
@@ -309,6 +313,19 @@
                (interaction-environment)))
        'raised)
 
+
+;; 22. Hygiene of definitions in a body (decided 2026-12-27): a name the
+;;     template itself writes in a define is seen only by the template's
+;;     code. The body's own hid is the global one. The old expander lets the
+;;     template's define capture it.
+(define hid 'global)
+(define-syntax def-hid (syntax-rules () ((_) (begin (define hid 'template) (set! hid-seen hid)))))
+(define hid-seen #f)
+(define (r22) (def-hid) (list hid hid-seen))
+(check "a name a template defines in a body is the template's own" (r22)
+       (if (equal? (get-environment-variable "CURRY_EXPANDER") "new")
+           '(global template)
+           '(template template)))
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

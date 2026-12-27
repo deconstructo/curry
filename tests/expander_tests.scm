@@ -1,5 +1,5 @@
-;;; The new expander, piece 2a (docs/thoughts/expander-design-2026-12-27.md):
-;;; core forms, bodies and the renaming of locals. Registered twice in
+;;; The new expander, pieces 2a and 2b (docs/thoughts/expander-design-2026-12-27.md):
+;;; core forms, bodies, the renaming of locals, and syntax-rules. Registered twice in
 ;;; tests/CMakeLists.txt: `expander` (the old expander, the reference) and
 ;;; `expander_new` (CURRY_EXPANDER=new). Every check must hold under both.
 
@@ -132,20 +132,128 @@
 (check "nested quasiquote, unquote at the inner level"
        (let ((y 5)) `(a `(b ,(c ,y) ,z))) '(a `(b ,(c 5) ,z)))
 
-;; ---- known gap until piece 2b (decided 2026-12-27) -------------------------
-;; An old-expander macro gets its operands with enclosing locals already
-;; renamed, so a quote or a datum the macro makes of one holds the renamed
-;; symbol. Under the new expander these give the wrong answer until 2b runs
-;; syntax-rules itself; 2b must make them pass and drop the condition.
+;; ---- operands a macro quotes or takes as data (the gap of 2a) -------------
+;; 2a renamed the enclosing locals in an old-expander macro's operands, so a
+;; quote or a datum the macro made of one held the renamed symbol. 2b runs
+;; syntax-rules itself, and an operand under a quote is data.
 (define-syntax field-of (syntax-rules () ((_ n) (cons 'n n))))
 (define-syntax pass-through (syntax-rules () ((_ e) e)))
-(define gap-1 (let ((age 3)) (eq? (car (field-of age)) 'age)))
-(define gap-2 (let ((a 1)) (pass-through (case 'a ((a) 'yes) (else 'no)))))
-(define gap-3 (let ((a 1)) (eq? (car (pass-through `(a ,a))) 'a)))
-(if new-expander?
-    (check "known gap (2b): all three still wrong" (list gap-1 gap-2 gap-3) '(#f no #f))
-    (check "quoted operand, case datum, quasiquote in a macro use"
-           (list gap-1 gap-2 gap-3) '(#t yes #t)))
+(check "a macro quotes a local operand" (let ((age 3)) (eq? (car (field-of age)) 'age)) #t)
+(check "a case datum in an operand" (let ((a 1)) (pass-through (case 'a ((a) 'yes) (else 'no)))) 'yes)
+(check "a quasiquote template in an operand" (let ((a 1)) (eq? (car (pass-through `(a ,a))) 'a)) #t)
+
+;; ---- syntax-rules in the new expander (piece 2b) ---------------------------
+(define-syntax my-or
+  (syntax-rules () ((_) #f) ((_ e) e) ((_ e r ...) (let ((t e)) (if t t (my-or r ...))))))
+(check "a binder the template introduces does not capture" (let ((t 5)) (my-or #f t)) 5)
+(define-syntax swap!
+  (syntax-rules () ((_ a b) (let ((tmp a)) (set! a b) (set! b tmp)))))
+(check "swap! of a variable named tmp" (let ((tmp 1) (y 2)) (swap! tmp y) (list tmp y)) '(2 1))
+(define-syntax nest (syntax-rules () ((_ (a b ...) ...) '((a b ...) ...))))
+(check "nested ellipses" (nest (1 10 20) (2 30)) '((1 10 20) (2 30)))
+(define-syntax last-first (syntax-rules () ((_ a ... z) '(z a ...))))
+(check "a pattern element after the ellipsis" (last-first 1 2 3 4) '(4 1 2 3))
+(define-syntax dotted (syntax-rules () ((_ a . r) '(a r))))
+(check "a dotted pattern" (dotted 1 2 3) '(1 (2 3)))
+(define-syntax ell-dot (syntax-rules () ((_ a ... . r) '((a ...) r))))
+(check "an ellipsis then a dotted tail" (ell-dot 1 2 . 3) '((1 2) 3))
+(define-syntax vec-pat (syntax-rules () ((_ #(a ...)) (list a ...))))
+(check "a vector pattern" (vec-pat #(1 2 3)) '(1 2 3))
+(define-syntax escaped (syntax-rules () ((_ a) '(a (... ...)))))
+(check "an escaped ellipsis" (escaped 1) '(1 ...))
+(define-syntax own-ellipsis (syntax-rules ::: () ((_ a :::) '(a ::: ...))))
+(check "a custom ellipsis" (own-ellipsis 1 2) '(1 2 ...))
+(define-syntax pairs-with (syntax-rules () ((_ k (v ...)) '((k v) ...))))
+(check "a depth-0 variable under an ellipsis repeats" (pairs-with x (1 2)) '((x 1) (x 2)))
+(define-syntax under (syntax-rules (_) ((_ _) 'literal) ((_ x) 'other)))
+(check "_ listed as a literal" (list (under _) (under 3)) '(literal other))
+(define-syntax my-if (syntax-rules (then else)
+  ((_ c then t else e) (if c t e))))
+(check "literals" (my-if #f then 1 else 2) 2)
+(define (body-macros)
+  (define-syntax def5 (syntax-rules () ((_ n) (define n 5))))
+  (def5 q)
+  (+ q 1))
+(check "a macro in a body defines a use-site name" (body-macros) 6)
+(define-syntax def-top (syntax-rules () ((_ n) (define n 7))))
+(def-top top-seven)
+(check "a macro at the top level defines a use-site name" top-seven 7)
+(define (later-macro) (define (f) (twice 3)) (define-syntax twice (syntax-rules () ((_ e) (* 2 e)))) (f))
+(check "a body macro used before its definition in the text" (later-macro) 6)
+(define-syntax gen-macro
+  (syntax-rules () ((_ name val) (define-syntax name (syntax-rules () ((_) val))))))
+(gen-macro answer 42)
+(check "a macro that defines a macro" (answer) 42)
+(check "letrec-syntax with a recursive macro"
+       (letrec-syntax ((cnt (syntax-rules () ((_) 0) ((_ x . r) (+ 1 (cnt . r)))))) (cnt a b c)) 3)
+(define (ends-with? s tail)
+  (and (>= (string-length s) (string-length tail))
+       (string=? (substring s (- (string-length s) (string-length tail)) (string-length s)) tail)))
+(check "no rule matches"
+       (guard (e (#t (ends-with? (error-object-message e) "syntax-rules: no matching pattern for my-if")))
+         (eval '(my-if 1 2) (interaction-environment)))
+       #t)
+(define-syntax forever (syntax-rules () ((_) (forever))))
+(check "a macro that expands to itself raises"
+       (guard (e (#t 'raised)) (eval '(forever) (interaction-environment)) 'ended) 'raised)
+
+;; ---- review of 2b: a top-level macro the compiler has replaced ------------
+(define-syntax pt7? (syntax-rules () ((_ x) 'macro)))
+(define-record-type pt7 (mk-pt7) pt7?)
+(check "a record type replaces a top-level macro" (pt7? (mk-pt7)) #t)
+(define-syntax baz7 (syntax-rules () ((_ x) 'macro)))
+(define-values (baz7) (values (lambda (x) 'proc)))
+(check "define-values replaces a top-level macro" (baz7 1) 'proc)
+(define-syntax ev7 (syntax-rules () ((_ x) 'macro)))
+(eval '(define (ev7 x) 'proc) (interaction-environment))
+(check "a define by eval replaces a top-level macro" (eval '(ev7 1) (interaction-environment)) 'proc)
+
+;; ---- security review of 2b: costs that must stay linear ------------------------
+(define-syntax splice-self (syntax-rules () ((_) (begin (splice-self)))))
+(check "a body macro that splices itself raises"
+       (guard (e (#t 'raised)) (eval '(define (f-splice) (splice-self)) (interaction-environment)) 'ended)
+       'raised)
+(define-syntax rv8 (syntax-rules () ((_ () acc) 'acc) ((_ (x . r) acc) (rv8 r (x . acc)))))
+(check "a macro that walks a list one element a step"
+       (length (eval `(rv8 ,(make-list 5000 'a) ()) (interaction-environment))) 5000)
+
+;; ---- re-review of 2b ------------------------------------------------------
+(define-syntax cnt9 (syntax-rules () ((_) 0) ((_ x . r) (+ 1 (cnt9 . r)))))
+
+;; What the old expander gets wrong: a use-site binder does not capture a
+;; name the template introduces (as Racket and Chez); a literal bound
+;; locally at the use is not the literal; a free name in a vector template
+;; is not renamed; x ... ... flattens; #863; a variable used under its own
+;; ellipsis inside a repeated part goes with that ellipsis (R7RS 4.3.2).
+(define outer-x 'outer)
+(define-syntax bind-it (syntax-rules () ((_ id) (let ((id 'inner)) outer-x))))
+(define-syntax lit-else (syntax-rules (else) ((_ else) 'literal) ((_ x) 'other)))
+(define-syntax vec-tmpl (syntax-rules () ((_ a ...) #(a ... end))))
+(define-syntax flat (syntax-rules () ((_ (a ...) ...) '(a ... ...))))
+(define-syntax all-get (syntax-rules () ((_ (name ...) (val ...)) '((name val ...) ...))))
+(define-syntax inner-own (syntax-rules () ((_ (a ...) (b ...)) '((a b ...) ...))))
+(define-syntax nested-quote (syntax-rules () ((_) (let-syntax ((m (syntax-rules () ((_ k) 'k)))) (m k)))))
+(when new-expander?
+  (check "a use-site binder does not capture a template name" (bind-it outer-x) 'outer)
+  (check "a literal bound at the use is not the literal" (let ((else 1)) (lit-else else)) 'other)
+  (check "a vector template" (vec-tmpl 1 2) #(1 2 end))
+  (check "x ... ... flattens" (flat (1 2) (3)) '(1 2 3))
+  (check "a quoted name in a nested template (#863)" (nested-quote) 'k)
+  ;; the old expander's C stack runs out at this depth
+  (check "a macro walking its operands in expression position"
+         (eval `(cnt9 ,@(make-list 3000 'a)) (interaction-environment)) 3000)
+  (check "a variable goes with its own, inner ellipsis" (all-get (a b) (1 2)) '((a 1 2) (b 1 2)))
+  (check "a variable under more ellipses than in its pattern raises"
+         (guard (e (#t 'raised))
+           (eval '(let-syntax ((t10 (syntax-rules () ((_ a (b ...)) '((a b ...) ...))))) (t10 1 (2 3)))
+                 (interaction-environment)))
+         'raised)
+  (check "x ... ... with x at depth 1 raises"
+         (guard (e (#t 'raised))
+           (eval '(let-syntax ((a1 (syntax-rules () ((_ x ...) '(x ... ...))))) (a1 1 2))
+                 (interaction-environment)))
+         'raised)
+  (check "inner ellipsis, lengths differ" (inner-own (1 2) (x y z)) '((1 x y z) (2 x y z))))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
