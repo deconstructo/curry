@@ -2079,7 +2079,7 @@ val_t type_of_val(val_t v) {
         [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
         [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
         [T_TYPEDVEC] = "typed-vector",
-        [T_SYNTAX_OBJ] = "syntax-object", [T_STX] = "syntax",
+        [T_SYNTAX_OBJ] = "syntax-object", [T_STX] = "syntax-object",
     };
     uint32_t t = vtype(v);
     const char *nm = (t < sizeof(names)/sizeof(names[0]) && names[t]) ? names[t] : "unknown";

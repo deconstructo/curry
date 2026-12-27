@@ -31,7 +31,12 @@ Scope *scope_new(void) {
     sc->buckets = NULL;
     sc->cap = sc->n = 0;
     sc->use_of = NULL;
+    sc->binder = false;
     return sc;
+}
+
+uint64_t scope_next_id(void) {
+    return atomic_load_explicit(&scope_counter, memory_order_relaxed) + 1;
 }
 
 /* ---- Scope sets ----

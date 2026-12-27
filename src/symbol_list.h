@@ -31,6 +31,8 @@ SYM(S_LET_STAR_VALUES,    "let*-values")
 SYM(S_LET_SYNTAX,         "let-syntax")
 SYM(S_LETREC_SYNTAX,      "letrec-syntax")
 SYM(S_SYNTAX_RULES,       "syntax-rules")
+SYM(S_SYNTAX_CASE,        "syntax-case")
+SYM(S_WITH_SYNTAX,        "with-syntax")
 
 /* Conditionals */
 SYM(S_AND,                "and")

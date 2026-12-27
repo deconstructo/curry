@@ -291,11 +291,22 @@ typedef struct {
     uint8_t  *inner;   /* per variable: its fewest ellipses in that round */
     int32_t  *found;   /* the variables that round saw */
     uint32_t  round, nfound;
+    /* syntax-case (#'): a variable is an identifier that resolves to a
+     * pattern variable's binding, one of binds[0..nvars); NULL for
+     * syntax-rules, where it is bound-identifier=? to one of ids. */
+    const val_t *binds;
+    val_t      (*pvar)(val_t id);
 } TCtx;
 
 /* The variable the identifier t is (bound-identifier=?), or -1. The last of
  * equal ones wins, as in the old expander. */
 static int32_t find_var(const TCtx *cx, val_t t) {
+    if (cx->binds) {
+        val_t b = cx->pvar(t);
+        if (b == V_FALSE) return -1;
+        for (uint32_t i = 0; i < cx->nvars; i++) if (cx->binds[i] == b) return (int32_t)i;
+        return -1;
+    }
     Stx *s = as_stx(t);
     for (uint32_t i = cx->nvars; i-- > 0; ) {
         Stx *v = as_stx(cx->ids[i]);
@@ -418,6 +429,7 @@ typedef struct {
     const Rule *rule;
     val_t       use;
     uint32_t    src;   /* the use's: what the template builds is sourced there */
+    const char *who;   /* for errors: syntax-rules or syntax */
 } Inst;
 
 static val_t tinst(const Inst *in, const TNode *n, val_t *vals, uint8_t *rd);
@@ -435,7 +447,7 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, bool sub, val_t *va
         uint32_t len = list_len(vals[v]);
         if (drv0 < 0) { drv0 = v; reps = len; }
         else if (len != reps)
-            scm_raise(V_FALSE, "syntax-rules: the pattern variables %s and %s under one ellipsis matched %u and %u items",
+            scm_raise(V_FALSE, "%s: the pattern variables %s and %s under one ellipsis matched %u and %u items", in->who,
                       sym_cstr(as_stx(in->rule->ids[drv0])->datum), sym_cstr(as_stx(in->rule->ids[v])->datum),
                       reps, len);
     }
@@ -445,7 +457,7 @@ static void tell(const Inst *in, const TNode *n, uint32_t k, bool sub, val_t *va
          * With no variable at all, nothing, as in the old expander. */
         for (uint32_t j = 0; j < n->nvars; j++)
             if (sub || rd[n->vars[j]] > 0)
-                scm_raise(V_FALSE, "syntax-rules: the pattern variable %s is used under more ellipses than in its pattern",
+                scm_raise(V_FALSE, "%s: the pattern variable %s is used under more ellipses than in its pattern", in->who,
                           sym_cstr(as_stx(in->rule->ids[n->vars[j]])->datum));
         return;
     }
@@ -479,7 +491,7 @@ static val_t tinst(const Inst *in, const TNode *n, val_t *vals, uint8_t *rd) {
         return n->stx;
     case T_VAR:
         if (rd[n->var] > 0)
-            scm_raise(V_FALSE, "syntax-rules: the pattern variable %s is used without its ellipsis",
+            scm_raise(V_FALSE, "%s: the pattern variable %s is used without its ellipsis", in->who,
                       sym_cstr(as_stx(n->stx)->datum));
         return vals[n->var];
     case T_LIST:
@@ -539,7 +551,7 @@ static bool rule_comp(Rule *r, val_t rs, val_t ell, val_t lits) {
     uint32_t nv1 = r->nvars ? r->nvars : 1;
     TCtx tc = { ell, r->ids, r->nvars, false,
                 (uint32_t *)gc_alloc_atomic(nv1 * sizeof(uint32_t)), (uint8_t *)gc_alloc_atomic(nv1),
-                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0 };
+                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, NULL, NULL };
     memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
     r->tmpl = tcomp(&tc, tmpl, false);
     return !tc.bad;
@@ -596,10 +608,140 @@ val_t sr_apply(SrMacro *m, val_t use) {
         if (r->pat->ell < 0 ? !mwalk(r->pat, use, 1, vals) : !mseq(r->pat, args, tail, use, vals)) continue;
         uint8_t *rd = (uint8_t *)gc_alloc_atomic(r->nvars ? r->nvars : 1);
         memcpy(rd, r->depth, r->nvars);
-        Inst in = { r, use, as_stx(use)->src };
+        Inst in = { r, use, as_stx(use)->src, "syntax-rules" };
         return tinst(&in, r->tmpl, vals, rd);
     }
     if (vis_symbol(m->name))
         scm_raise(V_FALSE, "syntax-rules: no matching pattern for %s", sym_cstr(m->name));
     scm_raise(V_FALSE, "syntax-rules: no matching pattern");
 }
+
+/* ---- syntax-case (piece 2c) ---------------------------------------------- */
+
+struct ScPattern {
+    PNode   *pat;
+    uint32_t nvars;
+    val_t   *ids;
+    uint8_t *depth;
+};
+
+ScPattern *sc_pattern(val_t pat, val_t lits) {
+    compiler_check_finite_datum(ex_strip(pat), "syntax-case");
+    PCtx pc = { S_REST, lits, V_NIL, V_NIL, 0, false };
+    if (memq_(lits, S_REST)) pc.ell = V_FALSE;
+    ScPattern *p = CURRY_NEW(ScPattern);
+    p->pat = pcomp(&pc, pat, 0);
+    if (pc.bad) return NULL;
+    p->nvars = pc.nvars;
+    p->ids = list_to_array_rev(pc.ids, pc.nvars);
+    p->depth = (uint8_t *)gc_alloc_atomic(pc.nvars ? pc.nvars : 1);
+    val_t dl = pc.depths;
+    for (uint32_t i = pc.nvars; i-- > 0; dl = vcdr(dl)) {
+        intptr_t dep = vunfix(vcar(dl));
+        if (dep > 255) return NULL;
+        p->depth[i] = (uint8_t)dep;
+    }
+    return p;
+}
+
+uint32_t sc_pattern_nvars(const ScPattern *p) { return p->nvars; }
+val_t    sc_pattern_id(const ScPattern *p, uint32_t i) { return p->ids[i]; }
+uint32_t sc_pattern_depth(const ScPattern *p, uint32_t i) { return p->depth[i]; }
+
+val_t sc_match(const ScPattern *p, val_t input) {
+    val_t *vals = (val_t *)gc_alloc((p->nvars ? p->nvars : 1) * sizeof(val_t));
+    if (!pmatch(p->pat, input, vals)) return V_FALSE;
+    val_t r = V_NIL;
+    /* left as syntax: a pattern variable is only seen through a template,
+     * and sc_build unwraps what it builds */
+    for (uint32_t i = p->nvars; i-- > 0; ) r = scm_cons(vals[i], r);
+    return r;
+}
+
+struct ScTemplate {
+    TNode   *t;
+    Rule     r;        /* nvars, depth, ids (for errors) */
+    val_t   *binds;    /* per variable: its pattern variable's binding */
+};
+
+/* The distinct pattern variables t refers to, into *acc (newest first) as
+ * (binding . the first identifier naming it). */
+static void sc_scan(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n) {
+    check_c_stack_depth("syntax");
+    val_t d = as_stx(t)->datum;
+    if (vis_symbol(d)) {
+        val_t b = pvar(t);
+        if (b == V_FALSE) return;
+        for (val_t p = *acc; vis_pair(p); p = vcdr(p)) if (vcar(vcar(p)) == b) return;
+        *acc = scm_cons(scm_cons(b, t), *acc);
+        ++*n;
+        return;
+    }
+    if (vis_pair(d)) {
+        val_t tail, items = ex_stx_list(t, &tail);
+        for (; vis_pair(items); items = vcdr(items)) sc_scan(vcar(items), pvar, acc, n);
+        if (!vis_nil(tail)) sc_scan(tail, pvar, acc, n);
+        return;
+    }
+    if (vis_vector(d))
+        for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan(vcar(it), pvar, acc, n);
+}
+
+static void sc_prune(TNode *n);
+
+ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding)) {
+    compiler_check_finite_datum(ex_strip(tmpl), "syntax");
+    val_t acc = V_NIL;
+    uint32_t n = 0;
+    sc_scan(tmpl, pvar, &acc, &n);
+    ScTemplate *st = CURRY_NEW(ScTemplate);
+    st->binds = (val_t *)gc_alloc((n ? n : 1) * sizeof(val_t));
+    st->r.nvars = n;
+    st->r.depth = (uint8_t *)gc_alloc_atomic(n ? n : 1);
+    st->r.ids = (val_t *)gc_alloc((n ? n : 1) * sizeof(val_t));
+    for (uint32_t i = n; i-- > 0; acc = vcdr(acc)) {
+        st->binds[i] = vcar(vcar(acc));
+        st->r.ids[i] = vcdr(vcar(acc));
+        uint32_t dep = depth_of(st->binds[i]);
+        st->r.depth[i] = (uint8_t)(dep > 255 ? 255 : dep);
+    }
+    uint32_t nv1 = n ? n : 1;
+    TCtx tc = { S_REST, st->r.ids, n, false,
+                (uint32_t *)gc_alloc_atomic(nv1 * sizeof(uint32_t)), (uint8_t *)gc_alloc_atomic(nv1),
+                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, st->binds, pvar };
+    memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
+    st->t = tcomp(&tc, tmpl, false);
+    if (tc.bad) return NULL;
+    sc_prune(st->t);
+    return st;
+}
+
+/* The template's constants pruned (ex_prune), once, when it is compiled. */
+static void sc_prune(TNode *n) {
+    if (n->k == T_CONST) { n->stx = ex_prune(n->stx); return; }
+    for (uint32_t i = 0; i < n->n; i++) sc_prune(n->item[i]);
+    if (n->tail) sc_prune(n->tail);
+}
+
+uint32_t sc_template_nvars(const ScTemplate *t) { return t->r.nvars; }
+val_t    sc_template_bind(const ScTemplate *t, uint32_t i) { return t->binds[i]; }
+val_t    sc_template_const(const ScTemplate *t) { return t->t->k == T_CONST ? t->t->stx : V_VOID; }
+
+static val_t sc_build_raw(const ScTemplate *t, int nvals, const val_t *vals) {
+    uint32_t nv = t->r.nvars;
+    if ((uint32_t)nvals != nv) scm_raise(V_FALSE, "syntax: internal error: %d values for %u variables", nvals, nv);
+    val_t *v = (val_t *)gc_alloc((nv ? nv : 1) * sizeof(val_t));
+    for (uint32_t i = 0; i < nv; i++) {
+        v[i] = vals[i];
+        if (t->r.depth[i] > 0 && !vis_nil(v[i]) && !vis_pair(v[i]))
+            scm_raise(V_FALSE, "syntax: a pattern variable with an ellipsis holds no list");
+    }
+    uint8_t *rd = (uint8_t *)gc_alloc_atomic(nv ? nv : 1);
+    memcpy(rd, t->r.depth, nv);
+    Inst in = { &t->r, V_FALSE, vis_stx(t->t->stx) ? as_stx(t->t->stx)->src : 0, "syntax" };
+    return tinst(&in, t->t, v, rd);
+}
+
+/* The template built: as syntax (sc_build_stx), or unwrapped (sc_build). */
+val_t sc_build_stx(const ScTemplate *t, int nvals, const val_t *vals) { return sc_build_raw(t, nvals, vals); }
+val_t sc_build(const ScTemplate *t, int nvals, const val_t *vals) { return ex_unwrap(sc_build_raw(t, nvals, vals)); }

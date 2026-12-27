@@ -345,6 +345,15 @@ static int const_kind(val_t v) {
         case T_BYTEVECTOR:  return CTAG_BYTEVEC;
         case T_RECORD_TYPE: return CTAG_RECORD_TYPE;
         case T_CHUNK:       return CTAG_CHUNK;
+        case T_STX:
+        case T_CPTR:
+        case T_PRIMITIVE:
+            /* The new expander's syntax-case output (2c) quotes syntax
+             * objects, its compiled patterns and templates, and the
+             * procedures that use them. Such a unit runs from source, as
+             * one with an uninterned symbol does (until 2d writes syntax). */
+            scc_saw_uninterned = true;
+            return -1;
         default:
             /* Every other heap type (Closure, Primitive, Continuation, ...)
              * has no serializable representation and must never reach here
@@ -369,6 +378,7 @@ static int const_kind(val_t v) {
 
 static bool write_const_body(FILE *f, val_t v) {
     int kind = const_kind(v);
+    if (kind < 0) return false;   /* not written: the script runs from source */
     if (!wb(f, (uint8_t)kind)) return false;
     switch (kind) {
     case CTAG_IMM:

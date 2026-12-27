@@ -220,6 +220,129 @@
 ;; ---- re-review of 2b ------------------------------------------------------
 (define-syntax cnt9 (syntax-rules () ((_) 0) ((_ x . r) (+ 1 (cnt9 . r)))))
 
+;; ---- 2c: syntax-case --------------------------------------------------------
+(define-syntax sc-or2
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ a b) #'(let ((t a)) (if t t b))))))
+(check "syntax-case: a template's binder is hygienic" (let ((t 5)) (sc-or2 #f t)) 5)
+(define-syntax sc-fender
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ n) (number? (syntax->datum #'n)) #''number)
+      ((_ n) #''other))))
+(check "syntax-case: a fender" (list (sc-fender 1) (sc-fender x)) '(number other))
+(define-syntax sc-lit
+  (lambda (stx)
+    (syntax-case stx (=>)
+      ((_ a => b) #'(b a))
+      ((_ a) #'a))))
+(check "syntax-case: a literal" (list (sc-lit 4 => -) (sc-lit 4)) '(-4 4))
+(define-syntax sc-ell
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ (k v) ...) #'(list (cons 'k v) ...)))))
+(check "syntax-case: an ellipsis" (sc-ell (a 1) (b 2)) '((a . 1) (b . 2)))
+(define-syntax sc-nested
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ x y)
+       (syntax-case #'y ()
+         ((a b) #'(list x a b)))))))
+(check "syntax-case: an outer pattern variable in an inner template" (sc-nested 1 (2 3)) '(1 2 3))
+(define-syntax sc-ws
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ a b)
+       (with-syntax ((sum #'(+ a b)) ((x ...) #'(a b)))
+         #'(list sum x ...))))))
+(check "with-syntax" (sc-ws 1 2) '(3 1 2))
+(define-syntax sc-qs
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ a ...)
+       #`(list #,(length #'(a ...)) a ... #,@(map (lambda (x) #`(- #,x)) #'(a ...)))))))
+(check "quasisyntax with unsyntax and unsyntax-splicing" (sc-qs 1 2) '(2 1 2 -1 -2))
+(define-syntax sc-gen
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ v ...)
+       (with-syntax (((t ...) (generate-temporaries #'(v ...))))
+         #'(let ((t v) ...) (list t ...)))))))
+(check "generate-temporaries" (sc-gen 1 2 3) '(1 2 3))
+(define-syntax sc-unhyg
+  (lambda (stx)
+    (syntax-case stx ()
+      ((k e) (with-syntax ((it (datum->syntax #'k 'it))) #'(let ((it e)) it))))))
+(check "datum->syntax: a name the caller sees" (sc-unhyg 7) 7)
+(define-syntax sc-ids
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ a b) #`(list #,(free-identifier=? #'a #'b) #,(bound-identifier=? #'a #'b))))))
+(check "free- and bound-identifier=?" (list (sc-ids car car) (sc-ids car cdr)) '((#t #t) (#f #f)))
+(define-syntax sc-cdr (lambda (x) (list 'quote (cdr x))))
+(check "a transformer that takes its input apart with cdr" (sc-cdr 1 2) '(1 2))
+(define (sc-local)
+  (define y 'local)
+  (define-syntax get-y (lambda (stx) #'y))
+  (get-y))
+(check "syntax-case at run time" (syntax-case '(1 (2 3)) () ((a (b c)) (syntax->datum #'(c b a)))) '(3 2 1))
+(check "syntax-case: no matching clause is caught"
+       (guard (e (#t 'raised)) (syntax-case 5 () ((a b) 1))) 'raised)
+
+(define sc-circ (list 1 2))
+(set-cdr! (cdr sc-circ) sc-circ)
+(check "syntax->datum of a circular list returns it" (eq? (syntax->datum sc-circ) sc-circ) #t)
+(when new-expander?   ; the old expander keeps such data as it is
+  (check "syntax-case: a circular list before a syntax object is refused"
+         (guard (e (#t 'raised)) (syntax-case (list sc-circ #'a) () ((x y) #'(x y)))) 'raised)
+  ;; datum->syntax and syntax->datum give copies: a list user code holds
+  ;; cannot be made into a cycle through a syntax object (the old expander
+  ;; loops for ever on the first)
+  (check "datum->syntax copies its list"
+         (let* ((d (list 1 2)) (s (datum->syntax #'z d)))
+           (set-cdr! (cdr d) s)
+           (syntax-case s () ((a ...) (length (syntax->datum #'(a ...))))))
+         2)
+  (check "syntax->datum gives a copy"
+         (let* ((s (datum->syntax #'z (list 1 2))) (d (syntax->datum s)))
+           (set-cdr! (cdr d) s)
+           (syntax->datum s))
+         '(1 2))
+  (check "syntax->datum keeps shared structure shared"
+         (let* ((t (list 1)) (d (syntax->datum (datum->syntax #'z (list t t))))) (eq? (car d) (cadr d)))
+         #t))
+(check "generate-temporaries of a circular list raises"
+       (guard (e (#t 'raised)) (generate-temporaries sc-circ)) 'raised)
+
+;; A procedural macro made by a syntax-case template, in a body or a
+;; let-syntax, is a macro of the expander that made it.
+(define sc-vv 7)
+(define-syntax sc-mk-get
+  (lambda (x) (syntax-case x () ((_) #'(let () (define-syntax get (lambda (y) #'sc-vv)) (get))))))
+(check "a template defines a procedural macro in a body" (sc-mk-get) 7)
+(define-syntax sc-mk-let-get
+  (lambda (x) (syntax-case x () ((_ e) #'(let ((v e)) (let-syntax ((get (lambda (y) (syntax-case y () ((_) #'(+ v 0)))))) (get)))))))
+(when new-expander?   ; the old expander renames v and finds it unbound
+  (check "a template defines a procedural macro in a let-syntax" (sc-mk-let-get 5) 5))
+;; shared and circular data at run time take time in proportion to their size
+(define (sc-dag n) (if (= n 0) '(x) (let ((s (sc-dag (- n 1)))) (list s s))))
+(check "syntax-case on shared structure" (syntax-case (sc-dag 40) () (a (begin #'a 'built))) 'built)
+(define sc-circ2 (list 1 2))
+(set-cdr! (cdr sc-circ2) sc-circ2)
+(check "syntax-case on a circular list with no syntax in it" (syntax-case (vector sc-circ2) () (#(a) (car #'a))) 1)
+(check "syntax->datum on shared structure"
+       (pair? (syntax->datum (datum->syntax #'here (sc-dag 40)))) #t)
+(when new-expander?   ; the old expander unfolds the sharing (exponential)
+  (check "syntax->datum on shared structure with identifiers"
+         (let ((r (syntax->datum (let loop ((n 40)) (if (= n 0) (list #'foo) (let ((s (loop (- n 1)))) (list s s)))))))
+           (eq? (car r) (cadr r)))
+         #t))
+(define sc-k (list 1))
+(set-car! sc-k sc-k)
+(check "a cycle through a car keeps its shape"
+       (syntax-case (vector sc-k) () (#(a) (let ((l #'a)) (eq? l (car l))))) #t)
+
 ;; What the old expander gets wrong: a use-site binder does not capture a
 ;; name the template introduces (as Racket and Chez); a literal bound
 ;; locally at the use is not the literal; a free name in a vector template
@@ -233,8 +356,23 @@
 (define-syntax all-get (syntax-rules () ((_ (name ...) (val ...)) '((name val ...) ...))))
 (define-syntax inner-own (syntax-rules () ((_ (a ...) (b ...)) '((a b ...) ...))))
 (define-syntax nested-quote (syntax-rules () ((_) (let-syntax ((m (syntax-rules () ((_ k) 'k)))) (m k)))))
+(define-syntax sc-swap!
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ a b) #'(let ((tmp a)) (set! a b) (set! b tmp))))))
+(define-syntax sc-raw (lambda (stx) (syntax-case stx () ((_ a) (list 'list ''raw #'a)))))
+(define-syntax sc-mk-f
+  (lambda (stx)
+    (syntax-case stx ()
+      ((_ v) #`(let ((f (lambda () v))) #,(if #t #'(f) #'0))))))
 (when new-expander?
   (check "a use-site binder does not capture a template name" (bind-it outer-x) 'outer)
+  (check "syntax-case: swap! with a variable named tmp"
+         (let ((tmp 1) (y 2)) (sc-swap! tmp y) (list tmp y)) '(2 1))
+  (check "a symbol a transformer made means what it means where the macro is (2c, A)"
+         (let ((list vector)) (sc-raw 1)) '(raw 1))
+  (check "a binder from one template, its reference from another" (sc-mk-f 9) 9)
+  (check "a body macro's template names the body's variable" (sc-local) 'local)
   (check "a literal bound at the use is not the literal" (let ((else 1)) (lit-else else)) 'other)
   (check "a vector template" (vec-tmpl 1 2) #(1 2 end))
   (check "x ... ... flattens" (flat (1 2) (3)) '(1 2 3))
