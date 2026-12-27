@@ -2866,13 +2866,51 @@ static val_t prim_procedure_arity(int ac, val_t *av, void *ud) {
     return V_FALSE;
 }
 
+/* A parameter as the source named it: the new expander renames locals to
+ * uninterned symbols (SYM_RENAMED) that print as their source names. */
+static val_t source_name_of(val_t s) {
+    if (vis_symbol(s) && (as_sym(s)->hdr.flags & SYM_RENAMED))
+        return sym_intern(as_sym(s)->data, as_sym(s)->len);
+    return s;
+}
+
+/* A copy of the source form x with each renamed local as its source name,
+ * for the procedures that show a procedure's source. Each pair and vector
+ * once (a shared or circular quoted constant inside stays as it is). */
+static val_t source_names_in(val_t x, val_t memo) {
+    check_c_stack_depth("procedure-lambda");
+    if (vis_symbol(x)) return source_name_of(x);
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    val_t done = hash_ref(memo, x, V_FALSE);
+    if (done != V_FALSE) return done == V_VOID ? x : done;
+    hash_set(memo, x, V_VOID);   /* in progress: a cycle gives the original */
+    val_t out;
+    if (vis_vector(x)) {
+        Vector *v = as_vec(x);
+        Vector *nv = CURRY_NEW_FLEX(Vector, v->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = v->len;
+        for (uint32_t i = 0; i < v->len; i++) nv->data[i] = source_names_in(v->data[i], memo);
+        out = vptr(nv);
+    } else {
+        val_t a = source_names_in(vcar(x), memo);
+        out = scm_cons(a, source_names_in(vcdr(x), memo));
+    }
+    hash_set(memo, x, out);
+    return out;
+}
+
 static val_t prim_procedure_arglist(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     val_t p = av[0];
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-arglist: not a procedure");
     if (vis_bcclosure(p)) {
         val_t lam = as_bcclosure(p)->chunk->src_lambda;
-        return vis_pair(lam) && vis_pair(vcdr(lam)) ? vcar(vcdr(lam)) : V_FALSE;
+        if (!vis_pair(lam) || !vis_pair(vcdr(lam))) return V_FALSE;
+        val_t f = vcar(vcdr(lam)), rev = V_NIL;
+        for (; vis_pair(f); f = vcdr(f)) rev = scm_cons(source_name_of(vcar(f)), rev);
+        val_t out = source_name_of(f);   /* the rest parameter, or () */
+        for (; vis_pair(rev); rev = vcdr(rev)) out = scm_cons(vcar(rev), out);
+        return out;
     }
     return V_FALSE; /* primitives have no named formals to report */
 }
@@ -2905,7 +2943,7 @@ static val_t prim_procedure_lambda(int ac, val_t *av, void *ud) {
     if (!vis_proc(p)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "procedure-lambda: not a procedure");
     if (vis_bcclosure(p)) {
         val_t lam = as_bcclosure(p)->chunk->src_lambda;
-        return vis_pair(lam) ? lam : V_FALSE;
+        return vis_pair(lam) ? source_names_in(lam, hash_make(SET_CMP_EQ)) : V_FALSE;
     }
     return V_FALSE;
 }
@@ -2938,7 +2976,7 @@ static val_t prim_procedure_closure(int ac, val_t *av, void *ud) {
         for (int i = bc->upval_count; i > 0; i--) {
             val_t name = names[i-1];
             if (vis_false(name)) continue; /* unrecorded upvalue name */
-            out = scm_cons(scm_cons(name, bc->free_vals[i-1]), out);
+            out = scm_cons(scm_cons(source_name_of(name), bc->free_vals[i-1]), out);
         }
         return out;
     }

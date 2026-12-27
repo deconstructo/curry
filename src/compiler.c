@@ -611,6 +611,18 @@ bool compiler_global_hides_form(val_t name) {
     return found;
 }
 
+/* For the new expander (expand.c), which classifies heads before the
+ * compiler sees them: does a top-level definition where the current form is
+ * compiled hide the form name? And: record one, met while expanding a
+ * script whose earlier forms are not compiled yet. */
+bool compiler_form_hidden(val_t name) {
+    return vis_symbol(name) && form_name_overridable(name) &&
+           compiler_name_defined_in(g_compile_target_env, name);
+}
+void compiler_note_form_defined(val_t name) {
+    compiler_note_defined_name(g_compile_target_env, name);
+}
+
 /* Called as a top-level (define ...) is compiled, before its value, so the
  * body of (define (when x) ... (when ...)) already sees the new meaning. */
 void compiler_note_toplevel_define(Compiler *c, val_t args) {

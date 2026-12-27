@@ -314,13 +314,16 @@ static void used_raw(val_t x, const ScopeSet *set, val_t *found, val_t seen) {
     }
 }
 
-static val_t rename_raw(val_t x, const ScopeSet *set, val_t found, val_t memo) {
+/* quotes: rename inside quoted data too (a transformer, whose pattern
+ * variables may be used quoted in a template); not for a macro use's
+ * operands, whose quoted data is data. */
+static val_t rename_raw(val_t x, const ScopeSet *set, val_t found, val_t memo, bool quotes) {
     check_c_stack_depth("expand");
     if (vis_symbol(x)) {
         val_t b = local_of(x, set);
         return b != V_FALSE && memq_(found, b) ? b : x;
     }
-    if (vis_stx(x)) return rename_raw(as_stx(x)->datum, as_stx(x)->scopes, found, memo);
+    if (vis_stx(x)) return rename_raw(as_stx(x)->datum, as_stx(x)->scopes, found, memo, quotes);
     if (!vis_pair(x) && !vis_vector(x)) return x;
     val_t done = hash_ref(memo, x, V_FALSE);
     if (done == V_VOID) scm_raise(V_FALSE, "a form is a circular list");
@@ -331,23 +334,30 @@ static val_t rename_raw(val_t x, const ScopeSet *set, val_t found, val_t memo) {
         Vector *vec = as_vec(x);
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
         nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = rename_raw(vec->data[i], set, found, memo);
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = rename_raw(vec->data[i], set, found, memo, quotes);
         out = vptr(nv);
+    } else if (!quotes && vcar(x) == S_QUOTE) {
+        out = x;
     } else {
-        val_t a = rename_raw(vcar(x), set, found, memo);
-        out = scm_cons_src(a, rename_raw(vcdr(x), set, found, memo), pair_src(x));
+        val_t a = rename_raw(vcar(x), set, found, memo, quotes);
+        out = scm_cons_src(a, rename_raw(vcdr(x), set, found, memo, quotes), pair_src(x));
     }
     hash_set(memo, x, out);
     return out;
 }
 
-static val_t strip_locals(val_t v) {
+static val_t rename_locals(val_t v, bool quotes) {
     Stx *s = as_stx(v);
     val_t found = V_NIL;
     used_raw(s->datum, s->scopes, &found, hash_make(SET_CMP_EQ));
     if (vis_nil(found)) return strip(v);
-    return rename_raw(s->datum, s->scopes, found, hash_make(SET_CMP_EQ));
+    return rename_raw(s->datum, s->scopes, found, hash_make(SET_CMP_EQ), quotes);
 }
+
+/* A macro use's operands, or a form the compiler reads itself. */
+static val_t strip_locals(val_t v) { return rename_locals(v, false); }
+/* A macro transformer. */
+static val_t strip_transformer(val_t v) { return rename_locals(v, true); }
 
 /* ---- Output lists ------------------------------------------------------ */
 
@@ -384,6 +394,7 @@ static val_t resolve(val_t id) {
  * core form is that form (until piece 3 binds the aliases themselves). */
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
+    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return id_sym(id);   /* #557 */
     if (b == id_sym(id) && vis_symbol(b)) {
         val_t en = lang_translate(b);
         val_t eb;
@@ -404,6 +415,7 @@ static val_t var_of(val_t id) {
 static val_t bind_local(val_t id) {
     Symbol *sy = as_sym(id_sym(id));
     val_t u = sym_make_uninterned(sy->data, sy->len);
+    __atomic_fetch_or(&as_sym(u)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);   /* the .scc can keep it */
     scope_bind(id_sym(id), as_stx(id)->scopes, u);
     return u;
 }
@@ -673,9 +685,33 @@ static bool is_named(val_t v, val_t sym) {
     return is_id(v) && id_sym(v) == sym && !vis_fixnum(resolve(v)) && resolve(v) == sym;
 }
 
+/* Does the read datum x hold unquote, unquote-splicing or quasiquote
+ * anywhere? Each pair and vector once, so a circular or shared constant
+ * is scanned in linear time and ends. */
+static bool has_qq_marker(val_t x, val_t seen) {
+    check_c_stack_depth("expand");
+    for (;;) {
+        if (vis_symbol(x)) return x == S_UNQUOTE || x == S_UNQUOTE_SPLICING || x == S_QUASIQUOTE;
+        if (vis_stx(x)) return true;   /* only in a mixed object: walk it */
+        if (!vis_pair(x) && !vis_vector(x)) return false;
+        if (hash_has(seen, x)) return false;
+        hash_set(seen, x, V_TRUE);
+        if (vis_vector(x)) {
+            Vector *vec = as_vec(x);
+            for (uint32_t i = 0; i < vec->len; i++) if (has_qq_marker(vec->data[i], seen)) return true;
+            return false;
+        }
+        if (has_qq_marker(vcar(x), seen)) return true;
+        x = vcdr(x);
+    }
+}
+
 static val_t qq(val_t v, int depth) {
     check_c_stack_depth("expand");
     Stx *s = as_stx(v);
+    /* a part with nothing unquoted is a constant, as written */
+    if (!is_mixed(s) && compound(s->datum) && !has_qq_marker(s->datum, hash_make(SET_CMP_EQ)))
+        return s->datum;
     if (vis_vector(s->datum)) {
         Vector *vec = as_vec(s->datum);
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
@@ -874,10 +910,15 @@ static val_t expand_core(val_t v, int core, val_t items) {
     int n = list_len(items);
     switch (k) {
     case K_QUOTE:
-    case K_RAW:
     case K_SYMBOLIC:
-    case K_DEFINE_RECORD_TYPE:
         return strip(v);
+
+    /* Passed through to the compiler, which reads them itself; a reference
+     * to an enclosing local (a define-rule guard, a record protocol) must
+     * still reach the renamed local. */
+    case K_RAW:
+    case K_DEFINE_RECORD_TYPE:
+        return strip_locals(v);
 
     case K_QUASIQUOTE:
         if (n != 2) return strip(v);
@@ -901,6 +942,13 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_DEFINE: {
         if (n < 2) return strip(v);
         val_t target = nth(items, 1);
+        /* #557: a top-level define of a form name hides the form from here
+         * on, for this define's own body too */
+        {
+            val_t nid = is_id(target) ? target : V_FALSE;
+            if (is_list_stx(target)) { val_t t0, t1 = stx_list(target, &t0); nid = vcar(t1); }
+            if (nid != V_FALSE && is_id(nid) && vis_fixnum(resolve(nid))) compiler_note_form_defined(id_sym(nid));
+        }
         if (is_id(target))
             return form(v, core, scm_cons_src(var_of(target), expand_exprs(drop(items, 2)), src_of(target)));
         if (!is_list_stx(target)) return strip(v);
@@ -911,7 +959,9 @@ static val_t expand_core(val_t v, int core, val_t items) {
         Out fo = { V_NIL };
         for (val_t p = vcdr(ti); vis_pair(p); p = vcdr(p)) out_add(&fo, vcar(p), 0);
         val_t raw_formals = out_done(&fo, tt);
-        val_t lp = lambda_parts(mk(raw_formals, as_stx(target)->scopes, src_of(target), NULL, true), drop(items, 2));
+        val_t fs = vis_stx(raw_formals) ? raw_formals   /* (define (f . rest) ...) */
+                 : mk(raw_formals, as_stx(target)->scopes, src_of(target), NULL, true);
+        val_t lp = lambda_parts(fs, drop(items, 2));
         if (lp == V_VOID) return strip(v);
         return form(v, core, scm_cons_src(scm_cons_src(name, vcar(lp), src_of(target)), vcdr(lp), src_of(target)));
     }
@@ -1007,21 +1057,38 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_DEFINE_SYNTAX:   /* (define-syntax name transformer): the name is plain */
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
         bind_macro(nth(items, 1));   /* at the top level, seen by later forms */
-        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(strip_locals(nth(items, 2)), V_NIL)));
+        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(strip_transformer(nth(items, 2)), V_NIL)));
 
     case K_LET_SYNTAX: {
+        /* (let-syntax ((name transformer) ...) body ...): the names are
+         * bound in a scope on the body (and, for letrec-syntax, on the
+         * transformers too); each name is output as written, since the
+         * compiler registers the macro under it, and each transformer
+         * with its references to enclosing locals renamed. */
         if (n < 3) return strip(v);
-        val_t specs = strip_locals(nth(items, 1));
+        bool rec = *core_forms[core].sym == S_LETREC_SYNTAX;
+        val_t bindings = nth(items, 1);
+        if (!is_list_stx(bindings)) return form(v, core, scm_cons(strip(bindings), expand_body(drop(items, 2))));
         Scope *sc = scope_new();
-        if (is_list_stx(nth(items, 1))) {
-            val_t bt, bl = stx_list(nth(items, 1), &bt);
-            for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
-                if (!is_list_stx(vcar(p))) continue;
-                val_t xt, xi = stx_list(vcar(p), &xt);
-                if (is_id(vcar(xi))) bind_macro(stx_scope(vcar(xi), sc, false));
-            }
+        val_t bt, bl = stx_list(bindings, &bt);
+        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+            if (!is_list_stx(vcar(p))) continue;
+            val_t xt, xi = stx_list(vcar(p), &xt);
+            if (is_id(vcar(xi))) bind_macro(stx_scope(vcar(xi), sc, false));
         }
-        return form(v, core, scm_cons(specs, expand_body(list_scope(drop(items, 2), sc))));
+        Out o = { V_NIL };
+        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+            val_t b = vcar(p);
+            if (!is_list_stx(b)) { out_stx(&o, strip(b), b); continue; }
+            val_t xt, xi = stx_list(b, &xt);
+            Out so = { V_NIL };
+            for (val_t q = vcdr(xi); vis_pair(q); q = vcdr(q))
+                out_stx(&so, strip_transformer(rec ? stx_scope(vcar(q), sc, false) : vcar(q)), vcar(q));
+            val_t name = is_id(vcar(xi)) ? id_sym(vcar(xi)) : strip(vcar(xi));
+            out_stx(&o, scm_cons_src(name, out_done(&so, V_NIL), src_of(b)), b);
+        }
+        return form(v, core, scm_cons_src(out_done(&o, bt == V_NIL ? V_NIL : strip(bt)),
+                                          expand_body(list_scope(drop(items, 2), sc)), src_of(bindings)));
     }
 
     case K_WITH_ASSUMPTIONS: {

@@ -35,6 +35,10 @@ uint32_t   sym_len(val_t sym);
 /* 0x8: bound by the new expander in a scope other than the top-level one
  * (expand/scope.c); a symbol without it resolves through that scope alone. */
 #define SYM_SCOPE_BOUND 0x8u
+/* 0x10: made by the new expander for a local it renamed (expand/expand.c).
+ * Uninterned, but never a value a program holds, so a .scc file can keep
+ * it (scc.c, CTAG_RENAMED), which it cannot for a gensym. */
+#define SYM_RENAMED 0x10u
 val_t      sym_make_uninterned(const char *name, uint32_t len);
 bool       sym_is_interned(val_t sym);
 
