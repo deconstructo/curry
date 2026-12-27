@@ -510,6 +510,7 @@ static val_t tinst(const Inst *in, const TNode *n, val_t *vals, uint8_t *rd) {
             return ex_mk(vptr(nv), t->scopes, in->src, NULL, true);
         }
         val_t out = n->tail ? tinst(in, n->tail, vals, rd) : V_NIL;
+        if (n->tail && r == V_NIL) return out;   /* (x ... . t) with no x: t itself, an identifier stays one */
         for (; vis_pair(r); r = vcdr(r)) out = scm_cons_src(vcar(r), out, in->src);
         return ex_mk(out, t->scopes, in->src, NULL, true);
     }

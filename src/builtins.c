@@ -6,6 +6,7 @@
 #include "debug.h"
 #include "syntax_rules.h"
 #include "syntax_case.h"
+#include "expand/expand.h"
 #include "env.h"
 #include "modules.h"
 #include "symbol.h"
@@ -3599,6 +3600,7 @@ void builtins_register(val_t env) {
     /* syntax-rules keyword */
     syntax_rules_register(env);
     syntax_case_register(env);
+    expand_register(env);
 
     builtins_curry_register(env);
     builtins_r7rs_register(env);

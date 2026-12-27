@@ -1409,6 +1409,13 @@ bool sr_transformer_data(val_t transformer, val_t *literals, val_t *rules,
     return true;
 }
 
+val_t sr_transformer_env(val_t transformer) {
+    if (!vis_prim(transformer)) return V_FALSE;
+    Primitive *p = as_prim(transformer);
+    if (p->fn != sr_transformer_fn) return V_FALSE;
+    return ((SyntaxRulesData *)p->ud)->def_env;
+}
+
 /* Returns the bare transformer procedure — the same shape sr_compile_fn's
  * (syntax-rules ...) produces, deliberately NOT wrapped in a Syntax struct.
  * The caller (compiler.c's compile_define_syntax, or the tree-walker's own

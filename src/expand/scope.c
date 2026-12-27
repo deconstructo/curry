@@ -32,6 +32,7 @@ Scope *scope_new(void) {
     sc->cap = sc->n = 0;
     sc->use_of = NULL;
     sc->binder = false;
+    sc->env = V_FALSE;
     return sc;
 }
 
@@ -62,7 +63,7 @@ static void empty_init(void) {
      * (sset_node) stays alive. */
     ScopeSet *e = (ScopeSet *)gc_alloc_uncollectable(sizeof(ScopeSet));
     e->n = 0; e->hash = 0; e->sc = NULL; e->rest = NULL; e->min = NULL;
-    e->jump = e; e->memo = NULL;
+    e->jump = e; e->memo = NULL; e->env = NULL;
     empty_set = e;
 }
 
@@ -86,6 +87,7 @@ static ScopeSet *sset_node(Scope *sc, ScopeSet *rest) {
     s->sc = sc;
     s->rest = rest;
     s->min = rest->n ? rest->min : sc;
+    s->env = sc->env != V_FALSE ? sc : rest->env;
     /* Skew-binary jumps (Myers 1983): a tail of any size in O(log n). */
     const ScopeSet *j = rest->jump;
     s->jump = (rest->n - j->n == j->n - j->jump->n) ? j->jump : rest;

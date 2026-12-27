@@ -292,6 +292,7 @@ static const char *desugar_names[] = {
     "%memv", "%cons", "%list", "%append", "%list->vector", "%sym-expr", "%sym-expr-list", "%sym-var",
     "%parameterize", "%with-assumptions",
     "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
+    "%expander-transformer",   /* expand.c: a procedural macro's definition */
     "%delay-promise", "%delay-force-promise", "%raise",
     "%sc\x01" "env",   /* syntax_case.c's SC_ENV, read by every syntax-case expansion */
     "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",

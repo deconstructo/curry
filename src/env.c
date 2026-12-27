@@ -239,6 +239,7 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
     GC_WB_PTR(f, hidx, NULL);
     f->hcap   = 0;
     f->version = 0;
+    f->xscope = NULL;
     return f;
 }
 
@@ -532,6 +533,7 @@ static val_t env_new_root_permanent(void) {
     GC_WB_PTR(f, hidx, NULL);
     f->hcap    = 0;
     f->version = 0;
+    f->xscope  = NULL;
     return vptr(f);
 }
 

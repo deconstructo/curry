@@ -104,6 +104,22 @@ A derived form whose expansion the compiler handles worse than the special form 
 
   Syntax objects in either are written with their scopes as numbers local to the library. Loading renumbers them.
 
+#### As built in 2d (2026-12-28)
+
+2d takes L1 = A and L2 = B: libraries keep their top-level bindings in their environments, and import, export and the filters stay in `modules.c`.
+- Each top-level environment has a scope of its own (`env_scope`). A form compiled in it carries that scope and the core scope.
+- A name that no local binding claims is looked up by name in the environment of the newest environment scope of the identifier. Each scope set records that scope when it is built (`ScopeSet.env`), so the lookup costs one hash probe, not a walk.
+- A macro there is the new expander's:
+  - a `syntax-rules` transformer is read again from its rules, with the scopes of the environment it was made in;
+  - a procedural one is stored as a primitive that holds the procedure, its environment and whether it is direct.
+  The binding is made once and kept in `Syntax.xb`. Any other macro (an old-expander one) resolves to its name, and the compiler expands its uses, as before.
+- An import copies values (`modules_import`), so it brings macros as it brings procedures. Nothing in the expander changes on import.
+- A top-level `define-syntax` defines the macro in the environment at expansion time, so later forms of the same compile see it. A `define` of a name in the same compile is noted in the compile's own scope, so later forms see a variable before the definition runs.
+- A top-level procedural macro is emitted as `(%expander-transformer <expanded expression> 'direct ['env])`. The environment is left out in the global environment, so a script's unit stays cacheable. A library's units are compiled at run time and never cached.
+- If the compiler meets a use of such a macro in code that the expander passed through to it (inside an old macro's transformer, say), it calls the primitive on the form. That expands the form here and hands back the output.
+
+So an exported macro reaches its library's unexported macros (L1 gives this). Its free template names that are variables still mean what they mean by name where the macro is used (L2 = B). The "export every helper" rule ends for variables in step 1, with cells.
+
 ### 3.8 Akkadian and cuneiform names
 
 The core library binds each Akkadian and cuneiform name to the same binding as the English one, keyword or procedure. Then:

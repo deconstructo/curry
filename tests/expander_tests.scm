@@ -392,6 +392,37 @@
                  (interaction-environment)))
          'raised)
   (check "inner ellipsis, lengths differ" (inner-own (1 2) (x y z)) '((1 x y z) (2 x y z))))
+;;; Libraries (2d): a library's macros, syntax-rules and procedural, are
+;;; the library environment's; an import brings them as it brings values.
+(define-library (expander-test lib)
+  (import (scheme base))
+  (export lib-swap! lib-or lib-twice lib-pair)
+  (begin
+    (define-syntax lib-helper (syntax-rules () ((_ x) (list 'helped x))))   ; not exported
+    (define-syntax lib-twice (syntax-rules () ((_ e) (lib-helper (list e e)))))
+    (define-syntax lib-swap!
+      (syntax-rules () ((_ a b) (let ((tmp a)) (set! a b) (set! b tmp)))))
+    (define-syntax lib-or
+      (syntax-rules ()
+        ((_) #f) ((_ e) e) ((_ e r ...) (let ((t e)) (if t t (lib-or r ...))))))
+    (define-syntax lib-pair
+      (lambda (x) (syntax-case x () ((_ a b) #'(cons a b)))))))
+(import (expander-test lib))
+(import (prefix (expander-test lib) pre:))
+(define-syntax rest-only
+  (syntax-rules () ((_ (s ...)) (lambda (s ... . rest) rest))))
+
+(let ((tmp 1) (z 2))
+  (lib-swap! tmp z)
+  (check "an imported macro's binder does not capture the user's tmp" (list tmp z) '(2 1)))
+(let ((t 5))
+  (check "an imported macro's t is not the user's t" (lib-or #f t) 5))
+(check "an import with a prefix brings the macro" (pre:lib-or #f 7) 7)
+(check "(s ... . rest) with no s is rest" ((rest-only ()) 1 2) '(1 2))
+(when new-expander?   ; the old expander's syntax-rules is not hygienic across libraries
+  (check "an imported macro's if is the core if" (let ((if list)) (lib-or #f 9)) 9)
+  (check "an imported macro reaches its library's unexported macro" (lib-twice 3) '(helped (3 3)))
+  (check "an imported procedural macro" (lib-pair 1 2) '(1 . 2)))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

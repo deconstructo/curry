@@ -56,6 +56,9 @@ void syntax_rules_register(val_t env);
  * decomposition and must fall back to re-evaluation. */
 bool sr_transformer_data(val_t transformer, val_t *literals, val_t *rules,
                           val_t *ellipsis);
+/* The environment a syntax-rules transformer was made in (V_VOID if not
+ * known); V_FALSE for any other transformer. */
+val_t sr_transformer_env(val_t transformer);
 
 /* Rebuild a syntax-rules transformer procedure directly from previously-
  * extracted literals/rules/ellipsis data, bypassing both re-parsing a

@@ -713,6 +713,10 @@ typedef struct EnvFrame {
     uint32_t        *hidx;   /* hash index: hcap slots → index in syms/vals, or UINT32_MAX */
     uint32_t         hcap;   /* power-of-2; 0 = no hash */
     uint32_t         version; /* bumped on frame_grow, used to invalidate glob caches */
+    void            *xscope;  /* the new expander's scope for this environment
+                                 (src/expand/expand.c, env_scope); NULL until
+                                 first needed. Kept here, not in a table, so
+                                 that it dies with the environment. */
 } EnvFrame;
 
 /* Multiple return values */
@@ -726,6 +730,8 @@ typedef struct {
 typedef struct {
     Hdr   hdr;
     val_t transformer;  /* closure: (transformer form use-env def-env) */
+    val_t xb;           /* the new expander's binding for it, made when first
+                           needed (expand.c); 0 until then */
 } Syntax;
 
 /* An identifier introduced by a syntax-case template (src/syntax_case.c).
