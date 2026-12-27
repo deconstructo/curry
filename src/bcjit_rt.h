@@ -17,10 +17,10 @@
  * helpers that need it, so the call path reads no thread-local variable
  * (each is a function call on macOS); C callers pass `vm`.
  *
- * This is the same C signature as the source-based JIT's functions
- * (src/llvm/codegen.cpp), which take a capture array as third argument.
- * JITC_BYTECODE in JitClosure.hdr.flags says which one a T_JITCLOSURE
- * holds; jit_invoke below passes the right third argument.
+ * The source-based JIT's functions (src/llvm/jit.cpp) take three
+ * arguments, a capture array third and no VM. JITC_BYTECODE in
+ * JitClosure.hdr.flags says which kind a T_JITCLOSURE holds; jit_invoke
+ * below and bcjit_call call each with its own arguments.
  *
  * See docs/archive/jit-bytecode-translator-plan-2026-11-15.md.
  */

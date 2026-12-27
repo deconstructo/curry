@@ -503,9 +503,11 @@ typedef struct {
 } Primitive;
 
 /* JIT-compiled native closure produced by the LLVM backend.
- * fn: i64 (*)(i32 argc, i64 *argv, i64 *caps)
+ * fn: i64 (*)(i32 argc, i64 *argv, i64 *caps) from the source-based JIT;
+ * with JITC_BYTECODE (bcjit_rt.h), i64 (*)(i32 argc, i64 *argv,
+ * BcClosure *self, VM *v).
  *
- * fn is stored as gc_hide_pointer(real_fn) so Boehm's conservative scanner
+ * fn is stored as gc_hide_pointer(real_fn) so the conservative collector
  * does not follow it as a heap pointer into JIT code pages.  Use
  * gc_reveal_pointer(jc->fn) before calling. */
 typedef struct {
