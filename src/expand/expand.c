@@ -1334,7 +1334,6 @@ static val_t bind_formals(val_t f, Scope *sc, val_t *seen) {
 /* ---- Expansion ---------------------------------------------------------- */
 
 static val_t expand_body(val_t forms);
-static CURRY_THREAD_LOCAL bool g_rec_top;   /* expand_top's own form, not a body's (expand_record) */
 
 static val_t expand_exprs(val_t items) {   /* a list of syntax objects */
     Out o = { V_NIL };
@@ -1731,6 +1730,30 @@ static val_t include_forms(val_t v, val_t items, bool fold) {
     return rev(r.forms);
 }
 
+/* The identifiers an R7RS define-record-type writes for the names it
+ * defines, in record_type.c's order (constructor, predicate, then each
+ * field's accessor and mutator), so each name takes its own scopes; or
+ * V_FALSE for another shape (R6RS makes its names up from the type name's,
+ * and those take the type name's scopes). n is the spec's count. */
+static val_t record_name_ids(val_t items, int n) {
+    if (list_len(items) < 4 || !is_list_stx(nth(items, 2))) return V_FALSE;
+    val_t ct, ci = stx_list(nth(items, 2), &ct);
+    if (!vis_pair(ci) || !is_id(vcar(ci)) || !is_id(nth(items, 3))) return V_FALSE;
+    Out o = { V_NIL };
+    out_add(&o, vcar(ci), 0);
+    out_add(&o, nth(items, 3), 0);
+    for (val_t p = drop(items, 4); vis_pair(p); p = vcdr(p)) {
+        if (!is_list_stx(vcar(p))) return V_FALSE;
+        val_t ft, fi = stx_list(vcar(p), &ft);
+        int fl = list_len(fi);
+        if (fl < 2 || !is_id(nth(fi, 1)) || (fl > 2 && !is_id(nth(fi, 2)))) return V_FALSE;
+        out_add(&o, nth(fi, 1), 0);
+        if (fl > 2) out_add(&o, nth(fi, 2), 0);
+    }
+    val_t ids = out_done(&o, V_NIL);
+    return list_len(ids) == n ? ids : V_FALSE;
+}
+
 /* Binds the names a definition introduces into a body, without the body's
  * use-site scopes (owner: the body, or NULL if no macro was used in it). */
 static void bind_definition(val_t f, int core, Scope *owner) {
@@ -1763,18 +1786,22 @@ static void bind_definition(val_t f, int core, Scope *owner) {
         return;
     case K_DEFINE_RECORD_TYPE: {
         /* The names the compiler will define, R7RS or R6RS (where make-NAME,
-         * NAME? and NAME-field are made up), from its own parser. They take
-         * the scopes of the type name. A malformed form binds nothing; the
-         * compiler reports it. */
+         * NAME? and NAME-field are made up), from its own parser, each a
+         * fresh local as a define's name is (expand_record defines them). An
+         * R7RS name takes its own identifier's scopes, a made-up one the
+         * type name's. A malformed form binds nothing; the compiler reports
+         * it. */
         RecordTypeSpec spec;
         ExnHandler h;
         bool raised = false;
         SCM_PROTECT(h, record_type_build_spec(vcdr(strip(f)), V_FALSE, &spec), raised = true);
         if (raised) return;
         Stx *ts = as_stx(unuse(target, owner));
-        for (int i = 0; i < spec.count; i++)
-            if (vis_symbol(spec.bindings[i].name))
-                bind_plain(mk(spec.bindings[i].name, ts->scopes, ts->src, NULL, false));
+        val_t ids = record_name_ids(items, spec.count);
+        for (int i = 0; i < spec.count; i++, ids = vis_pair(ids) ? vcdr(ids) : ids)
+            if (vis_pair(ids)) bind_local(unuse(vcar(ids), owner));
+            else if (vis_symbol(spec.bindings[i].name))
+                bind_local(mk(spec.bindings[i].name, ts->scopes, ts->src, NULL, false));
         return;
     }
     case K_DEFINE_ALGEBRA:
@@ -1794,7 +1821,6 @@ static void bind_definition(val_t f, int core, Scope *owner) {
  * cond-expand), so every name a body defines is bound before any of its
  * expressions are expanded (R7RS 5.3.2, letrec* semantics). */
 static val_t expand_body(val_t forms) {
-    g_rec_top = false;   /* a record type here is a body's (expand_record) */
     Scope *b = binder_scope();
     val_t todo = list_scope(forms, b), flat = V_NIL;
     bool used = false;   /* a macro was used here: definitions drop use-site scopes */
@@ -2321,23 +2347,33 @@ static val_t rgen(val_t head, val_t rest, uint32_t src) {
     return scm_cons_src(head, rest, PAIR_GENERATED | (uint32_t)PAIR_LINE(src));
 }
 
-/* x with each symbol of params (a list, or a rest symbol) replaced by the
- * matching symbol of temps; a quoted datum is left alone. */
-static val_t rec_subst(val_t x, val_t params, val_t temps) {
-    if (vis_symbol(x)) {
-        for (; vis_pair(params); params = vcdr(params), temps = vcdr(temps))
-            if (vcar(params) == x) return vcar(temps);
-        return x == params ? temps : x;
+/* record_type.c's body for a procedure, with each parameter replaced by
+ * its fresh local (map: symbol -> local). A generated pair keeps its head
+ * (a %-procedure, or quote for a field index); a parameter named quote or
+ * %record-ctor is still a parameter everywhere else. */
+static val_t rec_subst(val_t x, val_t map) {
+    if (vis_symbol(x)) return hash_ref(map, x, x);
+    if (!vis_pair(x)) return x;
+    if (pair_generated(x)) {
+        if (vcar(x) == S_QUOTE) return x;
+        return scm_cons_src(vcar(x), rec_subst(vcdr(x), map), pair_src(x));
     }
-    if (!vis_pair(x) || vcar(x) == S_QUOTE) return x;
-    return scm_cons_src(rec_subst(vcar(x), params, temps), rec_subst(vcdr(x), params, temps),
-                        pair_src(x));
+    return scm_cons_src(rec_subst(vcar(x), map), rec_subst(vcdr(x), map), pair_src(x));
 }
 
-static val_t rec_temps(val_t params) {
-    if (vis_symbol(params)) return fresh_local(as_sym(params)->data);
+/* Fresh locals for params (a list, or a rest symbol), each also put in map. */
+static val_t rec_temps(val_t params, val_t map) {
+    if (vis_symbol(params)) {
+        val_t t = fresh_local(as_sym(params)->data);
+        hash_set(map, params, t);
+        return t;
+    }
     Out o = { V_NIL };
-    for (; vis_pair(params); params = vcdr(params)) out_add(&o, fresh_local(as_sym(vcar(params))->data), 0);
+    for (; vis_pair(params); params = vcdr(params)) {
+        val_t t = fresh_local(as_sym(vcar(params))->data);
+        hash_set(map, vcar(params), t);
+        out_add(&o, t, 0);
+    }
     return out_done(&o, V_NIL);
 }
 
@@ -2372,15 +2408,17 @@ static val_t expand_record(val_t v, val_t items) {
     /* The procedures first, so an error about where the form stands names
      * one of them, as the compiler's did; they read RTD only when called. */
     Out o = { V_NIL }, set = { V_NIL }, typename = { V_NIL };
-    for (int i = 0; i < spec.count; i++) {
+    val_t ids = record_name_ids(items, spec.count);
+    for (int i = 0; i < spec.count; i++, ids = vis_pair(ids) ? vcdr(ids) : ids) {
         RecordBinding *b = &spec.bindings[i];
-        val_t name = var_of(mk(b->name, ts->scopes, ts->src, NULL, false));
+        val_t name = var_of(vis_pair(ids) ? vcar(ids) : mk(b->name, ts->scopes, ts->src, NULL, false));
         if (b->role == RTD_ROLE_TYPENAME) {
             out_add(&typename, rgen(S_DEFINE, scm_cons(name, scm_cons(rtd, V_NIL)), src), src);
             continue;
         }
-        val_t temps = rec_temps(b->params);
-        val_t lam = rgen(S_LAMBDA, scm_cons(temps, rec_subst(b->body, b->params, temps)), src);
+        val_t map = hash_make(SET_CMP_EQ);
+        val_t temps = rec_temps(b->params, map);
+        val_t lam = rgen(S_LAMBDA, scm_cons(temps, rec_subst(b->body, map)), src);
         out_add(&o, rgen(S_DEFINE, scm_cons(name, scm_cons(lam, V_NIL)), src), src);
         const char *setter = b->role == RTD_ROLE_CONSTRUCTOR ? "%rtd-set-constructor!"
                            : b->role == RTD_ROLE_PREDICATE   ? "%rtd-set-predicate!"
@@ -2390,17 +2428,22 @@ static val_t expand_record(val_t v, val_t items) {
             args = scm_cons(vfix(b->field_index), args);
         out_add(&set, rgen(sym_intern_cstr(setter), scm_cons(rtd, args), src), src);
     }
-    out_add(&o, rgen(S_DEFINE, scm_cons(rtd, scm_cons(rgen(sym_intern_cstr("%make-record-type"), mk_args, src),
-                                                      V_NIL)), src), src);
-    for (val_t p = out_done(&typename, V_NIL); vis_pair(p); p = vcdr(p)) out_add(&o, vcar(p), src);
+    /* RTD's value: ((lambda (t) (%rtd-set-...! t proc) ... t) (%make-record-type ...)),
+     * the procedures being defined already. */
+    val_t made = rgen(sym_intern_cstr("%make-record-type"), mk_args, src);
     val_t sets = out_done(&set, V_NIL);
     if (vis_pair(sets)) {
-        if (g_rec_top)
-            for (val_t p = sets; vis_pair(p); p = vcdr(p)) out_add(&o, vcar(p), src);
-        else
-            out_add(&o, rgen(S_DEFINE, scm_cons(fresh_local("record-procedures"),
-                                                scm_cons(rgen(S_BEGIN, sets, src), V_NIL)), src), src);
+        val_t t = fresh_local("rtd");
+        val_t map = hash_make(SET_CMP_EQ);
+        hash_set(map, rtd, t);
+        Out body = { V_NIL };
+        for (val_t p = sets; vis_pair(p); p = vcdr(p)) out_add(&body, rec_subst(vcar(p), map), src);
+        out_add(&body, t, src);
+        made = rgen(rgen(S_LAMBDA, scm_cons(scm_cons(t, V_NIL), out_done(&body, V_NIL)), src),
+                    scm_cons(made, V_NIL), src);
     }
+    out_add(&o, rgen(S_DEFINE, scm_cons(rtd, scm_cons(made, V_NIL)), src), src);
+    for (val_t p = out_done(&typename, V_NIL); vis_pair(p); p = vcdr(p)) out_add(&o, vcar(p), src);
     return rgen(S_BEGIN, out_done(&o, V_NIL), src);
 }
 
@@ -2781,10 +2824,7 @@ static val_t expand_top(val_t v) {
     } else if (k == K_DEFINE_VALUES && n >= 2) {
         unbind_top_macro(nth(items, 1));
     }
-    g_rec_top = true;
-    val_t out = expand_core(v, core, items);
-    g_rec_top = false;
-    return out;
+    return expand_core(v, core, items);
 }
 
 /* A use of a procedural macro that the compiler met (see tagged_proc):

@@ -733,6 +733,26 @@
 (check "a record type in a lambda call, frame of 244"
        (in-frame 244 '(((lambda () (define-record-type t4 (mk4 a b) t4? (a t4a set-t4a!) (b t4b)) (t4a (mk4 1 2))))))
        1)
+;; Review of d90d41ec.
+(check "record fields named quote and %record-ctor"
+       (let ()
+         (define-record-type qf (mk-qf quote %record-ctor) qf? (quote qf-q) (%record-ctor qf-r))
+         (list (qf-q (mk-qf 1 2)) (qf-r (mk-qf 1 2))))
+       '(1 2))
+(check "an R6RS record type with fields named quote and %record-ctor"
+       (let ()
+         (define-record-type qs (fields quote %record-ctor))
+         (list (qs-quote (make-qs 3 4)) (qs-%record-ctor (make-qs 3 4))))
+       '(3 4))
+(check "a record type in a body takes no more slots than its definitions, frame of 252"
+       (in-frame 252 '((define-record-type r252 (mk252 a) r252? (a ra252)) (ra252 (mk252 7))))
+       7)
+(define acc-hyg (lambda (x) 'outer-acc))
+(define-syntax defrec-hyg (syntax-rules () ((_ n f) (define-record-type n (mk-hyg f) pr-hyg? (f acc-hyg)))))
+(when new-expander?   ; the old expander's records are not hygienic
+  (check "a record type a macro defines in a body does not capture the body's names"
+         (let () (defrec-hyg baz-hyg w) (acc-hyg 3))
+         'outer-acc))
 (check "with-assumptions without clauses sees a local (an empty list was passed through unexpanded)" (let ((y 2)) (with-assumptions () (+ y 1))) 3)
 (check "with-assumptions on a local symbol"
        (let () (symbolic wz) (with-assumptions ((wz positive)) (can-assume? wz 'positive))) #t)
