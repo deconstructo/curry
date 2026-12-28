@@ -1475,6 +1475,35 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 
+/* #987: the tokens of the procedural top-level define-syntax forms this
+ * process compiled whose code has not run yet. The compiler defined each
+ * macro already, so the code's own definition is skipped once. */
+static val_t g_syntax_tokens = V_FALSE;   /* pair -> #t, by identity */
+static pthread_mutex_t g_syntax_tokens_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void syntax_token_record(val_t token) {
+    pthread_mutex_lock(&g_syntax_tokens_lock);
+    if (g_syntax_tokens == V_FALSE) g_syntax_tokens = hash_make(SET_CMP_EQ);
+    hash_set(g_syntax_tokens, token, V_TRUE);
+    pthread_mutex_unlock(&g_syntax_tokens_lock);
+}
+
+/* (%syntax-not-compiled-here? token): #f the first time the code of a
+ * define-syntax this process compiled runs, and #t otherwise (code from
+ * the .scc cache, or the same code run again), when the code defines the
+ * macro itself. */
+static val_t prim_syntax_not_compiled_here(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    bool mine = false;
+    pthread_mutex_lock(&g_syntax_tokens_lock);
+    if (g_syntax_tokens != V_FALSE && hash_has(g_syntax_tokens, av[0])) {
+        hash_delete(g_syntax_tokens, av[0]);
+        mine = true;
+    }
+    pthread_mutex_unlock(&g_syntax_tokens_lock);
+    return mine ? V_FALSE : V_TRUE;
+}
+
 /* (%define-global! name value): define in the global environment. */
 static val_t prim_define_global_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
@@ -3698,6 +3727,7 @@ void builtins_curry_register(val_t env) {
     DEF("quad-frac-int",        prim_quad_frac_int,         3, 4);
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
     DEF("%define-syntax-in!", prim_define_syntax_in, 3, 3);
+    DEF("%syntax-not-compiled-here?", prim_syntax_not_compiled_here, 1, 1);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */

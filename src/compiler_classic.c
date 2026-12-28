@@ -750,6 +750,7 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
 
         val_t literals, rules, ellipsis;
         val_t runtime_xfm_expr;
+        val_t token = V_FALSE;
         if (sr_transformer_data(transformer, &literals, &rules, &ellipsis)) {
             /* Pass this chunk's own target_env (chunk.h) through as a 4th,
              * quoted argument so the runtime-rebuilt transformer's def_env
@@ -771,6 +772,13 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
             runtime_xfm_expr = kw_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
         } else {
             runtime_xfm_expr = xfm_expr;
+            /* #987: the run-time definition is skipped when this process
+             * compiled the code, which defined the macro already: the
+             * expression, side effects and all, runs once. The token is a
+             * fresh pair, recorded now; code read back from the .scc cache
+             * holds a new pair, which was never recorded, and so defines. */
+            token = scm_cons(name, V_NIL);
+            syntax_token_record(token);
         }
 
         /* Issue #257 (continued): this SECOND definition is the one that
@@ -787,6 +795,10 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
                       scm_cons(kw_cons(S_QUOTE, scm_cons(name, V_NIL)),
                        scm_cons(runtime_xfm_expr,
                         scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
+        if (token != V_FALSE)   /* (if (%syntax-not-compiled-here? 'token) call) */
+            call = kw_cons(S_IF, scm_cons(scm_cons(sym_intern_cstr("%syntax-not-compiled-here?"),
+                                                   scm_cons(kw_cons(S_QUOTE, scm_cons(token, V_NIL)), V_NIL)),
+                                          scm_cons(call, V_NIL)));
         compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
         /* The prescan registered a macro it built already; registering it

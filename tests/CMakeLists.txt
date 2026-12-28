@@ -126,6 +126,9 @@ add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_
 add_test(NAME global_shadowing_cache
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_global_shadowing_cache.sh
             $<TARGET_FILE:curry>)
+add_test(NAME define_syntax_once
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_define_syntax_once.sh
+            $<TARGET_FILE:curry>)
 add_test(NAME constant_limit
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_constant_limit.sh
             $<TARGET_FILE:curry>)

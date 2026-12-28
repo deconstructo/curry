@@ -285,6 +285,7 @@ void patch_jump(Compiler *c, int placeholder);
 
 /* #448: boxing of captured, assigned variables -- see compiler.c, BoxSession. */
 val_t compile_time_eval(val_t expr);    /* compiler_classic.c */
+void syntax_token_record(val_t token);  /* builtins_curry.c, #987 */
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
