@@ -2922,6 +2922,15 @@ static val_t md_bind(Md *m, val_t id) {
     return sym;
 }
 
+/* The names of local macros: bound to themselves, so a use of one in the
+ * walked body is not taken for a renamed variable of the same name (the
+ * transformer is left as written, and defines it under its plain name). */
+static void md_bind_plain(Md *m, val_t id) {
+    val_t e = scm_cons(id, id_sym(id));
+    m->env = scm_cons(e, m->env);
+    hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
+}
+
 /* Back to the bindings of saved (a tail of m->env). */
 static void md_restore(Md *m, val_t saved) {
     for (; m->env != saved && vis_pair(m->env); m->env = vcdr(m->env)) {
@@ -2979,9 +2988,10 @@ static void md_body_defs(Md *m, val_t items) {
         val_t f = vcar(p);
         int k = md_kind(m, f);
         if (k == K_BEGIN) { val_t t; md_body_defs(m, vcdr(stx_list(f, &t))); continue; }
-        if (k != K_DEFINE && k != K_DEFINE_VALUES) continue;
+        if (k != K_DEFINE && k != K_DEFINE_VALUES && k != K_DEFINE_SYNTAX) continue;
         val_t t, fi = stx_list(f, &t);
         if (list_len(fi) < 2) continue;
+        if (k == K_DEFINE_SYNTAX) { if (is_id(nth(fi, 1))) md_bind_plain(m, nth(fi, 1)); continue; }
         if (k == K_DEFINE_VALUES) { md_formals(m, nth(fi, 1)); continue; }
         val_t target = nth(fi, 1);
         for (int d = 0; is_list_stx(target) && d < 64; d++)   /* (define ((f a) b) ...) */
@@ -3087,38 +3097,43 @@ static val_t md_qq(Md *m, val_t v, int depth) {
 }
 
 /* Notes in m->clash each name that appears with two scope sets anywhere
- * in v outside quoted data. memo: the data walked, so shared structure is
- * walked once. It is keyed on the datum, not the syntax object: a datum
- * shared under two parents with different pending scopes would be walked
- * once only, but nothing builds that today (syntax-rules copies carry the
- * same scopes, datum->syntax copies its datum). */
-static void md_clashes(Md *m, val_t v, val_t memo) {
-    check_c_stack_depth("macroexpand");
-    if (!vis_stx(v)) return;
-    if (is_id(v)) {
-        val_t sym = id_sym(v);
-        const ScopeSet *set = as_stx(v)->scopes;
-        val_t first = hash_ref(m->seen, sym, V_FALSE);
-        if (first == V_FALSE) hash_set(m->seen, sym, v);
-        else if (!sset_equal(as_stx(first)->scopes, set)) hash_set(m->clash, sym, V_TRUE);
-        return;
-    }
-    val_t d = as_stx(v)->datum;
-    if ((vis_vector(d) || vis_pair(d)) && hash_has(memo, d)) return;
-    if (vis_vector(d)) {
+ * in v, quoted data included (noting a name too many only renames a
+ * binder that did not need it, which prints the same). A work list, not
+ * recursion, so deep data cannot exhaust the C stack; each pair and
+ * vector is visited once, so shared data is linear and circular data
+ * ends. Keyed on the datum: a datum shared under two parents with
+ * different pending scopes would be visited once only, but nothing builds
+ * that today (syntax-rules copies carry the same scopes, datum->syntax
+ * copies its datum). */
+static void md_note(Md *m, val_t id) {
+    val_t sym = id_sym(id);
+    val_t first = hash_ref(m->seen, sym, V_FALSE);
+    if (first == V_FALSE) hash_set(m->seen, sym, id);
+    else if (!sset_equal(as_stx(first)->scopes, as_stx(id)->scopes)) hash_set(m->clash, sym, V_TRUE);
+}
+
+static void md_clashes(Md *m, val_t v) {
+    val_t memo = hash_make(SET_CMP_EQ);
+    val_t work = scm_cons(v, V_NIL);
+    while (vis_pair(work)) {
+        val_t x = vcar(work);
+        work = vcdr(work);
+        if (!vis_stx(x)) continue;
+        if (is_id(x)) { md_note(m, x); continue; }
+        const Stx *st = as_stx(x);
+        val_t d = st->datum;
+        if (!vis_pair(d) && !vis_vector(d)) continue;
+        if (hash_has(memo, d)) continue;
         hash_set(memo, d, V_TRUE);
-        Vector *vec = as_vec(d);
-        for (uint32_t i = 0; i < vec->len; i++) md_clashes(m, child(vec->data[i], as_stx(v), src_of(v)), memo);
-        return;
+        if (vis_vector(d)) {
+            Vector *vec = as_vec(d);
+            for (uint32_t i = 0; i < vec->len; i++) work = scm_cons(child(vec->data[i], st, st->src), work);
+            continue;
+        }
+        /* the car, and the rest of the list as its own syntax object */
+        work = scm_cons(child(vcar(d), st, st->src), work);
+        if (!vis_nil(vcdr(d))) work = scm_cons(child(vcdr(d), st, st->src), work);
     }
-    if (!vis_pair(d)) return;
-    hash_set(memo, d, V_TRUE);
-    /* quoted data is never renamed, so it cannot clash (and may be deep or
-     * circular) */
-    if (md_kind(m, v) == K_QUOTE) return;
-    val_t t, items = stx_list(v, &t);
-    for (val_t p = items; vis_pair(p); p = vcdr(p)) md_clashes(m, vcar(p), memo);
-    md_clashes(m, t, memo);
 }
 
 static val_t md_expr(Md *m, val_t v) {
@@ -3135,7 +3150,17 @@ static val_t md_expr(Md *m, val_t v) {
     switch (k) {
     case K_LET_SYNTAX:   /* (let-syntax ((name spec) ...) body ...): the specs as written */
         if (n < 2) return strip(v);
-        return HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
+        if (is_list_stx(nth(items, 1))) {
+            val_t bt, bi = stx_list(nth(items, 1), &bt);
+            for (val_t p = bi; vis_pair(p); p = vcdr(p))
+                if (is_list_stx(vcar(p))) {
+                    val_t ct, ci = stx_list(vcar(p), &ct);
+                    if (is_id(vcar(ci))) md_bind_plain(m, vcar(ci));
+                }
+        }
+        r = HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
+        md_restore(m, env);
+        return r;
     case K_QUOTE: case K_RAW: case K_INCLUDE: case K_DEFINE_RECORD_TYPE:
     case K_SYMBOLIC: case K_DEFINE_ALGEBRA: case K_DEFINE_SYNTAX:
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
@@ -3270,7 +3295,7 @@ val_t expand_macroexpand_1(val_t form, bool *expanded) {
     bool raised = false;
     SCM_PROTECT(h, {
         out = expand_use_in(v, mb, NULL, &m.use, false);
-        md_clashes(&m, out, hash_make(SET_CMP_EQ));
+        md_clashes(&m, out);
         out = md_expr(&m, out);
     }, raised = true);
     g_prune_lo = lo;

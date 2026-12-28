@@ -864,6 +864,10 @@
 (define-syntax mx-dodot (syntax-rules () ((_) (do ((i 0) . j) (#t)))))
 (define-syntax mx-shadow (syntax-rules () ((_ v b) (let ((mx-x 1)) (let ((v 2)) b)))))
 (define-syntax mx-wrap (syntax-rules () ((_ e) (let ((v0 0)) e))))
+(define-syntax mx-qb (syntax-rules () ((_ q e) (let ((q (lambda (v) v))) (let ((mx-x 1)) (list mx-x e))))))
+(define-syntax mx-qq2 (syntax-rules () ((_ e) (let ((mx-x 1)) (list mx-x e)))))
+(define-syntax mx-lsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let-syntax ((mx-x (syntax-rules () ((_) 2)))) (list (mx-x) e))))))
+(define-syntax mx-dsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let () (define-syntax mx-x (syntax-rules () ((_) 2))) (list (mx-x) e))))))
 (define (mx-nest n) (let loop ((i 0) (d 'x)) (if (= i n) d (loop (+ i 1) (list d)))))
 (when new-expander?
   (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
@@ -880,6 +884,10 @@
   (check "macroexpand: a user binder seen only by let-syntax's template" (mx-same (mx-lets mx-x)) #t)
   (check "macroexpand: a user binder a macro use in the output quotes" (mx-same (mx-let1 y 1 (eq? (mx-q y) 'y))) #t)
   (check "macroexpand: a let-syntax body is walked as a body" (mx-same (mx-shadow mx-x (let-syntax () mx-x))) #t)
+  (check "macroexpand: a binder named quote does not hide a clash" (mx-same (mx-qb quote (quote mx-x))) #t)
+  (check "macroexpand: a quote inside quasiquote does not hide a clash" (mx-same (mx-qq2 `',mx-x)) #t)
+  (check "macroexpand: a let-syntax name shadowing a renamed variable" (mx-same (mx-lsn mx-x)) #t)
+  (check "macroexpand: a define-syntax name in a body shadowing a renamed variable" (mx-same (mx-dsn mx-x)) #t)
   (check "macroexpand: deep quoted data is left alone"
          (pair? (macroexpand (list 'mx-wrap (list 'quote (mx-nest 100000))))) #t)
   (check "macroexpand: circular quoted data is left alone"
