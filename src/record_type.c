@@ -337,7 +337,9 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
      * (nfields+1)th name. A field's index: a scan, or a table for many. */
     val_t index = nfields > 16 ? hash_make(SET_CMP_EQ) : V_NIL;
     if (index != V_NIL)
-        for (uint32_t k = 0; k < nfields; k++) hash_set(index, rtd->field_names[k], vfix((intptr_t)k));
+        for (uint32_t k = 0; k < nfields; k++)   /* a name twice: the first, as the scan finds */
+            if (hash_ref(index, rtd->field_names[k], V_FALSE) == V_FALSE)
+                hash_set(index, rtd->field_names[k], vfix((intptr_t)k));
     val_t *init = (val_t *)gc_alloc_scratch((nfields ? nfields : 1) * sizeof(val_t));
     for (uint32_t k = 0; k < nfields; k++) init[k] = V_FALSE;
     val_t p = ctor_fields;
