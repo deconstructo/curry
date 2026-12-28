@@ -741,11 +741,15 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     /* (unquote x) and (quasiquote x) take one operand; without one (`(a
      * unquote) is the list (a unquote)) they are data, as they are in
      * quote. vcar of the missing operand crashed (#538 re-review). */
+    /* Above depth 0, (unquote x ...) and (unquote-splicing x ...) keep
+     * their head, and their operands go down a level as a list, so that
+     * one that is ,@ at depth 0 splices (#1015, R7RS 4.2.8):
+     * `(a `(b ,,@l)) with l (1 2) is (a `(b (unquote 1 2))). */
     if (head == S_UNQUOTE && vis_pair(rest)) {
         if (depth == 0) return vcar(rest);
-        return make_gen_pair(sym_intern_cstr("%list"), make_pair(
+        return make_gen_pair(sym_intern_cstr("%cons"), make_pair(
             make_quote_form(make_pair(S_UNQUOTE, V_NIL)),
-            make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
+            make_pair(expand_qq(rest, env, depth-1), V_NIL)));
     }
     if (head == S_QUASIQUOTE && vis_pair(rest)) {
         return make_gen_pair(sym_intern_cstr("%list"), make_pair(
@@ -762,9 +766,9 @@ val_t expand_qq(val_t form, val_t env, int depth) {
                make_pair(vcadr(head), make_pair(tail_qq, V_NIL)));
     }
     if (head == S_UNQUOTE_SPLICING && vis_pair(rest) && depth > 0) {
-        return make_gen_pair(sym_intern_cstr("%list"), make_pair(
+        return make_gen_pair(sym_intern_cstr("%cons"), make_pair(
             make_quote_form(make_pair(S_UNQUOTE_SPLICING, V_NIL)),
-            make_pair(expand_qq(vcar(rest), env, depth-1), V_NIL)));
+            make_pair(expand_qq(rest, env, depth-1), V_NIL)));
     }
 
     val_t car_qq = expand_qq(head, env, depth);

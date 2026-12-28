@@ -993,6 +993,40 @@
        (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
        '((car x) 5 (if a b)))
 
+;; ---- #1015, #1016: nested unquote-splicing; #,@ in a vector ---------------
+;; Above the outermost level, the operands of an unquote (or unsyntax) go
+;; down a level as a list, so one that is ,@ at the outermost level splices
+;; into them (R7RS 4.2.8). Both expanders give the same answers.
+(define qq-l '(1 2))
+(define qq-x 9)
+(check "#1015: `(a `(b ,,@l))" `(a `(b ,,@qq-l)) '(a `(b (unquote 1 2))))
+(check "#1015: `(a `(b ,@,@l))" `(a `(b ,@,@qq-l)) '(a `(b (unquote-splicing 1 2))))
+(check "#1015: `(a `(b ,,l)) unchanged" `(a `(b ,,qq-l)) '(a `(b ,(1 2))))
+(check "#1015: three levels" `(a `(b `(c ,,,@qq-l))) '(a `(b `(c ,(unquote 1 2)))))
+(check "#1015: a dotted ,, tail" `(a `(b . ,,qq-x)) '(a `(b . ,9)))
+(check "#1015: in a vector at level 2" `(a `#(b ,,@qq-l)) '(a `#(b (unquote 1 2))))
+(check "#1015: #,#,@" (syntax->datum (let ((l #'(1 2))) #`(a #`(b #,#,@l))))
+       '(a (quasisyntax (b (unsyntax 1 2)))))
+(check "#1015: #,@#,@" (syntax->datum (let ((l #'(1 2))) #`(a #`(b #,@#,@l))))
+       '(a (quasisyntax (b (unsyntax-splicing 1 2)))))
+(check "#1015: #,#,@ three levels"
+       (syntax->datum (let ((l #'(1 2))) #`(a #`(b #`(c #,#,#,@l)))))
+       '(a (quasisyntax (b (quasisyntax (c (unsyntax (unsyntax 1 2))))))))
+(check "#1016: #,@ in a vector splices" (let ((l '(1 2))) (syntax->datum #`#(a #,@l)))
+       '#(a 1 2))
+(check "#1016: two #,@ in a vector" (syntax->datum (let ((l #'(1 2))) #`#(a #,@l b #,@l)))
+       '#(a 1 2 b 1 2))
+(check "#1016: #,@ of an empty list in a vector" (syntax->datum (let ((l #'())) #`#(a #,@l)))
+       '#(a))
+(check "#1016: #, in a vector" (let ((l '(1 2))) (syntax->datum #`#(a #,l))) '#(a (1 2)))
+;; A vector has no dotted tail: unsyntax among its items is a symbol. The
+;; old expander read #(a unsyntax e) as (a . #,e) and made a vector of
+;; length -1.
+(check "a vector's unsyntax item is a symbol"
+       (syntax->datum (let ((e #'5)) #`#(a unsyntax e))) '#(a unsyntax e))
+(check "#`(a . #,x) still unsyntaxes the tail"
+       (syntax->datum (let ((x #'9)) #`(a . #,x))) '(a . 9))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
