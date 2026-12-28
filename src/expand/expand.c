@@ -1240,11 +1240,13 @@ static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
              * error only the third time in a row (#992). */
             if (got != arg) g_same_mb = NULL;
             else if (g_same_mb != mb) { g_same_mb = mb; g_same_n = 1; }
-            else if (++g_same_n >= 3)
+            else if (++g_same_n >= 3) {
+                g_same_mb = NULL;   /* the next use counts afresh */
                 scm_raise(V_FALSE, "%s: the macro's transformer returned its input unchanged, so its expansion would never end",
                           vis_symbol(mb->name) ? sym_cstr(mb->name) : "macro");
+            }
             out = proc_output(mb, got, v);
-        }, exn = h.exn);
+        }, { exn = h.exn; g_same_mb = NULL; });
         g_direct = d0;
     }
     /* No rule matched (or the like): raised when the use runs, as the

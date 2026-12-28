@@ -445,6 +445,9 @@
        (procedure? (%rebuild-syntax-rules '() (list (cons '(_) (list (list 'quote shared-d)))) '...)) #t)
 (define-syntax once-same (let ((n 0)) (lambda (x) (set! n (+ n 1)) (if (= n 1) x 42))))
 (check "a transformer may return its input once" (once-same) 42)
+(define-syntax same-twice (let ((k 0)) (lambda (x) (set! k (+ k 1)) (if (<= k 4) x 42))))
+(check "a use that stopped with the #992 error does not count against the next"
+       (begin (if #f (same-twice) 'skipped) (same-twice)) 42)
 (define (formals n extra)
   (let loop ((i (- n 1)) (acc extra))
     (if (< i 0) acc (loop (- i 1) (cons (string->symbol (string-append "a" (number->string i))) acc)))))
