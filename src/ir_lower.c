@@ -833,6 +833,12 @@ static IRNode *ir_lower_let(Compiler *c, val_t args, bool tail, int line) {
      * binding, and the count above stops past the limit. compile_let has
      * the same check. */
     check_call_argc(argc);
+    /* A variable bound twice is an error (R7RS 4.2.2, #995), as a
+     * parameter repeated in a lambda is (#752). At most 255 of them. */
+    for (val_t p = params; vis_pair(p); p = vcdr(p))
+        for (val_t q = vcdr(p); vis_pair(q); q = vcdr(q))
+            if (vcar(q) == vcar(p) && vis_symbol(vcar(p)))
+                scm_raise(V_FALSE, "let: duplicate variable %s", sym_cstr(vcar(p)));
     val_t fwd = V_NIL;
     while (vis_pair(params)) { fwd = scm_cons(vcar(params), fwd); params = vcdr(params); }
 
@@ -1045,8 +1051,11 @@ static val_t lambda_call_as_let(Compiler *c, val_t head, val_t args) {
     if (scm_list_length(body) < 0) return V_FALSE;
     int n = 0;
     val_t p = params, a = args;
-    for (; vis_pair(p) && vis_pair(a) && n <= MAX_CALL_ARGS; p = vcdr(p), a = vcdr(a), n++)
+    for (; vis_pair(p) && vis_pair(a) && n <= MAX_CALL_ARGS; p = vcdr(p), a = vcdr(a), n++) {
         if (!vis_symbol(vcar(p))) return V_FALSE;
+        for (val_t q = params; q != p; q = vcdr(q))   /* a duplicate: lambda's error (#752) */
+            if (vcar(q) == vcar(p)) return V_FALSE;
+    }
     if (!vis_nil(p) || !vis_nil(a)) return V_FALSE;   /* rest params, a count that differs */
     val_t rb = V_NIL;
     for (p = params, a = args; vis_pair(p); p = vcdr(p), a = vcdr(a))

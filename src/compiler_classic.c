@@ -1669,6 +1669,7 @@ static void compile_when(Compiler *c, val_t args, bool tail, int line) {
  * compiled execution (they'd previously only worked because that one
  * path happened to still be tree-walked). */
 static void compile_delay(Compiler *c, val_t body, bool is_force, bool tail, int line) {
+    require_min_args(body, 1, is_force ? "delay-force" : "delay");   /* (delay) is an error (#996) */
     val_t prim_sym = sym_intern_cstr(is_force ? "%delay-force-promise" : "%delay-promise");
     emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, prim_sym), line);
     compile_lambda(c, V_NIL, body, NULL, line);
@@ -2025,6 +2026,24 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
                                           pick)));
             rest = scm_cons(S_ARROW, scm_cons(lam, V_NIL));
             val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
+            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
+            ni++;
+        } else if (test != S_ELSE2 && vis_pair(vcdr(cbody)) && vcar(vcdr(cbody)) == S_ARROW &&
+                   vis_pair(vcdr(vcdr(cbody))) && vis_nil(vcdr(vcdr(vcdr(cbody))))) {
+            /* SRFI 61 (test pred => receiver), #994: the test's values are
+             * kept as a list and the receiver is applied to them after the
+             * escape. As a plain body, (pred => receiver) in the dispatch
+             * cond below read as a cond clause of its own. Becomes
+             *   (test pred => (lambda %guard-vals (set! %tv %guard-vals) <pick>))
+             * and the case branch (apply receiver %tv). */
+            snprintf(nm, sizeof nm, "%%guard-vals.%u.%d", serial, ci);
+            val_t gvs  = sym_intern_cstr(nm);
+            val_t lam  = kw_cons(S_LAMBDA,
+                             scm_cons(gvs,
+                                 scm_cons(kw_cons(S_SET, scm_cons(g_tv, scm_cons(gvs, V_NIL))),
+                                          PICK(ni))));
+            rest = scm_cons(vcar(cbody), scm_cons(S_ARROW, scm_cons(lam, V_NIL)));
+            val_t call = kw_cons(S_APPLY, scm_cons(vcar(vcdr(vcdr(cbody))), scm_cons(g_tv, V_NIL)));
             GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
             ni++;
         } else {

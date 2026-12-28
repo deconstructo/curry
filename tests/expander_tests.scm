@@ -488,6 +488,30 @@
          (reverse log)) '(after clause))
 (check "guard: locals named like its temporaries"
        (let ((guard-k 1) (guard-sel 2) (guard-exn 3)) (guard (e (#t (+ guard-k guard-sel guard-exn))) (raise 0))) 6)
+(check "a literal lambda call with a duplicate parameter is still an error (#752)"
+       (guard (e (#t 'error)) (eval '((lambda (x x) x) 1 2) (interaction-environment))) 'error)
+;; A literal lambda call with definitions in its body, in a frame with 250
+;; variables: spliced only when its definitions fit too (code review of 2e-1).
+(define (sym prefix i) (string->symbol (string-append prefix (number->string i))))
+(define (upto n f) (let loop ((i (- n 1)) (acc '())) (if (< i 0) acc (loop (- i 1) (cons (f i) acc)))))
+(check "a lambda call with definitions in a nearly full frame"
+       ((eval `(lambda ()
+                 (let* ,(upto 250 (lambda (i) (list (sym "p" i) i)))
+                   ((lambda (a) ,@(upto 20 (lambda (i) (list 'define (sym "d" i) i))) (+ a d19 p0)) 1)))
+              (interaction-environment)))
+       20)
+(define (compile-error? form) (guard (e (#t 'error)) (eval form (interaction-environment)) 'no-error))
+(check "guard: an SRFI 61 clause (#994)"
+       (guard (e ((values e 1) (lambda (a b) #t) => (lambda (a b) (list a b)))) (raise 'x)) '(x 1))
+(check "guard: an SRFI 61 clause whose predicate refuses"
+       (guard (e ((values e 1) (lambda (a b) #f) => list) (else 'else)) (raise 'x)) 'else)
+(check "guard: a body (pred => recv) next to other clauses"
+       (guard (e ((string? e) 's) ((values e 2) (lambda (a b) (symbol? a)) => (lambda (a b) (cons a b)))) (raise 'y))
+       '(y . 2))
+(check "let: a variable bound twice is an error (#995)" (compile-error? '(let ((a 1) (a 2)) a)) 'error)
+(check "let*: a variable bound twice is not" (let* ((a 1) (a (+ a 1))) a) 2)
+(check "delay with no expression is an error (#996)" (compile-error? '(delay)) 'error)
+(check "delay-force with no expression is an error (#996)" (compile-error? '(delay-force)) 'error)
 (define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
 (check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
 (define-syntax swap-case

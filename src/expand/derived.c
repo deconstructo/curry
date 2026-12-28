@@ -30,10 +30,11 @@
 #include "../symbol.h"
 #include "../object.h"
 #include "../builtins.h"
+#include "../set.h"
 #include <stdio.h>
 #include <string.h>
 
-static uint32_t g_src;   /* the form's own source word, for what is built */
+static CURRY_THREAD_LOCAL uint32_t g_src;   /* the form's own source word, for what is built */
 
 static val_t gen(val_t head, val_t rest) {
     return scm_cons_src(head, rest, PAIR_GENERATED | (uint32_t)PAIR_LINE(g_src));
@@ -148,11 +149,29 @@ static bool split_bindings(val_t bl, val_t *vars, val_t *inits) {
     return true;
 }
 
+/* Some symbol is in vars twice. A list longer than a few uses a hash set,
+ * so a let of many bindings stays linear. */
+static bool has_duplicate(val_t vars) {
+    if (len(vars) <= 16) {
+        for (val_t p = vars; vis_pair(p); p = vcdr(p))
+            for (val_t q = vcdr(p); vis_pair(q); q = vcdr(q))
+                if (vcar(q) == vcar(p)) return true;
+        return false;
+    }
+    val_t seen = hash_make(SET_CMP_EQ);
+    for (val_t p = vars; vis_pair(p); p = vcdr(p)) {
+        if (hash_has(seen, vcar(p))) return true;
+        hash_set(seen, vcar(p), V_TRUE);
+    }
+    return false;
+}
+
 /* (let ((v e) ...) body ...), not a named let. */
 static val_t let_form(val_t ops) {
     if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops)) return V_FALSE;
     val_t vars, inits;
     if (!split_bindings(vcar(ops), &vars, &inits)) return V_FALSE;
+    if (has_duplicate(vars)) return V_FALSE;   /* let's error (#995) */
     return let(vars, inits, vcdr(ops));
 }
 
@@ -266,7 +285,9 @@ static val_t parameterize(val_t ops) {
  *    #f #f #f)
  * A clause is picked with (set! exn var) (set! sel i) (k 'tok); its body
  * runs after the escape (#431). tok is an uninterned symbol, so no value
- * of the program's is eq? to it. */
+ * of the program's is eq? to it. The dispatch is a chain of ifs, not a
+ * cond: a clause body such as (pred => recv) would read as a cond clause
+ * of its own (#994). */
 static val_t guard(val_t ops) {
     if (len(ops) < 2 || !proper(ops)) return V_FALSE;
     val_t spec = vcar(ops), body = vcdr(ops);
@@ -276,7 +297,8 @@ static val_t guard(val_t ops) {
     val_t val = temp("guard-v"), k = temp("guard-k"), unwound = temp("guard-unwound");
     val_t tok = quote(temp("guard-tok"));
 
-    val_t picks = V_NIL, dispatch = V_NIL;   /* cond clauses, reversed */
+    val_t picks = V_NIL;      /* cond clauses, reversed */
+    val_t dispatch = V_NIL;   /* (sel-test . body), reversed */
     bool has_else = false;
     int ni = 0;
     for (val_t p = vcdr(spec); vis_pair(p); p = vcdr(p)) {
@@ -301,6 +323,14 @@ static val_t guard(val_t ops) {
             rest = l2(S_ARROW, lambda(l1(a), scm_cons(gen(S_SET, l2(tv, a)), pick)));
             dispatch = scm_cons(l2(is_ni, l2(vcar(vcdr(cbody)), tv)), dispatch);
             ni++;
+        } else if (len(cbody) == 3 && vcar(vcdr(cbody)) == S_ARROW) {
+            /* SRFI 61 (test pred => recv): test's values are kept as a list,
+             * and recv is applied to them after the escape (#994) */
+            if (test == S_ELSE) return V_FALSE;
+            val_t vs = temp("guard-vals");
+            rest = l3(vcar(cbody), S_ARROW, lambda(vs, scm_cons(gen(S_SET, l2(tv, vs)), pick)));
+            dispatch = scm_cons(l2(is_ni, gen(S_APPLY, l2(vcar(vcdr(vcdr(cbody))), tv))), dispatch);
+            ni++;
         } else {
             rest = pick;
             dispatch = scm_cons(scm_cons(is_ni, cbody), dispatch);
@@ -311,8 +341,10 @@ static val_t guard(val_t ops) {
     if (!has_else)
         picks = scm_cons(l2(S_ELSE, gen(S_GUARD_RERAISE, l2(var, unwound))), picks);
     val_t pick_cond = cond_chain(rev(picks));
-    val_t run_cond = cond_chain(rev(dispatch));
-    if (pick_cond == V_FALSE || run_cond == V_FALSE) return V_FALSE;
+    if (pick_cond == V_FALSE) return V_FALSE;
+    val_t run_cond = V_VOID;
+    for (val_t p = dispatch; vis_pair(p); p = vcdr(p))
+        run_cond = iff(vcar(vcar(p)), seq(vcdr(vcar(p))), run_cond);
 
     val_t handler = lambda(scm_cons(var, unwound), l1(pick_cond));
     val_t weh = gen(S_GUARD_WEH, l2(handler, thunk(body)));

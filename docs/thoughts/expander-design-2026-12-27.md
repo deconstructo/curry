@@ -94,6 +94,24 @@ A body (lambda, library, program, `let`) is expanded in two steps, as R7RS descr
 
 A derived form whose expansion the compiler handles worse than the special form it handles today stays a core form (decision E2). Candidates: named `let` and `do` (loops), `case` (jump tables, if the compiler makes any), `guard` (the compiler's `%guard-*` forms).
 
+#### As built in 2e-1 (2026-12-28)
+
+Decided 2026-12-28, from measurements in Release with the new expander:
+
+| Form | Special form | Its expansion | Decision |
+|---|---|---|---|
+| `cond`, `case`, `let*`, `receive`, `when`, `unless`, `do` | — | same time | transformer |
+| `let` | 385 ms | `((lambda …) …)`: 492 ms | transformer, and the compiler lowers a literal lambda call as a let (now 406 against 413 ms) |
+| named `let` | 218 ms | `letrec`: 240 ms | stays core |
+| `and`, `or` | — | `or` needs a temporary | stay core |
+
+- The operands are expanded as before. `dv_lower` (`src/expand/derived.c`) then rewrites the result into core forms. Every local is already an uninterned symbol, and so is every temporary the rewrite makes, so the rewrite needs no scopes of its own.
+- A pair headed by a core form or a %-procedure is marked generated, so the compiler takes the head as the core's (#557, #560).
+- `do` becomes a named let whose loop variable prints as `<do>`, the name the profilers leave out.
+- `guard` becomes the same core forms that `compile_guard` built, with uninterned temporaries in place of numbered names.
+- On malformed operands the form is passed to the compiler unchanged, so its error messages stay the same.
+- 2e-2 does `define-record-type` and the CAS forms, which do work at compile time.
+
 ### 3.7 Libraries, phases and caches
 
 - **Phases:** implicit, as in Chez. One instance of each library serves both expansion and run time. A `syntax-case` transformer can call any procedure it imports. It cannot call a procedure defined in its own unit (C2 = A already says so for units).
