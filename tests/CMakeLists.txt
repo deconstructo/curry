@@ -121,10 +121,15 @@ add_test(NAME call_cc_share COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME full_continuations_handlers
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_handlers_test.sh $<TARGET_FILE:curry>)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
+add_test(NAME case_lambda_core COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/case_lambda_core_tests.scm)
+add_test(NAME form_macro_override COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/form_macro_override_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
 add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_form_shadowing_tests.scm)
 add_test(NAME global_shadowing_cache
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_global_shadowing_cache.sh
+            $<TARGET_FILE:curry>)
+add_test(NAME define_syntax_once
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_define_syntax_once.sh
             $<TARGET_FILE:curry>)
 add_test(NAME constant_limit
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_constant_limit.sh

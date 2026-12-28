@@ -1435,8 +1435,6 @@ static val_t prim_ifourier(int ac, val_t *av, void *ud)
 
 /* ---- Definitions made by compiled code at run time ---- */
 
-/* (%define-syntax! name transformer env): what a compiled top-level define-syntax
- * runs when its bytecode executes (the compile-time definition came first). */
 /* (%unsyntax-splicing-list v): v, if it is a list as #,@ splices it (a list
  * whose spine may be wrapped in syntax objects at any pair); else an error
  * that names #,@ (#1021). The old expander dropped such a value, and the
@@ -1462,12 +1460,21 @@ static val_t prim_unsyntax_splicing_list(int ac, val_t *av, void *ud) {
     scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "unsyntax-splicing: #,@ needs a list, and its value is not one");
 }
 
+/* A transformer value as a define-syntax takes it: a macro (the value of an
+ * alias's name, (define-syntax g h), as the compiled code evaluates it) is
+ * its own transformer, not a macro wrapped in another (#1017). */
+static val_t macro_transformer_of(val_t t) {
+    return vis_syntax(t) ? as_syntax(t)->transformer : t;
+}
+
+/* (%define-syntax! name transformer env): what a compiled top-level define-syntax
+ * runs when its bytecode executes (the compile-time definition came first). */
 static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define-syntax: name must be a symbol");
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = av[1];
+    syn->transformer = macro_transformer_of(av[1]);
     /* V_VOID is what the compiler passes for "the global environment" (a chunk
      * with no target environment). Anything else that is not an environment is
      * an error: falling back to GLOBAL_ENV let code that was meant to be
@@ -1475,6 +1482,10 @@ static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     if (av[2] != V_VOID && !vis_env(av[2]))
         scm_raise(V_FALSE, "define-syntax: not an environment");
     env_define(vis_env(av[2]) ? av[2] : GLOBAL_ENV, av[0], vptr(syn));
+    /* #557: a run from the .scc cache does not compile, so a macro named
+     * like a form hides the form as the code runs (OP_DEF_GLOBAL does the
+     * same for a define) */
+    compiler_note_defined_name(av[2], av[0]);
     return V_VOID;
 }
 
@@ -1490,9 +1501,59 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
         scm_raise(V_FALSE, "define-syntax: not a library environment");
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = av[1];
+    syn->transformer = macro_transformer_of(av[1]);
     env_define(av[2], av[0], vptr(syn));
+    compiler_note_defined_name(av[2], av[0]);   /* #557, as above */
     return V_VOID;
+}
+
+/* (%case-lambda-pick args arities): the index of the first clause of a
+ * case-lambda that takes as many arguments as the list args holds (the
+ * lowering in expand/derived.c). An arity is n for exactly n, -(n+1) for
+ * n or more. */
+static val_t prim_case_lambda_pick(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    intptr_t n = scm_list_length(av[0]);   /* -1: improper or circular */
+    if (n < 0) scm_raise(V_FALSE, "case-lambda: the arguments are not a list");
+    if (!vis_vector(av[1])) scm_raise(V_FALSE, "case-lambda: the arities are not a vector");
+    Vector *spec = as_vec(av[1]);
+    for (uint32_t i = 0; i < spec->len; i++) {
+        val_t e = spec->data[i];
+        if (!vis_fixnum(e)) continue;
+        intptr_t k = vunfix(e);
+        if (k >= 0 ? n == k : n >= -k - 1) return vfix((intptr_t)i);
+    }
+    scm_raise_irritants(EC_WRONG_NUMBER_OF_ARGUMENTS, scm_cons(vfix(n), V_NIL),
+                        "case-lambda: no clause takes %ld argument%s", (long)n, n == 1 ? "" : "s");
+}
+
+/* #987: the tokens of the procedural top-level define-syntax forms this
+ * process compiled whose code has not run yet. The compiler defined each
+ * macro already, so the code's own definition is skipped once. */
+static val_t g_syntax_tokens = V_FALSE;   /* pair -> #t, by identity */
+static pthread_mutex_t g_syntax_tokens_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void syntax_token_record(val_t token) {
+    pthread_mutex_lock(&g_syntax_tokens_lock);
+    if (g_syntax_tokens == V_FALSE) g_syntax_tokens = hash_make(SET_CMP_EQ);
+    hash_set(g_syntax_tokens, token, V_TRUE);
+    pthread_mutex_unlock(&g_syntax_tokens_lock);
+}
+
+/* (%syntax-not-compiled-here? token): #f the first time the code of a
+ * define-syntax this process compiled runs, and #t otherwise (code from
+ * the .scc cache, or the same code run again), when the code defines the
+ * macro itself. */
+static val_t prim_syntax_not_compiled_here(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    bool mine = false;
+    pthread_mutex_lock(&g_syntax_tokens_lock);
+    if (g_syntax_tokens != V_FALSE && hash_has(g_syntax_tokens, av[0])) {
+        hash_delete(g_syntax_tokens, av[0]);
+        mine = true;
+    }
+    pthread_mutex_unlock(&g_syntax_tokens_lock);
+    return mine ? V_FALSE : V_TRUE;
 }
 
 /* (%define-global! name value): define in the global environment. */
@@ -3724,6 +3785,8 @@ void builtins_curry_register(val_t env) {
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
     DEF("%unsyntax-splicing-list", prim_unsyntax_splicing_list, 1, 1);
     DEF("%define-syntax-in!", prim_define_syntax_in, 3, 3);
+    DEF("%syntax-not-compiled-here?", prim_syntax_not_compiled_here, 1, 1);
+    DEF("%case-lambda-pick",   prim_case_lambda_pick,   2, 2);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */

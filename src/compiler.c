@@ -157,6 +157,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
+    c->prescan_macros     = V_NIL;
     c->prescan_reuse      = V_NIL;
     c->prescan_sr_built   = false;
     c->prescan_var_count  = 0;
@@ -491,6 +492,25 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+/* What a define-syntax, let-syntax or letrec-syntax transformer expression
+ * xfm means here. A name that a macro binds (a local one, or one in the
+ * library or global environment) is that macro: an alias (#1017). The
+ * expression is evaluated only otherwise; a macro's name evaluated as an
+ * expression is not its transformer, and a local macro's name has no value
+ * at all. */
+val_t transformer_value(Compiler *c, val_t xfm) {
+    val_t t;
+    if (vis_symbol(xfm) && resolve_macro(c, xfm, &t)) return t;
+    t = compile_time_eval(xfm);
+    /* A name resolve_macro did not take, whose global value is a macro: a
+     * local variable hides that macro here. Evaluated without the locals,
+     * it gave the macro, which became a macro wrapped in another. */
+    if (vis_symbol(xfm) && vis_syntax(t))
+        scm_raise(V_FALSE, "define-syntax: %s is not a macro here (a local variable hides it)",
+                  sym_cstr(xfm));
+    return t;
+}
+
 /* Is name a macro of the old expander where the current form is compiled
  * (the library being compiled, then the global environment)? The new
  * expander passes a use of one through as data until 2b. */
@@ -514,58 +534,57 @@ bool compiler_global_macro_p(val_t name) {
  *   - the rest (when, unless, apply, values, receive, guard, ...): a
  *     top-level `define` of the name registers (target environment, name),
  *     and later forms in that environment treat the name as a variable.
- * A script registers a name when its define is compiled, so the forms
- * after it see it; a library body is pre-scanned (modules.c), so the order
- * of its definitions does not matter. The registry only grows. */
+ * A define-syntax of such a name registers it too, so a program's or
+ * library's own macro of that name is used. A script registers a name when
+ * its define is compiled, so the forms after it see it; a library body is
+ * pre-scanned for define (modules.c), so there the order of its defines
+ * does not matter, but a define-syntax takes over from its definition on,
+ * as in a program. The names live on each environment (hidden_forms). */
 #define SYM_DEFINED_GLOBAL 0x2u   /* Symbol::hdr.flags, see SYM_BOUND_LOCAL */
 
 static bool form_name_overridable(val_t name) {
     return name == S_WHEN || name == S_UNLESS || name == S_DELAY ||
            name == S_DELAY_FORCE || name == S_VALUES || name == S_APPLY ||
            name == S_CALL_WITH_VALUES || name == S_PARAMETERIZE ||
-           name == S_GUARD || name == S_RECEIVE ||
+           name == S_GUARD || name == S_RECEIVE || name == S_CASE_LAMBDA ||
            name == S_WITH_EXCEPTION_HANDLER || name == S_SYMBOLIC ||
            name == S_WITH_ASSUMPTIONS || name == S_DEFINE_RULE ||
            name == S_DEFINE_RULESET || name == S_DEFINE_ALGEBRA ||
            name == S_DEFINED_P;
 }
 
-typedef struct { val_t env; val_t name; } ShadowEntry;
-static ShadowEntry *g_shadow_entries;   /* gc_alloc_uncollectable: keeps the envs alive */
-static int g_shadow_count, g_shadow_cap;
+/* The names are kept on each environment (EnvFrame.hidden_forms), so that
+ * they die with it and nothing caps them: a global table kept every
+ * environment alive and, full at 4096 entries, stopped recording without a
+ * word, and each import of a library defining a form's name added one. */
 static pthread_mutex_t g_shadow_lock = PTHREAD_MUTEX_INITIALIZER;
-#define SHADOW_MAX 4096
 
 static val_t shadow_env_key(val_t target_env) {
     return target_env == V_VOID ? GLOBAL_ENV : target_env;
 }
 
+static bool env_hides(val_t env, val_t name) {
+    if (!vis_env(env)) return false;
+    pthread_mutex_lock(&g_shadow_lock);
+    val_t l = as_env(env)->hidden_forms;
+    bool found = false;
+    for (; l && vis_pair(l) && !found; l = vcdr(l)) found = vcar(l) == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
 void compiler_note_defined_name(val_t target_env, val_t name) {
     if (!vis_symbol(name) || !form_name_overridable(name)) return;
     val_t env = shadow_env_key(target_env);
+    if (!vis_env(env)) return;
     pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count; i++)
-        if (g_shadow_entries[i].env == env && g_shadow_entries[i].name == name) {
-            pthread_mutex_unlock(&g_shadow_lock);
-            return;
-        }
-    if (g_shadow_count < SHADOW_MAX) {
-        if (g_shadow_count == g_shadow_cap) {
-            int ncap = g_shadow_cap ? g_shadow_cap * 2 : 16;
-            ShadowEntry *n = (ShadowEntry *)gc_alloc_uncollectable((size_t)ncap * sizeof(ShadowEntry));
-            if (n) {
-                if (g_shadow_count) memcpy(n, g_shadow_entries, (size_t)g_shadow_count * sizeof(ShadowEntry));
-                if (g_shadow_entries) gc_free(g_shadow_entries);
-                g_shadow_entries = n;
-                g_shadow_cap = ncap;
-            }
-        }
-        if (g_shadow_count < g_shadow_cap) {
-            g_shadow_entries[g_shadow_count].env  = env;
-            g_shadow_entries[g_shadow_count].name = name;
-            g_shadow_count++;
-            __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_DEFINED_GLOBAL, __ATOMIC_RELAXED);
-        }
+    EnvFrame *f = as_env(env);
+    val_t l = f->hidden_forms ? f->hidden_forms : V_NIL;
+    bool found = false;
+    for (val_t p = l; vis_pair(p) && !found; p = vcdr(p)) found = vcar(p) == name;
+    if (!found) {
+        GC_WB(f, hidden_forms, scm_cons(name, l));
+        __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_DEFINED_GLOBAL, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&g_shadow_lock);
 }
@@ -573,13 +592,7 @@ void compiler_note_defined_name(val_t target_env, val_t name) {
 bool global_definition_hides(Compiler *c, val_t name) {
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    val_t env = shadow_env_key(c->chunk->target_env);
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == env && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(shadow_env_key(c->chunk->target_env), name);
 }
 
 /* True if `name` was defined at top level in `env` as a hidden form name
@@ -588,13 +601,7 @@ bool compiler_name_defined_in(val_t env, val_t name) {
     if (!vis_symbol(name)) return false;
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    val_t key = shadow_env_key(env);
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == key && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(shadow_env_key(env), name);
 }
 
 /* For the source-backend JIT (llvm/codegen.cpp), which classifies forms itself:
@@ -603,12 +610,7 @@ bool compiler_global_hides_form(val_t name) {
     if (!vis_symbol(name)) return false;
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == GLOBAL_ENV && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(GLOBAL_ENV, name);
 }
 
 /* For the new expander (expand.c), which classifies heads before the
@@ -621,6 +623,11 @@ bool compiler_form_hidden(val_t name) {
 }
 void compiler_note_form_defined(val_t name) {
     compiler_note_defined_name(g_compile_target_env, name);
+}
+/* Whether a top-level definition (define or define-syntax) of name hides
+ * the form of that name: for the new expander's define-syntax. */
+bool compiler_form_overridable(val_t name) {
+    return vis_symbol(name) && form_name_overridable(name);
 }
 
 /* Called as a top-level (define ...) is compiled, before its value, so the
@@ -1324,6 +1331,8 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     val_t vars = with_visible_local_macros(c, visible_local_names(c));
                     for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
                         vars = scm_cons(vcar(p), vars);
+                    for (val_t p = c->prescan_macros; vis_pair(p); p = vcdr(p))
+                        vars = scm_cons(vcar(p), vars);
                     sr_set_current_local_macros(scm_cons(name, saved_locals));
                     sr_set_current_local_vars(vars);
                     ExnHandler h;
@@ -1345,7 +1354,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                         t = vcar(reuse);
                         raised = vcdr(reuse) == V_TRUE;
                     } else {
-                        SCM_PROTECT(h, t = compile_time_eval(xfm), {
+                        SCM_PROTECT(h, t = transformer_value(c, xfm), {
                             raised = true;
                             t = h.exn;
                         });
@@ -1563,8 +1572,10 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     for (val_t p = body; vis_pair(p); p = vcdr(p)) {
         val_t f = vcar(p);
         if (vis_pair(f) && vis_symbol(vcar(f)) && vis_pair(vcdr(f)) &&
-            form_keyword(c, f) == S_DEFINE_SYNTAX && vis_symbol(vcar(vcdr(f))))
+            form_keyword(c, f) == S_DEFINE_SYNTAX && vis_symbol(vcar(vcdr(f)))) {
             macros = scm_cons(vcar(vcdr(f)), macros);
+            c->prescan_macros = scm_cons(vcar(vcdr(f)), c->prescan_macros);
+        }
     }
     for (; vis_pair(body) && *count <= MAX_LOCALS; body = vcdr(body)) {
         val_t form = vcar(body);
@@ -1716,6 +1727,8 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     bool  saved_sr     = c->prescan_sr_built;
     val_t literal      = V_NIL;
     int   nliteral     = 0;
+    val_t saved_macros = c->prescan_macros;
+    c->prescan_macros  = V_NIL;
     literal_body_names(c, body, &literal, &nliteral, 0);
     c->prescan_expansions = V_NIL;
     int   saved_count  = c->prescan_var_count;
@@ -1758,6 +1771,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     c->prescan_expansions = saved_exp;
     c->prescan_vars = saved_vars;
     c->prescan_var_count = saved_count;
+    c->prescan_macros = saved_macros;
     c->prescan_reuse = V_NIL;
     c->prescan_sr_built = saved_sr;
     if (raised) scm_raise_val(exn);

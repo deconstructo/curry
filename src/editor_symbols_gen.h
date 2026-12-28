@@ -15,6 +15,7 @@ static const LspSym lsp_forms[] = {
     {"and", "special form"},
     {"begin", "special form"},
     {"case", "special form"},
+    {"case-lambda", "special form"},
     {"cond", "special form"},
     {"cond-expand", "special form"},
     {"define", "special form"},
@@ -80,7 +81,7 @@ static const LspSym lsp_forms[] = {
     {"with-syntax", "special form"},
     {"→", "special form"},
 };
-static const int lsp_forms_n = 73;
+static const int lsp_forms_n = 74;
 
 static const LspSym lsp_builtins[] = {
     {"*", "builtin procedure"},
@@ -931,6 +932,8 @@ static const LspSyn lsp_akk_forms[] = {
     {"𒋗", "cond", "special form"},
     {"ana", "case", "special form"},
     {"𒀀𒈾", "case", "special form"},
+    {"epēšum-minûtim", "case-lambda", "special form"},
+    {"𒇽𒀀𒈾", "case-lambda", "special form"},
     {"inūma", "when", "special form"},
     {"𒌑", "when", "special form"},
     {"lā-inūma", "unless", "special form"},
