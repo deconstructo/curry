@@ -588,7 +588,8 @@ static val_t qs_walk_list(val_t t, int level, QsState *st, bool dotted) {
         if (level == 1 && qs_is_form(e, S_UNSYNTAX_SPLICING)) {
             val_t ph = qs_fresh(st);
             /* checked a list: a value that is not one was dropped (#1021) */
-            val_t chk = sc_list(2, sym_intern_cstr("%unsyntax-splicing-list"), vcadr(e));
+            /* generated, so no local binding of the name hides it (#560) */
+            val_t chk = sc_gen_call(sym_intern_cstr("%unsyntax-splicing-list"), scm_cons(vcadr(e), V_NIL));
             st->splices = scm_cons(sc_list(3, SC_CONS, sc_quote(ph), chk), st->splices);
             out = scm_cons(sr_default_ellipsis(), scm_cons(ph, out));
         } else {

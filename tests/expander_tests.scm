@@ -1040,6 +1040,21 @@
 (check "#1022: (a . #`(b #,#,x))" (syntax->datum #`(a . #`(b #,#,qs-sx))) '(a quasisyntax (b (unsyntax 9))))
 (check "#1022: (a . #`(b #,x)) keeps the inner #,"
        (syntax->datum #`(a . #`(b #,qs-sx))) '(a quasisyntax (b (unsyntax qs-sx))))
+;; Review of ef654227: a local binding of the check's name does not hide
+;; it; several operands of an unquote in a syntax-rules template, and a
+;; dotted unquote there, are code in the template's scope (the old
+;; expander walked them as data, so a template's binder was not renamed).
+(check "#1021: a local %unsyntax-splicing-list does not hide the check"
+       (let ((%unsyntax-splicing-list (lambda (x) '(local)))) (syntax->datum #`(a #,@(list 1 2) b)))
+       '(a 1 2 b))
+(define-syntax qq-sr1 (syntax-rules () ((_ v) (let ((tmp 1)) `(r (unquote tmp v))))))
+(check "#1015: several unquote operands in a syntax-rules template"
+       (cdr (let ((tmp 99)) (qq-sr1 tmp))) '(1 99))
+(define-syntax qq-sr2 (syntax-rules () ((_ v) (let ((tmp 1)) `(r (unquote-splicing (list tmp) (list v)))))))
+(check "#1015: several unquote-splicing operands in a syntax-rules template"
+       (cdr (let ((tmp 99)) (qq-sr2 tmp))) '(1 99))
+(define-syntax qq-sr3 (syntax-rules () ((_ v) (let ((tmp 1)) `(r . ,tmp)))))
+(check "a dotted unquote in a syntax-rules template" (cdr (qq-sr3 0)) 1)
 (define qs-dl #'(1 2))
 (check "#1015: a dotted #,#,@ (b . #,#,@l)"
        (syntax->datum #`(a #`(b . #,#,@qs-dl))) '(a (quasisyntax (b unsyntax 1 2))))

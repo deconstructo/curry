@@ -751,17 +751,33 @@ static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, i
         if (k == sym_intern_cstr("quasiquote"))
             return scm_cons(vcar(t), scm_cons(
                 sr_scope_walk_qq(cx, vcar(vcdr(t)), scope, level + 1, depth + 1), V_NIL));
+    }
+    /* (unquote e ...) and (unquote-splicing e ...), with one operand or
+     * more: each is code at level 1 (several are inserted each, R6RS), or
+     * goes down a level. Only the one-operand form was code; the operands
+     * of (unquote a b) were walked as data, so a template's binder in them
+     * was not renamed (#1015 review). */
+    if (vis_symbol(vcar(t)) && vis_pair(vcdr(t)) && scm_list_length(vcdr(t)) > 0) {
+        val_t k = lang_translate(vcar(t));
         if (k == sym_intern_cstr("unquote") || k == sym_intern_cstr("unquote-splicing")) {
-            val_t e = (level == 1)
-                ? sr_scope_walk(cx, vcar(vcdr(t)), scope, depth + 1)
-                : sr_scope_walk_qq(cx, vcar(vcdr(t)), scope, level - 1, depth + 1);
-            return scm_cons(vcar(t), scm_cons(e, V_NIL));
+            val_t ops = V_NIL;
+            for (val_t p = vcdr(t); vis_pair(p); p = vcdr(p))
+                ops = scm_cons(level == 1
+                    ? sr_scope_walk(cx, vcar(p), scope, depth + 1)
+                    : sr_scope_walk_qq(cx, vcar(p), scope, level - 1, depth + 1), ops);
+            return scm_cons(vcar(t), scm_reverse(ops));
         }
     }
     val_t items = V_NIL;
     val_t u = t;
-    for (; vis_pair(u); u = vcdr(u))
+    for (; vis_pair(u); u = vcdr(u)) {
+        /* (a . ,e) reads as (a unquote e): the tail is the unquote form */
+        if (u != t && vis_symbol(vcar(u)) && vis_pair(vcdr(u)) && vis_nil(vcdr(vcdr(u)))) {
+            val_t k = lang_translate(vcar(u));
+            if (k == sym_intern_cstr("unquote") || k == sym_intern_cstr("unquote-splicing")) break;
+        }
         items = scm_cons(sr_scope_walk_qq(cx, vcar(u), scope, level, depth + 1), items);
+    }
     val_t out = sr_scope_walk_qq(cx, u, scope, level, depth + 1);
     for (; vis_pair(items); items = vcdr(items)) out = scm_cons(vcar(items), out);
     return out;

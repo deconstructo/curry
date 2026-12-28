@@ -771,7 +771,9 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     if (head == S_UNQUOTE && vis_pair(rest)) {
         if (depth == 0) {
             if (!vis_nil(vcdr(rest)))
-                scm_raise(V_FALSE, "quasiquote: unquote with more than one operand outside a list");
+                scm_raise(V_FALSE, vis_pair(vcdr(rest))
+                    ? "quasiquote: unquote with more than one operand outside a list"
+                    : "quasiquote: unquote with an improper list of operands");
             return vcar(rest);
         }
         return make_gen_pair(sym_intern_cstr("%cons"), make_pair(
