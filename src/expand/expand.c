@@ -2931,6 +2931,19 @@ static void md_bind_plain(Md *m, val_t id) {
     hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
 }
 
+/* The names of a let-syntax's bindings, each bound to itself. A function
+ * of its own, so md_expr's frame (the depth it can recurse to) stays as it
+ * was. */
+static __attribute__((noinline)) void md_bind_syntax_names(Md *m, val_t bindings) {
+    if (!is_list_stx(bindings)) return;
+    val_t bt, bi = stx_list(bindings, &bt);
+    for (val_t p = bi; vis_pair(p); p = vcdr(p))
+        if (is_list_stx(vcar(p))) {
+            val_t ct, ci = stx_list(vcar(p), &ct);
+            if (is_id(vcar(ci))) md_bind_plain(m, vcar(ci));
+        }
+}
+
 /* Back to the bindings of saved (a tail of m->env). */
 static void md_restore(Md *m, val_t saved) {
     for (; m->env != saved && vis_pair(m->env); m->env = vcdr(m->env)) {
@@ -3150,14 +3163,7 @@ static val_t md_expr(Md *m, val_t v) {
     switch (k) {
     case K_LET_SYNTAX:   /* (let-syntax ((name spec) ...) body ...): the specs as written */
         if (n < 2) return strip(v);
-        if (is_list_stx(nth(items, 1))) {
-            val_t bt, bi = stx_list(nth(items, 1), &bt);
-            for (val_t p = bi; vis_pair(p); p = vcdr(p))
-                if (is_list_stx(vcar(p))) {
-                    val_t ct, ci = stx_list(vcar(p), &ct);
-                    if (is_id(vcar(ci))) md_bind_plain(m, vcar(ci));
-                }
-        }
+        md_bind_syntax_names(m, nth(items, 1));
         r = HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
         md_restore(m, env);
         return r;
