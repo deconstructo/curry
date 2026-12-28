@@ -326,6 +326,24 @@
        (if (equal? (get-environment-variable "CURRY_EXPANDER") "new")
            '(global template)
            '(template template)))
+;; #1017: (define-syntax g h), h a macro, makes g the same macro: at the
+;; top level, in a body, in let-syntax, for syntax-rules and procedural
+;; transformers. h's name evaluated as an expression is not its transformer
+;; (the compiler took it for one), and a local macro has no value at all.
+(define-syntax al-h (syntax-rules () ((_ x) (+ x 1))))
+(define-syntax al-g al-h)
+(check "#1017: a top-level alias of a syntax-rules macro" (al-g 1) 2)
+(define-syntax al-p (lambda (stx) 42))
+(define-syntax al-q al-p)
+(check "#1017: a top-level alias of a procedural macro" (al-q) 42)
+(check "#1017: a body alias of a global macro" (let () (define-syntax g2 al-h) (g2 5)) 6)
+(check "#1017: a let-syntax alias of a global macro" (let-syntax ((g3 al-h)) (g3 7)) 8)
+(check "#1017: a body alias of a local macro"
+       (let () (define-syntax h (syntax-rules () ((_ x) (* x 3)))) (define-syntax g h) (g 2)) 6)
+(check "#1017: a let-syntax alias of a let-syntax macro"
+       (let-syntax ((h (syntax-rules () ((_ x) (- x 1))))) (let-syntax ((g h)) (g 10))) 9)
+(check "#1017: a body alias of a local procedural macro"
+       (let () (define-syntax h (lambda (stx) ''local-proc)) (define-syntax g h) (g)) 'local-proc)
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

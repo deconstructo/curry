@@ -1435,12 +1435,19 @@ static val_t prim_ifourier(int ac, val_t *av, void *ud)
 
 /* (%define-syntax! name transformer env): what a compiled top-level define-syntax
  * runs when its bytecode executes (the compile-time definition came first). */
+/* A transformer value as a define-syntax takes it: a macro (the value of an
+ * alias's name, (define-syntax g h), as the compiled code evaluates it) is
+ * its own transformer, not a macro wrapped in another (#1017). */
+static val_t macro_transformer_of(val_t t) {
+    return vis_syntax(t) ? as_syntax(t)->transformer : t;
+}
+
 static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define-syntax: name must be a symbol");
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = av[1];
+    syn->transformer = macro_transformer_of(av[1]);
     /* V_VOID is what the compiler passes for "the global environment" (a chunk
      * with no target environment). Anything else that is not an environment is
      * an error: falling back to GLOBAL_ENV let code that was meant to be
@@ -1463,7 +1470,7 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
         scm_raise(V_FALSE, "define-syntax: not a library environment");
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = av[1];
+    syn->transformer = macro_transformer_of(av[1]);
     env_define(av[2], av[0], vptr(syn));
     return V_VOID;
 }

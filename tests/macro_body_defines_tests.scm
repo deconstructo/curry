@@ -165,6 +165,29 @@
        (guard (x (#t 'raised)) (list (h4) dup-out))
        (if (equal? (get-environment-variable "CURRY_EXPANDER") "new") '(global global) 'raised))
 
+;; #1018: a body's definitions see each other (letrec*), so a macro's
+;; template may use a macro the body defines after it. The old syntax-rules
+;; engine renamed the later macro's name (g0: unbound) when the body prescan
+;; built the earlier transformer; (begin (syntax-rules ...)) takes that
+;; engine under either expander.
+(check "#1018: a template uses a later body macro"
+       (let ()
+         (define-syntax f (syntax-rules () ((_ x) (g x))))
+         (define-syntax g (syntax-rules () ((_ x) (* x 2))))
+         (f 3))
+       6)
+(check "#1018: the same, through the old engine"
+       (let ()
+         (define-syntax f (begin (syntax-rules () ((_ x) (g x)))))
+         (define-syntax g (syntax-rules () ((_ x) (* x 2))))
+         (f 3))
+       6)
+(check "#1018: a template's own binder named like a later macro is still renamed"
+       (let ()
+         (define-syntax f (begin (syntax-rules () ((_ x) (let ((g 10)) (+ g x))))))
+         (define-syntax g (syntax-rules () ((_ x) (* x 2))))
+         (list (f 1) (let ((g 100)) (f g))))
+       '(11 110))
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)

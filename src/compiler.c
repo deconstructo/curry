@@ -157,6 +157,7 @@ void init_compiler(Compiler *c, Compiler *enc, const char *name) {
     c->prescan_expansions = V_NIL;
     c->prescan_syntax     = V_NIL;
     c->prescan_vars       = V_NIL;
+    c->prescan_macros     = V_NIL;
     c->prescan_reuse      = V_NIL;
     c->prescan_sr_built   = false;
     c->prescan_var_count  = 0;
@@ -489,6 +490,18 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     if (!vis_syntax(v)) return false;
     *out_transformer = as_syntax(v)->transformer;
     return true;
+}
+
+/* What a define-syntax, let-syntax or letrec-syntax transformer expression
+ * xfm means here. A name that a macro binds (a local one, or one in the
+ * library or global environment) is that macro: an alias (#1017). The
+ * expression is evaluated only otherwise; a macro's name evaluated as an
+ * expression is not its transformer, and a local macro's name has no value
+ * at all. */
+val_t transformer_value(Compiler *c, val_t xfm) {
+    val_t t;
+    if (vis_symbol(xfm) && resolve_macro(c, xfm, &t)) return t;
+    return compile_time_eval(xfm);
 }
 
 /* Is name a macro of the old expander where the current form is compiled
@@ -1321,6 +1334,8 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                     val_t vars = with_visible_local_macros(c, visible_local_names(c));
                     for (val_t p = c->prescan_vars; vis_pair(p); p = vcdr(p))
                         vars = scm_cons(vcar(p), vars);
+                    for (val_t p = c->prescan_macros; vis_pair(p); p = vcdr(p))
+                        vars = scm_cons(vcar(p), vars);
                     sr_set_current_local_macros(scm_cons(name, saved_locals));
                     sr_set_current_local_vars(vars);
                     ExnHandler h;
@@ -1342,7 +1357,7 @@ static void prescan_flatten(Compiler *c, val_t body, val_t *rev) {
                         t = vcar(reuse);
                         raised = vcdr(reuse) == V_TRUE;
                     } else {
-                        SCM_PROTECT(h, t = compile_time_eval(xfm), {
+                        SCM_PROTECT(h, t = transformer_value(c, xfm), {
                             raised = true;
                             t = h.exn;
                         });
@@ -1558,8 +1573,10 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     for (val_t p = body; vis_pair(p); p = vcdr(p)) {
         val_t f = vcar(p);
         if (vis_pair(f) && vis_symbol(vcar(f)) && vis_pair(vcdr(f)) &&
-            form_keyword(c, f) == S_DEFINE_SYNTAX && vis_symbol(vcar(vcdr(f))))
+            form_keyword(c, f) == S_DEFINE_SYNTAX && vis_symbol(vcar(vcdr(f)))) {
             macros = scm_cons(vcar(vcdr(f)), macros);
+            c->prescan_macros = scm_cons(vcar(vcdr(f)), c->prescan_macros);
+        }
     }
     for (; vis_pair(body) && *count <= MAX_LOCALS; body = vcdr(body)) {
         val_t form = vcar(body);
@@ -1711,6 +1728,8 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     bool  saved_sr     = c->prescan_sr_built;
     val_t literal      = V_NIL;
     int   nliteral     = 0;
+    val_t saved_macros = c->prescan_macros;
+    c->prescan_macros  = V_NIL;
     literal_body_names(c, body, &literal, &nliteral, 0);
     c->prescan_expansions = V_NIL;
     int   saved_count  = c->prescan_var_count;
@@ -1753,6 +1772,7 @@ void lambda_prescan(Compiler *c, val_t body, int line) {
     c->prescan_expansions = saved_exp;
     c->prescan_vars = saved_vars;
     c->prescan_var_count = saved_count;
+    c->prescan_macros = saved_macros;
     c->prescan_reuse = V_NIL;
     c->prescan_sr_built = saved_sr;
     if (raised) scm_raise_val(exn);

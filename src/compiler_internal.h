@@ -197,6 +197,12 @@ struct Compiler {
      * (visible_local_names). */
     val_t prescan_vars;
     int   prescan_var_count;   /* length of prescan_vars (add_name's cap) */
+    /* #1018: the names of the body's own define-syntax forms (the literal
+     * ones, as literal_body_names finds them), during its prescan. A
+     * transformer the prescan builds does not rename them in its templates,
+     * as the real compile does not (with_visible_local_macros): a macro
+     * defined later in the body is still the body's. */
+    val_t prescan_macros;
     /* #509: the first prescan pass's prescan_syntax entries, during the
      * second pass only. A procedural (not syntax-rules) body-local
      * transformer does not depend on the local-name lists the second pass
@@ -294,6 +300,7 @@ void end_scope(Compiler *c, int line);
 
 int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
 bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
+val_t transformer_value(Compiler *c, val_t xfm);   /* #1017: a macro's name is that macro */
 /* #557: is `form`'s head, a special form's name, bound as a local variable
  * or local macro here (and the form not built by the compiler)? */
 /* #514: keyword_shadowed and resolve_macro walk every enclosing Compiler for

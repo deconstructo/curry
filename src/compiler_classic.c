@@ -714,7 +714,7 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
     }
     ExnHandler ds_h;
     if (transformer == V_VOID) SCM_PROTECT(ds_h,
-        transformer = compile_time_eval(xfm_expr),
+        transformer = transformer_value(c, xfm_expr),
         { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
           scm_raise_val(ds_h.exn); });
     sr_set_current_local_macros(saved_locals);
@@ -857,7 +857,7 @@ COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool ta
         while (vis_pair(b)) {
             val_t bind = vcar(b);
             val_t name = vcar(bind);
-            val_t xfm  = compile_time_eval(vcar(vcdr(bind)));
+            val_t xfm  = transformer_value(c, vcar(vcdr(bind)));
             add_syntax_local(c, name, xfm);
             b = vcdr(b);
         }
