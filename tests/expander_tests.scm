@@ -545,6 +545,9 @@
 (check "let-syntax with definitions in a let, frame of 254"
        (in-frame 254 '((let () (let-syntax () (define a 1) (define b 2) (define c 3) (list a b c)))))
        '(1 2 3))
+(check "let-syntax with definitions inside an expression of a lambda call, frame of 253"
+       (in-frame 253 '(((lambda () (list (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '(10))
 (check "a known lambda with define-values, frame of 252"
        (in-frame 252 '((define g (lambda () (define-values (a b c d) (values 1 2 3 4)) a)) (g)))
        1)

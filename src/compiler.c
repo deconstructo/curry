@@ -1615,8 +1615,29 @@ static int body_locals_walk(Compiler *c, val_t body, int depth) {
     return n;
 }
 
+/* Whether x holds let-syntax or letrec-syntax outside quote. A quoted
+ * datum may be circular, so quote is skipped and the walk has a node
+ * budget: past it, or too deep, the answer is yes (do not splice). */
+static bool mentions_let_syntax(val_t x, long *budget, int depth) {
+    if (depth > 200) return true;
+    for (; vis_pair(x); x = vcdr(x)) {
+        if (--*budget < 0) return true;
+        val_t a = vcar(x);
+        if (a == S_LET_SYNTAX || a == S_LETREC_SYNTAX) return true;
+        if (a == S_QUOTE) return false;   /* (quote d): d is data */
+        if (vis_pair(a) && mentions_let_syntax(a, budget, depth + 1)) return true;
+    }
+    return x == S_LET_SYNTAX || x == S_LETREC_SYNTAX;
+}
+
 int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
+    /* compile_let_syntax reserves its body's definitions in the frame it
+     * is compiled in, even inside an expression: the walk does not look
+     * there, so such a body is never counted as fitting. let-syntax is
+     * rare, and the new expander removes it before the compiler. */
+    long budget = 1L << 16;
+    if (mentions_let_syntax(body, &budget, 0)) return MAX_LOCALS;
     return body_locals_walk(c, body, 0);
 }
 
