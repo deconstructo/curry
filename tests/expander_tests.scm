@@ -557,6 +557,21 @@
 (check "a quoted circular define-record-type in a let body compiles"
        (eval '(let ((x 1)) (car '(define-record-type p (fields . #0=(a . #0#))))) (interaction-environment))
        'define-record-type)
+;; Re-review of 72a2a394: an Akkadian record type, a vector in a list's
+;; improper tail, argument slots pending under a let-syntax, a body's own
+;; letrec-syntax macro defining names.
+(check "an Akkadian define-record-type in a lambda call, frame of 252"
+       (in-frame 252 '(((lambda () (šakānum-ṣimtim pt (fields)) (šakānum-ṣimtim qt (fields)) (pt? (make-pt))))))
+       #t)
+(check "let-syntax in a vector in an improper tail, frame of 252"
+       (in-frame 252 '(((lambda () `(1 . #(,(let-syntax () (define x 1) (define y 2) (define z 3) (+ x y z))))))))
+       '(1 . #(6)))
+(check "let-syntax under pending arguments, frame of 244"
+       (in-frame 244 '(((lambda () (list 0 1 2 3 4 5 6 7 8 9 (let-syntax () (define x 1) x))))))
+       '(0 1 2 3 4 5 6 7 8 9 1))
+(check "a body's letrec-syntax macro defining names, frame of 254"
+       (in-frame 254 '(((lambda () (letrec-syntax ((m (syntax-rules () ((_ x) (define x 1))))) (m a) (m b) (m c) (list a b c))))))
+       '(1 1 1))
 (define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
 (define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
 (check "a macro expanding to let-syntax, frame of 253"

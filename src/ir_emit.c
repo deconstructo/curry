@@ -474,7 +474,7 @@ void ir_emit(Compiler *c, IRNode *n) {
          * compiler.c): a call with definitions in a nearly full frame
          * stopped compiling once it was spliced like a let (review of 2e). */
         if (head == V_FALSE && n->as.call.callee->kind == IR_LAMBDA &&
-            c->local_count + argc + body_locals_bound(c, n->as.call.callee->as.lambda.body) < MAX_LOCALS) {
+            c->local_count + argc + body_locals_bound(c, n->as.call.callee->as.lambda.params, n->as.call.callee->as.lambda.body) < MAX_LOCALS) {
             ir_emit_inline_call(c, n->as.call.callee->as.lambda.params,
                                  n->as.call.callee->as.lambda.body,
                                  n->as.call.args, argc, n,
@@ -517,7 +517,7 @@ void ir_emit(Compiler *c, IRNode *n) {
             if (slot >= 0 && c->known[slot].valid &&
                 c->known[slot].argc == argc &&
                 /* its body's definitions land in this frame too */
-                c->local_count + argc + body_locals_bound(c, c->known[slot].body) < MAX_LOCALS &&
+                c->local_count + argc + body_locals_bound(c, c->known[slot].params, c->known[slot].body) < MAX_LOCALS &&
                 /* Mutual/indirect recursion guard -- checked BEFORE
                  * claiming inline budget below, so a candidate rejected
                  * for this reason doesn't burn a unit of the shared
