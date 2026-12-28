@@ -716,6 +716,10 @@ static bool direct_spec(val_t spec) {
 /* The macro whose spec is being expanded, when its syntax-case is to give
  * syntax from its #' clause bodies; taken by the first syntax-case. */
 static CURRY_THREAD_LOCAL MacroB *g_tail_for;
+/* The macro whose transformer last returned its input, and how many times
+ * in a row (expand_use, #992). */
+static CURRY_THREAD_LOCAL const MacroB *g_same_mb;
+static CURRY_THREAD_LOCAL unsigned g_same_n;
 /* The macro expand_use is running the procedure of, directly. */
 static CURRY_THREAD_LOCAL MacroB *g_direct;
 
@@ -1231,8 +1235,12 @@ static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
         val_t arg = mb->direct ? in : proc_input(in);
         SCM_PROTECT(h, {
             val_t got = apply(mb->proc, scm_cons(arg, V_NIL));
-            /* its own input: the same use again, for ever (#992) */
-            if (got == arg)
+            /* its own input: the same use again. A transformer with state
+             * may do that and then give something else, so it is an
+             * error only the third time in a row (#992). */
+            if (got != arg) g_same_mb = NULL;
+            else if (g_same_mb != mb) { g_same_mb = mb; g_same_n = 1; }
+            else if (++g_same_n >= 3)
                 scm_raise(V_FALSE, "%s: the macro's transformer returned its input unchanged, so its expansion would never end",
                           vis_symbol(mb->name) ? sym_cstr(mb->name) : "macro");
             out = proc_output(mb, got, v);

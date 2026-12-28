@@ -1432,24 +1432,35 @@ val_t sr_transformer_env(val_t transformer) {
  * Scheme error, never a crash. */
 /* A copy of x's pairs and vectors (x has no cycle): the transformer keeps
  * its own, so a later set-car! or set-cdr! of the caller's lists cannot
- * make the matcher walk a cycle (#993). */
-static val_t sr_copy_tree(val_t x) {
+ * make the matcher walk a cycle (#993). memo maps each pair or vector
+ * copied to its copy, so shared structure is copied once and stays shared
+ * (copying it once per path costs exponential time). */
+static val_t sr_copy_tree(val_t x, val_t memo) {
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    val_t got = hash_ref(memo, x, V_VOID);
+    if (got != V_VOID) return got;
     check_c_stack_depth("syntax-rules");
     if (vis_vector(x)) {
         Vector *v = as_vec(x);
         Vector *c = CURRY_NEW_FLEX(Vector, v->len);
         c->hdr.type = T_VECTOR; c->hdr.flags = 0; c->len = v->len;
         for (uint32_t i = 0; i < v->len; i++) c->data[i] = V_FALSE;
-        for (uint32_t i = 0; i < v->len; i++) gc_wb_slot(&c->data[i], sr_copy_tree(v->data[i]));
+        hash_set(memo, x, vptr(c));
+        for (uint32_t i = 0; i < v->len; i++) gc_wb_slot(&c->data[i], sr_copy_tree(v->data[i], memo));
         return vptr(c);
     }
-    if (!vis_pair(x)) return x;
+    /* the spine: each pair gets its copy before its car is copied */
     val_t head = V_NIL, *tail = &head;
     for (; vis_pair(x); x = vcdr(x)) {
-        gc_wb_slot(tail, scm_cons_src(sr_copy_tree(vcar(x)), V_NIL, pair_src(x)));
-        tail = &as_pair(*tail)->cdr;
+        val_t seen = hash_ref(memo, x, V_VOID);
+        if (seen != V_VOID) { gc_wb_slot(tail, seen); return head; }
+        val_t cell = scm_cons_src(V_NIL, V_NIL, pair_src(x));
+        hash_set(memo, x, cell);
+        gc_wb_slot(tail, cell);
+        gc_wb_slot(&as_pair(cell)->car, sr_copy_tree(vcar(x), memo));
+        tail = &as_pair(cell)->cdr;
     }
-    gc_wb_slot(tail, sr_copy_tree(x));
+    gc_wb_slot(tail, sr_copy_tree(x, memo));
     return head;
 }
 
@@ -1474,8 +1485,9 @@ val_t sr_rebuild_syntax_env(val_t literals, val_t rules, val_t ellipsis, val_t d
     compiler_check_finite_datum(literals, "%rebuild-syntax-rules");
     compiler_check_finite_datum(rules, "%rebuild-syntax-rules");
     SyntaxRulesData *sr = gc_alloc(sizeof(SyntaxRulesData));
-    sr->literals = sr_copy_tree(literals);   /* #993 */
-    sr->rules    = sr_copy_tree(rules);
+    val_t memo = hash_make(SET_CMP_EQ);
+    sr->literals = sr_copy_tree(literals, memo);   /* #993 */
+    sr->rules    = sr_copy_tree(rules, memo);
     sr->ellipsis = ellipsis;
     /* def_env defaults to GLOBAL_ENV (the historical behavior, for a
      * plain top-level macro or a user calling %rebuild-syntax-rules

@@ -440,6 +440,11 @@
 (set-cdr! circ-lits circ-lits)
 (check "literals made circular after the definition do not reach the macro (#993)"
        (circ-m list) '())
+(define shared-d (let loop ((i 0) (d '(x))) (if (= i 40) d (loop (+ i 1) (list d d)))))
+(check "rules with shared structure are copied once, not once per path (2^40)"
+       (procedure? (%rebuild-syntax-rules '() (list (cons '(_) (list (list 'quote shared-d)))) '...)) #t)
+(define-syntax once-same (let ((n 0)) (lambda (x) (set! n (+ n 1)) (if (= n 1) x 42))))
+(check "a transformer may return its input once" (once-same) 42)
 (define (formals n extra)
   (let loop ((i (- n 1)) (acc extra))
     (if (< i 0) acc (loop (- i 1) (cons (string->symbol (string-append "a" (number->string i))) acc)))))
