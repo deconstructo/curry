@@ -35,6 +35,16 @@
 
 /* ── Compiler scope structures ───────────────────────────────────────── */
 
+/* For the special-form compilers compile() dispatches to: compile()
+ * recurses once per nesting level and per macro-expansion step, so its own
+ * frame sets how deep a program can go on the C stack. GCC otherwise
+ * inlines whichever of them fit its budget (compile_cond, 2 KB of frame,
+ * once tripled compile()'s frame in a Linux Release build). */
+#if defined(__GNUC__) || defined(__clang__)
+#define COMPILE_NOINLINE __attribute__((noinline))
+#else
+#define COMPILE_NOINLINE
+#endif
 #define MAX_LOCALS  256
 #define MAX_UPVALS  256
 #define MAX_CALL_ARGS 255   /* OP_CALL & co. carry argc in one byte */
