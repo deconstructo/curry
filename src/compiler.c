@@ -1574,33 +1574,31 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     }
 }
 
-/* An upper bound on the locals a body adds to the frame it is spliced
- * into (a let, a literal lambda call, an inlined known lambda; see
- * ir_emit's IR_CALL), its parameters not included.
+/* An upper bound on the locals a body's definitions add to the frame it
+ * is spliced into (a let, a literal lambda call, an inlined known lambda,
+ * a let-syntax body; see ir_emit's IR_CALL and compile_let_syntax).
  *
- * At body level (the body, and a begin or let-syntax body there) a
- * definition counts every symbol in it, since it spells each name it
- * defines, and a define-record-type counts twice its symbols plus three
- * (a constructor, a predicate, an accessor and a mutator per field, the
+ * Only body-level forms (the body, and a begin there) are looked at:
+ * everything else that adds locals guards itself when it is compiled,
+ * with the frame as it then is (pending argument slots included): a
+ * nested let or lambda call has the same guard, a let-syntax has it in
+ * compile_let_syntax (its definitions are local to it), and a definition
+ * anywhere else is an error.
+ *
+ * A definition counts every symbol in it, since it spells each name it
+ * defines; a define-record-type twice its symbols plus three (a
+ * constructor, a predicate, an accessor and a mutator per field, the
  * hidden descriptor), without being parsed. A macro use counts every
- * symbol in it (old expander: it may expand to definitions; one that
- * defines more names than it spells can exceed the bound), also a use of
- * a macro the body defines (define-syntax, let-syntax, letrec-syntax).
- *
- * In an expression, a let-syntax or define-record-type adds locals while
- * argument slots may be pending (compile_let_syntax reserves its body's
- * definitions where it stands), so it makes the body "does not fit".
- * Quoted data, a lambda (its own frame) and the body of a nested let (it
- * has its own guard; its inits are searched) are skipped, unless the
- * keyword is shadowed: by an enclosing local, by a parameter of the
- * spliced lambda, or by a name defined at its body level, which are not
- * bound yet when this runs.
- *
- * A node budget and a depth limit end the walk with "does not fit". */
+ * symbol in it (old expander: it may expand to definitions); a use of a
+ * macro the body itself defines with define-syntax also counts the
+ * symbols of that definition, which spells what its templates define. A
+ * use of another macro that defines more names than it spells can exceed
+ * the bound. Shadowing only
+ * makes the bound larger. The count saturates at MAX_LOCALS; a node
+ * budget and a depth limit end the walk with "does not fit". */
 typedef struct {
     Compiler *c;
-    val_t shadow;   /* names bound while the body compiles, not yet now */
-    val_t macros;   /* macros the body itself defines: their uses count */
+    val_t macros;   /* ((name . define-syntax form) ...) the body defines */
     long budget;
     int n;
 } LocalsBound;
@@ -1633,133 +1631,40 @@ static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
     }
 }
 
-/* The keyword form f's head names, or V_FALSE when it is shadowed. */
-static val_t lb_keyword(LocalsBound *lb, val_t f) {
-    val_t h = vcar(f);
-    if (!vis_symbol(h) || list_memq(lb->shadow, h) || keyword_shadowed(lb->c, f)) return V_FALSE;
-    return lang_translate(h);
-}
-
-static bool lb_macro_use(LocalsBound *lb, val_t f) {
-    val_t t;
-    return vis_symbol(vcar(f)) &&
-           (list_memq(lb->macros, vcar(f)) || resolve_macro(lb->c, vcar(f), &t));
-}
-
-static void lb_expr(LocalsBound *lb, val_t x, int depth);
-
-/* Each element of the list x, its improper tail included. */
-static void lb_exprs(LocalsBound *lb, val_t x, int depth) {
-    for (; vis_pair(x); x = vcdr(x)) {
-        if (!lb_spend(lb, depth)) return;
-        lb_expr(lb, vcar(x), depth + 1);
-    }
-    lb_expr(lb, x, depth + 1);
-}
-
-static void lb_expr(LocalsBound *lb, val_t x, int depth) {
-    if (!lb_spend(lb, depth)) return;
-    if (vis_vector(x)) {
-        Vector *v = as_vec(x);
-        for (uint32_t i = 0; i < v->len; i++) lb_expr(lb, v->data[i], depth + 1);
-        return;
-    }
-    if (!vis_pair(x)) return;
-    val_t k = lb_keyword(lb, x);
-    if (k == S_QUOTE || k == S_LAMBDA) return;
-    if (k == S_LET_SYNTAX || k == S_LETREC_SYNTAX || k == S_DEFINE_RECORD_TYPE) {
-        lb->n = MAX_LOCALS;
-        return;
-    }
-    if (k == S_LET || k == S_LET_STAR || k == S_LETREC || k == S_LETREC_STAR) {
-        val_t r = vcdr(x);
-        if (vis_pair(r) && vis_symbol(vcar(r))) r = vcdr(r);   /* named let */
-        if (!vis_pair(r)) return;
-        for (val_t b = vcar(r); vis_pair(b); b = vcdr(b)) {    /* the inits */
-            if (!lb_spend(lb, depth)) return;
-            if (vis_pair(vcar(b))) lb_exprs(lb, vcdr(vcar(b)), depth + 1);
-        }
-        return;
-    }
-    if (k == S_DEFINE || k == S_DEFINE_VALUES || k == S_SYMBOLIC || k == S_DEFINE_RULE ||
-        k == S_DEFINE_RULESET || k == S_DEFINE_ALGEBRA || lb_macro_use(lb, x)) {
-        lb_count_all(lb, x, depth);
-        return;
-    }
-    lb_exprs(lb, x, depth);
-}
-
 static void lb_body(LocalsBound *lb, val_t body, int depth) {
     for (; vis_pair(body); body = vcdr(body)) {
         if (!lb_spend(lb, depth)) return;
         val_t f = vcar(body);
-        if (!vis_pair(f)) continue;
-        val_t k = lb_keyword(lb, f);
-        if (k == S_BEGIN) {
+        if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
+        val_t h = lang_translate(vcar(f));
+        val_t t;
+        if (h == S_BEGIN) {
             lb_body(lb, vcdr(f), depth + 1);
-        } else if (k == S_LET_SYNTAX || k == S_LETREC_SYNTAX) {
-            if (!vis_pair(vcdr(f))) continue;
-            for (val_t b = vcar(vcdr(f)); vis_pair(b); b = vcdr(b)) {
-                if (!lb_spend(lb, depth)) return;
-                if (vis_pair(vcar(b)) && vis_symbol(vcar(vcar(b))))
-                    lb->macros = scm_cons(vcar(vcar(b)), lb->macros);
-            }
-            lb_body(lb, vcdr(vcdr(f)), depth + 1);
-        } else if (k == S_DEFINE || k == S_DEFINE_VALUES || k == S_DEFINE_RECORD_TYPE ||
-                   k == S_SYMBOLIC || k == S_DEFINE_RULE || k == S_DEFINE_RULESET ||
-                   k == S_DEFINE_ALGEBRA) {
-            lb_count_all(lb, f, depth + 1);
-            if (k == S_DEFINE || k == S_DEFINE_VALUES)   /* its init is an expression */
-                lb_exprs(lb, vcdr(f), depth + 1);
-        } else if (lb_macro_use(lb, f)) {
+        } else if (h == S_DEFINE_SYNTAX) {
+            if (vis_pair(vcdr(f)) && vis_symbol(vcar(vcdr(f))))
+                lb->macros = scm_cons(scm_cons(vcar(vcdr(f)), f), lb->macros);
+        } else if (h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
+                   h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
+                   h == S_DEFINE_ALGEBRA || resolve_macro(lb->c, vcar(f), &t)) {
             lb_count_all(lb, f, depth + 1);
         } else {
-            lb_expr(lb, f, depth + 1);
+            /* a use of a macro the body defines: what it may define is
+             * spelled in the use or in the macro's own definition */
+            for (val_t m = lb->macros; vis_pair(m); m = vcdr(m)) {
+                if (!lb_spend(lb, depth)) return;
+                if (vcar(vcar(m)) == vcar(f)) {
+                    lb_count_all(lb, f, depth + 1);
+                    lb_count_all(lb, vcdr(vcar(m)), depth + 1);
+                    break;
+                }
+            }
         }
     }
 }
 
-/* Names that shadow keywords while the body is compiled but are not bound
- * yet: the parameters, and the names defined at body level. */
-static val_t lb_add_names(val_t x, val_t acc, long *budget) {
-    for (; vis_pair(x); x = vcdr(x)) {
-        if (--*budget < 0) return acc;
-        if (vis_symbol(vcar(x))) acc = scm_cons(vcar(x), acc);
-        else if (vis_pair(vcar(x))) acc = lb_add_names(vcar(x), acc, budget);
-    }
-    if (vis_symbol(x)) acc = scm_cons(x, acc);
-    return acc;
-}
-
-static val_t lb_body_names(val_t body, val_t acc, val_t *macros, long *budget, int depth) {
-    if (depth > 64) return acc;
-    for (; vis_pair(body); body = vcdr(body)) {
-        if (--*budget < 0) return acc;
-        val_t f = vcar(body);
-        if (!vis_pair(f) || !vis_symbol(vcar(f)) || !vis_pair(vcdr(f))) continue;
-        val_t h = lang_translate(vcar(f));
-        if (h == S_BEGIN) acc = lb_body_names(vcdr(f), acc, macros, budget, depth + 1);
-        else if (h == S_LET_SYNTAX || h == S_LETREC_SYNTAX)
-            acc = lb_body_names(vcdr(vcdr(f)), acc, macros, budget, depth + 1);
-        else if (h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_SYNTAX) {
-            val_t t = vcar(vcdr(f));                   /* the name, or (name . formals) */
-            while (vis_pair(t) && --*budget >= 0) t = vcar(t);   /* curried */
-            if (vis_symbol(t)) acc = scm_cons(t, acc);
-            if (vis_symbol(t) && h == S_DEFINE_SYNTAX) *macros = scm_cons(t, *macros);
-            if (h == S_DEFINE_VALUES) acc = lb_add_names(vcar(vcdr(f)), acc, budget);
-        }
-    }
-    return acc;
-}
-
-int body_locals_bound(Compiler *c, val_t params, val_t body) {
+int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
-    long names_budget = 4096;
-    val_t shadow = lb_add_names(params, V_NIL, &names_budget);
-    val_t macros = V_NIL;
-    shadow = lb_body_names(body, shadow, &macros, &names_budget, 0);
-    if (names_budget < 0) return MAX_LOCALS;
-    LocalsBound lb = { c, shadow, macros, 1L << 16, 0 };
+    LocalsBound lb = { c, V_NIL, 1L << 16, 0 };
     lb_body(&lb, body, 0);
     return lb.n >= 0 && lb.n < MAX_LOCALS ? lb.n : MAX_LOCALS;
 }

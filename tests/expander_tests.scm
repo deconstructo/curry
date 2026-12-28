@@ -572,6 +572,31 @@
 (check "a body's letrec-syntax macro defining names, frame of 254"
        (in-frame 254 '(((lambda () (letrec-syntax ((m (syntax-rules () ((_ x) (define x 1))))) (m a) (m b) (m c) (list a b c))))))
        '(1 1 1))
+;; A let-syntax whose definitions do not fit in the frame gets one of its
+;; own (compile_let_syntax): they are local to it.
+(define ls-defs '((define a 1) (define b 2) (define c 3) (define d 4) (define e 5)
+                  (define f 6) (define g 7) (define h 8) (define i 9) (define j 10)))
+(check "let-syntax in a frame of its own: its macro, its definitions"
+       (in-frame 250 `((let-syntax ((tw (syntax-rules () ((_ x) (* 2 x))))) ,@ls-defs (tw (+ a j)))))
+       22)
+(check "let-syntax in a frame of its own: set! of an enclosing local"
+       (in-frame 250 `((define x 0) (list (let-syntax () ,@ls-defs (set! x (+ x a j)) x) x)))
+       '(11 11))
+(check "let-syntax in a frame of its own: a tail call in a loop"
+       (in-frame 250 `((define (loop k) (if (= k 0) 'done (let-syntax () ,@ls-defs (loop (- k 1))))) (loop 100000)))
+       'done)
+(check "let-syntax in a frame of its own: several values"
+       (in-frame 250 `((call-with-values (lambda () (let-syntax () ,@ls-defs (values a j))) list)))
+       '(1 10))
+(check "let-syntax in an expression of a nearly full frame"
+       (in-frame 253 '((list (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))
+       '(10))
+(check "a body macro defining more names than its use spells, frame of 244"
+       (in-frame 244 '(((lambda ()
+                          (define-syntax m (syntax-rules () ((_) (begin (define b1 1) (define b2 2) (define b3 3) (define b4 4) (define b5 5)))))
+                          (m)
+                          6))))
+       6)
 (define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
 (define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
 (check "a macro expanding to let-syntax, frame of 253"

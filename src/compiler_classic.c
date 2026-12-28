@@ -889,9 +889,18 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     sr_set_current_local_macros(saved_locals);
     sr_set_current_local_vars(saved_vars);
 
-    /* The body is a real body (R7RS), so its defines get slots (#500). */
-    lambda_prescan(c, body, line);
-    compile_seq(c, body, tail, line);
+    /* The body is a real body (R7RS), so its defines get slots (#500):
+     * here, if they fit (body_locals_bound; c->local_count counts pending
+     * argument slots too), else in a frame of its own, as a procedure of
+     * no arguments called at once. Its definitions are local to it, so
+     * both mean the same. */
+    if (c->local_count + body_locals_bound(c, body) < MAX_LOCALS) {
+        lambda_prescan(c, body, line);
+        compile_seq(c, body, tail, line);
+    } else {
+        compile_lambda(c, V_NIL, body, NULL, line);
+        emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
+    }
     end_scope(c, line);
 }
 
