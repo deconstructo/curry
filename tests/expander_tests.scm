@@ -597,6 +597,21 @@
                           (m)
                           6))))
        6)
+;; Re-review of 469db09f: macros whose uses define more names than the
+;; bound could count (old expander): a body-level macro use does not fit.
+(define-syntax defs10-m
+  (syntax-rules () ((_) (begin (define d0 0) (define d1 1) (define d2 2) (define d3 3) (define d4 4)
+                               (define d5 5) (define d6 6) (define d7 7) (define d8 8) (define d9 9)))))
+(check "a let-syntax's own macro defining ten names, frame of 250"
+       (in-frame 250 '((let-syntax ((m (syntax-rules () ((_) (defs10-m))))) (m) 7)))
+       7)
+(check "a recursive body macro, frame of 240"
+       (in-frame 240 '((let () (define-syntax m (syntax-rules () ((_) (begin)) ((_ x . r) (begin (define tmp x) (m . r)))))
+                         (m 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25) 7)))
+       7)
+(check "a global macro defining ten names in a lambda call, frame of 250"
+       (in-frame 250 '(((lambda () (defs10-m) 7))))
+       7)
 (define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
 (define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
 (check "a macro expanding to let-syntax, frame of 253"

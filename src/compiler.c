@@ -1588,20 +1588,13 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
  * A definition counts every symbol in it, since it spells each name it
  * defines; a define-record-type twice its symbols plus three (a
  * constructor, a predicate, an accessor and a mutator per field, the
- * hidden descriptor), without being parsed. A macro use counts every
- * symbol in it (old expander: it may expand to definitions); a use of a
- * macro the body itself defines with define-syntax also counts the
- * symbols of that definition, which spells what its templates define. A
- * use of another macro that defines more names than it spells can exceed
- * the bound. Shadowing only
- * makes the bound larger. The count saturates at MAX_LOCALS; a node
- * budget and a depth limit end the walk with "does not fit". */
-typedef struct {
-    Compiler *c;
-    val_t macros;   /* ((name . define-syntax form) ...) the body defines */
-    long budget;
-    int n;
-} LocalsBound;
+ * hidden descriptor), without being parsed. A macro use, or a
+ * define-syntax, at body level makes the body "does not fit": what a use
+ * expands to cannot be bounded from its text (only the old expander leaves
+ * macro uses to the compiler). Shadowing only makes the bound larger. The
+ * count saturates at MAX_LOCALS; a node budget and a depth limit end the
+ * walk with "does not fit". */
+typedef struct { Compiler *c; long budget; int n; } LocalsBound;
 
 static bool lb_spend(LocalsBound *lb, int depth) {
     if (--lb->budget < 0 || depth > 1000) { lb->n = MAX_LOCALS; return false; }
@@ -1636,35 +1629,28 @@ static void lb_body(LocalsBound *lb, val_t body, int depth) {
         if (!lb_spend(lb, depth)) return;
         val_t f = vcar(body);
         if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
-        val_t h = lang_translate(vcar(f));
+        /* A macro use, of a global or a local macro, even one named like
+         * a keyword, may expand to any number of definitions (recursion,
+         * one macro through another): it does not fit. Nor does a body
+         * that defines a macro. Only the old expander leaves these to the
+         * compiler. */
         val_t t;
+        if (resolve_macro(lb->c, vcar(f), &t)) { lb->n = MAX_LOCALS; return; }
+        val_t h = lang_translate(vcar(f));
+        if (h == S_DEFINE_SYNTAX) { lb->n = MAX_LOCALS; return; }
         if (h == S_BEGIN) {
             lb_body(lb, vcdr(f), depth + 1);
-        } else if (h == S_DEFINE_SYNTAX) {
-            if (vis_pair(vcdr(f)) && vis_symbol(vcar(vcdr(f))))
-                lb->macros = scm_cons(scm_cons(vcar(vcdr(f)), f), lb->macros);
         } else if (h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
                    h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
-                   h == S_DEFINE_ALGEBRA || resolve_macro(lb->c, vcar(f), &t)) {
+                   h == S_DEFINE_ALGEBRA) {
             lb_count_all(lb, f, depth + 1);
-        } else {
-            /* a use of a macro the body defines: what it may define is
-             * spelled in the use or in the macro's own definition */
-            for (val_t m = lb->macros; vis_pair(m); m = vcdr(m)) {
-                if (!lb_spend(lb, depth)) return;
-                if (vcar(vcar(m)) == vcar(f)) {
-                    lb_count_all(lb, f, depth + 1);
-                    lb_count_all(lb, vcdr(vcar(m)), depth + 1);
-                    break;
-                }
-            }
         }
     }
 }
 
 int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
-    LocalsBound lb = { c, V_NIL, 1L << 16, 0 };
+    LocalsBound lb = { c, 1L << 16, 0 };
     lb_body(&lb, body, 0);
     return lb.n >= 0 && lb.n < MAX_LOCALS ? lb.n : MAX_LOCALS;
 }
