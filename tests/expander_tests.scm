@@ -809,7 +809,11 @@
         (interaction-environment))
   (check "a syntax-case template with shared quoted data, 40 levels"
          (let ((r (eval '(sh-sc 7) (interaction-environment)))) (list (equal? (caar r) (cdar r)) (cadr r)))
-         '(#t 7)))
+         '(#t 7))
+  (eval `(define-syntax sh-qs (lambda (stx) (syntax-case stx () ((_ y) #`(quote (,(sh-shared 40) #,(+ 1 2) y))))))
+        (interaction-environment))
+  (check "a quasisyntax template with shared quoted data, 40 levels"
+         (cdr (eval '(sh-qs 7) (interaction-environment))) '(3 7)))
 (check "an escaped ellipsis next to shared data"
        (let ()
          (define-syntax esc (syntax-rules () ((_ a) '((... ...) a (... ...)))))

@@ -449,9 +449,11 @@ static val_t strip_rec(val_t x, StripCtx *c) {
     } else {
         /* a pair: the spine in a loop, each pair's source kept */
         val_t cars = V_NIL, cells = V_NIL;
-        bool changed = false;
+        bool changed = false, first = true;
         while (vis_pair(x)) {
-            if (x != key && c->memo != V_FALSE && hash_has(c->memo, x)) break;   /* a shared tail */
+            if ((x != key || !first) && c->memo != V_FALSE && hash_has(c->memo, x)) break;   /* a shared tail */
+            if (x == key && !first) scm_raise(V_FALSE, "syntax->datum: a circular list");
+            first = false;
             val_t a = strip_rec(vcar(x), c);
             if (a != vcar(x)) changed = true;
             cars = scm_cons(a, cars);
@@ -1169,8 +1171,10 @@ done:
 static val_t unwrap_rec(val_t v, val_t *memo);
 
 val_t ex_unwrap(val_t v) {
-    val_t memo = V_FALSE;
-    return unwrap_rec(v, &memo);
+    /* memo[0]: plain pair or vector -> its result (unwrap_raw);
+     * memo[1]: datum of a mixed syntax object -> ((stx . result) ...) */
+    val_t memo[2] = { V_FALSE, V_FALSE };
+    return unwrap_rec(v, memo);
 }
 
 /* Plain pairs and vectors holding syntax objects (a pruned template
@@ -1187,9 +1191,13 @@ static val_t unwrap_raw(val_t v, val_t *memo) {
         Out o = { V_NIL };
         bool changed = false;
         val_t p = v, cells = V_NIL;
+        bool first = true;
         for (; vis_pair(p); p = vcdr(p)) {
-            if (p != v && hash_has(*memo, p)) break;   /* shared or circular tail */
-            if (p != v) hash_set(*memo, p, p);
+            if (p != v || !first) {
+                if (hash_has(*memo, p)) break;   /* shared or circular tail */
+                hash_set(*memo, p, p);
+            }
+            first = false;
             val_t a = unwrap_rec(vcar(p), memo);
             if (a != vcar(p)) changed = true;
             out_add(&o, a, pair_src(p));
@@ -1239,8 +1247,8 @@ static val_t unwrap_rec(val_t v, val_t *memo) {
              * scopes and pending scopes, unwraps the same: its result. Each
              * path makes a syntax object of its own (child()), so the key
              * is the datum: -> ((stx . result) ...). */
-            if (*memo == V_FALSE) *memo = hash_make(SET_CMP_EQ);
-            val_t seen = hash_ref(*memo, s->datum, V_NIL);
+            if (memo[1] == V_FALSE) memo[1] = hash_make(SET_CMP_EQ);
+            val_t seen = hash_ref(memo[1], s->datum, V_NIL);
             for (val_t e = seen; vis_pair(e); e = vcdr(e)) {
                 const Stx *o2 = as_stx(vcar(vcar(e)));
                 if (o2->ops == s->ops && sset_equal(o2->scopes, s->scopes)) return vcdr(vcar(e));
@@ -1249,7 +1257,7 @@ static val_t unwrap_rec(val_t v, val_t *memo) {
             Out o = { V_NIL };
             for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, unwrap_rec(vcar(p), memo), vcar(p));
             val_t r = out_done(&o, vis_nil(tail) ? V_NIL : unwrap_rec(tail, memo));
-            hash_set(*memo, s->datum, scm_cons(scm_cons(v, r), hash_ref(*memo, s->datum, V_NIL)));
+            hash_set(memo[1], s->datum, scm_cons(scm_cons(v, r), hash_ref(memo[1], s->datum, V_NIL)));
             return r;
         }
         if (vis_vector(s->datum)) {
@@ -1296,9 +1304,13 @@ static val_t prune_rec(val_t v, val_t memo) {
         Out o = { V_NIL };
         bool changed = false;
         val_t p = v, cells = V_NIL;
+        bool first = true;
         for (; vis_pair(p); p = vcdr(p)) {
-            if (p != v && hash_has(memo, p)) break;   /* shared or circular tail */
-            if (p != v) hash_set(memo, p, p);
+            if (p != v || !first) {
+                if (hash_has(memo, p)) break;   /* shared or circular tail */
+                hash_set(memo, p, p);
+            }
+            first = false;
             val_t a = prune_rec(vcar(p), memo);
             if (a != vcar(p)) changed = true;
             out_add(&o, a, pair_src(p));
@@ -2157,7 +2169,11 @@ static val_t expand_with_syntax(val_t v, val_t items) {
 /* quasisyntax: each (unsyntax e) at level 0 becomes a fresh pattern
  * variable t bound to e, each (unsyntax-splicing e) t ... with (t ...)
  * bound to e; the rest is the template. */
-typedef struct { val_t pats, es; } QsBinds;
+/* same: datum -> ((stx . level) ...), the parts already found to hold no
+ * unsyntax at that level, so shared data is walked once (#1002). A part
+ * that holds one is walked per path, so its expression is evaluated once
+ * per place, as written. */
+typedef struct { val_t pats, es, same; } QsBinds;
 
 static val_t qs_temp(void) {
     return mk(sym_intern_cstr("t"), sset_add(g_top_set, scope_new()), 0, NULL, false);
@@ -2167,7 +2183,23 @@ static bool qs_form(val_t items, val_t tail, val_t sym) {
     return vis_nil(tail) && list_len(items) == 2 && is_named(vcar(items), sym);
 }
 
+static val_t qs_walk_in(val_t t, int level, QsBinds *b);
+
 static val_t qs_walk(val_t t, int level, QsBinds *b) {
+    const Stx *s = as_stx(t);
+    if (!vis_pair(s->datum) && !vis_vector(s->datum)) return qs_walk_in(t, level, b);
+    if (b->same == V_FALSE) b->same = hash_make(SET_CMP_EQ);
+    for (val_t e = hash_ref(b->same, s->datum, V_NIL); vis_pair(e); e = vcdr(e)) {
+        const Stx *o = as_stx(vcar(vcar(e)));
+        if (vunfix(vcdr(vcar(e))) == level && o->ops == s->ops && sset_equal(o->scopes, s->scopes)) return t;
+    }
+    val_t r = qs_walk_in(t, level, b);
+    if (r == t)
+        hash_set(b->same, s->datum, scm_cons(scm_cons(t, vfix(level)), hash_ref(b->same, s->datum, V_NIL)));
+    return r;
+}
+
+static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
     check_c_stack_depth("quasisyntax");
     Stx *s = as_stx(t);
     if (vis_vector(s->datum)) {
@@ -2246,7 +2278,7 @@ static val_t qs_walk(val_t t, int level, QsBinds *b) {
 
 static val_t expand_quasisyntax(val_t v, val_t items) {
     if (list_len(items) != 2) scm_raise(V_FALSE, "quasisyntax: expected (quasisyntax template)");
-    QsBinds b = { V_NIL, V_NIL };
+    QsBinds b = { V_NIL, V_NIL, V_FALSE };
     val_t t = qs_walk(nth(items, 1), 0, &b);
     if (vis_nil(b.pats)) return expand_template(t);
     Out eo = { V_NIL };

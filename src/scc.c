@@ -1564,8 +1564,10 @@ static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
 
 /* The file written in place, as before #977: for a target that is not a
  * regular file, or where no file can be made beside it (a read-only
- * folder, a name too long for a temporary one). A write that fails
- * part-way removes it. */
+ * folder, a name too long for a temporary one). A regular file that fails
+ * part-way is removed, where the folder allows it; in a read-only folder
+ * it cannot be, and the part-written file is left (the loader refuses it,
+ * as before #977). A FIFO or device is never removed. */
 static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunks, int n_chunks,
                               bool executable, bool private_file) {
     /* #590: O_NOFOLLOW so a symlink at the output path is not written
@@ -1581,9 +1583,11 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunk
     SCM_PROTECT(h, rc = write_scc_file(f, hash, chunks, n_chunks, executable, private_file),
                 { raised = true; scc_renamed = V_FALSE; });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
+    struct stat fst;
+    bool regular = fstat(fileno(f), &fst) == 0 && S_ISREG(fst.st_mode);
     if (fclose(f) != 0) rc = -1;
     if (raised || rc != 0) {
-        remove(scc_path);
+        if (regular) remove(scc_path);
         if (raised) scm_raise_val(h.exn);
         return -1;
     }
@@ -1620,8 +1624,13 @@ static int write_scc(const char *scc_path, uint64_t hash,
         int e = errno;
         free(tmp);
         /* no file can be made beside it: written in place, as before */
-        if (e == EACCES || e == EROFS || e == ENAMETOOLONG || e == EPERM)
+        /* (a file with other hard links is not truncated through them:
+         * in a folder we may not write, its owner could have linked one
+         * of ours there) */
+        if (e == EACCES || e == EROFS || e == ENAMETOOLONG || e == EPERM) {
+            if (existed && st.st_nlink > 1) { errno = EMLINK; return -1; }
             return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
+        }
         return -1;
     }
     /* the mode: a private cache 0600; an output keeps the permission bits
