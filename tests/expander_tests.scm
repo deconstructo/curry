@@ -841,6 +841,33 @@
          (written (macroexpand '(mx-dbl 4))) "(let ((t 4)) (+ t t))")
   (check "macroexpand: a macro defined in a body is not seen from data"
          (let () (define-syntax mx-loc (syntax-rules () ((_) 1))) (macroexpand '(mx-loc))) '(mx-loc)))
+;; Review of d1947f01: eval of the expansion means what the use means.
+(define mx-p (make-parameter 1))
+(define-syntax mx-same (syntax-rules () ((_ form) (equal? form (mx-eval 'form)))))
+(define-syntax mx-ub (syntax-rules () ((_ v e) (let ((v e)) (list v mx-t)))))
+(define-syntax mx-ubif (syntax-rules () ((_ v) (let ((v 0)) (if #t (list v) 'no)))))
+(define-syntax mx-dobody (syntax-rules () ((_ x) (let ((r '())) (do ((i 0 (+ i 1))) ((= i 1) r) (let ((mx-t 5)) (set! r (list mx-t x))))))))
+(define-syntax mx-par (syntax-rules () ((_ x) (parameterize ((mx-p 2)) (let ((mx-t 5)) (list mx-t x (mx-p)))))))
+(define-syntax mx-ls (syntax-rules () ((_) (let* ((u 1) (u (+ u 1)) (u (* u 10))) u))))
+(define-syntax mx-lsv (syntax-rules () ((_) (let*-values (((u) (values 1)) ((u) (values (+ u 1)))) u))))
+(define-syntax mx-vq (syntax-rules () ((_ x) (let ((mx-t 5)) `#(,mx-t ,x)))))
+(define-syntax mx-dq (syntax-rules () ((_ x) (let ((mx-t 5)) `(a ,x . ,mx-t)))))
+(define-syntax mx-nl (syntax-rules () ((_) (let lp ((lp 1)) lp))))
+(define-syntax mx-dv (syntax-rules () ((_ x) (let () (define-values (mx-t) (values 5)) (list mx-t x)))))
+(define-syntax mx-dot (syntax-rules () ((_) (let ((a 1) . b) a))))
+(when new-expander?
+  (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
+  (check "macroexpand: a user binder named if" (mx-same (mx-ubif if)) #t)
+  (check "macroexpand: a let in a do body" (mx-same (mx-dobody mx-t)) #t)
+  (check "macroexpand: a let in a parameterize body" (mx-same (mx-par mx-t)) #t)
+  (check "macroexpand: let* binding one name three times" (mx-same (mx-ls)) #t)
+  (check "macroexpand: let*-values binding one name twice" (mx-same (mx-lsv)) #t)
+  (check "macroexpand: an unquote in a quasiquoted vector" (mx-same (mx-vq mx-t)) #t)
+  (check "macroexpand: an unquote in a dotted tail" (mx-same (mx-dq mx-t)) #t)
+  (check "macroexpand: a named let's var named as the let" (mx-same (mx-nl)) #t)
+  (check "macroexpand: define-values in a body" (mx-same (mx-dv mx-t)) #t)
+  (check "macroexpand: a dotted bindings list stays as written"
+         (written (macroexpand '(mx-dot))) "(let ((a 1) . b) a)"))
 (check "macroexpand: no macro use is returned as it is"
        (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
        '((car x) 5 (if a b)))

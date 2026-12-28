@@ -2888,7 +2888,7 @@ val_t expand_toplevel(val_t f) {
 /* env: the bindings in scope, newest first, ((id . sym) ...); by: the
  * same entries chained by name (symbol -> list of entries), so a lookup
  * walks only the bindings of its own name. */
-typedef struct { val_t env, by; Scope *use; } Md;
+typedef struct { val_t env, by; Scope *use; } Md;   /* use: the use-site scope */
 
 static val_t md_expr(Md *m, val_t v);
 static val_t md_map(Md *m, val_t items, val_t tail, val_t (*f)(Md *, val_t));
@@ -2903,10 +2903,10 @@ static val_t md_lookup(Md *m, val_t id) {
     return V_FALSE;
 }
 
-/* id bound here: a fresh symbol if the macro introduced it. */
+/* id bound here: a fresh symbol printing as its name, whoever wrote it, so
+ * neither the macro's binder nor the user's captures the other's names. */
 static val_t md_bind(Md *m, val_t id) {
-    val_t sym = id_sym(id);
-    if (!sset_has(as_stx(id)->scopes, m->use)) sym = fresh_local(sym_cstr(sym));
+    val_t sym = fresh_local(sym_cstr(id_sym(id)));
     val_t e = scm_cons(id, sym);
     m->env = scm_cons(e, m->env);
     hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
@@ -2926,15 +2926,6 @@ static val_t md_id(Md *m, val_t id) {
     return b != V_FALSE ? b : id_sym(id);
 }
 
-/* Formals already bound, as data. */
-static val_t md_data_formals(Md *m, val_t f) {
-    check_c_stack_depth("macroexpand");
-    if (is_id(f)) return md_id(m, f);
-    if (!is_list_stx(f)) return strip(f);
-    val_t t, items = stx_list(f, &t);
-    return md_map(m, items, t, md_data_formals);
-}
-
 /* A list of syntax objects (and a tail) as data, each through f. */
 static val_t md_map(Md *m, val_t items, val_t tail, val_t (*f)(Md *, val_t)) {
     Out o = { V_NIL };
@@ -2946,6 +2937,11 @@ static val_t md_exprs(Md *m, val_t v) {   /* a syntax list, each an expression *
     if (!is_list_stx(v)) return md_expr(m, v);
     val_t t, items = stx_list(v, &t);
     return md_map(m, items, t, md_expr);
+}
+
+static val_t md_exprs_list(Md *m, val_t v) {   /* a syntax list of md_exprs */
+    val_t t, items = stx_list(v, &t);
+    return md_map(m, items, t, md_exprs);
 }
 
 /* Formals: each identifier bound. */
@@ -2974,9 +2970,10 @@ static void md_body_defs(Md *m, val_t items) {
         val_t f = vcar(p);
         int k = md_kind(m, f);
         if (k == K_BEGIN) { val_t t; md_body_defs(m, vcdr(stx_list(f, &t))); continue; }
-        if (k != K_DEFINE) continue;
+        if (k != K_DEFINE && k != K_DEFINE_VALUES) continue;
         val_t t, fi = stx_list(f, &t);
         if (list_len(fi) < 2) continue;
+        if (k == K_DEFINE_VALUES) { md_formals(m, nth(fi, 1)); continue; }
         val_t target = nth(fi, 1);
         for (int d = 0; is_list_stx(target) && d < 64; d++)   /* (define ((f a) b) ...) */
             target = vcar(stx_list(target, &t));
@@ -2994,61 +2991,89 @@ static val_t md_body(Md *m, val_t items) {   /* a list of syntax objects */
 
 /* The bindings ((var init ...) ...) of a let-like form, left bound: let
  * binds the vars after all the inits, let* each after its own init, letrec
- * before them. values: each var is formals (let-values). */
-static val_t md_bindings(Md *m, val_t bs, bool rec, bool seq, bool values) {
-    if (!is_list_stx(bs)) return strip(bs);
+ * before them. values: each var is formals (let-values). name: a named
+ * let's name, bound after the inits and before the vars (V_VOID: none).
+ * V_VOID if the bindings are not a proper list (the form stays as
+ * written, and the compiler reports it). */
+static val_t md_var(Md *m, val_t var, bool values) {
+    return values ? md_formals(m, var) : is_id(var) ? md_bind(m, var) : strip(var);
+}
+
+static val_t md_bindings(Md *m, val_t bs, bool rec, bool seq, bool values, val_t name, val_t *name_sym) {
+    if (!is_list_stx(bs)) return vis_stx(bs) && vis_nil(as_stx(bs)->datum) ? V_NIL : V_VOID;
     val_t t, items = stx_list(bs, &t);
+    if (!vis_nil(t)) return V_VOID;
+    int n = list_len(items);
+    val_t *vars = (val_t *)gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
+    val_t *inits = (val_t *)gc_alloc_scratch((size_t)(n ? n : 1) * sizeof(val_t));
+    int i = 0;
     if (rec)
-        for (val_t p = items; vis_pair(p); p = vcdr(p))
-            if (is_list_stx(vcar(p))) {
-                val_t bt, bi = stx_list(vcar(p), &bt);
-                if (is_id(vcar(bi))) md_bind(m, vcar(bi));
-            }
-    Out inits = { V_NIL };   /* each binding's (init ...) as data */
-    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
-        val_t b = vcar(p);
-        val_t bt, bi = is_list_stx(b) ? stx_list(b, &bt) : V_NIL;
-        out_add(&inits, vis_pair(bi) ? md_map(m, vcdr(bi), bt, md_expr) : V_VOID, 0);
-        if (seq && vis_pair(bi)) values ? (void)md_formals(m, vcar(bi)) : (void)(is_id(vcar(bi)) ? md_bind(m, vcar(bi)) : 0);
-    }
-    if (!rec && !seq)
-        for (val_t p = items; vis_pair(p); p = vcdr(p)) {
+        for (val_t p = items; vis_pair(p); p = vcdr(p), i++) {
             val_t bt, bi = is_list_stx(vcar(p)) ? stx_list(vcar(p), &bt) : V_NIL;
-            if (!vis_pair(bi)) continue;
-            if (values) md_formals(m, vcar(bi));
-            else if (is_id(vcar(bi))) md_bind(m, vcar(bi));
+            vars[i] = vis_pair(bi) ? md_var(m, vcar(bi), values) : V_VOID;
         }
-    /* The vars as data, now that each is bound (its own binding found). */
+    i = 0;
+    for (val_t p = items; vis_pair(p); p = vcdr(p), i++) {
+        val_t bt, bi = is_list_stx(vcar(p)) ? stx_list(vcar(p), &bt) : V_NIL;
+        inits[i] = vis_pair(bi) ? md_map(m, vcdr(bi), bt, md_expr) : V_VOID;
+        if (seq) vars[i] = vis_pair(bi) ? md_var(m, vcar(bi), values) : V_VOID;
+    }
+    if (name != V_VOID) *name_sym = md_bind(m, name);
+    if (!rec && !seq) {
+        i = 0;
+        for (val_t p = items; vis_pair(p); p = vcdr(p), i++) {
+            val_t bt, bi = is_list_stx(vcar(p)) ? stx_list(vcar(p), &bt) : V_NIL;
+            vars[i] = vis_pair(bi) ? md_var(m, vcar(bi), values) : V_VOID;
+        }
+    }
     Out o = { V_NIL };
-    val_t iv = out_done(&inits, V_NIL);
-    for (val_t p = items; vis_pair(p); p = vcdr(p), iv = vcdr(iv)) {
+    i = 0;
+    for (val_t p = items; vis_pair(p); p = vcdr(p), i++) {
         val_t b = vcar(p);
-        val_t bt, bi = is_list_stx(b) ? stx_list(b, &bt) : V_NIL;
-        if (!vis_pair(bi)) { out_stx(&o, is_id(b) ? md_id(m, b) : strip(b), b); continue; }
-        out_stx(&o, scm_cons_src(md_data_formals(m, vcar(bi)), vcar(iv), src_of(b)), b);
+        if (inits[i] == V_VOID) out_stx(&o, is_id(b) ? md_id(m, b) : strip(b), b);
+        else out_stx(&o, scm_cons_src(vars[i], inits[i], src_of(b)), b);
     }
     return out_done(&o, V_NIL);
 }
 
+static val_t md_qq(Md *m, val_t v, int depth);
+
+/* (unquote x) at this depth, x as an expression or a deeper template. */
+static val_t md_unq(Md *m, val_t s, val_t x, int depth, uint32_t src) {
+    val_t d = depth == 1 ? md_expr(m, x) : md_qq(m, x, depth - 1);
+    return scm_cons_src(s, scm_cons(d, V_NIL), src);
+}
+
 static val_t md_qq(Md *m, val_t v, int depth) {
     check_c_stack_depth("macroexpand");
-    if (!is_list_stx(v)) {
-        if (vis_stx(v) && vis_vector(as_stx(v)->datum)) return strip(v);
-        return vis_stx(v) ? strip(v) : v;
+    if (vis_stx(v) && vis_vector(as_stx(v)->datum)) {   /* `#(a ,b) */
+        Vector *vec = as_vec(as_stx(v)->datum);
+        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+        val_t keep = vptr(nv);
+        for (uint32_t i = 0; i < vec->len; i++)
+            nv->data[i] = md_qq(m, child(vec->data[i], as_stx(v), src_of(v)), depth);
+        return keep;
     }
+    if (!is_list_stx(v)) return vis_stx(v) ? strip(v) : v;
     val_t t, items = stx_list(v, &t);
     val_t h = vcar(items);
     if (is_id(h) && list_len(items) == 2 && vis_nil(t)) {
         val_t s = id_sym(h);
-        if (s == S_UNQUOTE || s == S_UNQUOTE_SPLICING) {
-            val_t x = depth == 1 ? md_expr(m, nth(items, 1)) : md_qq(m, nth(items, 1), depth - 1);
-            return scm_cons_src(s, scm_cons(x, V_NIL), src_of(v));
-        }
+        if (s == S_UNQUOTE || s == S_UNQUOTE_SPLICING) return md_unq(m, s, nth(items, 1), depth, src_of(v));
         if (s == S_QUASIQUOTE)
             return scm_cons_src(s, scm_cons(md_qq(m, nth(items, 1), depth + 1), V_NIL), src_of(v));
     }
     Out o = { V_NIL };
-    for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, md_qq(m, vcar(p), depth), vcar(p));
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
+        val_t x = vcar(p);
+        /* `(a . ,b) reads as (a unquote b): a dotted unquote */
+        if (p != items && is_id(x) && id_sym(x) == S_UNQUOTE && vis_pair(vcdr(p))
+            && vis_nil(vcdr(vcdr(p))) && vis_nil(t))
+            return out_done(&o, md_unq(m, S_UNQUOTE, vcar(vcdr(p)), depth, src_of(x)));
+        out_stx(&o, md_qq(m, x, depth), x);
+    }
     return out_done(&o, vis_nil(t) ? V_NIL : md_qq(m, t, depth));
 }
 
@@ -3092,10 +3117,11 @@ static val_t md_expr(Md *m, val_t v) {
         bool named = k == K_LET && is_id(nth(items, 1));
         if (named && n < 3) return strip(v);
         val_t bs = nth(items, named ? 2 : 1);
-        /* a named let's inits do not see its name: bound after them */
+        val_t nm = V_VOID;
         val_t bd = md_bindings(m, bs, k == K_LETREC, k == K_LET_STAR || k == K_LET_STAR_VALUES,
-                               k == K_LET_VALUES || k == K_LET_STAR_VALUES);
-        val_t nm = named ? md_bind(m, nth(items, 1)) : V_VOID;
+                               k == K_LET_VALUES || k == K_LET_STAR_VALUES,
+                               named ? nth(items, 1) : V_VOID, &nm);
+        if (bd == V_VOID) { md_restore(m, env); return strip(v); }
         val_t body = md_body(m, drop(items, named ? 3 : 2));
         r = HEAD(named ? scm_cons(nm, scm_cons(bd, body)) : scm_cons(bd, body));
         md_restore(m, env);
@@ -3122,8 +3148,8 @@ static val_t md_expr(Md *m, val_t v) {
             out_stx(&o, scm_cons_src(md_id(m, vcar(ci)), scm_cons(vcar(iv), steps), src_of(c)), c);
         }
         val_t bd = out_done(&o, V_NIL);
-        val_t rest = md_map(m, drop(items, 2), V_NIL, md_exprs);
-        r = HEAD(scm_cons(bd, rest));
+        val_t test = md_exprs(m, nth(items, 2));
+        r = HEAD(scm_cons(bd, scm_cons(test, md_body(m, drop(items, 3)))));
         md_restore(m, env);
         return r;
     }
@@ -3161,8 +3187,14 @@ static val_t md_expr(Md *m, val_t v) {
             }
             return HEAD(scm_cons(md_expr(m, nth(items, 1)), out_done(&o, V_NIL)));
         }
-    case K_COND: case K_PARAMETERIZE: case K_WITH_ASSUMPTIONS: case K_COND_EXPAND:
+    case K_COND: case K_COND_EXPAND:   /* clauses, each a list of expressions */
         return HEAD(md_map(m, vcdr(items), V_NIL, md_exprs));
+    case K_PARAMETERIZE: case K_WITH_ASSUMPTIONS:   /* (head (clause ...) body ...) */
+        if (n < 2) return strip(v);
+        {
+            val_t cl = is_list_stx(nth(items, 1)) ? md_exprs_list(m, nth(items, 1)) : strip(nth(items, 1));
+            return HEAD(scm_cons(cl, md_body(m, drop(items, 2))));
+        }
     case K_BEGIN:
         return HEAD(md_map(m, vcdr(items), V_NIL, md_expr));
     default:   /* a call, a macro use, K_EXPRS, set!, define-values ... */
