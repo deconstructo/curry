@@ -1583,11 +1583,22 @@ static int write_scc(const char *scc_path, uint64_t hash,
         if (fd < 0 && errno != EEXIST) break;
     }
     if (fd < 0) { free(tmp); return -1; }
-    /* the mode: a private cache 0600; an output keeps the mode of the
-     * file it replaces (open() kept it before), else 0666 less umask */
+    /* the mode: a private cache 0600; an output keeps the permission bits
+     * of the file it replaces (open() kept them before), else 0666 less
+     * umask. Not setuid/setgid/sticky, and the group's bits only if the
+     * new file's group is the old one's (else they would be granted to
+     * another group). */
     int mode_ok = 0;
     if (private_file) mode_ok = fchmod(fd, 0600);
-    else if (existed && S_ISREG(st.st_mode)) mode_ok = fchmod(fd, st.st_mode & 07777);
+    else if (existed && S_ISREG(st.st_mode)) {
+        mode_t mode = st.st_mode & 0777;
+        struct stat now;
+        if (fstat(fd, &now) != 0) mode_ok = -1;
+        else {
+            if (now.st_gid != st.st_gid && fchown(fd, (uid_t)-1, st.st_gid) != 0) mode &= ~(mode_t)0070;
+            mode_ok = fchmod(fd, mode);
+        }
+    }
     FILE *f = mode_ok == 0 ? fdopen(fd, "wb") : NULL;
     if (!f) { close(fd); remove(tmp); free(tmp); return -1; }
 
