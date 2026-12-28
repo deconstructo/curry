@@ -747,6 +747,8 @@ val_t expand_qq(val_t form, val_t env, int depth) {
             if (m != V_VOID) {
                 acc = m;
             } else if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
+                if (scm_list_length(vcdr(e)) < 0)   /* as in a list: the tail was dropped */
+                    scm_raise(V_FALSE, "quasiquote: unquote-splicing with an improper list of operands");
                 acc = make_gen_pair(sym_intern_cstr("%append"),
                         make_pair(vcadr(e), make_pair(acc, V_NIL)));
             } else {

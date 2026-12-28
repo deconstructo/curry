@@ -1058,6 +1058,9 @@
 (check "an improper unquote-splicing operand list raises"
        (guard (e (#t 'raised)) (eval '`(a (unquote-splicing (list 1) . 2)) (environment '(scheme base))))
        'raised)
+(check "an improper unquote-splicing operand list in a vector raises"
+       (guard (e (#t 'raised)) (eval '`#(a (unquote-splicing (list 1) . 5)) (environment '(scheme base))))
+       'raised)
 (define-syntax qq-sr4 (syntax-rules () ((_) (let ((tmp 1)) `#(x unquote tmp)))))
 (check "a vector's unquote symbol in a syntax-rules template is data"
        (vector-length (qq-sr4)) 3)
