@@ -1347,6 +1347,14 @@ static val_t form(val_t v, int core, val_t rest) {
     return scm_cons_src(head_out(core), rest, src_of(v));
 }
 
+/* A derived form (head . rest-out) as the core forms it means (derived.c),
+ * or passed through as it is when its operands are malformed, for the
+ * compiler to raise its error. */
+static val_t derived(val_t v, int core, val_t rest) {
+    val_t out = dv_lower(head_out(core), rest, src_of(v));
+    return out != V_FALSE ? out : form(v, core, rest);
+}
+
 static int list_len(val_t l) { int n = 0; for (; vis_pair(l); l = vcdr(l)) n++; return n; }
 static val_t nth(val_t l, int i) { while (i-- > 0) l = vcdr(l); return vcar(l); }
 static val_t drop(val_t l, int i) { while (i-- > 0 && vis_pair(l)) l = vcdr(l); return l; }
@@ -1431,8 +1439,8 @@ static val_t expand_let(val_t v, int core, val_t items) {
     val_t b = list_scope(body, s2);
     if (name != V_FALSE) b = list_scope(b, s1);
     val_t rest = scm_cons_src(out_done(&o, V_NIL), expand_body(b), src_of(bindings));
-    if (name != V_FALSE) rest = scm_cons_src(name_out, rest, src_of(name));
-    return form(v, core, rest);
+    if (name != V_FALSE) return form(v, core, scm_cons_src(name_out, rest, src_of(name)));
+    return derived(v, core, rest);
 }
 
 /* let* and letrec / letrec*: sequential scopes, or one scope for all. */
@@ -1475,7 +1483,8 @@ static val_t expand_let_seq(val_t v, int core, val_t items, bool rec) {
         }
         body = adds_list(&ad, body);
     }
-    return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
+    val_t rest = scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings));
+    return rec ? form(v, core, rest) : derived(v, core, rest);
 }
 
 /* let-values and let*-values: ((formals init) ...) body. */
@@ -1503,7 +1512,7 @@ static val_t expand_let_values(val_t v, int core, val_t items, bool seq) {
         if (seq) adds_push(&ad, sc);
     }
     body = seq ? adds_list(&ad, body) : list_scope(body, all);
-    return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
+    return derived(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(body), src_of(bindings)));
 }
 
 /* (do ((var init [step]) ...) (test res ...) command ...) */
@@ -1538,7 +1547,7 @@ static val_t expand_do(val_t v, int core, val_t items) {
     if (!vis_nil(tt)) return strip(v);
     val_t te = expand_exprs(ti);   /* once: an include in it is read once */
     val_t test_out = scm_cons_src(vcar(te), vcdr(te), src_of(test));
-    return form(v, core, scm_cons_src(out_done(&o, V_NIL),
+    return derived(v, core, scm_cons_src(out_done(&o, V_NIL),
                 scm_cons_src(test_out, expand_exprs(list_scope(cmds, sc)), src_of(test)),
                 src_of(specs)));
 }
@@ -2305,6 +2314,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         return form(v, core, scm_cons(qq(nth(items, 1), 1, hash_make(SET_CMP_EQ)), V_NIL));
 
     case K_EXPRS:
+        return derived(v, core, expand_exprs(vcdr(items)));   /* when, unless, delay ... */
     case K_BEGIN:
         return form(v, core, expand_exprs(vcdr(items)));
 
@@ -2389,11 +2399,11 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_DO:                return expand_do(v, core, items);
 
     case K_COND:
-        return form(v, core, expand_clauses(vcdr(items), false));
+        return derived(v, core, expand_clauses(vcdr(items), false));
 
     case K_CASE:
         if (n < 2) return strip(v);
-        return form(v, core, scm_cons(expand_expr(nth(items, 1)), expand_clauses(drop(items, 2), true)));
+        return derived(v, core, scm_cons(expand_expr(nth(items, 1)), expand_clauses(drop(items, 2), true)));
 
     case K_RECEIVE: {
         if (n < 4) return form(v, core, expand_exprs(vcdr(items)));   /* not the form: a call */
@@ -2402,7 +2412,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         val_t seen = V_NIL;
         val_t f = bind_formals(nth(items, 1), sc, &seen);
         if (f == V_VOID) return strip(v);
-        return form(v, core, scm_cons(f, scm_cons(e, expand_body(list_scope(drop(items, 3), sc)))));
+        return derived(v, core, scm_cons(f, scm_cons(e, expand_body(list_scope(drop(items, 3), sc)))));
     }
 
     case K_PARAMETERIZE: {
@@ -2419,7 +2429,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
             out_stx(&o, scm_cons_src(expand_expr(vcar(bi)), scm_cons(expand_expr(nth(bi, 1)), V_NIL),
                                      src_of(vcar(p))), vcar(p));
         }
-        return form(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(drop(items, 2)), src_of(ps)));
+        return derived(v, core, scm_cons_src(out_done(&o, V_NIL), expand_body(drop(items, 2)), src_of(ps)));
     }
 
     case K_GUARD: {
@@ -2430,8 +2440,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
         Scope *sc = binder_scope();
         val_t u = bind_local(stx_scope(vcar(si), sc, false));
         val_t clauses = expand_clauses(list_scope(vcdr(si), sc), false);
-        return form(v, core, scm_cons_src(scm_cons_src(u, clauses, src_of(spec)),
-                                          expand_body(drop(items, 2)), src_of(spec)));
+        return derived(v, core, scm_cons_src(scm_cons_src(u, clauses, src_of(spec)),
+                                             expand_body(drop(items, 2)), src_of(spec)));
     }
 
     case K_DEFINE_SYNTAX:

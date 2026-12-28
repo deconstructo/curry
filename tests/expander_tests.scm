@@ -456,6 +456,255 @@
 (check "40 distinct parameters"
        (apply (ev `(lambda ,(formals 40 '()) a39)) (make-list 40 7)) 7)
 
+;;; Derived forms as core forms (2e-1): the new expander rewrites cond, case,
+;;; let, let*, do, when, unless, receive, let-values, let*-values, delay,
+;;; delay-force, parameterize and guard into core forms (src/expand/derived.c).
+;;; Every check holds under both expanders.
+(check "cond: test only" (cond (#f) ((+ 1 2)) (else 'no)) 3)
+(check "cond: no clause matches" (if (eq? (cond (#f 1)) (if #f #f)) 'void 'other) 'void)
+(check "cond: else ends it" (cond (#f 1) (else 2) (#t 3)) 2)
+(check "cond: => sees no temporary" (let ((t 5)) (cond ((assv 1 '((1 . 2))) => (lambda (p) (+ t (cdr p)))))) 7)
+(check "cond: SRFI 61" (cond ((values 1 2) (lambda (a b) (> b a)) => (lambda (a b) (list a b))) (else 'no)) '(1 2))
+(check "cond: SRFI 61, guard false" (cond ((values 2 1) (lambda (a b) (> b a)) => list) (else 'no)) 'no)
+(check "cond: a body of several" (let ((x 0)) (cond (#t (set! x 1) (+ x 1)))) 2)
+(check "case: the key once" (let ((n 0)) (case (begin (set! n (+ n 1)) 2) ((1) 'a) ((2) 'b)) n) 1)
+(check "case: no clause" (if (eq? (case 9 ((1) 'a)) (if #f #f)) 'void 'other) 'void)
+(check "case: chars and symbols" (list (case #\a ((#\a) 'ch)) (case 'x ((y) 1) ((x z) 2))) '(ch 2))
+(check "case: => in a clause" (case 3 ((3) => (lambda (k) (* k k))) (else 'no)) 9)
+(check "case: a local named memv" (let ((memv (lambda a #f)) (%memv (lambda a #f))) (case 1 ((1) 'one) (else 'other))) 'one)
+(check "case: a local named key" (let ((key 7)) (case 1 ((1) key))) 7)
+(check "let: parallel" (let ((x 1)) (let ((x 2) (y x)) (list x y))) '(2 1))
+(check "let: no bindings, a body with definitions" (let () (define a 1) (define (b) (+ a 1)) (b)) 2)
+(check "let: a closure keeps an assigned variable"
+       (let ((f (let ((n 0)) (lambda () (set! n (+ n 1)) n)))) (f) (f)) 2)
+(check "let: closures see separate variables"
+       (let ((fs (map (lambda (i) (let ((j i)) (lambda () j))) '(1 2 3)))) (map (lambda (f) (f)) fs)) '(1 2 3))
+(check "let*: empty" (let* () 5) 5)
+(check "let*: each sees the ones before" (let* ((a 1) (b (+ a 1)) (c (* b 3))) (list a b c)) '(1 2 6))
+(check "do: no step, no result" (if (eq? (do ((i 0 (+ i 1)) (k 'k)) ((= i 2))) (if #f #f)) 'void 'other) 'void)
+(check "do: commands run" (let ((v (make-vector 3 0))) (do ((i 0 (+ i 1))) ((= i 3) v) (vector-set! v i (* i i)))) #(0 1 4))
+(check "do: a variable named do-loop" (do ((do-loop 0 (+ do-loop 1))) ((= do-loop 3) do-loop)) 3)
+(check "do: each iteration has its own variable"
+       (let ((fs '())) (do ((i 0 (+ i 1))) ((= i 3)) (set! fs (cons (lambda () i) fs))) (map (lambda (f) (f)) fs)) '(2 1 0))
+(check "do: long loop in a body" (let () (do ((i 0 (+ i 1))) ((= i 300000) i))) 300000)
+(check "when: the last value" (when #t 1 2) 2)
+(check "unless: the last value" (unless #f 1 2) 2)
+(check "when: false is void" (if (eq? (when #f 1) (if #f #f)) 'void 'other) 'void)
+(check "receive" (receive (a . rest) (values 1 2 3) (list a rest)) '(1 (2 3)))
+(check "let-values: parallel" (let ((a 1)) (let-values (((a) (values 2)) ((b) (values a))) (list a b))) '(2 1))
+(check "let-values: rest formals" (let-values (((a . r) (values 1 2 3)) (all (values 4 5))) (list a r all)) '(1 (2 3) (4 5)))
+(check "let*-values: sequential" (let*-values (((a b) (values 1 2)) ((c) (values (+ a b)))) c) 3)
+(check "let-values: empty" (let-values () 4) 4)
+(check "delay" (let* ((n 0) (p (delay (begin (set! n (+ n 1)) n)))) (force p) (force p)) 1)
+(check "delay-force" (force (delay-force (delay 'x))) 'x)
+(check "make-promise and delay" (promise? (delay 1)) #t)
+(define p2 (make-parameter 10 (lambda (x) (* x 2))))
+(check "parameterize: the converter" (parameterize ((p2 3)) (p2)) 6)
+(check "parameterize: restored" (begin (parameterize ((p2 3)) 'x) (p2)) 20)
+(check "parameterize: empty" (parameterize () 'empty) 'empty)
+(check "parameterize: restored after an escape"
+       (begin (call/cc (lambda (k) (parameterize ((p2 4)) (k 'out)))) (p2)) 20)
+(check "guard: =>" (guard (e ((assq 'a e) => cdr) (else 'no)) (raise '((a . 42)))) 42)
+(check "guard: test only" (guard (e ((memq e '(x y)))) (raise 'y)) '(y))
+(check "guard: no clause, raised again"
+       (guard (outer (#t (list 'outer outer))) (guard (inner ((number? inner) 'num)) (raise 'sym))) '(outer sym))
+(check "guard: else with no body" (if (eq? (guard (e (else)) (raise 1)) (if #f #f)) 'void 'other) 'void)
+(check "guard: no raise" (guard (e (#t 'no)) 'body) 'body)
+(check "guard: raise-continuable passes through to the outer handler"
+       (with-exception-handler (lambda (c) 10)
+         (lambda () (guard (e ((string? e) 's)) (+ 1 (raise-continuable 'c))))) 11)
+(check "guard: dynamic-wind after runs before the clause"
+       (let ((log '()))
+         (guard (e (#t (set! log (cons 'clause log))))
+           (dynamic-wind (lambda () #f) (lambda () (raise 'x)) (lambda () (set! log (cons 'after log)))))
+         (reverse log)) '(after clause))
+(check "guard: locals named like its temporaries"
+       (let ((guard-k 1) (guard-sel 2) (guard-exn 3)) (guard (e (#t (+ guard-k guard-sel guard-exn))) (raise 0))) 6)
+(check "a literal lambda call with a duplicate parameter is still an error (#752)"
+       (guard (e (#t 'error)) (eval '((lambda (x x) x) 1 2) (interaction-environment))) 'error)
+;; A literal lambda call with definitions in its body, in a frame with 250
+;; variables: spliced only when its definitions fit too (code review of 2e-1).
+(define (sym prefix i) (string->symbol (string-append prefix (number->string i))))
+(define (upto n f) (let loop ((i (- n 1)) (acc '())) (if (< i 0) acc (loop (- i 1) (cons (f i) acc)))))
+(check "a lambda call with definitions in a nearly full frame"
+       ((eval `(lambda ()
+                 (let* ,(upto 250 (lambda (i) (list (sym "p" i) i)))
+                   ((lambda (a) ,@(upto 20 (lambda (i) (list 'define (sym "d" i) i))) (+ a d19 p0)) 1)))
+              (interaction-environment)))
+       20)
+(define (compile-error? form) (guard (e (#t 'error)) (eval form (interaction-environment)) 'no-error))
+(check "guard: an SRFI 61 clause (#994)"
+       (guard (e ((values e 1) (lambda (a b) #t) => (lambda (a b) (list a b)))) (raise 'x)) '(x 1))
+(check "guard: an SRFI 61 clause whose predicate refuses"
+       (guard (e ((values e 1) (lambda (a b) #f) => list) (else 'else)) (raise 'x)) 'else)
+(check "guard: a body (pred => recv) next to other clauses"
+       (guard (e ((string? e) 's) ((values e 2) (lambda (a b) (symbol? a)) => (lambda (a b) (cons a b)))) (raise 'y))
+       '(y . 2))
+(check "let: a variable bound twice is an error (#995)" (compile-error? '(let ((a 1) (a 2)) a)) 'error)
+(check "let*: a variable bound twice is not" (let* ((a 1) (a (+ a 1))) a) 2)
+(check "do: a variable bound twice is an error" (compile-error? '(do ((i 0 (+ i 1)) (i 0)) ((= i 2) i))) 'error)
+(check "delay with no expression is an error (#996)" (compile-error? '(delay)) 'error)
+(check "delay-force with no expression is an error (#996)" (compile-error? '(delay-force)) 'error)
+;; An R6RS record type defines names its form does not spell, and a hidden
+;; descriptor: counted too (re-review of 2e-1).
+(for-each
+  (lambda (n)
+    (check (list "an R6RS record type in a lambda call, frame of" n)
+           ((eval `(lambda ()
+                     ,@(upto n (lambda (i) (list 'define (sym "v" i) i)))
+                     ((lambda () (define-record-type p (fields a)) (p-a (make-p v1)))))
+                  (interaction-environment)))
+           1))
+  '(249 250 251 252 253))
+;; A name defined twice takes two slots: counted twice (re-review of 2e-1).
+(for-each
+  (lambda (n)
+    (check (list "define-values twice in a lambda call, frame of" n)
+           ((eval `(lambda ()
+                     ,@(upto n (lambda (i) (list 'define (sym "v" i) i)))
+                     ((lambda () (define-values (a b) (values 2 3)) (define-values (a b) (values 4 5)) (list a b))))
+                  (interaction-environment)))
+           '(4 5)))
+  '(252 253 254))
+;; let-syntax's body definitions, and an inlined known lambda's, land in
+;; the enclosing frame: counted (re-review of 2e-1).
+(define (in-frame n body)
+  ((eval `(lambda () ,@(upto n (lambda (i) (list 'define (sym "v" i) i))) ,@body)
+         (interaction-environment))))
+(check "let-syntax with definitions in a lambda call, frame of 254"
+       (in-frame 254 '(((lambda () (let-syntax () (define a 1) (define b 2) (define c 3) (list a b c))))))
+       '(1 2 3))
+(check "let-syntax with definitions in a let, frame of 254"
+       (in-frame 254 '((let () (let-syntax () (define a 1) (define b 2) (define c 3) (list a b c)))))
+       '(1 2 3))
+(check "let-syntax with definitions inside an expression of a lambda call, frame of 253"
+       (in-frame 253 '(((lambda () (list (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '(10))
+(check "a parameter named quote before a let-syntax, frame of 253"
+       (in-frame 253 '(((lambda (quote) (list quote (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))) 5)))
+       '(5 10))
+(check "let-syntax in a quasiquoted vector, frame of 253"
+       (in-frame 253 '(((lambda () `#(,(let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '#(10))
+(check "a quoted circular define-record-type in a let body compiles"
+       (eval '(let ((x 1)) (car '(define-record-type p (fields . #0=(a . #0#))))) (interaction-environment))
+       'define-record-type)
+;; Re-review of 72a2a394: an Akkadian record type, a vector in a list's
+;; improper tail, argument slots pending under a let-syntax, a body's own
+;; letrec-syntax macro defining names.
+(check "an Akkadian define-record-type in a lambda call, frame of 252"
+       (in-frame 252 '(((lambda () (šakānum-ṣimtim pt (fields)) (šakānum-ṣimtim qt (fields)) (pt? (make-pt))))))
+       #t)
+(check "let-syntax in a vector in an improper tail, frame of 252"
+       (in-frame 252 '(((lambda () `(1 . #(,(let-syntax () (define x 1) (define y 2) (define z 3) (+ x y z))))))))
+       '(1 . #(6)))
+(check "let-syntax under pending arguments, frame of 244"
+       (in-frame 244 '(((lambda () (list 0 1 2 3 4 5 6 7 8 9 (let-syntax () (define x 1) x))))))
+       '(0 1 2 3 4 5 6 7 8 9 1))
+(check "a body's letrec-syntax macro defining names, frame of 254"
+       (in-frame 254 '(((lambda () (letrec-syntax ((m (syntax-rules () ((_ x) (define x 1))))) (m a) (m b) (m c) (list a b c))))))
+       '(1 1 1))
+;; A let-syntax whose definitions do not fit in the frame gets one of its
+;; own (compile_let_syntax): they are local to it.
+(define ls-defs '((define a 1) (define b 2) (define c 3) (define d 4) (define e 5)
+                  (define f 6) (define g 7) (define h 8) (define i 9) (define j 10)))
+(check "let-syntax in a frame of its own: its macro, its definitions"
+       (in-frame 250 `((let-syntax ((tw (syntax-rules () ((_ x) (* 2 x))))) ,@ls-defs (tw (+ a j)))))
+       22)
+(check "let-syntax in a frame of its own: set! of an enclosing local"
+       (in-frame 250 `((define x 0) (list (let-syntax () ,@ls-defs (set! x (+ x a j)) x) x)))
+       '(11 11))
+(check "let-syntax in a frame of its own: a tail call in a loop"
+       (in-frame 250 `((define (loop k) (if (= k 0) 'done (let-syntax () ,@ls-defs (loop (- k 1))))) (loop 100000)))
+       'done)
+(check "let-syntax in a frame of its own: several values"
+       (in-frame 250 `((call-with-values (lambda () (let-syntax () ,@ls-defs (values a j))) list)))
+       '(1 10))
+(check "let-syntax in an expression of a nearly full frame"
+       (in-frame 253 '((list (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))
+       '(10))
+(check "a body macro defining more names than its use spells, frame of 244"
+       (in-frame 244 '(((lambda ()
+                          (define-syntax m (syntax-rules () ((_) (begin (define b1 1) (define b2 2) (define b3 3) (define b4 4) (define b5 5)))))
+                          (m)
+                          6))))
+       6)
+;; Re-review of 469db09f: macros whose uses define more names than the
+;; bound could count (old expander): a body-level macro use does not fit.
+(define-syntax defs10-m
+  (syntax-rules () ((_) (begin (define d0 0) (define d1 1) (define d2 2) (define d3 3) (define d4 4)
+                               (define d5 5) (define d6 6) (define d7 7) (define d8 8) (define d9 9)))))
+(check "a let-syntax's own macro defining ten names, frame of 250"
+       (in-frame 250 '((let-syntax ((m (syntax-rules () ((_) (defs10-m))))) (m) 7)))
+       7)
+(check "a recursive body macro, frame of 240"
+       (in-frame 240 '((let () (define-syntax m (syntax-rules () ((_) (begin)) ((_ x . r) (begin (define tmp x) (m . r)))))
+                         (m 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25) 7)))
+       7)
+(check "a global macro defining ten names in a lambda call, frame of 250"
+       (in-frame 250 '(((lambda () (defs10-m) 7))))
+       7)
+(define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
+(define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
+(check "a macro expanding to let-syntax, frame of 253"
+       (in-frame 253 '(((lambda () (list (ls-wrap (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '(10))
+(check "a macro expanding to a definition, frame of 253"
+       (in-frame 253 '(((lambda () (mydef a 1) (mydef b 2) (mydef c 3) (mydef d 4) (+ a b c d)))))
+       10)
+(check "a known lambda with define-values, frame of 252"
+       (in-frame 252 '((define g (lambda () (define-values (a b c d) (values 1 2 3 4)) a)) (g)))
+       1)
+;; Re-review of b2342370: a body-level syntax-rules use is expanded and
+;; counted, so such a let, and a let-syntax using its own macro, are still
+;; spliced with the old expander: no closure.
+(define (has-text? s sub)
+  (let ((n (string-length s)) (m (string-length sub)))
+    (let loop ((i 0))
+      (cond ((> (+ i m) n) #f) ((string=? (substring s i (+ i m)) sub) #t) (else (loop (+ i 1)))))))
+(define-syntax add1-m (syntax-rules () ((_ x) (+ x 1))))
+(define (spl-let n) (let ((y n)) (add1-m y)))
+(define (spl-ls n) (let-syntax ((a2 (syntax-rules () ((_ x) (+ x 2))))) (a2 n)))
+(check "a let whose body uses a macro is spliced"
+       (list (spl-let 1) (has-text? (disassemble spl-let) "CLOSURE")) '(2 #f))
+(check "a let-syntax using its own macro is spliced"
+       (list (spl-ls 1) (has-text? (disassemble spl-ls) "CLOSURE")) '(3 #f))
+(check "a let with a macro defining ten names, frame of 250"
+       (in-frame 250 '((let () (defs10-m) 7))) 7)
+(check "a let with a macro defining ten names, frame of 230"
+       (in-frame 230 '((let () (defs10-m) 7))) 7)
+(define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
+(check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
+(define-syntax swap-case
+  (syntax-rules () ((_ k a b) (case k ((a) 'first) ((b) 'second) (else 'neither)))))
+(check "a macro whose template is a case" (list (swap-case 'x x y) (swap-case 'y x y)) '(first second))
+;; tail position: these loops would use a frame per turn otherwise
+(define (tail-cond n) (cond ((= n 0) 'done) (else (tail-cond (- n 1)))))
+(define (tail-case n) (case n ((0) 'done) (else (tail-case (- n 1)))))
+(define (tail-when n) (if (= n 0) 'done (when #t (tail-when (- n 1)))))
+(define (tail-guard n) (if (= n 0) 'done (let* ((m (- n 1))) (tail-guard m))))
+(check "tail calls in cond, case, when, let*"
+       (list (tail-cond 200000) (tail-case 200000) (tail-when 200000) (tail-guard 200000)) '(done done done done))
+
+;; Re-review of b2342370: a program's own `when` used through its
+;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
+;; since it redefines `when`.
+(define-syntax when
+  (syntax-rules () ((_ c x) (begin (define t1 c) (define t2 c) (define t3 c) (define t4 c)
+                                   (define t5 c) (define t6 c) (define t7 c) (define t8 c) x))))
+(check "a macro reached through an Akkadian alias, frame of 250"
+       (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
+
+;; Re-review of d1137b2a: a global macro named like a core keyword is not
+;; used for it (the keyword wins), so the bound must not expand it either.
+(define-syntax define-values (syntax-rules () ((_ . r) 'nothing)))
+(check "define-values beside a global macro of that name, frame of 240"
+       (guard (e (#t 'error))
+         (in-frame 240 '((let () (define-values (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18 b19 b20)
+                                   (values 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20))
+                             (list b1 b20)))))
+       '(1 20))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

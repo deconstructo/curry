@@ -1574,6 +1574,128 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     }
 }
 
+/* An upper bound on the locals a body's definitions add to the frame it
+ * is spliced into (a let, a literal lambda call, an inlined known lambda,
+ * a let-syntax body; see ir_emit's IR_CALL and compile_let_syntax).
+ *
+ * Only body-level forms (the body, and a begin there) are looked at:
+ * everything else that adds locals guards itself when it is compiled,
+ * with the frame as it then is (pending argument slots included): a
+ * nested let or lambda call has the same guard, a let-syntax has it in
+ * compile_let_syntax (its definitions are local to it), and a definition
+ * anywhere else is an error.
+ *
+ * A definition counts every symbol in it, since it spells each name it
+ * defines; a define-record-type twice its symbols plus three (a
+ * constructor, a predicate, an accessor and a mutator per field, the
+ * hidden descriptor), without being parsed. A body-level use of a
+ * syntax-rules macro is expanded and its expansion counted the same way
+ * (only the old expander leaves macro uses to the compiler): such a
+ * transformer has no side effects, so running it once more here changes
+ * nothing, and the prescan and the real compile expand the same form to
+ * the same shape. A use of any other macro, an expansion that raises, more
+ * than LB_MAX_EXPANSIONS expansions, or a define-syntax at body level make
+ * the body "does not fit". A head is a macro use when compile() or the
+ * prescan would take it for one (see lb_body); a definition keyword counts
+ * even when a local binding hides it, which only makes the bound larger. The count saturates at MAX_LOCALS; a node
+ * budget and a depth limit end the walk with "does not fit". */
+#define LB_MAX_EXPANSIONS 64
+typedef struct { Compiler *c; long budget; int n; int expansions; } LocalsBound;
+
+static bool lb_spend(LocalsBound *lb, int depth) {
+    if (--lb->budget < 0 || depth > 1000) { lb->n = MAX_LOCALS; return false; }
+    return lb->n < MAX_LOCALS;
+}
+
+/* Every symbol in x; a define-record-type, twice its symbols plus three. */
+static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
+    for (;; x = vcdr(x)) {
+        if (!lb_spend(lb, depth)) return;
+        if (vis_symbol(x)) { lb->n++; return; }
+        if (vis_vector(x)) {
+            Vector *v = as_vec(x);
+            for (uint32_t i = 0; i < v->len; i++) lb_count_all(lb, v->data[i], depth + 1);
+            return;
+        }
+        if (!vis_pair(x)) return;
+        if (vis_symbol(vcar(x)) && lang_translate(vcar(x)) == S_DEFINE_RECORD_TYPE) {
+            int before = lb->n;
+            lb_count_all(lb, vcdr(x), depth + 1);
+            if (lb->n >= MAX_LOCALS) { lb->n = MAX_LOCALS; return; }   /* saturate: */
+            long t = (long)lb->n + 2L * (lb->n - before) + 3;           /* nested ones */
+            lb->n = t < MAX_LOCALS ? (int)t : MAX_LOCALS;               /* would triple */
+            return;
+        }
+        lb_count_all(lb, vcar(x), depth + 1);
+    }
+}
+
+/* The expansion of the macro use f by the transformer t into *out, if t is
+ * a syntax-rules transformer, the expansion budget is not spent and the
+ * expansion does not raise. */
+static bool lb_expand(LocalsBound *lb, val_t t, val_t f, val_t *out) {
+    val_t lits, rules, ell;
+    if (!sr_transformer_data(t, &lits, &rules, &ell)) return false;
+    if (++lb->expansions > LB_MAX_EXPANSIONS) return false;
+    Compiler *c = lb->c;
+    ExnHandler h;
+    bool raised = false;
+    val_t expanded = V_FALSE;
+    val_t saved_sr_env = sr_get_current_env();
+    sr_set_current_env(c->chunk->target_env != V_VOID ? c->chunk->target_env : GLOBAL_ENV);
+    SCM_PROTECT(h,
+        expanded = sc_apply_transformer(t, f),
+        raised = true);
+    sr_set_current_env(saved_sr_env);
+    if (raised) return false;
+    *out = expanded;
+    return true;
+}
+
+static void lb_body(LocalsBound *lb, val_t body, int depth) {
+    for (; vis_pair(body); body = vcdr(body)) {
+        if (!lb_spend(lb, depth)) return;
+        val_t f = vcar(body);
+        if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
+        /* A macro use when compile() takes it for one (classify_head: a
+         * core keyword wins over a global macro of the same name, unless a
+         * local binding hides the keyword). The prescan expands a few more:
+         * any head but a definition keyword whose English name is a macro
+         * (prescan_macroexpand_defines), and reserves slots for what that
+         * expansion defines. Then both are counted: the expansion, and the
+         * form as the keyword it is. */
+        val_t t = V_FALSE;
+        bool  sh = keyword_shadowed(lb->c, f);
+        val_t h = lang_translate(vcar(f));
+        bool  def_kw = h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
+                       h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
+                       h == S_DEFINE_ALGEBRA;
+        bool  as_macro = classify_head(lb->c, sh ? vcar(f) : h, vcdr(f), sh, &t) == SF_MACRO;
+        bool  prescan_only = !as_macro && !sh && !def_kw && h != S_DEFINE_SYNTAX &&
+                             resolve_macro(lb->c, h, &t);
+        if (as_macro || prescan_only) {
+            val_t out;
+            if (!lb_expand(lb, t, f, &out)) { lb->n = MAX_LOCALS; return; }
+            lb_body(lb, scm_cons(out, V_NIL), depth + 1);
+            if (lb->n >= MAX_LOCALS) return;
+            if (as_macro) continue;
+        }
+        if (h == S_DEFINE_SYNTAX) { lb->n = MAX_LOCALS; return; }
+        if (h == S_BEGIN) {
+            lb_body(lb, vcdr(f), depth + 1);
+        } else if (def_kw) {
+            lb_count_all(lb, f, depth + 1);
+        }
+    }
+}
+
+int body_locals_bound(Compiler *c, val_t body) {
+    check_c_stack_depth("compile");
+    LocalsBound lb = { c, 1L << 16, 0, 0 };
+    lb_body(&lb, body, 0);
+    return lb.n >= 0 && lb.n < MAX_LOCALS ? lb.n : MAX_LOCALS;
+}
+
 void lambda_prescan(Compiler *c, val_t body, int line) {
     /* This body's expansions go into a table of their own, merged into the
      * Compiler's table at the end, so the first expansion's entries can be

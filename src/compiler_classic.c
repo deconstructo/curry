@@ -73,7 +73,7 @@ static void require_proper_clauses(val_t clauses, const char *form) {
             scm_raise(V_FALSE, "%s: malformed clause (not a proper list)", form);
 }
 
-static void compile_lambda(Compiler *parent, val_t params, val_t body,
+COMPILE_NOINLINE static void compile_lambda(Compiler *parent, val_t params, val_t body,
                             const char *name, int line) {
     if (scm_list_length(body) < 0) {
         /* the caller of a named let armed these for the child compiler */
@@ -106,7 +106,7 @@ static void compile_lambda(Compiler *parent, val_t params, val_t body,
 
 /* ── Special forms ───────────────────────────────────────────────────── */
 
-static void compile_if(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_if(Compiler *c, val_t args, bool tail, int line) {
     require_arg_range(args, 2, 3, "if");
     val_t test  = vcar(args);  args = vcdr(args);
     val_t then  = vcar(args);  args = vcdr(args);
@@ -164,7 +164,7 @@ void emit_define_store(Compiler *c, val_t name, int line) {
     emit(c, OP_VOID, line);   /* define returns void */
 }
 
-static void compile_define(Compiler *c, val_t args, int line) {
+COMPILE_NOINLINE static void compile_define(Compiler *c, val_t args, int line) {
     require_min_args(args, 1, "define");
     val_t target = vcar(args);
     val_t rest   = vcdr(args);
@@ -211,7 +211,7 @@ static void compile_define(Compiler *c, val_t args, int line) {
  * silent no-op with an honest diagnostic. Full rest-arg support, if ever
  * needed, would reuse compile_params' existing formals parsing (already
  * shared by compile_receive) as its template. */
-static void compile_define_values(Compiler *c, val_t args, int line) {
+COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int line) {
     /* vcar/vcdr are unchecked casts (object.h) -- (define-values) with no
      * formals/expr at all makes `args` V_NIL, and vcar(V_NIL) dereferences
      * near-address 0xB, segfaulting the whole process rather than raising
@@ -295,7 +295,7 @@ static void compile_define_values(Compiler *c, val_t args, int line) {
  * diverges only on the edge case of asking whether a not-yet-reached
  * internal define has run yet -- not tracked, since the VM has no
  * per-slot "assigned yet" bit today. */
-static void compile_defined_p(Compiler *c, val_t args, int line) {
+COMPILE_NOINLINE static void compile_defined_p(Compiler *c, val_t args, int line) {
     if (!vis_pair(args) || !vis_symbol(vcar(args)))
         scm_raise(V_FALSE, "defined?: expected a symbol");
     val_t sym = vcar(args);
@@ -349,7 +349,7 @@ static void compile_defined_p(Compiler *c, val_t args, int line) {
  * inline here rather than by extending the prescan, since the gensym only
  * needs to be unique within this one function call, not coordinated across
  * two separate passes over the body. */
-static void compile_define_record_type(Compiler *c, val_t rest, int line) {
+COMPILE_NOINLINE static void compile_define_record_type(Compiler *c, val_t rest, int line) {
     /* The hidden variable that holds the record type. Its name is baked into
      * compiled code, which a .scc cache carries into later processes, so a
      * counter that starts at 0 in every process repeated a cached name and a
@@ -476,7 +476,7 @@ static void compile_define_record_type(Compiler *c, val_t rest, int line) {
  * each time this code executes (not caching/sharing sym-var's RESULT,
  * which would incorrectly share one SymVar across repeated calls to an
  * enclosing function — a different, worse bug avoided by construction). */
-static void compile_symbolic(Compiler *c, val_t rest, int line) {
+COMPILE_NOINLINE static void compile_symbolic(Compiler *c, val_t rest, int line) {
     val_t sym_var_sym = sym_intern_cstr("%sym-var");   /* #526: core, not the importer's */
     bool first = true;
     for (val_t p = rest; vis_pair(p); p = vcdr(p)) {
@@ -706,7 +706,7 @@ val_t with_visible_local_macros(Compiler *c, val_t names) {
  * are already baked into that body's bytecode by the time compilation
  * ends — nothing outside that (lexically-scoped, one-shot) compilation
  * could ever need it to exist again later. */
-static void compile_define_syntax(Compiler *c, val_t args, int line) {
+COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int line) {
     require_min_args(args, 2, "define-syntax");
     val_t name        = vcar(args);
     val_t xfm_expr    = vcar(vcdr(args));
@@ -851,7 +851,7 @@ static void compile_define_syntax(Compiler *c, val_t args, int line) {
  * behavior elsewhere) — this is a static namelist for a rename
  * decision, not construction-time visibility, so it doesn't need the
  * unsupported procedural-invocation case above. */
-static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "let-syntax");  /* shared with letrec-syntax */
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -889,13 +889,22 @@ static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
     sr_set_current_local_macros(saved_locals);
     sr_set_current_local_vars(saved_vars);
 
-    /* The body is a real body (R7RS), so its defines get slots (#500). */
-    lambda_prescan(c, body, line);
-    compile_seq(c, body, tail, line);
+    /* The body is a real body (R7RS), so its defines get slots (#500):
+     * here, if they fit (body_locals_bound; c->local_count counts pending
+     * argument slots too), else in a frame of its own, as a procedure of
+     * no arguments called at once. Its definitions are local to it, so
+     * both mean the same. */
+    if (c->local_count + body_locals_bound(c, body) < MAX_LOCALS) {
+        lambda_prescan(c, body, line);
+        compile_seq(c, body, tail, line);
+    } else {
+        compile_lambda(c, V_NIL, body, NULL, line);
+        emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
+    }
     end_scope(c, line);
 }
 
-static void compile_set(Compiler *c, val_t args, int line) {
+COMPILE_NOINLINE static void compile_set(Compiler *c, val_t args, int line) {
     require_min_args(args, 2, "set!");
     val_t name = vcar(args);
     if (!vis_symbol(name) && !vis_pair(name))
@@ -906,7 +915,7 @@ static void compile_set(Compiler *c, val_t args, int line) {
     emit(c, OP_VOID, line);
 }
 
-static void compile_begin(Compiler *c, val_t body, bool tail, int line) {
+COMPILE_NOINLINE static void compile_begin(Compiler *c, val_t body, bool tail, int line) {
     if (vis_nil(body)) { emit(c, OP_VOID, line); return; }
     compile_seq(c, body, tail, line);
 }
@@ -923,7 +932,7 @@ static void include_compile_forms(void *ud, val_t forms) {
     compile_begin(ic->c, forms, ic->tail, ic->line);
 }
 
-static void compile_and(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_and(Compiler *c, val_t args, bool tail, int line) {
     if (vis_nil(args)) { emit(c, OP_TRUE, line); return; }
 
     int patches[MAX_LOCALS]; int np = 0;
@@ -947,7 +956,7 @@ static void compile_and(Compiler *c, val_t args, bool tail, int line) {
         chunk_patch16(c->chunk, patches[i], (uint16_t)false_pos);
 }
 
-static void compile_or(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int line) {
     (void)tail;
     if (vis_nil(args)) { emit(c, OP_FALSE, line); return; }
 
@@ -1026,7 +1035,7 @@ bool body_mentions_set_target(Compiler *c, val_t body, val_t name) {
 }
 
 
-static void compile_let(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "let");
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -1181,7 +1190,7 @@ static void compile_let(Compiler *c, val_t args, bool tail, int line) {
     }
 }
 
-static void compile_let_star(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_star(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "let*");
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -1220,7 +1229,7 @@ static void compile_let_star(Compiler *c, val_t args, bool tail, int line) {
     emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
 }
 
-static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "letrec");
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -1343,7 +1352,7 @@ static val_t let_values_expand(val_t bindings, val_t body, int bi, val_t pairs) 
     return kw_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
 }
 
-static void compile_let_values(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_values(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "let-values");
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -1359,7 +1368,7 @@ static void compile_let_values(Compiler *c, val_t args, bool tail, int line) {
  * semantics. Mirrors compile_let_star's existing self-embedding recursion
  * (reusing S_LET_STAR_VALUES for the inner form) rather than the
  * expand-then-compile-once style of compile_let_values above. */
-static void compile_let_star_values(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_star_values(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "let*-values");
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -1387,7 +1396,7 @@ static void compile_let_star_values(Compiler *c, val_t args, bool tail, int line
     compile(c, expanded, tail, line);
 }
 
-static void compile_cond(Compiler *c, val_t clauses, bool tail, int line) {
+COMPILE_NOINLINE static void compile_cond(Compiler *c, val_t clauses, bool tail, int line) {
     /* SF_COND is dispatched straight to this function (never through
      * IR_OR_CLASSIC/ir_emit -- see compile()'s own switch), so it never
      * picks up ir_emit's own check_c_stack_depth("compile") call (issue
@@ -1591,7 +1600,7 @@ cond_done:
 }
 #undef COND_PUSH_PATCH
 
-static void compile_case(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_case(Compiler *c, val_t args, bool tail, int line) {
     /* Desugar: (case key clause...) →
      *   (let ((%%k key)) (cond (clause') ...))
      * where non-else clause ((d...) body...) → ((memv %%k '(d...)) body...)
@@ -1642,7 +1651,7 @@ static void compile_case(Compiler *c, val_t args, bool tail, int line) {
     compile(c, let_expr, tail, line);
 }
 
-static void compile_when(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_when(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "when");
     val_t test = vcar(args);
     val_t body = vcdr(args);
@@ -1668,14 +1677,15 @@ static void compile_when(Compiler *c, val_t args, bool tail, int line) {
  * tree-walker parity before switching define-library bodies to
  * compiled execution (they'd previously only worked because that one
  * path happened to still be tree-walked). */
-static void compile_delay(Compiler *c, val_t body, bool is_force, bool tail, int line) {
+COMPILE_NOINLINE static void compile_delay(Compiler *c, val_t body, bool is_force, bool tail, int line) {
+    require_min_args(body, 1, is_force ? "delay-force" : "delay");   /* (delay) is an error (#996) */
     val_t prim_sym = sym_intern_cstr(is_force ? "%delay-force-promise" : "%delay-promise");
     emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, prim_sym), line);
     compile_lambda(c, V_NIL, body, NULL, line);
     emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
 }
 
-static void compile_unless(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_unless(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "unless");
     val_t test = vcar(args);
     val_t body = vcdr(args);
@@ -1690,7 +1700,7 @@ static void compile_unless(Compiler *c, val_t args, bool tail, int line) {
     patch_jump(c, end);
 }
 
-static void compile_do(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_do(Compiler *c, val_t args, bool tail, int line) {
     /* (do ((var init step) ...) (test expr...) body...)
        Compiled as a closure called with the inits, so the do vars start at
        slot 0 and cannot conflict with slots when do appears as a call
@@ -1714,6 +1724,12 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
      * first loop below on a spec with no init. */
     for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2))
         require_min_args(vcar(vs2), 2, "do");
+    /* A variable bound twice is an error (R7RS 4.2.4); it made the loop
+     * below never end. */
+    for (val_t a = var_specs; vis_pair(a); a = vcdr(a))
+        for (val_t b = vcdr(a); vis_pair(b); b = vcdr(b))
+            if (vcar(vcar(a)) == vcar(vcar(b)) && vis_symbol(vcar(vcar(a))))
+                scm_raise(V_FALSE, "do: duplicate variable %s", sym_cstr(vcar(vcar(a))));
 
     /* The loop is a closure over its variables that tail-calls itself, as a
      * named let does (#644). A back jump inside a closure called once never
@@ -1812,7 +1828,7 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
  * (#t); raise-continuable calls a handler in place with the exception alone.
  * That is how a guard with no matching clause knows whether its re-raise can
  * be continuable (see compile_guard). */
-static void compile_with_exception_handler(Compiler *c, val_t args,
+COMPILE_NOINLINE static void compile_with_exception_handler(Compiler *c, val_t args,
                                            bool tail, int line, bool for_guard) {
     /* (with-exception-handler handler thunk)
      *
@@ -1885,7 +1901,7 @@ static void compile_with_exception_handler(Compiler *c, val_t args,
 
 /* ── parameterize desugaring ─────────────────────────────────────────── */
 
-static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     /* (guard (var clause...) body...)
      * Expands to:
      *   (let ((%sel #f) (%exn #f) (%tv #f))
@@ -2027,6 +2043,24 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
             val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
             GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
             ni++;
+        } else if (test != S_ELSE2 && vis_pair(vcdr(cbody)) && vcar(vcdr(cbody)) == S_ARROW &&
+                   vis_pair(vcdr(vcdr(cbody))) && vis_nil(vcdr(vcdr(vcdr(cbody))))) {
+            /* SRFI 61 (test pred => receiver), #994: the test's values are
+             * kept as a list and the receiver is applied to them after the
+             * escape. As a plain body, (pred => receiver) in the dispatch
+             * cond below read as a cond clause of its own. Becomes
+             *   (test pred => (lambda %guard-vals (set! %tv %guard-vals) <pick>))
+             * and the case branch (apply receiver %tv). */
+            snprintf(nm, sizeof nm, "%%guard-vals.%u.%d", serial, ci);
+            val_t gvs  = sym_intern_cstr(nm);
+            val_t lam  = kw_cons(S_LAMBDA,
+                             scm_cons(gvs,
+                                 scm_cons(kw_cons(S_SET, scm_cons(g_tv, scm_cons(gvs, V_NIL))),
+                                          PICK(ni))));
+            rest = scm_cons(vcar(cbody), scm_cons(S_ARROW, scm_cons(lam, V_NIL)));
+            val_t call = kw_cons(S_APPLY, scm_cons(vcar(vcdr(vcdr(cbody))), scm_cons(g_tv, V_NIL)));
+            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
+            ni++;
         } else {
             /* A clause body is (expr ...), an implicit begin; the case branch
              * has it as it is. */
@@ -2087,7 +2121,7 @@ static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
     compile(c, expanded, tail, line);
 }
 
-static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
     /* (parameterize ((p1 v1) (p2 v2) ...) body ...)
      * compiles to
      *   (%parameterize (lambda () body ...) p1 v1 p2 v2 ...)
@@ -2197,7 +2231,7 @@ static val_t build_define_rule_call(val_t pattern, val_t tmpl, val_t guard_expr,
  * environment, which broke any guard/template referencing a local
  * variable. Native codegen fixes that the same way compile_lambda always
  * has: ordinary closures over the real enclosing scope. */
-static void compile_define_rule(Compiler *c, val_t rest, bool tail, int line) {
+COMPILE_NOINLINE static void compile_define_rule(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest) || !vis_pair(vcdr(rest)) || !vis_pair(vcdr(vcdr(rest)))) {
         scm_raise(V_FALSE, "define-rule: expected (define-rule pattern -> template)");
     }
@@ -2212,7 +2246,7 @@ static void compile_define_rule(Compiler *c, val_t rest, bool tail, int line) {
  * and tagged with the ruleset name (a bare, never-evaluated symbol,
  * matching the tree-walker — quoted here since it's compile-time-known).
  * Malformed clauses are skipped, matching eval.c's per-clause `continue`. */
-static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line) {
+COMPILE_NOINLINE static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest)) {
         scm_raise(V_FALSE, "define-ruleset: expected (define-ruleset name clause ...)");
     }
@@ -2272,7 +2306,7 @@ static void compile_define_ruleset(Compiler *c, val_t rest, bool tail, int line)
  * runs into. This rare case is left on the pre-existing tree-eval path
  * (dynamic env_define against GLOBAL_ENV), which is the correct place for
  * a genuinely dynamic top-level-only binding to live, not a bug to fix. */
-static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line) {
+COMPILE_NOINLINE static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line) {
     if (!vis_pair(rest)) {
         scm_raise(V_FALSE, "define-algebra: expected operator as first argument");
     }
@@ -2327,7 +2361,7 @@ static void compile_define_algebra(Compiler *c, val_t rest, bool tail, int line)
  * because the C stack is used up (#517). It used to be a dynamic-wind with
  * a Scheme after thunk, and took at most 32 clauses. A clause that is not a
  * list is ignored, as before. */
-static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int line) {
     if (!vis_pair(args)) {
         scm_raise(V_FALSE, "with-assumptions: missing binding list");
     }
@@ -2364,7 +2398,7 @@ static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int lin
  * call-with-values, which is already a plain builtin primitive (no VM
  * support needed).  Desugar to:
  *   (call-with-values (lambda () producer-expr) (lambda formals body...)) */
-static void compile_receive(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_receive(Compiler *c, val_t args, bool tail, int line) {
     val_t formals  = vcar(args);
     val_t producer = vcar(vcdr(args));
     val_t body     = vcdr(vcdr(args));
@@ -2394,7 +2428,7 @@ bool is_keyword_symbol(val_t v) {
     return s->len >= 2 && s->data[0] == '#' && s->data[1] == ':';
 }
 
-static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_call(Compiler *c, val_t head, val_t args, bool tail, int line) {
     /* Count args */
     int argc = 0;
     val_t a = args;

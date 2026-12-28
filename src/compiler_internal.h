@@ -35,6 +35,16 @@
 
 /* ── Compiler scope structures ───────────────────────────────────────── */
 
+/* For the special-form compilers compile() dispatches to: compile()
+ * recurses once per nesting level and per macro-expansion step, so its own
+ * frame sets how deep a program can go on the C stack. GCC otherwise
+ * inlines whichever of them fit its budget (compile_cond, 2 KB of frame,
+ * once tripled compile()'s frame in a Linux Release build). */
+#if defined(__GNUC__) || defined(__clang__)
+#define COMPILE_NOINLINE __attribute__((noinline))
+#else
+#define COMPILE_NOINLINE
+#endif
 #define MAX_LOCALS  256
 #define MAX_UPVALS  256
 #define MAX_CALL_ARGS 255   /* OP_CALL & co. carry argc in one byte */
@@ -314,6 +324,8 @@ static inline val_t kw_cons(val_t keyword, val_t rest) {
  * translated), or V_FALSE when a local binding hides it. */
 val_t form_keyword(Compiler *c, val_t form);
 unsigned long next_bind_seq(void);
+/* A bound on the locals the definitions in body add to a frame (compiler.c). */
+int body_locals_bound(Compiler *c, val_t body);
 
 int  add_local(Compiler *c, val_t name);
 int  reserve_pending_slot(Compiler *c);

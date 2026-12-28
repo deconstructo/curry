@@ -123,7 +123,8 @@ out="$("$CURRY" --clear-cache "$dir/box.scm" 2>&1)"
 
 out="$(CURRY_DEBUG_BOX_MISMATCH=1 "$CURRY" --clear-cache "$dir/box.scm" 2>&1)"; rc=$?
 case "$out" in
-    *"$MSG"*"(define (counter) (let ((n 0))"*) ok "a script: the error names the form" ;;
+    # the form as compiled: the new expander gives the let as the call it means
+    *"$MSG"*"(define (counter) (let ((n 0))"*|*"$MSG"*"(define (counter) ((lambda (n)"*) ok "a script: the error names the form" ;;
     *) bad "a script: the error names the form (got: $out)" ;;
 esac
 [ $rc -ne 0 ] && ok "a script: the run fails" || bad "a script: the run fails (status 0)"
@@ -132,11 +133,15 @@ case "$out" in
     *) ok "a script: the unboxed code did not run" ;;
 esac
 
+# Caught without guard: guard's own code assigns a variable its handler
+# captures, so it needs a box, and the hook would fail it first.
 out="$(CURRY_DEBUG_BOX_MISMATCH=1 "$CURRY" -e \
-    '(guard (e ((error-object? e) (display (error-object-message e))))
-       (eval (quote (let ((k 0)) (lambda () (set! k 1) k))) (interaction-environment)))' 2>&1)"
+    '(call/cc (lambda (out)
+       (with-exception-handler
+         (lambda (e) (out (display (error-object-message e))))
+         (lambda () (eval (quote (let ((k 0)) (lambda () (set! k 1) k))) (interaction-environment))))))' 2>&1)"
 case "$out" in
-    *"$MSG"*"(let ((k 0)) (lambda () (set! k 1) k))"*) ok "eval: a catchable error that names the form" ;;
+    *"$MSG"*"(let ((k 0)) (lambda () (set! k 1) k))"*|*"$MSG"*"((lambda (k) (lambda () (set! k 1) k)) 0)"*) ok "eval: a catchable error that names the form" ;;
     *) bad "eval: a catchable error that names the form (got: $out)" ;;
 esac
 

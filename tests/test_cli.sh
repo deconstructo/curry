@@ -942,7 +942,9 @@ check "a call with 300 arguments is a compile error (printed 44 before)" \
 limit_script params300 "(define (f$(names a 300)) 0) (display 'compiled)"
 check "a procedure with 300 parameters is a compile error" \
       "$limit_code:$(echo "$limit_out" | grep -c 'too many local variables')" "1:1"
-limit_script upvals300 "(define (f) (let* ($(binds p 300)) ((lambda () (+ (+$(names p 100)) (+ $(names p 300 | cut -d' ' -f102-201)) (+ $(names p 300 | cut -d' ' -f202-301))))))) (display (f))"
+# The closure is returned, so it is made: a lambda called where it is
+# written is lowered as a let, and captures nothing (2e).
+limit_script upvals300 "(define (f) (let* ($(binds p 300)) (lambda () (+ (+$(names p 100)) (+ $(names p 300 | cut -d' ' -f102-201)) (+ $(names p 300 | cut -d' ' -f202-301)))))) (display ((f)))"
 check "a procedure capturing 300 variables is a compile error" \
       "$limit_code:$(echo "$limit_out" | grep -c 'captures too many variables')" "1:1"
 limit_script upvals200 "(define (f) (let* ($(binds q 200)) ((lambda () (+ (+$(names q 100)) (+ $(names q 200 | cut -d' ' -f102-201))))))) (display (f))"

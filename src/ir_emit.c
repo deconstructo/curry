@@ -470,8 +470,11 @@ void ir_emit(Compiler *c, IRNode *n) {
          * ordinary, always-safe call path further below, which emits the
          * callee as a real closure and calls it -- exactly what happened
          * before this landing existed. */
+        /* The body's definitions go in this frame too (body_locals_bound,
+         * compiler.c): a call with definitions in a nearly full frame
+         * stopped compiling once it was spliced like a let (review of 2e). */
         if (head == V_FALSE && n->as.call.callee->kind == IR_LAMBDA &&
-            c->local_count + argc < MAX_LOCALS) {
+            c->local_count + argc + body_locals_bound(c, n->as.call.callee->as.lambda.body) < MAX_LOCALS) {
             ir_emit_inline_call(c, n->as.call.callee->as.lambda.params,
                                  n->as.call.callee->as.lambda.body,
                                  n->as.call.args, argc, n,
@@ -513,7 +516,8 @@ void ir_emit(Compiler *c, IRNode *n) {
             int slot = resolve_local(c, head);
             if (slot >= 0 && c->known[slot].valid &&
                 c->known[slot].argc == argc &&
-                c->local_count + argc < MAX_LOCALS &&
+                /* its body's definitions land in this frame too */
+                c->local_count + argc + body_locals_bound(c, c->known[slot].body) < MAX_LOCALS &&
                 /* Mutual/indirect recursion guard -- checked BEFORE
                  * claiming inline budget below, so a candidate rejected
                  * for this reason doesn't burn a unit of the shared
