@@ -534,9 +534,12 @@ bool compiler_global_macro_p(val_t name) {
  *   - the rest (when, unless, apply, values, receive, guard, ...): a
  *     top-level `define` of the name registers (target environment, name),
  *     and later forms in that environment treat the name as a variable.
- * A script registers a name when its define is compiled, so the forms
- * after it see it; a library body is pre-scanned (modules.c), so the order
- * of its definitions does not matter. The registry only grows. */
+ * A define-syntax of such a name registers it too, so a program's or
+ * library's own macro of that name is used. A script registers a name when
+ * its define is compiled, so the forms after it see it; a library body is
+ * pre-scanned for define (modules.c), so there the order of its defines
+ * does not matter, but a define-syntax takes over from its definition on,
+ * as in a program. The names live on each environment (hidden_forms). */
 #define SYM_DEFINED_GLOBAL 0x2u   /* Symbol::hdr.flags, see SYM_BOUND_LOCAL */
 
 static bool form_name_overridable(val_t name) {
