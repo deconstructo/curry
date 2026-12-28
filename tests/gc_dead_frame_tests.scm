@@ -19,6 +19,10 @@
 ;;; big-call left them. (A test with lists was kept alive by other C stack
 ;;; slots under GCC -O0.) Before the change: 23 MB kept, on macOS and Linux,
 ;;; Release and Debug; after: none.
+;;;
+;;; A stray word on the C stack can still point into the vector in some runs,
+;;; so ctest runs this file through test_gc_dead_frame.sh, which passes when
+;;; one of several runs does.
 
 (import (scheme base) (scheme write))
 
