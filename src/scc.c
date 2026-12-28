@@ -1562,7 +1562,8 @@ static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
     return ok ? 0 : -1;
 }
 
-/* The folder holding path belongs to us or to root. */
+/* The folder holding path belongs to us or to root, and no one else can
+ * unlink files in it. */
 static bool dir_is_ours(const char *path) {
     const char *slash = strrchr(path, '/');
     struct stat ds;
@@ -1578,7 +1579,10 @@ static bool dir_is_ours(const char *path) {
         r = stat(dir, &ds);
         free(dir);
     }
-    return r == 0 && (ds.st_uid == geteuid() || ds.st_uid == 0);
+    if (r != 0 || (ds.st_uid != geteuid() && ds.st_uid != 0)) return false;
+    /* and nobody else may unlink in it: not writable by group or others,
+     * or sticky (where only an entry's owner may unlink it) */
+    return (ds.st_mode & (S_IWGRP | S_IWOTH)) == 0 || (ds.st_mode & S_ISVTX) != 0;
 }
 
 /* The file written in place, as before #977: for a target that is not a
@@ -1588,10 +1592,13 @@ static bool dir_is_ours(const char *path) {
  * it cannot be, and the part-written file is left (the loader refuses it,
  * as before #977). A FIFO or device is never removed. */
 static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunks, int n_chunks,
-                              bool executable, bool private_file) {
+                              bool executable, bool private_file, bool existed) {
     /* #590: O_NOFOLLOW so a symlink at the output path is not written
      * through to whatever it points at (it fails with ELOOP instead). */
-    int fd = open(scc_path, O_WRONLY | O_CREAT | O_NOFOLLOW, private_file ? 0600 : 0666);
+    /* a target absent at the lstat is created, never opened: a file put
+     * there since is not ours to write */
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_NOFOLLOW | (existed ? 0 : O_EXCL),
+                  private_file ? 0600 : 0666);
     if (fd < 0) return -1;
     /* what was opened, not what lstat saw earlier: a regular file with
      * other hard links is not truncated through them; only then emptied */
@@ -1633,7 +1640,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
      * as before, not replaced; one we may not write is refused, as open()
      * refused it before */
     if (existed && !S_ISREG(st.st_mode))
-        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
+        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed);
     if (existed && access(scc_path, W_OK) != 0) return -1;
 
     static unsigned long counter;
@@ -1661,7 +1668,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
              * there and unlink it again between our open and fstat, and
              * nothing in the opened file would show it. */
             if (existed && !dir_is_ours(scc_path)) { errno = EACCES; return -1; }
-            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
+            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed);
         }
         return -1;
     }
