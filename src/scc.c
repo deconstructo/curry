@@ -1572,8 +1572,16 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunk
                               bool executable, bool private_file) {
     /* #590: O_NOFOLLOW so a symlink at the output path is not written
      * through to whatever it points at (it fails with ELOOP instead). */
-    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, private_file ? 0600 : 0666);
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_NOFOLLOW, private_file ? 0600 : 0666);
     if (fd < 0) return -1;
+    /* what was opened, not what lstat saw earlier: a regular file with
+     * other hard links is not truncated through them; only then emptied */
+    struct stat ost;
+    if (fstat(fd, &ost) != 0) { close(fd); return -1; }
+    if (S_ISREG(ost.st_mode)) {
+        if (ost.st_nlink > 1) { close(fd); errno = EMLINK; return -1; }
+        if (ftruncate(fd, 0) != 0) { close(fd); return -1; }
+    }
     if (private_file && fchmod(fd, 0600) != 0) { close(fd); return -1; }
     FILE *f = fdopen(fd, "wb");
     if (!f) { close(fd); return -1; }
