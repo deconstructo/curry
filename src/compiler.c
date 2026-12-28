@@ -1103,12 +1103,15 @@ int compile_params(Compiler *c, val_t params) {
     }
     if (!vis_nil(p)) {
         /* Rest parameter: (lambda (a b . rest) ...) */
-        if (vis_symbol(p)) {
-            param_check_unique(c, p);
-            add_local(c, p);
-            mark_initialised(c);
-            box_bind(c, c->local_count - 1);
-        }
+        /* (lambda 5 ...) and (lambda (a . 5) ...) were taken as variadic
+         * with nothing bound; let*-values and receive pass their formals
+         * here, so they were accepted too. */
+        if (!vis_symbol(p))
+            scm_raise(V_FALSE, "lambda: a rest parameter must be a symbol");
+        param_check_unique(c, p);
+        add_local(c, p);
+        mark_initialised(c);
+        box_bind(c, c->local_count - 1);
         return -(arity + 1);  /* negative signals variadic */
     }
     return arity;

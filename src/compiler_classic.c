@@ -1276,6 +1276,12 @@ COMPILE_NOINLINE static void compile_letrec(Compiler *c, val_t args, bool tail, 
 static val_t let_values_temp_formals(val_t formals, int bi, int *pi, val_t *pairs) {
     check_c_stack_depth("compile");
     if (vis_nil(formals)) return V_NIL;
+    /* Anything else (a number, a string, a vector) was taken as a pair,
+     * and vcar of it crashed the process. */
+    if (!vis_symbol(formals) && !vis_pair(formals))
+        scm_raise(V_FALSE, "let-values: formals must be a symbol or a list of symbols");
+    if (vis_pair(formals) && !vis_symbol(vcar(formals)))
+        scm_raise(V_FALSE, "let-values: a formal must be a symbol");
     char namebuf[40];
     if (vis_symbol(formals)) {
         snprintf(namebuf, sizeof(namebuf), "%%lv%d_%d", bi, (*pi)++);
@@ -1704,8 +1710,16 @@ COMPILE_NOINLINE static void compile_do(Compiler *c, val_t args, bool tail, int 
      * let / let* / letrec's own analogous fix in ir_lower.c. (let ((f
      * (lambda () (do (1) (#t) 1)))) 1) previously SIGSEGV'd at the
      * first loop below on a spec with no init. */
-    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2))
+    if (scm_list_length(var_specs) < 0)
+        scm_raise(V_FALSE, "do: the bindings are not a proper list");
+    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) {
         require_min_args(vcar(vs2), 2, "do");
+        /* (var init) or (var init step); a dotted spec lost its step and
+         * the loop never ended */
+        long sl = scm_list_length(vcar(vs2));
+        if (sl < 0 || sl > 3)
+            scm_raise(V_FALSE, "do: a binding must be (variable init) or (variable init step)");
+    }
     /* A variable bound twice is an error (R7RS 4.2.4); it made the loop
      * below never end. */
     for (val_t a = var_specs; vis_pair(a); a = vcdr(a))

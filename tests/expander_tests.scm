@@ -796,6 +796,28 @@
 (check "define-values: distinct names"
        (let () (define-values (c d) (values 3 4)) (list c d)) '(3 4))
 
+;; Malformed binding forms raise a compile error (no crash, no silent
+;; acceptance, no endless loop).
+(define (bad? form) (raises? (lambda () (eval form (interaction-environment)))))
+(check "let-values: a number as formals (crashed the process)" (bad? '(let-values ((5 (values))) 2)) #t)
+(check "let-values: a string as formals" (bad? '(let-values (("a" (values 1))) 2)) #t)
+(check "let-values: a number among the formals" (bad? '(let-values (((a 5) (values 1 2))) a)) #t)
+(check "let-values: a number as the rest formal" (bad? '(let-values (((a . 5) (values 1 2))) a)) #t)
+(check "let*-values: a number as formals" (bad? '(let*-values ((5 (values))) 2)) #t)
+(check "receive: a number as formals" (bad? '(receive 5 (values) 2)) #t)
+(check "lambda: a number as the rest parameter" (bad? '((lambda (a . 5) a) 1)) #t)
+(check "lambda: a number as the parameters" (bad? '((lambda 5 2))) #t)
+(check "let: dotted bindings" (bad? '(let ((a 1) . b) a)) #t)
+(check "let: a binding with two inits" (bad? '(let ((a 1 2)) a)) #t)
+(check "named let: dotted bindings" (bad? '(let lp ((a 1) . b) a)) #t)
+(check "do: dotted bindings" (bad? '(do ((i 0) . j) (#t))) #t)
+(check "do: a dotted binding (looped for ever)" (bad? '(do ((i 0 . s)) ((> i 2) i))) #t)
+(check "do: a binding with four parts" (bad? '(do ((i 0 (+ i 1) 9)) ((> i 2) i))) #t)
+(check "let-values with a rest formal still works"
+       (let-values (((a . r) (values 1 2)) (s (values 3))) (list a r s)) '(1 (2) (3)))
+(check "do with and without a step still works"
+       (do ((i 0 (+ i 1)) (k 5)) ((> i 2) (list i k))) '(3 5))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
