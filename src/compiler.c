@@ -1475,9 +1475,11 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                  * runs for real (see that function's own comment); no
                  * need to duplicate that validation in the prescan. */
                 val_t vars = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_NIL;
-                for (val_t p = vars; vis_pair(p) && vis_symbol(vcar(p)); p = vcdr(p)) {
+                val_t p = vars;
+                for (; vis_pair(p) && vis_symbol(vcar(p)); p = vcdr(p)) {
                     prescan_reserve(c, vcar(p), line, collect);
                 }
+                if (vis_symbol(p)) prescan_reserve(c, p, line, collect);   /* a rest formal (#1010) */
             } else {
                 /* (define) with no operand reserves nothing; compile_define
                  * raises for it (#567). */

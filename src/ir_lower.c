@@ -255,8 +255,10 @@ static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
                 if (vis_symbol(vcar(q))) names = scm_cons(vcar(q), names);
         } else if (head == S_DEFINE_VALUES) {
             val_t vars = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_NIL;
-            for (val_t q = vars; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
+            val_t q = vars;
+            for (; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
                 names = scm_cons(vcar(q), names);
+            if (vis_symbol(q)) names = scm_cons(q, names);   /* a rest formal (#1010) */
         } else if (head == S_DEFINE) {
             if (!vis_pair(vcdr(form))) return false;   /* (define): malformed */
             val_t defname = vcar(vcdr(form));

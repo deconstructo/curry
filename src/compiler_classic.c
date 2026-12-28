@@ -200,17 +200,9 @@ COMPILE_NOINLINE static void compile_define(Compiler *c, val_t args, int line) {
  * counterpart to OP_VALUES; see its own comment in opcode.h) and store
  * each with the same global/local dispatch an ordinary define uses.
  *
- * Scope for this landing: `vars` must be a proper list of symbols.
- * Neither a bare symbol (`(define-values all expr)`, meant to collect
- * every value into a list) nor a dotted/rest tail
- * (`(define-values (a . rest) expr)`) is supported -- raises a clear
- * compile-time error rather than silently defining nothing. This is not
- * a regression: eval.c's own S_DEFINE_VALUES case guards its binding
- * loop with vis_pair(vars), so a bare-symbol `vars` already silently
- * defines nothing today in the tree-walker either -- this just replaces
- * silent no-op with an honest diagnostic. Full rest-arg support, if ever
- * needed, would reuse compile_params' existing formals parsing (already
- * shared by compile_receive) as its template. */
+ * A bare symbol (`(define-values all expr)`) or a dotted tail
+ * (`(define-values (a . rest) expr)`) goes through call-with-values
+ * instead (#1010), below. */
 COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int line) {
     /* vcar/vcdr are unchecked casts (object.h) -- (define-values) with no
      * formals/expr at all makes `args` V_NIL, and vcar(V_NIL) dereferences
@@ -245,15 +237,44 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
                 scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(vcar(p)));
         count++;
     }
-    if (!vis_nil(vars) && count == 0)
-        scm_raise(V_FALSE,
-            "define-values: rest/bare-symbol formals not yet supported");
-    {
-        val_t p = vars;
-        for (int i = 0; i < count; i++) p = vcdr(p);
-        if (!vis_nil(p))
-            scm_raise(V_FALSE,
-                "define-values: rest/bare-symbol formals not yet supported");
+    val_t rest = vars;
+    for (int i = 0; i < count; i++) rest = vcdr(rest);
+    if (!vis_nil(rest)) {
+        /* (a ... . r) or r (#1010), as R7RS's own definition of it: each
+         * name defined, then (call-with-values (lambda () expr)
+         * (lambda (t ... . tr) (set! a t) ... (set! r tr))). The
+         * temporaries are uninterned and the heads generated, so nothing
+         * the program binds can capture or hide them. */
+        if (!vis_symbol(rest))
+            scm_raise(V_FALSE, "define-values: the rest formal must be a symbol");
+        for (val_t q = vars; vis_pair(q); q = vcdr(q))
+            if (vcar(q) == rest)
+                scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(rest));
+        val_t sets = V_NIL, temps = V_NIL;
+        val_t rt = sym_make_uninterned("r", 1);
+        __atomic_fetch_or(&as_sym(rt)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+        sets = scm_cons(kw_cons(S_SET, scm_cons(rest, scm_cons(rt, V_NIL))), sets);
+        temps = rt;
+        val_t names = V_NIL;
+        for (val_t q = vars; vis_pair(q); q = vcdr(q)) names = scm_cons(vcar(q), names);
+        for (val_t q = names; vis_pair(q); q = vcdr(q)) {   /* last name first */
+            val_t t = sym_make_uninterned("t", 1);
+            __atomic_fetch_or(&as_sym(t)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+            temps = scm_cons(t, temps);
+            sets = scm_cons(kw_cons(S_SET, scm_cons(vcar(q), scm_cons(t, V_NIL))), sets);
+        }
+        for (val_t q = vars; vis_pair(q); q = vcdr(q)) {
+            emit(c, OP_VOID, line);
+            emit_define_store_novoid(c, vcar(q), line);
+        }
+        emit(c, OP_VOID, line);
+        emit_define_store_novoid(c, rest, line);
+        val_t thunk = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(expr, V_NIL)));
+        val_t consumer = kw_cons(S_LAMBDA, scm_cons(temps, sets));
+        compile(c, kw_cons(S_CALL_WITH_VALUES, scm_cons(thunk, scm_cons(consumer, V_NIL))), false, line);
+        emit(c, OP_POP, line);
+        emit(c, OP_VOID, line);   /* define-values returns void, like define */
+        return;
     }
 
     compile(c, expr, false, line);
