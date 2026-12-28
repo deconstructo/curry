@@ -196,16 +196,23 @@ static val_t cwv(val_t e, val_t formals, val_t body) {
 /* let-values and let*-values alike: the variables are distinct uninterned
  * symbols, so an init cannot see a variable of the same form by name, and
  * nesting the calls gives let-values's scoping too. */
-static val_t let_values(val_t ops) {
+static val_t let_values(val_t ops, bool parallel) {
     if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
     val_t bl = rev(vcar(ops));
     val_t body = vcdr(ops);
     if (vis_nil(bl)) return let(V_NIL, V_NIL, body);
+    val_t vars = V_NIL;
     for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
         val_t b = vcar(p);
         if (!vis_pair(b) || !vis_pair(vcdr(b)) || !vis_nil(vcdr(vcdr(b)))) return V_FALSE;
+        val_t f = vcar(b);
+        for (; vis_pair(f); f = vcdr(f)) vars = scm_cons(vcar(f), vars);
+        if (vis_symbol(f)) vars = scm_cons(f, vars);
         body = l1(cwv(vcar(vcdr(b)), vcar(b), body));
     }
+    /* let-values: a variable in two bindings' formals is an error, which
+     * the compiler raises; nested, the inner would shadow the outer (#1009) */
+    if (parallel && has_duplicate(vars)) return V_FALSE;
     return vcar(body);
 }
 
@@ -388,7 +395,7 @@ val_t dv_lower(val_t head, val_t ops, uint32_t src) {
     if (head == S_CASE)          return case_form(ops);
     if (head == S_LET)           return vis_pair(ops) && vis_symbol(vcar(ops)) ? V_FALSE : let_form(ops);
     if (head == S_LET_STAR)      return let_star(ops);
-    if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) return let_values(ops);
+    if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) return let_values(ops, head == S_LET_VALUES);
     if (head == S_RECEIVE)       return receive(ops);
     if (head == S_DO)            return do_form(ops);
     if (head == S_WHEN)          return when_form(ops, false);
