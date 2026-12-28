@@ -550,42 +550,38 @@ static bool form_name_overridable(val_t name) {
            name == S_DEFINED_P;
 }
 
-typedef struct { val_t env; val_t name; } ShadowEntry;
-static ShadowEntry *g_shadow_entries;   /* gc_alloc_uncollectable: keeps the envs alive */
-static int g_shadow_count, g_shadow_cap;
+/* The names are kept on each environment (EnvFrame.hidden_forms), so that
+ * they die with it and nothing caps them: a global table kept every
+ * environment alive and, full at 4096 entries, stopped recording without a
+ * word, and each import of a library defining a form's name added one. */
 static pthread_mutex_t g_shadow_lock = PTHREAD_MUTEX_INITIALIZER;
-#define SHADOW_MAX 4096
 
 static val_t shadow_env_key(val_t target_env) {
     return target_env == V_VOID ? GLOBAL_ENV : target_env;
 }
 
+static bool env_hides(val_t env, val_t name) {
+    if (!vis_env(env)) return false;
+    pthread_mutex_lock(&g_shadow_lock);
+    val_t l = as_env(env)->hidden_forms;
+    bool found = false;
+    for (; l && vis_pair(l) && !found; l = vcdr(l)) found = vcar(l) == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
 void compiler_note_defined_name(val_t target_env, val_t name) {
     if (!vis_symbol(name) || !form_name_overridable(name)) return;
     val_t env = shadow_env_key(target_env);
+    if (!vis_env(env)) return;
     pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count; i++)
-        if (g_shadow_entries[i].env == env && g_shadow_entries[i].name == name) {
-            pthread_mutex_unlock(&g_shadow_lock);
-            return;
-        }
-    if (g_shadow_count < SHADOW_MAX) {
-        if (g_shadow_count == g_shadow_cap) {
-            int ncap = g_shadow_cap ? g_shadow_cap * 2 : 16;
-            ShadowEntry *n = (ShadowEntry *)gc_alloc_uncollectable((size_t)ncap * sizeof(ShadowEntry));
-            if (n) {
-                if (g_shadow_count) memcpy(n, g_shadow_entries, (size_t)g_shadow_count * sizeof(ShadowEntry));
-                if (g_shadow_entries) gc_free(g_shadow_entries);
-                g_shadow_entries = n;
-                g_shadow_cap = ncap;
-            }
-        }
-        if (g_shadow_count < g_shadow_cap) {
-            g_shadow_entries[g_shadow_count].env  = env;
-            g_shadow_entries[g_shadow_count].name = name;
-            g_shadow_count++;
-            __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_DEFINED_GLOBAL, __ATOMIC_RELAXED);
-        }
+    EnvFrame *f = as_env(env);
+    val_t l = f->hidden_forms ? f->hidden_forms : V_NIL;
+    bool found = false;
+    for (val_t p = l; vis_pair(p) && !found; p = vcdr(p)) found = vcar(p) == name;
+    if (!found) {
+        GC_WB(f, hidden_forms, scm_cons(name, l));
+        __atomic_fetch_or(&as_sym(name)->hdr.flags, SYM_DEFINED_GLOBAL, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&g_shadow_lock);
 }
@@ -593,13 +589,7 @@ void compiler_note_defined_name(val_t target_env, val_t name) {
 bool global_definition_hides(Compiler *c, val_t name) {
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    val_t env = shadow_env_key(c->chunk->target_env);
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == env && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(shadow_env_key(c->chunk->target_env), name);
 }
 
 /* True if `name` was defined at top level in `env` as a hidden form name
@@ -608,13 +598,7 @@ bool compiler_name_defined_in(val_t env, val_t name) {
     if (!vis_symbol(name)) return false;
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    val_t key = shadow_env_key(env);
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == key && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(shadow_env_key(env), name);
 }
 
 /* For the source-backend JIT (llvm/codegen.cpp), which classifies forms itself:
@@ -623,12 +607,7 @@ bool compiler_global_hides_form(val_t name) {
     if (!vis_symbol(name)) return false;
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;
-    bool found = false;
-    pthread_mutex_lock(&g_shadow_lock);
-    for (int i = 0; i < g_shadow_count && !found; i++)
-        found = g_shadow_entries[i].env == GLOBAL_ENV && g_shadow_entries[i].name == name;
-    pthread_mutex_unlock(&g_shadow_lock);
-    return found;
+    return env_hides(GLOBAL_ENV, name);
 }
 
 /* For the new expander (expand.c), which classifies heads before the

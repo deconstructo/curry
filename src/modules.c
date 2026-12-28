@@ -906,7 +906,10 @@ static void note_body_definitions(val_t forms, val_t lib_env, int depth) {
         val_t form = vcar(f);
         if (!vis_pair(form)) continue;
         if (vcar(form) == S_BEGIN) { note_body_definitions(vcdr(form), lib_env, depth + 1); continue; }
-        if ((vcar(form) != S_DEFINE && vcar(form) != S_DEFINE_SYNTAX) || !vis_pair(vcdr(form))) continue;
+        /* not define-syntax: a macro is the library's from its definition
+         * on (compile_define_syntax records it there), as in a program; a
+         * use before it is the form */
+        if (vcar(form) != S_DEFINE || !vis_pair(vcdr(form))) continue;
         val_t target = vcar(vcdr(form));
         if (vis_pair(target)) target = vcar(target);
         compiler_note_defined_name(lib_env, target);
