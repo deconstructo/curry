@@ -788,6 +788,63 @@
                              (list b1 b20)))))
        '(1 20))
 
+;; ---- 2f: macroexpand ------------------------------------------------------
+;; Under the new expander macroexpand gives plain data: a name the macro
+;; introduced and binds is a fresh symbol written as its name, so the output
+;; reads as the template and eval of it means what the use means.
+(define (written x) (let ((p (open-output-string))) (write x p) (get-output-string p)))
+(define mx-t 100)
+(define-syntax mx-uses-t (syntax-rules () ((_ e) (let ((mx-t 1)) (+ mx-t e)))))
+(define-syntax mx-sw (syntax-rules () ((_ a b) (let ((tmp a)) (set! a b) (set! b tmp)))))
+(define-syntax mx-twice (syntax-rules () ((_ x) (mx-sw x x))))
+(define-syntax mx-named (syntax-rules () ((_ e) (let loop ((i 0) (mx-t '())) (if (= i 3) (cons e mx-t) (loop (+ i 1) (cons i mx-t)))))))
+(define-syntax mx-do (syntax-rules () ((_ e) (do ((mx-t 0 (+ mx-t 1)) (a '() (cons e a))) ((= mx-t 2) a)))))
+(define-syntax mx-def (syntax-rules () ((_ e) (let () (define mx-t 5) (define (f) mx-t) (list (f) e)))))
+(define-syntax mx-guard (syntax-rules () ((_ e) (guard (mx-t (#t (list mx-t e))) (raise 7)))))
+(define-syntax mx-lv (syntax-rules () ((_ e) (let-values (((mx-t u) (values 1 2))) (list mx-t u e)))))
+(define-syntax mx-qq (syntax-rules () ((_ e) (let ((mx-t 1)) `(mx-t ,mx-t ,e)))))
+(define-syntax mx-case (syntax-rules () ((_ e) (let ((mx-t 'x)) (case mx-t ((mx-t) 'no) ((x) (list 'x e)))))))
+(define-syntax mx-lst (syntax-rules () ((_) (let ((list (list 1 2))) list))))
+(define-syntax mx-let1 (syntax-rules () ((_ v e b) (let ((v e)) b))))
+(define-syntax mx-call (syntax-rules () ((_ f) (f (+ 1 2) 3))))
+(define-syntax mx-top (syntax-rules () ((_ v) (define mx-top-var v))))
+(define-syntax mx-loop (syntax-rules () ((_ x) (mx-loop x))))
+(define-syntax mx-dbl (lambda (s) (syntax-case s () ((_ x) #'(let ((t x)) (+ t t))))))
+(define (mx-eval form) (eval (macroexpand form) (interaction-environment)))
+(when new-expander?
+  (check "macroexpand-1 writes introduced names as written"
+         (written (macroexpand-1 '(mx-sw x y))) "(let ((tmp x)) (set! x y) (set! y tmp))")
+  (check "macroexpand expands the head until it is no macro use"
+         (written (macroexpand '(mx-twice q))) "(let ((tmp q)) (set! q q) (set! q tmp))")
+  (check "an introduced binder is not the symbol it prints as"
+         (eq? (car (car (cadr (macroexpand '(mx-sw x y))))) 'tmp) #f)
+  (check "eval of the expansion: the macro's binder does not capture the user's name"
+         (mx-eval '(mx-uses-t mx-t)) 101)
+  (check "macroexpand: named let" (mx-eval '(mx-named mx-t)) '(100 2 1 0))
+  (check "macroexpand: do" (mx-eval '(mx-do mx-t)) '(100 100))
+  (check "macroexpand: internal definitions" (mx-eval '(mx-def mx-t)) '(5 100))
+  (check "macroexpand: guard" (mx-eval '(mx-guard mx-t)) '(7 100))
+  (check "macroexpand: let-values" (mx-eval '(mx-lv mx-t)) '(1 2 100))
+  (check "macroexpand: quasiquote" (mx-eval '(mx-qq mx-t)) '(mx-t 1 100))
+  (check "macroexpand: case datums are data" (mx-eval '(mx-case mx-t)) '(x 100))
+  (check "macroexpand: a let's init does not see its own binder" (mx-eval '(mx-lst)) '(1 2))
+  (check "macroexpand: a binder the user wrote keeps its name"
+         (written (macroexpand '(mx-let1 mx-t 5 (+ mx-t 1)))) "(let ((mx-t 5)) (+ mx-t 1))")
+  (check "macroexpand: a free name the user also passes" (mx-eval '(mx-call +)) 6)
+  (check "macroexpand: a top-level define keeps its name"
+         (written (macroexpand '(mx-top 3))) "(define mx-top-var 3)")
+  (check "macroexpand: a use no rule matches raises"
+         (guard (e (#t 'raised)) (macroexpand '(mx-sw 1))) 'raised)
+  (check "macroexpand: a macro expanding to itself is stopped"
+         (guard (e (#t 'raised)) (macroexpand '(mx-loop 1))) 'raised)
+  (check "macroexpand: a procedural macro"
+         (written (macroexpand '(mx-dbl 4))) "(let ((t 4)) (+ t t))")
+  (check "macroexpand: a macro defined in a body is not seen from data"
+         (let () (define-syntax mx-loc (syntax-rules () ((_) 1))) (macroexpand '(mx-loc))) '(mx-loc)))
+(check "macroexpand: no macro use is returned as it is"
+       (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
+       '((car x) 5 (if a b)))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
