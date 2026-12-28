@@ -238,6 +238,11 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
         if (count >= 256)
             scm_raise(V_FALSE,
                 "define-values: too many formals (compiler limit: max 256)");
+        /* A name twice is an error (R7RS 5.3.3), as in let (#1003). At most
+         * 256 names, so a scan is enough. */
+        for (val_t q = vars; q != p; q = vcdr(q))
+            if (vcar(q) == vcar(p))
+                scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(vcar(p)));
         count++;
     }
     if (!vis_nil(vars) && count == 0)

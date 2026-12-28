@@ -788,6 +788,14 @@
                              (list b1 b20)))))
        '(1 20))
 
+;; #1003: a name twice in define-values is an error, at top level and in a body.
+(check "define-values: a name twice at top level"
+       (raises? (lambda () (eval '(define-values (dv-a dv-a) (values 1 2)) (interaction-environment)))) #t)
+(check "define-values: a name twice in a body"
+       (raises? (lambda () (eval '(let () (define-values (b b) (values 3 4)) b) (interaction-environment)))) #t)
+(check "define-values: distinct names"
+       (let () (define-values (c d) (values 3 4)) (list c d)) '(3 4))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
