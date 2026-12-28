@@ -31,6 +31,7 @@
 #include "../object.h"
 #include "../builtins.h"
 #include "../set.h"
+#include "../sx_algebra.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -359,6 +360,28 @@ static val_t guard(val_t ops) {
 
 /* ---- Entry ------------------------------------------------------------ */
 
+/* ---- The CAS forms (2e-2): the calls the compiler built for them ---------- */
+
+/* (with-assumptions ((v flag ...) ...) body ...):
+ * (%with-assumptions (lambda () body ...) v FLAGS ...), FLAGS the clause's
+ * flags as one fixnum; with no clause, ((lambda () body ...)). */
+static val_t with_assumptions(val_t ops) {
+    if (!vis_pair(ops) || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
+    val_t body = vcdr(ops);
+    if (!vis_pair(body)) body = l1(V_VOID);
+    val_t args = V_NIL;
+    for (val_t cl = rev(vcar(ops)); vis_pair(cl); cl = vcdr(cl)) {
+        val_t c = vcar(cl);
+        if (!vis_pair(c)) continue;   /* skipped, as the compiler did */
+        if (!proper(c)) return V_FALSE;
+        uint32_t flags = 0;
+        for (val_t a = vcdr(c); vis_pair(a); a = vcdr(a)) flags |= sx_assumption_flag(vcar(a));
+        args = scm_cons(vcar(c), scm_cons(vfix((intptr_t)flags), args));
+    }
+    if (!vis_pair(args)) return gen(thunk(body), V_NIL);
+    return gen(sym_intern_cstr("%with-assumptions"), scm_cons(thunk(body), args));
+}
+
 val_t dv_lower(val_t head, val_t ops, uint32_t src) {
     g_src = src;
     if (head == S_COND)          return proper(ops) ? cond_chain(ops) : V_FALSE;
@@ -374,5 +397,6 @@ val_t dv_lower(val_t head, val_t ops, uint32_t src) {
     if (head == S_DELAY_FORCE)   return delay_form(ops, true);
     if (head == S_PARAMETERIZE)  return parameterize(ops);
     if (head == S_GUARD)         return guard(ops);
+    if (head == S_WITH_ASSUMPTIONS) return with_assumptions(ops);
     return V_FALSE;
 }

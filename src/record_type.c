@@ -3,8 +3,13 @@
 #include "symbol.h"
 #include "gc.h"
 #include "eval.h"
+#include "set.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Cons without going through the Scheme-level allocator wrappers — same
  * shape as runtime_internal.h's make_pair, duplicated here rather than
@@ -324,10 +329,47 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         (size_t)(2 + 2 * (int)nfields) * sizeof(RecordBinding));
     int n = 0;
 
-    /* Constructor */
+    /* Constructor. R7RS 5.5: each of its field names says which field the
+     * argument initialises, whatever the order; a field it does not name
+     * starts as #f. So %record-ctor gets one value per field, in field
+     * order (#1004: it used to get the arguments by position). */
+    /* Each name fills a new field or raises, so the walk stops by the
+     * (nfields+1)th name. A field's index: a scan, or a table for many. */
+    val_t index = nfields > 16 ? hash_make(SET_CMP_EQ) : V_NIL;
+    if (index != V_NIL)
+        for (uint32_t k = 0; k < nfields; k++)   /* a name twice: the first, as the scan finds */
+            if (hash_ref(index, rtd->field_names[k], V_FALSE) == V_FALSE)
+                hash_set(index, rtd->field_names[k], vfix((intptr_t)k));
+    val_t *init = (val_t *)gc_alloc_scratch((nfields ? nfields : 1) * sizeof(val_t));
+    for (uint32_t k = 0; k < nfields; k++) init[k] = V_FALSE;
+    val_t p = ctor_fields;
+    for (; vis_pair(p); p = vcdr(p)) {
+        val_t f = vcar(p);
+        if (!vis_symbol(f))
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                            "define-record-type: a constructor field must be a symbol");
+        uint32_t k = 0;
+        if (index != V_NIL) {
+            val_t at = hash_ref(index, f, V_FALSE);
+            k = vis_fixnum(at) ? (uint32_t)vunfix(at) : nfields;
+        } else {
+            while (k < nfields && rtd->field_names[k] != f) k++;
+        }
+        if (k == nfields)
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "define-record-type: the constructor names %s, which is not a field", sym_cstr(f));
+        if (init[k] != V_FALSE)
+            scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                           "define-record-type: the constructor names %s twice", sym_cstr(f));
+        init[k] = f;
+    }
+    if (!vis_nil(p))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "define-record-type: ill-formed constructor");
+    val_t ctor_args = V_NIL;
+    for (uint32_t k = nfields; k > 0; k--) ctor_args = rp_cons(init[k - 1], ctor_args);
     spec->bindings[n].name   = ctor_name;
     spec->bindings[n].params = ctor_fields;
-    spec->bindings[n].body   = rp_ctor_body(rtd_ref_expr, ctor_fields);
+    spec->bindings[n].body   = rp_ctor_body(rtd_ref_expr, ctor_args);
     spec->bindings[n].role   = RTD_ROLE_CONSTRUCTOR;
     n++;
 
@@ -365,4 +407,31 @@ void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec) {
         fi++; fs = vcdr(fs);
     }
     spec->count = n;
+}
+
+/* The hidden variable that holds a record type. Its name is baked into
+ * compiled code, which a .scc cache carries into later processes, so a
+ * counter that starts at 0 in every process repeated a cached name and a
+ * later define-record-type took over the earlier type's variable (#544
+ * review). A random per-process tag makes names from different processes
+ * differ; the counter is atomic for compiles on several threads. */
+val_t record_type_fresh_ref(void) {
+    static _Atomic uint64_t rtd_counter = 0;
+    static _Atomic uint64_t rtd_tag = 0;
+    uint64_t tag = atomic_load(&rtd_tag);
+    if (!tag) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t t = ((uint64_t)ts.tv_sec * 1000000007u) ^ (uint64_t)ts.tv_nsec
+                   ^ ((uint64_t)getpid() << 32) ^ (uint64_t)(uintptr_t)&ts;
+        t ^= t >> 33; t *= 0xff51afd7ed558ccdull; t ^= t >> 33;   /* mix the bits */
+        if (!t) t = 1;
+        uint64_t expected = 0;
+        atomic_compare_exchange_strong(&rtd_tag, &expected, t);
+        tag = atomic_load(&rtd_tag);
+    }
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%%%%rtd.%016llx.%llu", (unsigned long long)tag,
+             (unsigned long long)atomic_fetch_add(&rtd_counter, 1));
+    return sym_intern_cstr(buf);
 }
