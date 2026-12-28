@@ -743,12 +743,22 @@ static val_t sr_scope_walk_list(SrScopeCtx *cx, val_t lst, val_t scope, int dept
 static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, int depth) {
     check_c_stack_depth("syntax-rules");
     if (depth > 2000) return t;
-    if (vis_vector(t))
-        return sr_list_to_vector(sr_scope_walk_qq(cx, sr_vector_to_list(t), scope, level, depth + 1));
+    /* This walk must read the template as expand_qq (runtime.c) will:
+     * a vector element by element (its items are no list, so #(x unquote
+     * e) is data), and the keywords by their own names (expand_qq does not
+     * take an Akkadian alias for unquote). Otherwise a binder in data was
+     * renamed as if it were code. */
+    if (vis_vector(t)) {
+        val_t items = V_NIL;
+        Vector *v = as_vec(t);
+        for (uint32_t i = 0; i < v->len; i++)
+            items = scm_cons(sr_scope_walk_qq(cx, v->data[i], scope, level, depth + 1), items);
+        return sr_list_to_vector(scm_reverse(items));
+    }
     if (!vis_pair(t)) return t;
     if (vis_symbol(vcar(t)) && vis_pair(vcdr(t)) && vis_nil(vcdr(vcdr(t)))) {
-        val_t k = lang_translate(vcar(t));
-        if (k == sym_intern_cstr("quasiquote"))
+        val_t k = vcar(t);
+        if (k == S_QUASIQUOTE)
             return scm_cons(vcar(t), scm_cons(
                 sr_scope_walk_qq(cx, vcar(vcdr(t)), scope, level + 1, depth + 1), V_NIL));
     }
@@ -758,8 +768,8 @@ static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, i
      * of (unquote a b) were walked as data, so a template's binder in them
      * was not renamed (#1015 review). */
     if (vis_symbol(vcar(t)) && vis_pair(vcdr(t)) && scm_list_length(vcdr(t)) > 0) {
-        val_t k = lang_translate(vcar(t));
-        if (k == sym_intern_cstr("unquote") || k == sym_intern_cstr("unquote-splicing")) {
+        val_t k = vcar(t);
+        if (k == S_UNQUOTE || k == S_UNQUOTE_SPLICING) {
             val_t ops = V_NIL;
             for (val_t p = vcdr(t); vis_pair(p); p = vcdr(p))
                 ops = scm_cons(level == 1
@@ -771,11 +781,11 @@ static val_t sr_scope_walk_qq(SrScopeCtx *cx, val_t t, val_t scope, int level, i
     val_t items = V_NIL;
     val_t u = t;
     for (; vis_pair(u); u = vcdr(u)) {
-        /* (a . ,e) reads as (a unquote e): the tail is the unquote form */
-        if (u != t && vis_symbol(vcar(u)) && vis_pair(vcdr(u)) && vis_nil(vcdr(vcdr(u)))) {
-            val_t k = lang_translate(vcar(u));
-            if (k == sym_intern_cstr("unquote") || k == sym_intern_cstr("unquote-splicing")) break;
-        }
+        /* (a . ,e) reads as (a unquote e): the tail is the unquote form.
+         * A dotted ,@ is data at level 1, as expand_qq has it, and kept
+         * (its operand a level down) above it. */
+        if (u != t && vis_pair(vcdr(u)) && vis_nil(vcdr(vcdr(u))) &&
+            (vcar(u) == S_UNQUOTE || (vcar(u) == S_UNQUOTE_SPLICING && level > 1))) break;
         items = scm_cons(sr_scope_walk_qq(cx, vcar(u), scope, level, depth + 1), items);
     }
     val_t out = sr_scope_walk_qq(cx, u, scope, level, depth + 1);

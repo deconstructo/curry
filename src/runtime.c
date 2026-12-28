@@ -791,6 +791,10 @@ val_t expand_qq(val_t form, val_t env, int depth) {
      * element: R7RS `(a `(b ,@(c d))) is (a `(b ,@(c d))); it was spliced. */
     if (depth == 0 && qq_is_multi(head))
         return qq_multi_element(head, expand_qq(rest, env, depth));
+    if (depth == 0 && vis_pair(head) && (vcar(head) == S_UNQUOTE || vcar(head) == S_UNQUOTE_SPLICING) &&
+        vis_pair(vcdr(head)) && scm_list_length(vcdr(head)) < 0)
+        scm_raise(V_FALSE, "quasiquote: %s with an improper list of operands",
+                  vcar(head) == S_UNQUOTE ? "unquote" : "unquote-splicing");
     if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING && vis_pair(vcdr(head)) && depth == 0) {
         val_t tail_qq = expand_qq(rest, env, depth);
         return make_gen_pair(sym_intern_cstr("%append"),

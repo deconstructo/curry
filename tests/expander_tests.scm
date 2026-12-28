@@ -1055,6 +1055,12 @@
        (cdr (let ((tmp 99)) (qq-sr2 tmp))) '(1 99))
 (define-syntax qq-sr3 (syntax-rules () ((_ v) (let ((tmp 1)) `(r . ,tmp)))))
 (check "a dotted unquote in a syntax-rules template" (cdr (qq-sr3 0)) 1)
+(check "an improper unquote-splicing operand list raises"
+       (guard (e (#t 'raised)) (eval '`(a (unquote-splicing (list 1) . 2)) (environment '(scheme base))))
+       'raised)
+(define-syntax qq-sr4 (syntax-rules () ((_) (let ((tmp 1)) `#(x unquote tmp)))))
+(check "a vector's unquote symbol in a syntax-rules template is data"
+       (vector-length (qq-sr4)) 3)
 (define qs-dl #'(1 2))
 (check "#1015: a dotted #,#,@ (b . #,#,@l)"
        (syntax->datum #`(a #`(b . #,#,@qs-dl))) '(a (quasisyntax (b unsyntax 1 2))))
