@@ -1103,12 +1103,15 @@ int compile_params(Compiler *c, val_t params) {
     }
     if (!vis_nil(p)) {
         /* Rest parameter: (lambda (a b . rest) ...) */
-        if (vis_symbol(p)) {
-            param_check_unique(c, p);
-            add_local(c, p);
-            mark_initialised(c);
-            box_bind(c, c->local_count - 1);
-        }
+        /* (lambda 5 ...) and (lambda (a . 5) ...) were taken as variadic
+         * with nothing bound; let*-values and receive pass their formals
+         * here, so they were accepted too. */
+        if (!vis_symbol(p))
+            scm_raise(V_FALSE, "lambda: a rest parameter must be a symbol");
+        param_check_unique(c, p);
+        add_local(c, p);
+        mark_initialised(c);
+        box_bind(c, c->local_count - 1);
         return -(arity + 1);  /* negative signals variadic */
     }
     return arity;
@@ -1472,9 +1475,11 @@ static void prescan_body(Compiler *c, val_t rev, int line, val_t *collect) {
                  * runs for real (see that function's own comment); no
                  * need to duplicate that validation in the prescan. */
                 val_t vars = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_NIL;
-                for (val_t p = vars; vis_pair(p) && vis_symbol(vcar(p)); p = vcdr(p)) {
+                val_t p = vars;
+                for (; vis_pair(p) && vis_symbol(vcar(p)); p = vcdr(p)) {
                     prescan_reserve(c, vcar(p), line, collect);
                 }
+                if (vis_symbol(p)) prescan_reserve(c, p, line, collect);   /* a rest formal (#1010) */
             } else {
                 /* (define) with no operand reserves nothing; compile_define
                  * raises for it (#567). */

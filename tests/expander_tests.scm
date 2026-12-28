@@ -788,6 +788,99 @@
                              (list b1 b20)))))
        '(1 20))
 
+;; #1003: a name twice in define-values is an error, at top level and in a body.
+(check "define-values: a name twice at top level"
+       (raises? (lambda () (eval '(define-values (dv-a dv-a) (values 1 2)) (interaction-environment)))) #t)
+(check "define-values: a name twice in a body"
+       (raises? (lambda () (eval '(let () (define-values (b b) (values 3 4)) b) (interaction-environment)))) #t)
+(check "define-values: distinct names"
+       (let () (define-values (c d) (values 3 4)) (list c d)) '(3 4))
+
+;; #1002: a template whose quoted data shares its parts compiles in time
+;; linear in the data, not in its unfolding (40 levels: 2^40 paths).
+(when new-expander?
+  (define (sh-shared n) (let loop ((i 0) (x '(leaf))) (if (= i n) x (loop (+ i 1) (cons x x)))))
+  (eval `(define-syntax sh-m (syntax-rules () ((_) ',(sh-shared 40)))) (interaction-environment))
+  (check "a template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-m) (interaction-environment)))) (eq? (car r) (cdr r))) #t)
+  ;; syntax-case: the template's scan, unwrap, prune and strip each walk
+  ;; shared data once (the result is equal, not necessarily shared)
+  (eval `(define-syntax sh-sc (lambda (stx) (syntax-case stx () ((_ y) #'(quote (,(sh-shared 40) y))))))
+        (interaction-environment))
+  (check "a syntax-case template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-sc 7) (interaction-environment)))) (list (equal? (caar r) (cdar r)) (cadr r)))
+         '(#t 7))
+  (eval `(define-syntax sh-qs (lambda (stx) (syntax-case stx () ((_ y) #`(quote (,(sh-shared 40) #,(+ 1 2) y))))))
+        (interaction-environment))
+  (check "a quasisyntax template with shared quoted data, 40 levels"
+         (cdr (eval '(sh-qs 7) (interaction-environment))) '(3 7)))
+(check "an escaped ellipsis next to shared data"
+       (let ()
+         (define-syntax esc (syntax-rules () ((_ a) '((... ...) a (... ...)))))
+         (esc 1))
+       '(... 1 ...))
+;; #1011: in a nested quasisyntax, #,@ goes down a level as #, does
+(define qs-x '(1 2))
+(check "nested quasisyntax: #,@ lowers the level"
+       (syntax->datum #`#`(a #,@#,(car qs-x) #,#,(cadr qs-x)))
+       '(quasisyntax (a (unsyntax-splicing 1) (unsyntax 2))))
+;; #1009: a variable in two let-values bindings is an error
+(check "let-values: the same variable in two bindings"
+       (raises? (lambda () (eval '(let-values (((a) (values 1)) ((a) (values 2))) a) (interaction-environment)))) #t)
+(check "let*-values: the same variable in two bindings is fine"
+       (let*-values (((a) (values 1)) ((a) (values (+ a 1)))) a) 2)
+;; #1010: define-values with a rest formal or a single symbol
+(check "define-values: a rest formal"
+       (let () (define-values (a . r) (values 1 2 3)) (list a r)) '(1 (2 3)))
+(check "define-values: a single symbol"
+       (let () (define-values all (values 1 2)) all) '(1 2))
+(check "define-values: an empty rest"
+       (let () (define-values (p q . s) (values 1 2)) (list p q s)) '(1 2 ()))
+(check "define-values: rest formals with set! and lambda bound locally"
+       (let ((set! 1) (lambda 2)) (define-values (u . v) (values 1 2)) (list u v set! lambda)) '(1 (2) 1 2))
+(define dv-a 1)
+(define-values (dv-a . dv-r) (values (+ dv-a 1) 0))
+(check "define-values: a rest form's expression runs before any name is defined" (list dv-a dv-r) '(2 (0)))
+(check "define-values: too few values for a rest formal"
+       (raises? (lambda () (eval '(let () (define-values (a b . c) (values 1)) a) (interaction-environment)))) #t)
+;; #1008: unquote inside quasiquote goes by name, bound or not
+(check "quasiquote: a bound unquote"
+       (let ((unquote 5)) `(a ,unquote)) '(a 5))
+
+;; #1007: a local macro a template introduces does not capture a call of
+;; the same name in the user's operand (the old expander still does)
+(define (h1007) 'global)
+(define-syntax ls1007 (syntax-rules () ((_ e) (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax lr1007 (syntax-rules () ((_ e) (letrec-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax ds1007 (syntax-rules () ((_ e) (let () (define-syntax h1007 (syntax-rules () ((_) 'local))) (list (h1007) e)))))
+(when new-expander?
+  (check "a template's let-syntax does not capture the user's call" (ls1007 (h1007)) '(local global))
+  (check "a template's letrec-syntax does not capture the user's call" (lr1007 (h1007)) '(local global))
+  (check "a template's define-syntax does not capture the user's call" (ds1007 (h1007)) '(local global)))
+(check "a let-syntax macro still works in its own body"
+       (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (h1007)) 'local)
+
+;; Malformed binding forms raise a compile error (no crash, no silent
+;; acceptance, no endless loop).
+(define (bad? form) (raises? (lambda () (eval form (interaction-environment)))))
+(check "let-values: a number as formals (crashed the process)" (bad? '(let-values ((5 (values))) 2)) #t)
+(check "let-values: a string as formals" (bad? '(let-values (("a" (values 1))) 2)) #t)
+(check "let-values: a number among the formals" (bad? '(let-values (((a 5) (values 1 2))) a)) #t)
+(check "let-values: a number as the rest formal" (bad? '(let-values (((a . 5) (values 1 2))) a)) #t)
+(check "let*-values: a number as formals" (bad? '(let*-values ((5 (values))) 2)) #t)
+(check "receive: a number as formals" (bad? '(receive 5 (values) 2)) #t)
+(check "lambda: a number as the rest parameter" (bad? '((lambda (a . 5) a) 1)) #t)
+(check "lambda: a number as the parameters" (bad? '((lambda 5 2))) #t)
+(check "let: dotted bindings" (bad? '(let ((a 1) . b) a)) #t)
+(check "let: a binding with two inits" (bad? '(let ((a 1 2)) a)) #t)
+(check "named let: dotted bindings" (bad? '(let lp ((a 1) . b) a)) #t)
+(check "do: dotted bindings" (bad? '(do ((i 0) . j) (#t))) #t)
+(check "do: a dotted binding (looped for ever)" (bad? '(do ((i 0 . s)) ((> i 2) i))) #t)
+(check "do: a binding with four parts" (bad? '(do ((i 0 (+ i 1) 9)) ((> i 2) i))) #t)
+(check "let-values with a rest formal still works"
+       (let-values (((a . r) (values 1 2)) (s (values 3))) (list a r s)) '(1 (2) (3)))
+(check "do with and without a step still works"
+       (do ((i 0 (+ i 1)) (k 5)) ((> i 2) (list i k))) '(3 5))
 ;; ---- 2f: macroexpand ------------------------------------------------------
 ;; Under the new expander macroexpand gives plain data: a name the macro
 ;; introduced and binds is a fresh symbol written as its name, so the output
