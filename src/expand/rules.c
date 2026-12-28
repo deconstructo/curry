@@ -296,7 +296,15 @@ typedef struct {
      * syntax-rules, where it is bound-identifier=? to one of ids. */
     const val_t *binds;
     val_t      (*pvar)(val_t id);
+    /* shared data (#1002): datum -> a TMemo, a part found to be constant,
+     * so a part reached again by another path is not walked again (0:
+     * not made yet). */
+    val_t        memo;
 } TCtx;
+
+/* A part of a template found constant: reused for the same datum only
+ * with the same scopes, pending scopes and escape, so it means the same. */
+typedef struct { TNode *n; const ScopeSet *scopes; const StxOps *ops; bool esc; } TMemo;
 
 /* The variable the identifier t is (bound-identifier=?), or -1. The last of
  * equal ones wins, as in the old expander. */
@@ -383,14 +391,16 @@ static TNode *tseq(TCtx *cx, TKind k, val_t t, val_t items, val_t tail, bool esc
         }
         n->ell[cnt] = 0;
         n->item[cnt] = tcomp(cx, it, esc);
-        /* a constant that is not the item itself: an escape, (... x) */
-        if (n->item[cnt]->k != T_CONST || n->item[cnt]->stx != it) changed = true;
+        /* a constant that is not the item itself: an escape, (... x). By
+         * datum: a remembered part (#1002) holds the syntax object of the
+         * path that first reached it, with the same datum and scopes. */
+        if (n->item[cnt]->k != T_CONST || as_stx(n->item[cnt]->stx)->datum != as_stx(it)->datum) changed = true;
         cnt++;
     }
     n->n = cnt;
     if (!vis_nil(tail)) {
         n->tail = tcomp(cx, tail, esc);
-        if (n->tail->k != T_CONST || n->tail->stx != tail) changed = true;
+        if (n->tail->k != T_CONST || as_stx(n->tail->stx)->datum != as_stx(tail)->datum) changed = true;
     }
     for (uint32_t i = 0; i < cnt; i++)
         if (n->ell[i]) set_vars(cx, n->item[i]);
@@ -412,15 +422,35 @@ static TNode *tcomp(TCtx *cx, val_t t, bool esc) {
         n->var = v;
         return n;
     }
+    if (!vis_pair(d) && !vis_vector(d)) return tnode(T_CONST, t);
+    const Stx *st = as_stx(t);
+    if (cx->memo) {
+        val_t got = hash_ref(cx->memo, d, V_FALSE);
+        if (got != V_FALSE) {
+            const TMemo *m = (const TMemo *)as_cptr(got)->ptr;
+            if (m->scopes == st->scopes && m->ops == st->ops && m->esc == esc) return m->n;
+        }
+    }
+    TNode *n;
     if (vis_pair(d)) {
         val_t tail, items = ex_stx_list(t, &tail);
         /* (... template): the template with the ellipsis as data */
         if (!esc && vis_nil(tail) && list_len(items) == 2 && is_ell(cx->ell, vcar(items)))
             return tcomp(cx, vcar(vcdr(items)), true);
-        return tseq(cx, T_LIST, t, items, tail, esc);
+        n = tseq(cx, T_LIST, t, items, tail, esc);
+    } else {
+        n = tseq(cx, T_VEC, t, vec_items(t), V_NIL, esc);
     }
-    if (vis_vector(d)) return tseq(cx, T_VEC, t, vec_items(t), V_NIL, esc);
-    return tnode(T_CONST, t);
+    if (n->k == T_CONST) {
+        if (!cx->memo) cx->memo = hash_make(SET_CMP_EQ);
+        TMemo *m = CURRY_NEW(TMemo);
+        m->n = n; m->scopes = st->scopes; m->ops = st->ops; m->esc = esc;
+        CPtr *c = CURRY_NEW(CPtr);
+        c->hdr.type = T_CPTR; c->hdr.flags = 0;
+        c->ptr = m;
+        hash_set(cx->memo, d, vptr(c));
+    }
+    return n;
 }
 
 /* ---- Instantiation ------------------------------------------------------- */
@@ -552,7 +582,7 @@ static bool rule_comp(Rule *r, val_t rs, val_t ell, val_t lits) {
     uint32_t nv1 = r->nvars ? r->nvars : 1;
     TCtx tc = { ell, r->ids, r->nvars, false,
                 (uint32_t *)gc_alloc_atomic(nv1 * sizeof(uint32_t)), (uint8_t *)gc_alloc_atomic(nv1),
-                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, NULL, NULL };
+                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, NULL, NULL, 0 };
     memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
     r->tmpl = tcomp(&tc, tmpl, false);
     return !tc.bad;
@@ -667,9 +697,27 @@ struct ScTemplate {
 
 /* The distinct pattern variables t refers to, into *acc (newest first) as
  * (binding . the first identifier naming it). */
+/* seen: datum -> the syntax objects already scanned over it; one with the
+ * same scopes and pending scopes finds the same pattern variables, so
+ * shared data is scanned once per scope set, not once per path (#1002). */
+static void sc_scan_in(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n, val_t seen);
+
 static void sc_scan(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n) {
+    sc_scan_in(t, pvar, acc, n, hash_make(SET_CMP_EQ));
+}
+
+static void sc_scan_in(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n, val_t seen) {
     check_c_stack_depth("syntax");
-    val_t d = as_stx(t)->datum;
+    const Stx *st = as_stx(t);
+    val_t d = st->datum;
+    if (vis_pair(d) || vis_vector(d)) {
+        val_t prev = hash_ref(seen, d, V_NIL);
+        for (val_t e = prev; vis_pair(e); e = vcdr(e)) {
+            const Stx *o = as_stx(vcar(e));
+            if (o->ops == st->ops && sset_equal(o->scopes, st->scopes)) return;
+        }
+        hash_set(seen, d, scm_cons(t, prev));
+    }
     if (vis_symbol(d)) {
         val_t b = pvar(t);
         if (b == V_FALSE) return;
@@ -680,12 +728,12 @@ static void sc_scan(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n) {
     }
     if (vis_pair(d)) {
         val_t tail, items = ex_stx_list(t, &tail);
-        for (; vis_pair(items); items = vcdr(items)) sc_scan(vcar(items), pvar, acc, n);
-        if (!vis_nil(tail)) sc_scan(tail, pvar, acc, n);
+        for (; vis_pair(items); items = vcdr(items)) sc_scan_in(vcar(items), pvar, acc, n, seen);
+        if (!vis_nil(tail)) sc_scan_in(tail, pvar, acc, n, seen);
         return;
     }
     if (vis_vector(d))
-        for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan(vcar(it), pvar, acc, n);
+        for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan_in(vcar(it), pvar, acc, n, seen);
 }
 
 static void sc_prune(TNode *n);
@@ -709,7 +757,7 @@ ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of
     uint32_t nv1 = n ? n : 1;
     TCtx tc = { S_REST, st->r.ids, n, false,
                 (uint32_t *)gc_alloc_atomic(nv1 * sizeof(uint32_t)), (uint8_t *)gc_alloc_atomic(nv1),
-                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, st->binds, pvar };
+                (int32_t *)gc_alloc_atomic(nv1 * sizeof(int32_t)), 0, 0, st->binds, pvar, 0 };
     memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
     st->t = tcomp(&tc, tmpl, false);
     if (tc.bad) return NULL;

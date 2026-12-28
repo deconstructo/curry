@@ -255,8 +255,10 @@ static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
                 if (vis_symbol(vcar(q))) names = scm_cons(vcar(q), names);
         } else if (head == S_DEFINE_VALUES) {
             val_t vars = vis_pair(vcdr(form)) ? vcar(vcdr(form)) : V_NIL;
-            for (val_t q = vars; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
+            val_t q = vars;
+            for (; vis_pair(q) && vis_symbol(vcar(q)); q = vcdr(q))
                 names = scm_cons(vcar(q), names);
+            if (vis_symbol(q)) names = scm_cons(q, names);   /* a rest formal (#1010) */
         } else if (head == S_DEFINE) {
             if (!vis_pair(vcdr(form))) return false;   /* (define): malformed */
             val_t defname = vcar(vcdr(form));
@@ -804,6 +806,16 @@ static IRNode *ir_lower_lambda_call(Compiler *c, IRNode *callee,
     return n;
 }
 
+/* A let's bindings must be a proper list of (variable init); a dotted
+ * list lost its tail without a word. */
+static void let_bindings_proper(val_t bindings, const char *who) {
+    if (scm_list_length(bindings) < 0)
+        scm_raise(V_FALSE, "%s: the bindings are not a proper list", who);
+    for (val_t b = bindings; vis_pair(b); b = vcdr(b))
+        if (scm_list_length(vcar(b)) != 2)
+            scm_raise(V_FALSE, "%s: a binding must be (variable init)", who);
+}
+
 /* Mirrors compile_let's own PLAIN (non-named) branch exactly: `(let
  * ((x v) ...) body...)` desugars to `((lambda (x ...) body...) v ...)`.
  * No new IR node kind needed -- IR_LAMBDA already handles everything a
@@ -829,6 +841,7 @@ static IRNode *ir_lower_let(Compiler *c, val_t args, bool tail, int line) {
      * everywhere else. */
     for (val_t b = bindings; vis_pair(b); b = vcdr(b))
         require_min_args(vcar(b), 2, "let");
+    let_bindings_proper(bindings, "let");
 
     /* Forward-order params list -- same double-reverse compile_let itself
      * uses (bindings is walked once to reverse, then reversed back). */
@@ -1040,6 +1053,7 @@ static IRNode *ir_lower_letrec(Compiler *c, val_t args, bool tail, int line, val
  * pieces ir_emit's IR_NAMED_LET case needs. */
 static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
                                    val_t body, bool tail, int line) {
+    let_bindings_proper(bindings, "let");
     IRNode *n = ir_node_new(c->ir_arena, IR_NAMED_LET, tail, line);
     n->as.named_let.loop_name = loop_name;
     n->as.named_let.bindings  = bindings;

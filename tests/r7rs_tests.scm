@@ -630,19 +630,17 @@
 (check "do: non-pair test clause raises instead of crashing"
        (jit124-malformed-raises? (lambda () (eval '(do ((i 0)) ()) (interaction-environment))))
        #t)
-(check "do: dotted step-spec doesn't dereference the improper tail"
-       ;; (i 0 . 5) -- vcddr(spec) is 5, a non-pair. Matches
-       ;; compiler_classic.c's own do step-expr check (vis_pair(vcdr(vcdr
-       ;; (spec)))): treated as "no step expression" rather than crashing.
-       ;; This makes i never advance, hence the outer call/cc escape
-       ;; instead of actually looping.
+(check "do: a dotted step-spec raises instead of crashing"
+       ;; (i 0 . 5) -- vcddr(spec) is 5, a non-pair. It once crashed, then
+       ;; was taken as "no step", so (i 0 . s) looped for ever; it is a
+       ;; syntax error (a binding is (var init) or (var init step)).
        (call-with-current-continuation
         (lambda (k)
           (guard (e (#t (k 'raised)))
             (eval '(do ((i 0 . 5) (n 0 (+ n 1)))
                        ((or (= i 1) (> n 2)) 'done))
                   (interaction-environment)))))
-       'done)
+       'raised)
 ;; letrec* naming its own error correctly (ir_lower_letrec, shared by
 ;; letrec/letrec*, was found by independent code review to hardcode
 ;; "letrec" in the raised message even for a letrec* input) can't be

@@ -200,17 +200,9 @@ COMPILE_NOINLINE static void compile_define(Compiler *c, val_t args, int line) {
  * counterpart to OP_VALUES; see its own comment in opcode.h) and store
  * each with the same global/local dispatch an ordinary define uses.
  *
- * Scope for this landing: `vars` must be a proper list of symbols.
- * Neither a bare symbol (`(define-values all expr)`, meant to collect
- * every value into a list) nor a dotted/rest tail
- * (`(define-values (a . rest) expr)`) is supported -- raises a clear
- * compile-time error rather than silently defining nothing. This is not
- * a regression: eval.c's own S_DEFINE_VALUES case guards its binding
- * loop with vis_pair(vars), so a bare-symbol `vars` already silently
- * defines nothing today in the tree-walker either -- this just replaces
- * silent no-op with an honest diagnostic. Full rest-arg support, if ever
- * needed, would reuse compile_params' existing formals parsing (already
- * shared by compile_receive) as its template. */
+ * A bare symbol (`(define-values all expr)`) or a dotted tail
+ * (`(define-values (a . rest) expr)`) first turns expr into one that
+ * gives the rest as one more value (#1010), below. */
 COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int line) {
     /* vcar/vcdr are unchecked casts (object.h) -- (define-values) with no
      * formals/expr at all makes `args` V_NIL, and vcar(V_NIL) dereferences
@@ -238,17 +230,47 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
         if (count >= 256)
             scm_raise(V_FALSE,
                 "define-values: too many formals (compiler limit: max 256)");
+        /* A name twice is an error (R7RS 5.3.3), as in let (#1003). At most
+         * 256 names, so a scan is enough. */
+        for (val_t q = vars; q != p; q = vcdr(q))
+            if (vcar(q) == vcar(p))
+                scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(vcar(p)));
         count++;
     }
-    if (!vis_nil(vars) && count == 0)
-        scm_raise(V_FALSE,
-            "define-values: rest/bare-symbol formals not yet supported");
-    {
-        val_t p = vars;
-        for (int i = 0; i < count; i++) p = vcdr(p);
-        if (!vis_nil(p))
-            scm_raise(V_FALSE,
-                "define-values: rest/bare-symbol formals not yet supported");
+    val_t rest = vars;
+    for (int i = 0; i < count; i++) rest = vcdr(rest);
+    if (!vis_nil(rest)) {
+        /* (a ... . r) or r (#1010): expr becomes
+         *   (call-with-values (lambda () expr) (lambda (t ... . tr) (values t ... tr)))
+         * and the names the proper list (a ... r), defined below as any
+         * other: expr is evaluated before any name is defined. The
+         * temporaries are uninterned and the heads generated, so nothing
+         * the program binds can capture or hide them. */
+        if (!vis_symbol(rest))
+            scm_raise(V_FALSE, "define-values: the rest formal must be a symbol");
+        for (val_t q = vars; vis_pair(q); q = vcdr(q))
+            if (vcar(q) == rest)
+                scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(rest));
+        /* the names and the rest are one call's arguments (max 255) */
+        if (count >= 255)
+            scm_raise(V_FALSE, "define-values: too many formals (compiler limit: 254 and a rest)");
+        val_t rt = sym_make_uninterned("r", 1);
+        __atomic_fetch_or(&as_sym(rt)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+        val_t temps = rt, outs = scm_cons(rt, V_NIL), names = scm_cons(rest, V_NIL);
+        val_t rev_vars = V_NIL;
+        for (val_t q = vars; vis_pair(q); q = vcdr(q)) rev_vars = scm_cons(vcar(q), rev_vars);
+        for (val_t q = rev_vars; vis_pair(q); q = vcdr(q)) {   /* last name first */
+            val_t t = sym_make_uninterned("t", 1);
+            __atomic_fetch_or(&as_sym(t)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
+            temps = scm_cons(t, temps);
+            outs = scm_cons(t, outs);
+            names = scm_cons(vcar(q), names);
+        }
+        val_t thunk = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(expr, V_NIL)));
+        val_t consumer = kw_cons(S_LAMBDA, scm_cons(temps, scm_cons(kw_cons(S_VALUES, outs), V_NIL)));
+        expr = kw_cons(S_CALL_WITH_VALUES, scm_cons(thunk, scm_cons(consumer, V_NIL)));
+        vars = names;
+        count++;
     }
 
     compile(c, expr, false, line);
@@ -1283,6 +1305,12 @@ COMPILE_NOINLINE static void compile_letrec(Compiler *c, val_t args, bool tail, 
 static val_t let_values_temp_formals(val_t formals, int bi, int *pi, val_t *pairs) {
     check_c_stack_depth("compile");
     if (vis_nil(formals)) return V_NIL;
+    /* Anything else (a number, a string, a vector) was taken as a pair,
+     * and vcar of it crashed the process. */
+    if (!vis_symbol(formals) && !vis_pair(formals))
+        scm_raise(V_FALSE, "let-values: formals must be a symbol or a list of symbols");
+    if (vis_pair(formals) && !vis_symbol(vcar(formals)))
+        scm_raise(V_FALSE, "let-values: a formal must be a symbol");
     char namebuf[40];
     if (vis_symbol(formals)) {
         snprintf(namebuf, sizeof(namebuf), "%%lv%d_%d", bi, (*pi)++);
@@ -1711,8 +1739,16 @@ COMPILE_NOINLINE static void compile_do(Compiler *c, val_t args, bool tail, int 
      * let / let* / letrec's own analogous fix in ir_lower.c. (let ((f
      * (lambda () (do (1) (#t) 1)))) 1) previously SIGSEGV'd at the
      * first loop below on a spec with no init. */
-    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2))
+    if (scm_list_length(var_specs) < 0)
+        scm_raise(V_FALSE, "do: the bindings are not a proper list");
+    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) {
         require_min_args(vcar(vs2), 2, "do");
+        /* (var init) or (var init step); a dotted spec lost its step and
+         * the loop never ended */
+        long sl = scm_list_length(vcar(vs2));
+        if (sl < 0 || sl > 3)
+            scm_raise(V_FALSE, "do: a binding must be (variable init) or (variable init step)");
+    }
     /* A variable bound twice is an error (R7RS 4.2.4); it made the loop
      * below never end. */
     for (val_t a = var_specs; vis_pair(a); a = vcdr(a))

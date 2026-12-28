@@ -1,3 +1,4 @@
+#include "expand/expand.h"
 #include "builtins_internal.h"
 #include "compiler.h"
 #include "modules.h"
@@ -2055,6 +2056,11 @@ static val_t prim_macro_p(int ac, val_t *av, void *ud) {
  * directly by main.c's `,expand` REPL command. */
 val_t macroexpand_1(val_t expr) {
     if (!vis_pair(expr) || !vis_symbol(vcar(expr))) return expr;
+    if (expand_enabled()) {   /* the new expander's own step (2f) */
+        bool expanded;
+        val_t r = expand_macroexpand_1(expr, &expanded);
+        if (expanded) return r;
+    }
     val_t xfm;
     if (!lookup_global_syntax(vcar(expr), &xfm)) return expr;
     return sc_apply_transformer(xfm, expr);

@@ -24,6 +24,11 @@ bool  expand_enabled(void);
 /* One top-level form (of a script, the REPL, eval or a library body) as the
  * compiler takes it: core forms with renamed locals. */
 val_t expand_toplevel(val_t form);
+/* One expansion step of form, a top-level macro use, as plain data: a name
+ * the macro introduced and a core form in the output binds is a fresh
+ * symbol printing as written (macroexpand, 2f). *expanded: false (form
+ * returned as it is) if form is not a use of this expander's macro. */
+val_t expand_macroexpand_1(val_t form, bool *expanded);
 /* Defines %expander-transformer, which the output of a top-level procedural
  * define-syntax calls (expand.c). */
 void  expand_register(val_t env);

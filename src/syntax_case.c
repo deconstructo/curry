@@ -609,6 +609,10 @@ static val_t qs_walk(val_t t, int level, QsState *st) {
     }
     if (qs_is_form(t, S_QUASISYNTAX))
         return sc_list(2, S_QUASISYNTAX, qs_walk(vcadr(t), level + 1, st));
+    /* #,@ above the outermost level goes down a level as #, does (#1011);
+     * at level 1 it splices, which qs_walk_list handles */
+    if (level > 1 && qs_is_form(t, S_UNSYNTAX_SPLICING))
+        return sc_list(2, S_UNSYNTAX_SPLICING, qs_walk(vcadr(t), level - 1, st));
     if (vis_pair(t)) return qs_walk_list(t, level, st);
     if (vis_vector(t)) {
         Vector *v = as_vec(t);

@@ -788,6 +788,211 @@
                              (list b1 b20)))))
        '(1 20))
 
+;; #1003: a name twice in define-values is an error, at top level and in a body.
+(check "define-values: a name twice at top level"
+       (raises? (lambda () (eval '(define-values (dv-a dv-a) (values 1 2)) (interaction-environment)))) #t)
+(check "define-values: a name twice in a body"
+       (raises? (lambda () (eval '(let () (define-values (b b) (values 3 4)) b) (interaction-environment)))) #t)
+(check "define-values: distinct names"
+       (let () (define-values (c d) (values 3 4)) (list c d)) '(3 4))
+
+;; #1002: a template whose quoted data shares its parts compiles in time
+;; linear in the data, not in its unfolding (40 levels: 2^40 paths).
+(when new-expander?
+  (define (sh-shared n) (let loop ((i 0) (x '(leaf))) (if (= i n) x (loop (+ i 1) (cons x x)))))
+  (eval `(define-syntax sh-m (syntax-rules () ((_) ',(sh-shared 40)))) (interaction-environment))
+  (check "a template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-m) (interaction-environment)))) (eq? (car r) (cdr r))) #t)
+  ;; syntax-case: the template's scan, unwrap, prune and strip each walk
+  ;; shared data once (the result is equal, not necessarily shared)
+  (eval `(define-syntax sh-sc (lambda (stx) (syntax-case stx () ((_ y) #'(quote (,(sh-shared 40) y))))))
+        (interaction-environment))
+  (check "a syntax-case template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-sc 7) (interaction-environment)))) (list (equal? (caar r) (cdar r)) (cadr r)))
+         '(#t 7))
+  (eval `(define-syntax sh-qs (lambda (stx) (syntax-case stx () ((_ y) #`(quote (,(sh-shared 40) #,(+ 1 2) y))))))
+        (interaction-environment))
+  (check "a quasisyntax template with shared quoted data, 40 levels"
+         (cdr (eval '(sh-qs 7) (interaction-environment))) '(3 7)))
+(check "an escaped ellipsis next to shared data"
+       (let ()
+         (define-syntax esc (syntax-rules () ((_ a) '((... ...) a (... ...)))))
+         (esc 1))
+       '(... 1 ...))
+;; #1011: in a nested quasisyntax, #,@ goes down a level as #, does
+(define qs-x '(1 2))
+(check "nested quasisyntax: #,@ lowers the level"
+       (syntax->datum #`#`(a #,@#,(car qs-x) #,#,(cadr qs-x)))
+       '(quasisyntax (a (unsyntax-splicing 1) (unsyntax 2))))
+;; #1009: a variable in two let-values bindings is an error
+(check "let-values: the same variable in two bindings"
+       (raises? (lambda () (eval '(let-values (((a) (values 1)) ((a) (values 2))) a) (interaction-environment)))) #t)
+(check "let*-values: the same variable in two bindings is fine"
+       (let*-values (((a) (values 1)) ((a) (values (+ a 1)))) a) 2)
+;; #1010: define-values with a rest formal or a single symbol
+(check "define-values: a rest formal"
+       (let () (define-values (a . r) (values 1 2 3)) (list a r)) '(1 (2 3)))
+(check "define-values: a single symbol"
+       (let () (define-values all (values 1 2)) all) '(1 2))
+(check "define-values: an empty rest"
+       (let () (define-values (p q . s) (values 1 2)) (list p q s)) '(1 2 ()))
+(check "define-values: rest formals with set! and lambda bound locally"
+       (let ((set! 1) (lambda 2)) (define-values (u . v) (values 1 2)) (list u v set! lambda)) '(1 (2) 1 2))
+(define dv-a 1)
+(define-values (dv-a . dv-r) (values (+ dv-a 1) 0))
+(check "define-values: a rest form's expression runs before any name is defined" (list dv-a dv-r) '(2 (0)))
+(check "define-values: too few values for a rest formal"
+       (raises? (lambda () (eval '(let () (define-values (a b . c) (values 1)) a) (interaction-environment)))) #t)
+;; #1008: unquote inside quasiquote goes by name, bound or not
+(check "quasiquote: a bound unquote"
+       (let ((unquote 5)) `(a ,unquote)) '(a 5))
+
+;; #1007: a local macro a template introduces does not capture a call of
+;; the same name in the user's operand (the old expander still does)
+(define (h1007) 'global)
+(define-syntax ls1007 (syntax-rules () ((_ e) (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax lr1007 (syntax-rules () ((_ e) (letrec-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax ds1007 (syntax-rules () ((_ e) (let () (define-syntax h1007 (syntax-rules () ((_) 'local))) (list (h1007) e)))))
+(when new-expander?
+  (check "a template's let-syntax does not capture the user's call" (ls1007 (h1007)) '(local global))
+  (check "a template's letrec-syntax does not capture the user's call" (lr1007 (h1007)) '(local global))
+  (check "a template's define-syntax does not capture the user's call" (ds1007 (h1007)) '(local global)))
+(check "a let-syntax macro still works in its own body"
+       (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (h1007)) 'local)
+
+;; Malformed binding forms raise a compile error (no crash, no silent
+;; acceptance, no endless loop).
+(define (bad? form) (raises? (lambda () (eval form (interaction-environment)))))
+(check "let-values: a number as formals (crashed the process)" (bad? '(let-values ((5 (values))) 2)) #t)
+(check "let-values: a string as formals" (bad? '(let-values (("a" (values 1))) 2)) #t)
+(check "let-values: a number among the formals" (bad? '(let-values (((a 5) (values 1 2))) a)) #t)
+(check "let-values: a number as the rest formal" (bad? '(let-values (((a . 5) (values 1 2))) a)) #t)
+(check "let*-values: a number as formals" (bad? '(let*-values ((5 (values))) 2)) #t)
+(check "receive: a number as formals" (bad? '(receive 5 (values) 2)) #t)
+(check "lambda: a number as the rest parameter" (bad? '((lambda (a . 5) a) 1)) #t)
+(check "lambda: a number as the parameters" (bad? '((lambda 5 2))) #t)
+(check "let: dotted bindings" (bad? '(let ((a 1) . b) a)) #t)
+(check "let: a binding with two inits" (bad? '(let ((a 1 2)) a)) #t)
+(check "named let: dotted bindings" (bad? '(let lp ((a 1) . b) a)) #t)
+(check "do: dotted bindings" (bad? '(do ((i 0) . j) (#t))) #t)
+(check "do: a dotted binding (looped for ever)" (bad? '(do ((i 0 . s)) ((> i 2) i))) #t)
+(check "do: a binding with four parts" (bad? '(do ((i 0 (+ i 1) 9)) ((> i 2) i))) #t)
+(check "let-values with a rest formal still works"
+       (let-values (((a . r) (values 1 2)) (s (values 3))) (list a r s)) '(1 (2) (3)))
+(check "do with and without a step still works"
+       (do ((i 0 (+ i 1)) (k 5)) ((> i 2) (list i k))) '(3 5))
+;; ---- 2f: macroexpand ------------------------------------------------------
+;; Under the new expander macroexpand gives plain data: a name the macro
+;; introduced and binds is a fresh symbol written as its name, so the output
+;; reads as the template and eval of it means what the use means.
+(define (written x) (let ((p (open-output-string))) (write x p) (get-output-string p)))
+(define mx-t 100)
+(define-syntax mx-uses-t (syntax-rules () ((_ e) (let ((mx-t 1)) (+ mx-t e)))))
+(define-syntax mx-sw (syntax-rules () ((_ a b) (let ((tmp a)) (set! a b) (set! b tmp)))))
+(define-syntax mx-twice (syntax-rules () ((_ x) (mx-sw x x))))
+(define-syntax mx-named (syntax-rules () ((_ e) (let loop ((i 0) (mx-t '())) (if (= i 3) (cons e mx-t) (loop (+ i 1) (cons i mx-t)))))))
+(define-syntax mx-do (syntax-rules () ((_ e) (do ((mx-t 0 (+ mx-t 1)) (a '() (cons e a))) ((= mx-t 2) a)))))
+(define-syntax mx-def (syntax-rules () ((_ e) (let () (define mx-t 5) (define (f) mx-t) (list (f) e)))))
+(define-syntax mx-guard (syntax-rules () ((_ e) (guard (mx-t (#t (list mx-t e))) (raise 7)))))
+(define-syntax mx-lv (syntax-rules () ((_ e) (let-values (((mx-t u) (values 1 2))) (list mx-t u e)))))
+(define-syntax mx-qq (syntax-rules () ((_ e) (let ((mx-t 1)) `(mx-t ,mx-t ,e)))))
+(define-syntax mx-case (syntax-rules () ((_ e) (let ((mx-t 'x)) (case mx-t ((mx-t) 'no) ((x) (list 'x e)))))))
+(define-syntax mx-lst (syntax-rules () ((_) (let ((list (list 1 2))) list))))
+(define-syntax mx-let1 (syntax-rules () ((_ v e b) (let ((v e)) b))))
+(define-syntax mx-call (syntax-rules () ((_ f) (f (+ 1 2) 3))))
+(define-syntax mx-top (syntax-rules () ((_ v) (define mx-top-var v))))
+(define-syntax mx-loop (syntax-rules () ((_ x) (mx-loop x))))
+(define-syntax mx-dbl (lambda (s) (syntax-case s () ((_ x) #'(let ((t x)) (+ t t))))))
+(define (mx-eval form) (eval (macroexpand form) (interaction-environment)))
+(when new-expander?
+  (check "macroexpand-1 writes introduced names as written"
+         (written (macroexpand-1 '(mx-sw x y))) "(let ((tmp x)) (set! x y) (set! y tmp))")
+  (check "macroexpand expands the head until it is no macro use"
+         (written (macroexpand '(mx-twice q))) "(let ((tmp q)) (set! q q) (set! q tmp))")
+  (check "an introduced binder whose name the user also uses is not the symbol it prints as"
+         (eq? (car (car (cadr (macroexpand '(mx-sw tmp y))))) 'tmp) #f)
+  (check "a binder whose name nothing else uses keeps its symbol"
+         (eq? (car (car (cadr (macroexpand '(mx-sw x y))))) 'tmp) #t)
+  (check "eval of the expansion: the macro's binder does not capture the user's name"
+         (mx-eval '(mx-uses-t mx-t)) 101)
+  (check "macroexpand: named let" (mx-eval '(mx-named mx-t)) '(100 2 1 0))
+  (check "macroexpand: do" (mx-eval '(mx-do mx-t)) '(100 100))
+  (check "macroexpand: internal definitions" (mx-eval '(mx-def mx-t)) '(5 100))
+  (check "macroexpand: guard" (mx-eval '(mx-guard mx-t)) '(7 100))
+  (check "macroexpand: let-values" (mx-eval '(mx-lv mx-t)) '(1 2 100))
+  (check "macroexpand: quasiquote" (mx-eval '(mx-qq mx-t)) '(mx-t 1 100))
+  (check "macroexpand: case datums are data" (mx-eval '(mx-case mx-t)) '(x 100))
+  (check "macroexpand: a let's init does not see its own binder" (mx-eval '(mx-lst)) '(1 2))
+  (check "macroexpand: a binder the user wrote keeps its name"
+         (written (macroexpand '(mx-let1 mx-t 5 (+ mx-t 1)))) "(let ((mx-t 5)) (+ mx-t 1))")
+  (check "macroexpand: a free name the user also passes" (mx-eval '(mx-call +)) 6)
+  (check "macroexpand: a top-level define keeps its name"
+         (written (macroexpand '(mx-top 3))) "(define mx-top-var 3)")
+  (check "macroexpand: a use no rule matches raises"
+         (guard (e (#t 'raised)) (macroexpand '(mx-sw 1))) 'raised)
+  (check "macroexpand: a macro expanding to itself is stopped"
+         (guard (e (#t 'raised)) (macroexpand '(mx-loop 1))) 'raised)
+  (check "macroexpand: a procedural macro"
+         (written (macroexpand '(mx-dbl 4))) "(let ((t 4)) (+ t t))")
+  (check "macroexpand: a macro defined in a body is not seen from data"
+         (let () (define-syntax mx-loc (syntax-rules () ((_) 1))) (macroexpand '(mx-loc))) '(mx-loc)))
+;; Review of d1947f01: eval of the expansion means what the use means.
+(define mx-p (make-parameter 1))
+(define-syntax mx-same (syntax-rules () ((_ form) (equal? form (mx-eval 'form)))))
+(define-syntax mx-ub (syntax-rules () ((_ v e) (let ((v e)) (list v mx-t)))))
+(define-syntax mx-ubif (syntax-rules () ((_ v) (let ((v 0)) (if #t (list v) 'no)))))
+(define-syntax mx-dobody (syntax-rules () ((_ x) (let ((r '())) (do ((i 0 (+ i 1))) ((= i 1) r) (let ((mx-t 5)) (set! r (list mx-t x))))))))
+(define-syntax mx-par (syntax-rules () ((_ x) (parameterize ((mx-p 2)) (let ((mx-t 5)) (list mx-t x (mx-p)))))))
+(define-syntax mx-ls (syntax-rules () ((_) (let* ((u 1) (u (+ u 1)) (u (* u 10))) u))))
+(define-syntax mx-lsv (syntax-rules () ((_) (let*-values (((u) (values 1)) ((u) (values (+ u 1)))) u))))
+(define-syntax mx-vq (syntax-rules () ((_ x) (let ((mx-t 5)) `#(,mx-t ,x)))))
+(define-syntax mx-dq (syntax-rules () ((_ x) (let ((mx-t 5)) `(a ,x . ,mx-t)))))
+(define-syntax mx-nl (syntax-rules () ((_) (let lp ((lp 1)) lp))))
+(define-syntax mx-dv (syntax-rules () ((_ x) (let () (define-values (mx-t) (values 5)) (list mx-t x)))))
+(define-syntax mx-dot (syntax-rules () ((_) (let ((a 1) . b) a))))
+(define mx-x 'global-x)
+(define-syntax mx-locm (syntax-rules () ((_ v) (let ((v 1)) (define-syntax g (syntax-rules () ((_) v))) (g)))))
+(define-syntax mx-lets (syntax-rules () ((_ v) (let ((v 1)) (let-syntax ((g (syntax-rules () ((_) v)))) (g))))))
+(define-syntax mx-q (syntax-rules () ((_ a) 'a)))
+(define-syntax mx-dodot (syntax-rules () ((_) (do ((i 0) . j) (#t)))))
+(define-syntax mx-shadow (syntax-rules () ((_ v b) (let ((mx-x 1)) (let ((v 2)) b)))))
+(define-syntax mx-wrap (syntax-rules () ((_ e) (let ((v0 0)) e))))
+(define-syntax mx-qb (syntax-rules () ((_ q e) (let ((q (lambda (v) v))) (let ((mx-x 1)) (list mx-x e))))))
+(define-syntax mx-qq2 (syntax-rules () ((_ e) (let ((mx-x 1)) (list mx-x e)))))
+(define-syntax mx-lsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let-syntax ((mx-x (syntax-rules () ((_) 2)))) (list (mx-x) e))))))
+(define-syntax mx-dsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let () (define-syntax mx-x (syntax-rules () ((_) 2))) (list (mx-x) e))))))
+(define (mx-nest n) (let loop ((i 0) (d 'x)) (if (= i n) d (loop (+ i 1) (list d)))))
+(when new-expander?
+  (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
+  (check "macroexpand: a user binder named if" (mx-same (mx-ubif if)) #t)
+  (check "macroexpand: a let in a do body" (mx-same (mx-dobody mx-t)) #t)
+  (check "macroexpand: a let in a parameterize body" (mx-same (mx-par mx-t)) #t)
+  (check "macroexpand: let* binding one name three times" (mx-same (mx-ls)) #t)
+  (check "macroexpand: let*-values binding one name twice" (mx-same (mx-lsv)) #t)
+  (check "macroexpand: an unquote in a quasiquoted vector" (mx-same (mx-vq mx-t)) #t)
+  (check "macroexpand: an unquote in a dotted tail" (mx-same (mx-dq mx-t)) #t)
+  (check "macroexpand: a named let's var named as the let" (mx-same (mx-nl)) #t)
+  (check "macroexpand: define-values in a body" (mx-same (mx-dv mx-t)) #t)
+  (check "macroexpand: a user binder seen only by a local macro's template" (mx-same (mx-locm mx-x)) #t)
+  (check "macroexpand: a user binder seen only by let-syntax's template" (mx-same (mx-lets mx-x)) #t)
+  (check "macroexpand: a user binder a macro use in the output quotes" (mx-same (mx-let1 y 1 (eq? (mx-q y) 'y))) #t)
+  (check "macroexpand: a let-syntax body is walked as a body" (mx-same (mx-shadow mx-x (let-syntax () mx-x))) #t)
+  (check "macroexpand: a binder named quote does not hide a clash" (mx-same (mx-qb quote (quote mx-x))) #t)
+  (check "macroexpand: a quote inside quasiquote does not hide a clash" (mx-same (mx-qq2 `',mx-x)) #t)
+  (check "macroexpand: a let-syntax name shadowing a renamed variable" (mx-same (mx-lsn mx-x)) #t)
+  (check "macroexpand: a define-syntax name in a body shadowing a renamed variable" (mx-same (mx-dsn mx-x)) #t)
+  (check "macroexpand: deep quoted data is left alone"
+         (pair? (macroexpand (list 'mx-wrap (list 'quote (mx-nest 100000))))) #t)
+  (check "macroexpand: circular quoted data is left alone"
+         (let ((c (list 1 2))) (set-cdr! (cdr c) c) (pair? (macroexpand (list 'mx-wrap (list 'quote c))))) #t)
+  (check "macroexpand: a do with a dotted bindings list stays as written"
+         (written (macroexpand '(mx-dodot))) "(do ((i 0) . j) (#t))")
+  (check "macroexpand: a dotted bindings list stays as written"
+         (written (macroexpand '(mx-dot))) "(let ((a 1) . b) a)"))
+(check "macroexpand: no macro use is returned as it is"
+       (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
+       '((car x) 5 (if a b)))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
