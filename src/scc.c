@@ -1592,7 +1592,8 @@ static bool dir_is_ours(const char *path) {
  * it cannot be, and the part-written file is left (the loader refuses it,
  * as before #977). A FIFO or device is never removed. */
 static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunks, int n_chunks,
-                              bool executable, bool private_file, bool existed) {
+                              bool executable, bool private_file, const struct stat *seen) {
+    bool existed = seen != NULL;
     /* #590: O_NOFOLLOW so a symlink at the output path is not written
      * through to whatever it points at (it fails with ELOOP instead). */
     /* a target absent at the lstat is created, never opened: a file put
@@ -1604,6 +1605,11 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunk
      * other hard links is not truncated through them; only then emptied */
     struct stat ost;
     if (fstat(fd, &ost) != 0) { close(fd); return -1; }
+    /* the file lstat saw, not one put at the path since (a swapped file or
+     * folder gives another inode) */
+    if (existed && (ost.st_dev != seen->st_dev || ost.st_ino != seen->st_ino)) {
+        close(fd); errno = EAGAIN; return -1;
+    }
     if (S_ISREG(ost.st_mode)) {
         if (ost.st_nlink > 1) { close(fd); errno = EMLINK; return -1; }
         if (ftruncate(fd, 0) != 0) { close(fd); return -1; }
@@ -1640,7 +1646,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
      * as before, not replaced; one we may not write is refused, as open()
      * refused it before */
     if (existed && !S_ISREG(st.st_mode))
-        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed);
+        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed ? &st : NULL);
     if (existed && access(scc_path, W_OK) != 0) return -1;
 
     static unsigned long counter;
@@ -1668,7 +1674,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
              * there and unlink it again between our open and fstat, and
              * nothing in the opened file would show it. */
             if (existed && !dir_is_ours(scc_path)) { errno = EACCES; return -1; }
-            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed);
+            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed ? &st : NULL);
         }
         return -1;
     }
