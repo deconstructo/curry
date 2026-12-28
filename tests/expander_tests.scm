@@ -686,6 +686,69 @@
 (check "tail calls in cond, case, when, let*"
        (list (tail-cond 200000) (tail-case 200000) (tail-when 200000) (tail-guard 200000)) '(done done done done))
 
+;; ---- 2e-2: define-record-type and the CAS forms as core forms ----------
+;; #1004: an R7RS constructor fills fields by name; a field it does not
+;; name starts as #f; naming a missing field is an error.
+(define-record-type rr1 (mk-rr1 b) rr1? (a rr1-a) (b rr1-b))
+(check "#1004: a constructor naming only the second field" (list (rr1-a (mk-rr1 1)) (rr1-b (mk-rr1 1))) '(#f 1))
+(define-record-type rr2 (mk-rr2 b a) rr2? (a rr2-a) (b rr2-b))
+(check "#1004: a constructor with the fields in another order" (list (rr2-a (mk-rr2 1 2)) (rr2-b (mk-rr2 1 2))) '(2 1))
+(check "#1004: a constructor naming a missing field is an error"
+       (guard (e (#t 'error)) (eval '(define-record-type rr3 (mk-rr3 z) rr3? (a rr3-a)) (interaction-environment)) 'accepted)
+       'error)
+(check "#1004: a constructor naming a field twice is an error"
+       (guard (e (#t 'error)) (eval '(define-record-type rr4 (mk-rr4 a a) rr4? (a rr4-a)) (interaction-environment)) 'accepted)
+       'error)
+(check "a record type in a body, and its procedures recorded on it"
+       (let ()
+         (define-record-type bt (mk-bt v) bt? (v bt-v set-bt-v!))
+         (define o (mk-bt 1))
+         (set-bt-v! o 5)
+         (list (bt-v o) (bt? o) (eq? (record-type-constructor (record-rtd o)) mk-bt)
+               ((car (record-type-mutators (record-rtd o))) o 6) (bt-v o)))
+       (list 5 #t #t (if #f #f) 6))
+(check "a record type beside locals named define, lambda and %record-ctor"
+       (let ((define 1) (lambda 2) (%record-ctor 3))
+         (define-record-type st (mk-st a) st? (a st-a))
+         (list (st-a (mk-st 5)) define lambda %record-ctor))
+       '(5 1 2 3))
+(check "record fields named like the procedures' own parameters"
+       (let ()
+         (define-record-type pt (mk-pt x v) pt? (x pt-x) (v pt-v set-pt-v!))
+         (define o (mk-pt 1 2))
+         (set-pt-v! o 3)
+         (list (pt-x o) (pt-v o)))
+       '(1 3))
+(check "an R6RS record type with a parent, in a body"
+       (let ()
+         (define-record-type shape (fields (mutable sides)))
+         (define-record-type square (parent shape) (fields len))
+         (define s (make-square 4 2))
+         (shape-sides-set! s 5)
+         (list (shape-sides s) (square-len s) (shape? s) (square? s)))
+       '(5 2 #t #t))
+(check "a record type in a body, frame of 244"
+       (in-frame 244 '((let () (define-record-type t3 (mk3 a b) t3? (a t3a set-t3a!) (b t3b)) (t3b (mk3 1 2)))))
+       2)
+(check "a record type in a lambda call, frame of 244"
+       (in-frame 244 '(((lambda () (define-record-type t4 (mk4 a b) t4? (a t4a set-t4a!) (b t4b)) (t4a (mk4 1 2))))))
+       1)
+(check "with-assumptions without clauses sees a local (an empty list was passed through unexpanded)" (let ((y 2)) (with-assumptions () (+ y 1))) 3)
+(check "with-assumptions on a local symbol"
+       (let () (symbolic wz) (with-assumptions ((wz positive)) (can-assume? wz 'positive))) #t)
+(check "define-rule: a pattern variable hides a local of its name, the template sees other locals"
+       (let ((?ra 100) (k 10))
+         (define-rule (rr-add ?ra) -> (+ ?ra k))
+         (simplify (sym-expr 'rr-add 5)))
+       15)
+(check "define-ruleset in a body, a guard reading a local"
+       (let ((limit 3))
+         (define-ruleset rr-set
+           ((rr-big ?a) -> 'big #:when (> ?a limit))
+           ((rr-big ?a) -> 'small))
+         (list (simplify (sym-expr 'rr-big 5)) (simplify (sym-expr 'rr-big 1))))
+       '(big small))
+
 ;; Re-review of b2342370: a program's own `when` used through its
 ;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
 ;; since it redefines `when`.

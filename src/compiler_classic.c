@@ -350,30 +350,7 @@ COMPILE_NOINLINE static void compile_defined_p(Compiler *c, val_t args, int line
  * needs to be unique within this one function call, not coordinated across
  * two separate passes over the body. */
 COMPILE_NOINLINE static void compile_define_record_type(Compiler *c, val_t rest, int line) {
-    /* The hidden variable that holds the record type. Its name is baked into
-     * compiled code, which a .scc cache carries into later processes, so a
-     * counter that starts at 0 in every process repeated a cached name and a
-     * later define-record-type took over the earlier type's variable (#544
-     * review). A random per-process tag makes names from different processes
-     * differ; the counter is atomic for compiles on several threads. */
-    static _Atomic uint64_t rtd_counter = 0;
-    static _Atomic uint64_t rtd_tag = 0;
-    uint64_t tag = atomic_load(&rtd_tag);
-    if (!tag) {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        uint64_t t = ((uint64_t)ts.tv_sec * 1000000007u) ^ (uint64_t)ts.tv_nsec
-                   ^ ((uint64_t)getpid() << 32) ^ (uint64_t)(uintptr_t)&ts;
-        t ^= t >> 33; t *= 0xff51afd7ed558ccdull; t ^= t >> 33;   /* mix the bits */
-        if (!t) t = 1;
-        uint64_t expected = 0;
-        atomic_compare_exchange_strong(&rtd_tag, &expected, t);
-        tag = atomic_load(&rtd_tag);
-    }
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%%%%rtd.%016llx.%llu", (unsigned long long)tag,
-             (unsigned long long)atomic_fetch_add(&rtd_counter, 1));
-    val_t rtd_ref = sym_intern_cstr(buf);
+    val_t rtd_ref = record_type_fresh_ref();
 
     RecordTypeSpec spec;
     record_type_build_spec(rest, rtd_ref, &spec);

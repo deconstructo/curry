@@ -73,4 +73,8 @@ typedef struct {
  *     RTD as a serialized constant at all. */
 void record_type_build_spec(val_t rest, val_t rtd_ref, RecordTypeSpec *spec);
 
+/* A fresh name for the variable that holds a record type (%%rtd.TAG.N):
+ * unique across processes, so a .scc cache cannot repeat one. */
+val_t record_type_fresh_ref(void);
+
 #endif /* CURRY_RECORD_TYPE_H */
