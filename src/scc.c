@@ -1562,6 +1562,34 @@ static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
     return ok ? 0 : -1;
 }
 
+/* The file written in place, as before #977: for a target that is not a
+ * regular file, or where no file can be made beside it (a read-only
+ * folder, a name too long for a temporary one). A write that fails
+ * part-way removes it. */
+static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunks, int n_chunks,
+                              bool executable, bool private_file) {
+    /* #590: O_NOFOLLOW so a symlink at the output path is not written
+     * through to whatever it points at (it fails with ELOOP instead). */
+    int fd = open(scc_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, private_file ? 0600 : 0666);
+    if (fd < 0) return -1;
+    if (private_file && fchmod(fd, 0600) != 0) { close(fd); return -1; }
+    FILE *f = fdopen(fd, "wb");
+    if (!f) { close(fd); return -1; }
+    volatile int rc = -1;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, rc = write_scc_file(f, hash, chunks, n_chunks, executable, private_file),
+                { raised = true; scc_renamed = V_FALSE; });
+    if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
+    if (fclose(f) != 0) rc = -1;
+    if (raised || rc != 0) {
+        remove(scc_path);
+        if (raised) scm_raise_val(h.exn);
+        return -1;
+    }
+    return 0;
+}
+
 static int write_scc(const char *scc_path, uint64_t hash,
                      Chunk **chunks, int n_chunks, bool executable,
                      bool private_file) {
@@ -1570,6 +1598,12 @@ static int write_scc(const char *scc_path, uint64_t hash,
     struct stat st;
     bool existed = lstat(scc_path, &st) == 0;
     if (existed && S_ISLNK(st.st_mode)) { errno = ELOOP; return -1; }
+    /* a target that is not a regular file (a FIFO, a device) is written
+     * as before, not replaced; one we may not write is refused, as open()
+     * refused it before */
+    if (existed && !S_ISREG(st.st_mode))
+        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
+    if (existed && access(scc_path, W_OK) != 0) return -1;
 
     static unsigned long counter;
     size_t len = strlen(scc_path) + 64;
@@ -1579,10 +1613,17 @@ static int write_scc(const char *scc_path, uint64_t hash,
     for (int tries = 0; tries < 100 && fd < 0; tries++) {
         snprintf(tmp, len, "%s.tmp.%ld.%lu", scc_path, (long)getpid(),
                  __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
-        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, private_file ? 0600 : 0666);
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, private_file ? 0600 : 0666);
         if (fd < 0 && errno != EEXIST) break;
     }
-    if (fd < 0) { free(tmp); return -1; }
+    if (fd < 0) {
+        int e = errno;
+        free(tmp);
+        /* no file can be made beside it: written in place, as before */
+        if (e == EACCES || e == EROFS || e == ENAMETOOLONG || e == EPERM)
+            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
+        return -1;
+    }
     /* the mode: a private cache 0600; an output keeps the permission bits
      * of the file it replaces (open() kept them before), else 0666 less
      * umask. Not setuid/setgid/sticky, and the group's bits only if the
@@ -1606,7 +1647,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, rc = write_scc_file(f, hash, chunks, n_chunks, executable, private_file),
-                raised = true);
+                { raised = true; scc_renamed = V_FALSE; });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
     if (fclose(f) != 0) rc = -1;
     if (raised || rc != 0 || rename(tmp, scc_path) != 0) {
