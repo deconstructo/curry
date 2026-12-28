@@ -1228,7 +1228,15 @@ static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
     else {
         MacroB *d0 = g_direct;
         g_direct = mb->direct ? mb : NULL;
-        SCM_PROTECT(h, out = proc_output(mb, apply(mb->proc, scm_cons(mb->direct ? in : proc_input(in), V_NIL)), v), exn = h.exn);
+        val_t arg = mb->direct ? in : proc_input(in);
+        SCM_PROTECT(h, {
+            val_t got = apply(mb->proc, scm_cons(arg, V_NIL));
+            /* its own input: the same use again, for ever (#992) */
+            if (got == arg)
+                scm_raise(V_FALSE, "%s: the macro's transformer returned its input unchanged, so its expansion would never end",
+                          vis_symbol(mb->name) ? sym_cstr(mb->name) : "macro");
+            out = proc_output(mb, got, v);
+        }, exn = h.exn);
         g_direct = d0;
     }
     /* No rule matched (or the like): raised when the use runs, as the
@@ -1238,16 +1246,24 @@ static val_t expand_use(val_t v, MacroB *mb, Scope *owner) {
 }
 
 /* A chain of macro uses each expanding to the next ends here: a macro that
- * expands to itself would otherwise run until memory ran out. */
+ * expands to itself would otherwise run until memory ran out. A step of a
+ * procedural macro (m: its binding, NULL for a splice) counts ten: such a
+ * chain usually hands its own input identifiers on, each step adds a
+ * use-site scope to them, and resolving them costs the length of their
+ * scope set, so 10000 steps already take most of a second where a
+ * syntax-rules chain, whose template makes fresh identifiers, does 100000
+ * in less (#992). */
 #define MAX_EXPANSIONS 100000
+#define PROC_STEP_WEIGHT 10
 
-static void count_expansion(unsigned *n, val_t v) {
-    if (++*n <= MAX_EXPANSIONS) return;
+static void count_expansion(unsigned *n, val_t v, const MacroB *m) {
+    *n += m && !m->m ? PROC_STEP_WEIGHT : 1;
+    if (*n <= MAX_EXPANSIONS) return;
     val_t h = vis_pair(as_stx(v)->datum) ? vcar(as_stx(v)->datum) : V_FALSE;
     if (vis_stx(h)) h = as_stx(h)->datum;
     /* the code a deep expansion raised when it ran out of C stack (#510) */
-    scm_raise_code(EC_STACK_OVERFLOW, "%s: macro expansion does not end (%d expansions in a row)",
-              vis_symbol(h) ? sym_cstr(h) : "macro", MAX_EXPANSIONS);
+    scm_raise_code(EC_STACK_OVERFLOW, "%s: macro expansion does not end (too many expansions in a row)",
+              vis_symbol(h) ? sym_cstr(h) : "macro");
 }
 
 /* The macro v is a use of, or NULL. */
@@ -1256,14 +1272,34 @@ static MacroB *macro_use(val_t v);
 /* As bind_local, but an identifier equal to one already bound in the same
  * list (*seen: (id . u) ...) gets the same symbol, so the compiler reports
  * the duplicate as it does today. */
+/* *seen is a list while it is short, then a hash table from each symbol
+ * to its (id . u) list, so a let of many bindings costs linear time, not
+ * quadratic (security review of 2e-1: 100000 bindings ran past 20 s). */
+#define SEEN_LIST_MAX 16
+
 static val_t bind_unique(val_t id, val_t *seen) {
     Stx *s = as_stx(id);
-    for (val_t p = *seen; vis_pair(p); p = vcdr(p)) {
+    bool table = !vis_nil(*seen) && !vis_pair(*seen);
+    val_t same = table ? hash_ref(*seen, s->datum, V_NIL) : *seen;   /* candidates */
+    int n = 0;
+    for (val_t p = same; vis_pair(p); p = vcdr(p), n++) {
         Stx *o = as_stx(vcar(vcar(p)));
         if (o->datum == s->datum && sset_equal(o->scopes, s->scopes)) return vcdr(vcar(p));
     }
     val_t u = bind_local(id);
-    *seen = scm_cons(scm_cons(id, u), *seen);
+    val_t entry = scm_cons(id, u);
+    if (table) {
+        hash_set(*seen, s->datum, scm_cons(entry, same));
+    } else if (n < SEEN_LIST_MAX) {
+        *seen = scm_cons(entry, *seen);
+    } else {   /* the list is full: move it into a table */
+        val_t h = hash_make(SET_CMP_EQ);
+        for (val_t p = scm_cons(entry, *seen); vis_pair(p); p = vcdr(p)) {
+            val_t sym = as_stx(vcar(vcar(p)))->datum;
+            hash_set(h, sym, scm_cons(vcar(p), hash_ref(h, sym, V_NIL)));
+        }
+        *seen = h;
+    }
     return u;
 }
 
@@ -1753,7 +1789,7 @@ static val_t expand_body(val_t forms) {
         counts = vcdr(counts);
         MacroB *m;
         while ((m = macro_use(f)) != NULL) {   /* as far as needed to see a definition */
-            count_expansion(&steps, f);
+            count_expansion(&steps, f, m);
             f = expand_use(f, m, b);
             used = true;
         }
@@ -1762,7 +1798,7 @@ static val_t expand_body(val_t forms) {
             val_t t, items = stx_list(f, &t);
             Kind k = core_forms[core].k;
             if (vis_nil(t) && (k == K_BEGIN || k == K_COND_EXPAND || k == K_INCLUDE))
-                count_expansion(&steps, f);
+                count_expansion(&steps, f, NULL);
             if (vis_nil(t) && k == K_BEGIN) {
                 val_t r = rev(vcdr(items));
                 for (; vis_pair(r); r = vcdr(r)) { todo = scm_cons(vcar(r), todo); counts = scm_cons(vfix(steps), counts); }
@@ -2477,7 +2513,7 @@ static val_t expand_expr(val_t v) {
         val_t hs = child(h, s, src_of(v));
         val_t b = is_id(hs) ? resolve_head(hs) : V_FALSE;
         if (is_sr(b)) {
-            count_expansion(&steps, v);
+            count_expansion(&steps, v, mb_of(b));
             v = expand_use(v, mb_of(b), NULL);
             continue;
         }
@@ -2505,7 +2541,7 @@ static val_t expand_top(val_t v) {
     unsigned steps = 0;
     MacroB *m;
     while ((m = macro_use(v)) != NULL) {
-        count_expansion(&steps, v);
+        count_expansion(&steps, v, m);
         v = expand_use(v, m, NULL);
     }
     int core = core_of(v);

@@ -423,6 +423,30 @@
   (check "an imported macro's if is the core if" (let ((if list)) (lib-or #f 9)) 9)
   (check "an imported macro reaches its library's unexported macro" (lib-twice 3) '(helped (3 3)))
   (check "an imported procedural macro" (lib-pair 1 2) '(1 . 2)))
+;;; Expander fixes after 2e-1: #992, #993, linear binding lists.
+(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(define (ev form) (eval form (interaction-environment)))
+(when new-expander?   ; the old expander stops on its C stack instead
+  (check "a transformer returning its input is an error, not a hang (#992)"
+         (raises? (lambda () (ev '(let () (define-syntax w (lambda (x) x)) (w))))) #t)
+  (check "a procedural macro that never ends is an error (#992)"
+         (raises? (lambda () (ev '(let () (define-syntax w2 (lambda (x) (list (car x)))) (w2))))) #t)
+  (check "a syntax-rules chain of 30000 steps still expands"
+         (ev `(let () (define-syntax cnt (syntax-rules () ((_ () k) 'k) ((_ (x . r) k) (cnt r k))))
+                (cnt ,(make-list 30000 'a) done)))
+         'done))
+(define circ-lits (list 'a))
+(define-syntax circ-m (%rebuild-syntax-rules circ-lits '(((_ x) . (x))) '...))
+(set-cdr! circ-lits circ-lits)
+(check "literals made circular after the definition do not reach the macro (#993)"
+       (circ-m list) '())
+(define (formals n extra)
+  (let loop ((i (- n 1)) (acc extra))
+    (if (< i 0) acc (loop (- i 1) (cons (string->symbol (string-append "a" (number->string i))) acc)))))
+(check "a parameter repeated after 40 others is still an error"
+       (raises? (lambda () (ev `(lambda ,(formals 40 '(a5)) 1)))) #t)
+(check "40 distinct parameters"
+       (apply (ev `(lambda ,(formals 40 '()) a39)) (make-list 40 7)) 7)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

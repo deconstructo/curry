@@ -1430,6 +1430,29 @@ val_t sr_transformer_env(val_t transformer) {
  * makes direct misuse behave exactly like using (syntax-rules ...) with
  * malformed literals/rules/ellipsis — validated below, then a normal
  * Scheme error, never a crash. */
+/* A copy of x's pairs and vectors (x has no cycle): the transformer keeps
+ * its own, so a later set-car! or set-cdr! of the caller's lists cannot
+ * make the matcher walk a cycle (#993). */
+static val_t sr_copy_tree(val_t x) {
+    check_c_stack_depth("syntax-rules");
+    if (vis_vector(x)) {
+        Vector *v = as_vec(x);
+        Vector *c = CURRY_NEW_FLEX(Vector, v->len);
+        c->hdr.type = T_VECTOR; c->hdr.flags = 0; c->len = v->len;
+        for (uint32_t i = 0; i < v->len; i++) c->data[i] = V_FALSE;
+        for (uint32_t i = 0; i < v->len; i++) gc_wb_slot(&c->data[i], sr_copy_tree(v->data[i]));
+        return vptr(c);
+    }
+    if (!vis_pair(x)) return x;
+    val_t head = V_NIL, *tail = &head;
+    for (; vis_pair(x); x = vcdr(x)) {
+        gc_wb_slot(tail, scm_cons_src(sr_copy_tree(vcar(x)), V_NIL, pair_src(x)));
+        tail = &as_pair(*tail)->cdr;
+    }
+    gc_wb_slot(tail, sr_copy_tree(x));
+    return head;
+}
+
 val_t sr_rebuild_syntax_env(val_t literals, val_t rules, val_t ellipsis, val_t def_env) {
     if (scm_list_length(literals) < 0)
         scm_raise(V_FALSE, "%%rebuild-syntax-rules: literals must be a proper list");
@@ -1448,9 +1471,11 @@ val_t sr_rebuild_syntax_env(val_t literals, val_t rules, val_t ellipsis, val_t d
     if (!vis_symbol(ellipsis))
         scm_raise(V_FALSE, "%%rebuild-syntax-rules: ellipsis must be a symbol");
 
+    compiler_check_finite_datum(literals, "%rebuild-syntax-rules");
+    compiler_check_finite_datum(rules, "%rebuild-syntax-rules");
     SyntaxRulesData *sr = gc_alloc(sizeof(SyntaxRulesData));
-    sr->literals = literals;
-    sr->rules    = rules;
+    sr->literals = sr_copy_tree(literals);   /* #993 */
+    sr->rules    = sr_copy_tree(rules);
     sr->ellipsis = ellipsis;
     /* def_env defaults to GLOBAL_ENV (the historical behavior, for a
      * plain top-level macro or a user calling %rebuild-syntax-rules
