@@ -697,9 +697,27 @@ struct ScTemplate {
 
 /* The distinct pattern variables t refers to, into *acc (newest first) as
  * (binding . the first identifier naming it). */
+/* seen: datum -> the syntax objects already scanned over it; one with the
+ * same scopes and pending scopes finds the same pattern variables, so
+ * shared data is scanned once per scope set, not once per path (#1002). */
+static void sc_scan_in(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n, val_t seen);
+
 static void sc_scan(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n) {
+    sc_scan_in(t, pvar, acc, n, hash_make(SET_CMP_EQ));
+}
+
+static void sc_scan_in(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n, val_t seen) {
     check_c_stack_depth("syntax");
-    val_t d = as_stx(t)->datum;
+    const Stx *st = as_stx(t);
+    val_t d = st->datum;
+    if (vis_pair(d) || vis_vector(d)) {
+        val_t prev = hash_ref(seen, d, V_NIL);
+        for (val_t e = prev; vis_pair(e); e = vcdr(e)) {
+            const Stx *o = as_stx(vcar(e));
+            if (o->ops == st->ops && sset_equal(o->scopes, st->scopes)) return;
+        }
+        hash_set(seen, d, scm_cons(t, prev));
+    }
     if (vis_symbol(d)) {
         val_t b = pvar(t);
         if (b == V_FALSE) return;
@@ -710,12 +728,12 @@ static void sc_scan(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n) {
     }
     if (vis_pair(d)) {
         val_t tail, items = ex_stx_list(t, &tail);
-        for (; vis_pair(items); items = vcdr(items)) sc_scan(vcar(items), pvar, acc, n);
-        if (!vis_nil(tail)) sc_scan(tail, pvar, acc, n);
+        for (; vis_pair(items); items = vcdr(items)) sc_scan_in(vcar(items), pvar, acc, n, seen);
+        if (!vis_nil(tail)) sc_scan_in(tail, pvar, acc, n, seen);
         return;
     }
     if (vis_vector(d))
-        for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan(vcar(it), pvar, acc, n);
+        for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan_in(vcar(it), pvar, acc, n, seen);
 }
 
 static void sc_prune(TNode *n);

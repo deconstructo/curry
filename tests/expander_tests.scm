@@ -802,7 +802,14 @@
   (define (sh-shared n) (let loop ((i 0) (x '(leaf))) (if (= i n) x (loop (+ i 1) (cons x x)))))
   (eval `(define-syntax sh-m (syntax-rules () ((_) ',(sh-shared 40)))) (interaction-environment))
   (check "a template with shared quoted data, 40 levels"
-         (let ((r (eval '(sh-m) (interaction-environment)))) (eq? (car r) (cdr r))) #t))
+         (let ((r (eval '(sh-m) (interaction-environment)))) (eq? (car r) (cdr r))) #t)
+  ;; syntax-case: the template's scan, unwrap, prune and strip each walk
+  ;; shared data once (the result is equal, not necessarily shared)
+  (eval `(define-syntax sh-sc (lambda (stx) (syntax-case stx () ((_ y) #'(quote (,(sh-shared 40) y))))))
+        (interaction-environment))
+  (check "a syntax-case template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-sc 7) (interaction-environment)))) (list (equal? (caar r) (cdar r)) (cadr r)))
+         '(#t 7)))
 (check "an escaped ellipsis next to shared data"
        (let ()
          (define-syntax esc (syntax-rules () ((_ a) '((... ...) a (... ...)))))

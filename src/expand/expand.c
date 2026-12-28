@@ -362,22 +362,6 @@ val_t ex_scope(val_t v, Scope *sc, bool flip) { return stx_scope(v, sc, flip); }
 
 /* ---- syntax->datum ---------------------------------------------------- */
 
-static bool has_stx(val_t x) {
-    check_c_stack_depth("expand");
-    for (;;) {
-        if (vis_stx(x)) return true;
-        if (vis_vector(x)) {
-            Vector *vec = as_vec(x);
-            for (uint32_t i = 0; i < vec->len; i++)
-                if (has_stx(vec->data[i])) return true;
-            return false;
-        }
-        if (!vis_pair(x)) return false;
-        if (has_stx(vcar(x))) return true;
-        x = vcdr(x);
-    }
-}
-
 /* has_stx for data from anywhere (a transformer's result, a value given to
  * syntax-case at run time), which may share structure or be circular
  * under a quote: each pair and vector is visited once. */
@@ -429,32 +413,71 @@ static bool mixed_checked(val_t x, const char *what) {
     return mixed;
 }
 
-static val_t strip_raw(val_t x) {
+/* x without its syntax objects. A part with none is returned as it is, so
+ * nothing is copied that need not be. Past a budget of pairs and vectors,
+ * each one's result is remembered in *memo, so shared data is walked once
+ * and stays shared (#1002); small data needs no table. */
+typedef struct { val_t memo; long budget; } StripCtx;
+
+static val_t strip_rec(val_t x, StripCtx *c) {
     check_c_stack_depth("expand");
     while (vis_stx(x)) {
         if (!is_mixed(as_stx(x))) return as_stx(x)->datum;
         x = as_stx(x)->datum;
     }
-    if (!has_stx(x)) return x;
+    if (!vis_pair(x) && !vis_vector(x)) return x;
+    if (c->memo != V_FALSE) {
+        val_t done = hash_ref(c->memo, x, V_VOID);
+        if (done != V_VOID) return done;
+    } else if (--c->budget < 0) {
+        c->memo = hash_make(SET_CMP_EQ);
+    }
+    val_t key = x, r = x;
     if (vis_vector(x)) {
         Vector *vec = as_vec(x);
-        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
-        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = strip_raw(vec->data[i]);
-        return vptr(nv);
+        Vector *nv = NULL;
+        for (uint32_t i = 0; i < vec->len; i++) {
+            val_t e = strip_rec(vec->data[i], c);
+            if (e != vec->data[i] && !nv) {
+                nv = CURRY_NEW_FLEX(Vector, vec->len);
+                nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+                for (uint32_t k = 0; k < vec->len; k++) nv->data[k] = vec->data[k];
+            }
+            if (nv) gc_wb_slot(&nv->data[i], e);
+        }
+        if (nv) r = vptr(nv);
+    } else {
+        /* a pair: the spine in a loop, each pair's source kept */
+        val_t cars = V_NIL, cells = V_NIL;
+        bool changed = false;
+        while (vis_pair(x)) {
+            if (x != key && c->memo != V_FALSE && hash_has(c->memo, x)) break;   /* a shared tail */
+            val_t a = strip_rec(vcar(x), c);
+            if (a != vcar(x)) changed = true;
+            cars = scm_cons(a, cars);
+            cells = scm_cons(x, cells);
+            x = vcdr(x);
+            if (vis_stx(x)) break;   /* the rest is stripped as a whole, below */
+        }
+        val_t out = strip_rec(x, c);
+        if (out != x) changed = true;
+        if (changed) {
+            for (; vis_pair(cars); cars = vcdr(cars), cells = vcdr(cells)) {
+                out = scm_cons_src(vcar(cars), out, pair_src(vcar(cells)));
+                if (c->memo != V_FALSE) hash_set(c->memo, vcar(cells), out);
+            }
+            r = out;
+        } else if (c->memo != V_FALSE) {
+            for (; vis_pair(cells); cells = vcdr(cells)) hash_set(c->memo, vcar(cells), vcar(cells));
+        }
     }
-    /* a pair: rebuild the spine, keeping each pair's source */
-    val_t cars = V_NIL, srcs = V_NIL;
-    while (vis_pair(x)) {
-        cars = scm_cons(strip_raw(vcar(x)), cars);
-        srcs = scm_cons(vfix(pair_src(x)), srcs);
-        x = vcdr(x);
-        if (vis_stx(x)) break;   /* the rest is stripped as a whole, below */
-    }
-    val_t out = strip_raw(x);
-    for (; vis_pair(cars); cars = vcdr(cars), srcs = vcdr(srcs))
-        out = scm_cons_src(vcar(cars), out, (uint32_t)vunfix(vcar(srcs)));
-    return out;
+    if (c->memo != V_FALSE) hash_set(c->memo, key, r);
+    return r;
+}
+
+static val_t strip_raw(val_t x) {
+    StripCtx c = { V_FALSE, 4096 };
+    return strip_rec(x, &c);
 }
 
 static val_t strip(val_t v) { return strip_raw(v); }
@@ -1143,7 +1166,63 @@ done:
     return head;
 }
 
+static val_t unwrap_rec(val_t v, val_t *memo);
+
 val_t ex_unwrap(val_t v) {
+    val_t memo = V_FALSE;
+    return unwrap_rec(v, &memo);
+}
+
+/* Plain pairs and vectors holding syntax objects (a pruned template
+ * constant, a macro's output): each pair and vector once, remembered in
+ * *memo (made on first need), so shared data is walked once and stays
+ * shared; a part with nothing to unwrap is itself (#1002). */
+static val_t unwrap_raw(val_t v, val_t *memo) {
+    if (*memo == V_FALSE) *memo = hash_make(SET_CMP_EQ);
+    val_t done = hash_ref(*memo, v, V_VOID);
+    if (done != V_VOID) return done;
+    hash_set(*memo, v, v);   /* a cycle back here: as it is */
+    val_t r = v;
+    if (vis_pair(v)) {
+        Out o = { V_NIL };
+        bool changed = false;
+        val_t p = v, cells = V_NIL;
+        for (; vis_pair(p); p = vcdr(p)) {
+            if (p != v && hash_has(*memo, p)) break;   /* shared or circular tail */
+            if (p != v) hash_set(*memo, p, p);
+            val_t a = unwrap_rec(vcar(p), memo);
+            if (a != vcar(p)) changed = true;
+            out_add(&o, a, pair_src(p));
+            cells = scm_cons(p, cells);   /* reversed */
+        }
+        val_t tail = vis_pair(p) ? hash_ref(*memo, p, p) : unwrap_rec(p, memo);
+        if (tail != p) changed = true;
+        if (changed) {
+            r = out_done(&o, tail);
+            val_t fwd = V_NIL;   /* each cell's own result, for a later path */
+            for (val_t c = cells; vis_pair(c); c = vcdr(c)) fwd = scm_cons(vcar(c), fwd);
+            val_t q = r;
+            for (val_t c = fwd; vis_pair(c) && vis_pair(q); c = vcdr(c), q = vcdr(q)) hash_set(*memo, vcar(c), q);
+        }
+    } else {
+        Vector *vec = as_vec(v);
+        Vector *nv = NULL;
+        for (uint32_t i = 0; i < vec->len; i++) {
+            val_t e = unwrap_rec(vec->data[i], memo);
+            if (e != vec->data[i] && !nv) {
+                nv = CURRY_NEW_FLEX(Vector, vec->len);
+                nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+                for (uint32_t k = 0; k < vec->len; k++) nv->data[k] = vec->data[k];
+            }
+            if (nv) gc_wb_slot(&nv->data[i], e);
+        }
+        if (nv) r = vptr(nv);
+    }
+    hash_set(*memo, v, r);
+    return r;
+}
+
+static val_t unwrap_rec(val_t v, val_t *memo) {
     check_c_stack_depth("syntax");
     if (vis_stx(v)) {
         Stx *s = as_stx(v);
@@ -1156,33 +1235,34 @@ val_t ex_unwrap(val_t v) {
             return unwrap_plain(s->datum, s, s->src, &all);
         }
         if (vis_pair(s->datum)) {
+            /* the same datum reached again by another path, with the same
+             * scopes and pending scopes, unwraps the same: its result. Each
+             * path makes a syntax object of its own (child()), so the key
+             * is the datum: -> ((stx . result) ...). */
+            if (*memo == V_FALSE) *memo = hash_make(SET_CMP_EQ);
+            val_t seen = hash_ref(*memo, s->datum, V_NIL);
+            for (val_t e = seen; vis_pair(e); e = vcdr(e)) {
+                const Stx *o2 = as_stx(vcar(vcar(e)));
+                if (o2->ops == s->ops && sset_equal(o2->scopes, s->scopes)) return vcdr(vcar(e));
+            }
             val_t tail, items = stx_list(v, &tail);
             Out o = { V_NIL };
-            for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, ex_unwrap(vcar(p)), vcar(p));
-            return out_done(&o, vis_nil(tail) ? V_NIL : ex_unwrap(tail));
+            for (val_t p = items; vis_pair(p); p = vcdr(p)) out_stx(&o, unwrap_rec(vcar(p), memo), vcar(p));
+            val_t r = out_done(&o, vis_nil(tail) ? V_NIL : unwrap_rec(tail, memo));
+            hash_set(*memo, s->datum, scm_cons(scm_cons(v, r), hash_ref(*memo, s->datum, V_NIL)));
+            return r;
         }
         if (vis_vector(s->datum)) {
             Vector *vec = as_vec(s->datum);
             Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
             nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-            for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_unwrap(child(vec->data[i], s, s->src));
+            for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+            for (uint32_t i = 0; i < vec->len; i++) gc_wb_slot(&nv->data[i], unwrap_rec(child(vec->data[i], s, s->src), memo));
             return vptr(nv);
         }
-        return is_mixed(s) ? ex_unwrap(s->datum) : s->datum;
+        return is_mixed(s) ? unwrap_rec(s->datum, memo) : s->datum;
     }
-    if (vis_pair(v)) {
-        if (!has_stx_any(v)) return v;
-        Out o = { V_NIL };
-        for (; vis_pair(v); v = vcdr(v)) out_add(&o, ex_unwrap(vcar(v)), pair_src(v));
-        return out_done(&o, ex_unwrap(v));
-    }
-    if (vis_vector(v) && has_stx_any(v)) {
-        Vector *vec = as_vec(v);
-        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
-        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_unwrap(vec->data[i]);
-        return vptr(nv);
-    }
+    if (vis_pair(v) || vis_vector(v)) return unwrap_raw(v, memo);
     return v;
 }
 
@@ -1196,29 +1276,66 @@ static ScopeSet *prune_set(ScopeSet *set) {
 }
 
 /* A template constant, unwrapped (ex_unwrap), each identifier without the
- * binding scopes of the transformer's own code. */
-val_t ex_prune(val_t v) {
+ * binding scopes of the transformer's own code. memo: each pair and
+ * vector's result, so shared data is walked once and stays shared, and a
+ * part with nothing to prune is itself (#1002). */
+static val_t prune_rec(val_t v, val_t memo) {
     check_c_stack_depth("syntax");
-    v = ex_unwrap(v);
     if (vis_stx(v)) {
         Stx *s = as_stx(v);
         ScopeSet *set = prune_set(s->scopes);
         return set == s->scopes ? v : mk(s->datum, set, s->src, NULL, false);
     }
+    if (!vis_pair(v) && !vis_vector(v)) return v;
+    val_t done = hash_ref(memo, v, V_VOID);
+    if (done != V_VOID) return done;
+    hash_set(memo, v, v);   /* a cycle back here: as it is */
+    val_t r = v;
     if (vis_pair(v)) {
-        if (!has_stx_any(v)) return v;
+        /* the spine walked in a loop, each cell's car through prune_rec */
         Out o = { V_NIL };
-        for (; vis_pair(v); v = vcdr(v)) out_add(&o, ex_prune(vcar(v)), pair_src(v));
-        return out_done(&o, ex_prune(v));
-    }
-    if (vis_vector(v) && has_stx_any(v)) {
+        bool changed = false;
+        val_t p = v, cells = V_NIL;
+        for (; vis_pair(p); p = vcdr(p)) {
+            if (p != v && hash_has(memo, p)) break;   /* shared or circular tail */
+            if (p != v) hash_set(memo, p, p);
+            val_t a = prune_rec(vcar(p), memo);
+            if (a != vcar(p)) changed = true;
+            out_add(&o, a, pair_src(p));
+            cells = scm_cons(p, cells);   /* reversed */
+        }
+        val_t tail = vis_pair(p) ? hash_ref(memo, p, p) : prune_rec(p, memo);
+        if (tail != p) changed = true;
+        if (changed) {
+            r = out_done(&o, tail);
+            /* each cell's own result, for a path that reaches it later */
+            val_t fwd = V_NIL;
+            for (val_t c = cells; vis_pair(c); c = vcdr(c)) fwd = scm_cons(vcar(c), fwd);
+            val_t q = r;
+            for (val_t c = fwd; vis_pair(c) && vis_pair(q); c = vcdr(c), q = vcdr(q)) hash_set(memo, vcar(c), q);
+        }
+    } else {
         Vector *vec = as_vec(v);
-        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
-        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = ex_prune(vec->data[i]);
-        return vptr(nv);
+        Vector *nv = NULL;
+        for (uint32_t i = 0; i < vec->len; i++) {
+            val_t e = prune_rec(vec->data[i], memo);
+            if (e != vec->data[i] && !nv) {
+                nv = CURRY_NEW_FLEX(Vector, vec->len);
+                nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
+                for (uint32_t k = 0; k < vec->len; k++) nv->data[k] = vec->data[k];
+            }
+            if (nv) gc_wb_slot(&nv->data[i], e);
+        }
+        if (nv) r = vptr(nv);
     }
-    return v;
+    hash_set(memo, v, r);
+    return r;
+}
+
+val_t ex_prune(val_t v) {
+    v = ex_unwrap(v);
+    if (!vis_pair(v) && !vis_vector(v)) return prune_rec(v, V_FALSE);
+    return prune_rec(v, hash_make(SET_CMP_EQ));
 }
 
 /* The expansion of v, a use of the macro mb. owner: the body whose
