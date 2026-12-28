@@ -663,6 +663,16 @@
 (check "a macro reached through an Akkadian alias, frame of 250"
        (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
 
+;; Re-review of d1137b2a: a global macro named like a core keyword is not
+;; used for it (the keyword wins), so the bound must not expand it either.
+(define-syntax define-values (syntax-rules () ((_ . r) 'nothing)))
+(check "define-values beside a global macro of that name, frame of 240"
+       (guard (e (#t 'error))
+         (in-frame 240 '((let () (define-values (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18 b19 b20)
+                                   (values 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20))
+                             (list b1 b20)))))
+       '(1 20))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

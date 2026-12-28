@@ -1595,9 +1595,9 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
  * nothing, and the prescan and the real compile expand the same form to
  * the same shape. A use of any other macro, an expansion that raises, more
  * than LB_MAX_EXPANSIONS expansions, or a define-syntax at body level make
- * the body "does not fit". A head is a macro if it or its English name
- * (lang_translate) is one, as in prescan_macroexpand_defines. Shadowing
- * only makes the bound larger. The count saturates at MAX_LOCALS; a node
+ * the body "does not fit". A head is a macro use when compile() or the
+ * prescan would take it for one (see lb_body); a definition keyword counts
+ * even when a local binding hides it, which only makes the bound larger. The count saturates at MAX_LOCALS; a node
  * budget and a depth limit end the walk with "does not fit". */
 #define LB_MAX_EXPANSIONS 64
 typedef struct { Compiler *c; long budget; int n; int expansions; } LocalsBound;
@@ -1657,26 +1657,33 @@ static void lb_body(LocalsBound *lb, val_t body, int depth) {
         if (!lb_spend(lb, depth)) return;
         val_t f = vcar(body);
         if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
-        /* A macro use, of a global or a local macro, even one named like
-         * a keyword, may expand to any number of definitions (recursion,
-         * one macro through another): it does not fit. Nor does a body
-         * that defines a macro. Only the old expander leaves these to the
-         * compiler. */
-        val_t t;
+        /* A macro use when compile() takes it for one (classify_head: a
+         * core keyword wins over a global macro of the same name, unless a
+         * local binding hides the keyword). The prescan expands a few more:
+         * any head but a definition keyword whose English name is a macro
+         * (prescan_macroexpand_defines), and reserves slots for what that
+         * expansion defines. Then both are counted: the expansion, and the
+         * form as the keyword it is. */
+        val_t t = V_FALSE;
+        bool  sh = keyword_shadowed(lb->c, f);
         val_t h = lang_translate(vcar(f));
-        if (resolve_macro(lb->c, vcar(f), &t) || resolve_macro(lb->c, h, &t)) {
+        bool  def_kw = h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
+                       h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
+                       h == S_DEFINE_ALGEBRA;
+        bool  as_macro = classify_head(lb->c, sh ? vcar(f) : h, vcdr(f), sh, &t) == SF_MACRO;
+        bool  prescan_only = !as_macro && !sh && !def_kw && h != S_DEFINE_SYNTAX &&
+                             resolve_macro(lb->c, h, &t);
+        if (as_macro || prescan_only) {
             val_t out;
             if (!lb_expand(lb, t, f, &out)) { lb->n = MAX_LOCALS; return; }
             lb_body(lb, scm_cons(out, V_NIL), depth + 1);
             if (lb->n >= MAX_LOCALS) return;
-            continue;
+            if (as_macro) continue;
         }
         if (h == S_DEFINE_SYNTAX) { lb->n = MAX_LOCALS; return; }
         if (h == S_BEGIN) {
             lb_body(lb, vcdr(f), depth + 1);
-        } else if (h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
-                   h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
-                   h == S_DEFINE_ALGEBRA) {
+        } else if (def_kw) {
             lb_count_all(lb, f, depth + 1);
         }
     }
