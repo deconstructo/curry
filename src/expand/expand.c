@@ -1759,6 +1759,11 @@ static bool has_qq_marker(val_t x, val_t memo) {
     return hash_ref(memo, x, V_FALSE) == V_TRUE;
 }
 
+/* unquote, unquote-splicing and quasiquote inside a template go by name,
+ * bound or not, as the compiler (which gets the template) and the old
+ * expander take them: (let ((unquote 5)) `(a ,unquote)) is (a 5) (#1008). */
+static bool qq_kw(val_t v, val_t sym) { return is_id(v) && id_sym(v) == sym; }
+
 static val_t qq(val_t v, int depth, val_t memo) {
     check_c_stack_depth("expand");
     Stx *s = as_stx(v);
@@ -1776,12 +1781,12 @@ static val_t qq(val_t v, int depth, val_t memo) {
     val_t tail, items = stx_list(v, &tail);
     val_t h = vcar(items);
     if (vis_nil(tail) && list_len(items) == 2) {
-        if (is_named(h, S_UNQUOTE) || is_named(h, S_UNQUOTE_SPLICING)) {
+        if (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING)) {
             val_t arg = nth(items, 1);
             val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
             return scm_cons_src(id_sym(h), scm_cons(a, V_NIL), s->src);
         }
-        if (is_named(h, S_QUASIQUOTE))
+        if (qq_kw(h, S_QUASIQUOTE))
             return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1, memo), V_NIL), s->src);
     }
     Out o = { V_NIL };
@@ -1789,7 +1794,7 @@ static val_t qq(val_t v, int depth, val_t memo) {
     for (val_t p = items; vis_pair(p); p = vcdr(p)) {
         /* (a . ,b) reads as (a unquote b) */
         if (vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) &&
-            (is_named(vcar(p), S_UNQUOTE) || is_named(vcar(p), S_UNQUOTE_SPLICING)) && p != items) {
+            (qq_kw(vcar(p), S_UNQUOTE) || qq_kw(vcar(p), S_UNQUOTE_SPLICING)) && p != items) {
             val_t arg = vcar(vcdr(p));
             val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
             t = scm_cons(id_sym(vcar(p)), scm_cons(a, V_NIL));
@@ -2228,6 +2233,12 @@ static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
             b->es = scm_cons(nth(items, 1), b->es);
             return tv;
         }
+        val_t a = qs_walk(nth(items, 1), level - 1, b);
+        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
+    }
+    /* #,@ above level 0 goes down a level as #, does (#1011); at level 0
+     * it splices, which the list walk below handles */
+    if (level > 0 && qs_form(items, tail, S_UNSYNTAX_SPLICING)) {
         val_t a = qs_walk(nth(items, 1), level - 1, b);
         return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
     }
