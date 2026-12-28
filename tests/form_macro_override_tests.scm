@@ -59,10 +59,10 @@
 (check "#1024: a library's own when, renamed away" (w3 #t 1) 'lib-own-when)
 (define-library (form-override user)
   (export g)
-  (import (scheme base) (rename (form-override renamed) (my-when when)))
-  (begin (define (g) (when #t 1))))
+  (import (scheme base) (rename (only (form-override renamed) my-when alues) (my-when when) (alues values)))
+  (begin (define (g) (list (when #t 1) (values 1 2)))))
 (import (form-override user))
-(check "#1024: a rename onto when in a library body" (g) 'lib-when)
+(check "#1024: renames onto when and values in a library body" (g) '(lib-when (lib-values 1 2)))
 
 (define-syntax case-lambda
   (syntax-rules () ((_ . c) (lambda args (list 'mine args)))))
