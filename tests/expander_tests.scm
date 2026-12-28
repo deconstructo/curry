@@ -534,6 +534,20 @@
                   (interaction-environment)))
            '(4 5)))
   '(252 253 254))
+;; let-syntax's body definitions, and an inlined known lambda's, land in
+;; the enclosing frame: counted (re-review of 2e-1).
+(define (in-frame n body)
+  ((eval `(lambda () ,@(upto n (lambda (i) (list 'define (sym "v" i) i))) ,@body)
+         (interaction-environment))))
+(check "let-syntax with definitions in a lambda call, frame of 254"
+       (in-frame 254 '(((lambda () (let-syntax () (define a 1) (define b 2) (define c 3) (list a b c))))))
+       '(1 2 3))
+(check "let-syntax with definitions in a let, frame of 254"
+       (in-frame 254 '((let () (let-syntax () (define a 1) (define b 2) (define c 3) (list a b c)))))
+       '(1 2 3))
+(check "a known lambda with define-values, frame of 252"
+       (in-frame 252 '((define g (lambda () (define-values (a b c d) (values 1 2 3 4)) a)) (g)))
+       1)
 (define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
 (check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
 (define-syntax swap-case

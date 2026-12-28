@@ -516,7 +516,8 @@ void ir_emit(Compiler *c, IRNode *n) {
             int slot = resolve_local(c, head);
             if (slot >= 0 && c->known[slot].valid &&
                 c->known[slot].argc == argc &&
-                c->local_count + argc < MAX_LOCALS &&
+                /* its body's definitions land in this frame too */
+                c->local_count + argc + body_locals_bound(c, c->known[slot].body) < MAX_LOCALS &&
                 /* Mutual/indirect recursion guard -- checked BEFORE
                  * claiming inline budget below, so a candidate rejected
                  * for this reason doesn't burn a unit of the shared

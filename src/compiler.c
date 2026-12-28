@@ -1592,6 +1592,9 @@ static int body_locals_walk(Compiler *c, val_t body, int depth) {
         val_t h = form_keyword(c, f);
         if (h == S_BEGIN) {
             n += body_locals_walk(c, vcdr(f), depth + 1);
+        } else if (h == S_LET_SYNTAX || h == S_LETREC_SYNTAX) {
+            /* compile_let_syntax reserves its body's definitions here */
+            if (vis_pair(vcdr(f))) n += body_locals_walk(c, vcdr(vcdr(f)), depth + 1);
         } else if (h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
                    h == S_DEFINE_ALGEBRA) {
             val_t stack = scm_cons(vcdr(f), V_NIL);
