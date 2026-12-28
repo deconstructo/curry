@@ -201,8 +201,8 @@ COMPILE_NOINLINE static void compile_define(Compiler *c, val_t args, int line) {
  * each with the same global/local dispatch an ordinary define uses.
  *
  * A bare symbol (`(define-values all expr)`) or a dotted tail
- * (`(define-values (a . rest) expr)`) goes through call-with-values
- * instead (#1010), below. */
+ * (`(define-values (a . rest) expr)`) first turns expr into one that
+ * gives the rest as one more value (#1010), below. */
 COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int line) {
     /* vcar/vcdr are unchecked casts (object.h) -- (define-values) with no
      * formals/expr at all makes `args` V_NIL, and vcar(V_NIL) dereferences
@@ -240,9 +240,10 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
     val_t rest = vars;
     for (int i = 0; i < count; i++) rest = vcdr(rest);
     if (!vis_nil(rest)) {
-        /* (a ... . r) or r (#1010), as R7RS's own definition of it: each
-         * name defined, then (call-with-values (lambda () expr)
-         * (lambda (t ... . tr) (set! a t) ... (set! r tr))). The
+        /* (a ... . r) or r (#1010): expr becomes
+         *   (call-with-values (lambda () expr) (lambda (t ... . tr) (values t ... tr)))
+         * and the names the proper list (a ... r), defined below as any
+         * other: expr is evaluated before any name is defined. The
          * temporaries are uninterned and the heads generated, so nothing
          * the program binds can capture or hide them. */
         if (!vis_symbol(rest))
@@ -250,31 +251,25 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
         for (val_t q = vars; vis_pair(q); q = vcdr(q))
             if (vcar(q) == rest)
                 scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(rest));
-        val_t sets = V_NIL, temps = V_NIL;
+        if (count >= 256)
+            scm_raise(V_FALSE, "define-values: too many formals (compiler limit: max 256)");
         val_t rt = sym_make_uninterned("r", 1);
         __atomic_fetch_or(&as_sym(rt)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
-        sets = scm_cons(kw_cons(S_SET, scm_cons(rest, scm_cons(rt, V_NIL))), sets);
-        temps = rt;
-        val_t names = V_NIL;
-        for (val_t q = vars; vis_pair(q); q = vcdr(q)) names = scm_cons(vcar(q), names);
-        for (val_t q = names; vis_pair(q); q = vcdr(q)) {   /* last name first */
+        val_t temps = rt, outs = scm_cons(rt, V_NIL), names = scm_cons(rest, V_NIL);
+        val_t rev_vars = V_NIL;
+        for (val_t q = vars; vis_pair(q); q = vcdr(q)) rev_vars = scm_cons(vcar(q), rev_vars);
+        for (val_t q = rev_vars; vis_pair(q); q = vcdr(q)) {   /* last name first */
             val_t t = sym_make_uninterned("t", 1);
             __atomic_fetch_or(&as_sym(t)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
             temps = scm_cons(t, temps);
-            sets = scm_cons(kw_cons(S_SET, scm_cons(vcar(q), scm_cons(t, V_NIL))), sets);
+            outs = scm_cons(t, outs);
+            names = scm_cons(vcar(q), names);
         }
-        for (val_t q = vars; vis_pair(q); q = vcdr(q)) {
-            emit(c, OP_VOID, line);
-            emit_define_store_novoid(c, vcar(q), line);
-        }
-        emit(c, OP_VOID, line);
-        emit_define_store_novoid(c, rest, line);
         val_t thunk = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(expr, V_NIL)));
-        val_t consumer = kw_cons(S_LAMBDA, scm_cons(temps, sets));
-        compile(c, kw_cons(S_CALL_WITH_VALUES, scm_cons(thunk, scm_cons(consumer, V_NIL))), false, line);
-        emit(c, OP_POP, line);
-        emit(c, OP_VOID, line);   /* define-values returns void, like define */
-        return;
+        val_t consumer = kw_cons(S_LAMBDA, scm_cons(temps, scm_cons(kw_cons(S_VALUES, outs), V_NIL)));
+        expr = kw_cons(S_CALL_WITH_VALUES, scm_cons(thunk, scm_cons(consumer, V_NIL)));
+        vars = names;
+        count++;
     }
 
     compile(c, expr, false, line);

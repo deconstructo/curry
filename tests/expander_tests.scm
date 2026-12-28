@@ -838,6 +838,9 @@
        (let () (define-values (p q . s) (values 1 2)) (list p q s)) '(1 2 ()))
 (check "define-values: rest formals with set! and lambda bound locally"
        (let ((set! 1) (lambda 2)) (define-values (u . v) (values 1 2)) (list u v set! lambda)) '(1 (2) 1 2))
+(define dv-a 1)
+(define-values (dv-a . dv-r) (values (+ dv-a 1) 0))
+(check "define-values: a rest form's expression runs before any name is defined" (list dv-a dv-r) '(2 (0)))
 (check "define-values: too few values for a rest formal"
        (raises? (lambda () (eval '(let () (define-values (a b . c) (values 1)) a) (interaction-environment)))) #t)
 ;; #1008: unquote inside quasiquote goes by name, bound or not
