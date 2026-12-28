@@ -15,7 +15,10 @@
 #     left pushed at return are refused;
 #   - a captured local that is slid over without OP_CLOSE_UP is refused, and
 #     the same function as compiled runs;
-#   - every truncation of the file is refused or runs, and none crashes.
+#   - every truncation of the file is refused or runs, and none crashes;
+#   - a -c -o write that fails part-way leaves the file it would replace,
+#     and no temporary file (#977); a successful one keeps that file's mode;
+#     a symlink at the output path is neither written through nor replaced.
 # "Refused" means a nonzero exit status below 128 (not killed by a signal).
 #
 # Popping below a live handler's saved stack is not refused by the loader: a
@@ -236,6 +239,26 @@ for ((n = 0; n < size; n++)); do
 done
 [ "$crashes" -eq 0 ] && ok "no truncation of the file crashes or hangs" \
                      || bad "$crashes truncations crashed or hung"
+
+# #977: the output is written beside its path and renamed over it when done.
+python3 -c "import sys; open(sys.argv[1],'w').write(\"(define d '\" + '('*11000 + 'x' + ')'*11000 + \")\\n\")" "$dir/deep.scm"
+mkdir -p "$dir/out"
+printf 'precious' > "$dir/out/keep.scc"; chmod 640 "$dir/out/keep.scc"
+"$CURRY" -c "$dir/deep.scm" -o "$dir/out/keep.scc" >/dev/null 2>&1
+[ "$(cat "$dir/out/keep.scc")" = "precious" ] && ok "a failed -c -o write leaves the file it would replace" \
+    || bad "a failed -c -o write leaves the file it would replace"
+[ "$(ls "$dir/out")" = "keep.scc" ] && ok "a failed write leaves no temporary file" \
+    || bad "a failed write leaves no temporary file (found: $(ls "$dir/out" | tr '\n' ' '))"
+printf '(display 42)\n' > "$dir/ok.scm"
+"$CURRY" -c "$dir/ok.scm" -o "$dir/out/keep.scc" >/dev/null 2>&1
+out="$("$CURRY" "$dir/out/keep.scc" 2>&1)"
+[ "$out" = "42" ] && ok "a successful write replaces the file" || bad "a successful write replaces the file (got: $out)"
+mode="$(python3 -c "import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))" "$dir/out/keep.scc")"
+[ "$mode" = "0o640" ] && ok "the replaced file keeps its mode" || bad "the replaced file keeps its mode (got $mode)"
+printf 't' > "$dir/out/target"; ln -s "$dir/out/target" "$dir/out/link.scc"
+"$CURRY" -c "$dir/ok.scm" -o "$dir/out/link.scc" >/dev/null 2>&1
+[ -L "$dir/out/link.scc" ] && [ "$(cat "$dir/out/target")" = "t" ] && ok "a symlink at the output path is left alone" \
+    || bad "a symlink at the output path is left alone"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
