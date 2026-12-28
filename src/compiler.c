@@ -1588,13 +1588,19 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
  * A definition counts every symbol in it, since it spells each name it
  * defines; a define-record-type twice its symbols plus three (a
  * constructor, a predicate, an accessor and a mutator per field, the
- * hidden descriptor), without being parsed. A macro use, or a
- * define-syntax, at body level makes the body "does not fit": what a use
- * expands to cannot be bounded from its text (only the old expander leaves
- * macro uses to the compiler). Shadowing only makes the bound larger. The
- * count saturates at MAX_LOCALS; a node budget and a depth limit end the
- * walk with "does not fit". */
-typedef struct { Compiler *c; long budget; int n; } LocalsBound;
+ * hidden descriptor), without being parsed. A body-level use of a
+ * syntax-rules macro is expanded and its expansion counted the same way
+ * (only the old expander leaves macro uses to the compiler): such a
+ * transformer has no side effects, so running it once more here changes
+ * nothing, and the prescan and the real compile expand the same form to
+ * the same shape. A use of any other macro, an expansion that raises, more
+ * than LB_MAX_EXPANSIONS expansions, or a define-syntax at body level make
+ * the body "does not fit". A head is a macro if it or its English name
+ * (lang_translate) is one, as in prescan_macroexpand_defines. Shadowing
+ * only makes the bound larger. The count saturates at MAX_LOCALS; a node
+ * budget and a depth limit end the walk with "does not fit". */
+#define LB_MAX_EXPANSIONS 64
+typedef struct { Compiler *c; long budget; int n; int expansions; } LocalsBound;
 
 static bool lb_spend(LocalsBound *lb, int depth) {
     if (--lb->budget < 0 || depth > 1000) { lb->n = MAX_LOCALS; return false; }
@@ -1624,6 +1630,28 @@ static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
     }
 }
 
+/* The expansion of the macro use f by the transformer t into *out, if t is
+ * a syntax-rules transformer, the expansion budget is not spent and the
+ * expansion does not raise. */
+static bool lb_expand(LocalsBound *lb, val_t t, val_t f, val_t *out) {
+    val_t lits, rules, ell;
+    if (!sr_transformer_data(t, &lits, &rules, &ell)) return false;
+    if (++lb->expansions > LB_MAX_EXPANSIONS) return false;
+    Compiler *c = lb->c;
+    ExnHandler h;
+    bool raised = false;
+    val_t expanded = V_FALSE;
+    val_t saved_sr_env = sr_get_current_env();
+    sr_set_current_env(c->chunk->target_env != V_VOID ? c->chunk->target_env : GLOBAL_ENV);
+    SCM_PROTECT(h,
+        expanded = sc_apply_transformer(t, f),
+        raised = true);
+    sr_set_current_env(saved_sr_env);
+    if (raised) return false;
+    *out = expanded;
+    return true;
+}
+
 static void lb_body(LocalsBound *lb, val_t body, int depth) {
     for (; vis_pair(body); body = vcdr(body)) {
         if (!lb_spend(lb, depth)) return;
@@ -1635,8 +1663,14 @@ static void lb_body(LocalsBound *lb, val_t body, int depth) {
          * that defines a macro. Only the old expander leaves these to the
          * compiler. */
         val_t t;
-        if (resolve_macro(lb->c, vcar(f), &t)) { lb->n = MAX_LOCALS; return; }
         val_t h = lang_translate(vcar(f));
+        if (resolve_macro(lb->c, vcar(f), &t) || resolve_macro(lb->c, h, &t)) {
+            val_t out;
+            if (!lb_expand(lb, t, f, &out)) { lb->n = MAX_LOCALS; return; }
+            lb_body(lb, scm_cons(out, V_NIL), depth + 1);
+            if (lb->n >= MAX_LOCALS) return;
+            continue;
+        }
         if (h == S_DEFINE_SYNTAX) { lb->n = MAX_LOCALS; return; }
         if (h == S_BEGIN) {
             lb_body(lb, vcdr(f), depth + 1);
@@ -1650,7 +1684,7 @@ static void lb_body(LocalsBound *lb, val_t body, int depth) {
 
 int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
-    LocalsBound lb = { c, 1L << 16, 0 };
+    LocalsBound lb = { c, 1L << 16, 0, 0 };
     lb_body(&lb, body, 0);
     return lb.n >= 0 && lb.n < MAX_LOCALS ? lb.n : MAX_LOCALS;
 }

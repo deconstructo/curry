@@ -623,6 +623,24 @@
 (check "a known lambda with define-values, frame of 252"
        (in-frame 252 '((define g (lambda () (define-values (a b c d) (values 1 2 3 4)) a)) (g)))
        1)
+;; Re-review of b2342370: a body-level syntax-rules use is expanded and
+;; counted, so such a let, and a let-syntax using its own macro, are still
+;; spliced with the old expander: no closure.
+(define (has-text? s sub)
+  (let ((n (string-length s)) (m (string-length sub)))
+    (let loop ((i 0))
+      (cond ((> (+ i m) n) #f) ((string=? (substring s i (+ i m)) sub) #t) (else (loop (+ i 1)))))))
+(define-syntax add1-m (syntax-rules () ((_ x) (+ x 1))))
+(define (spl-let n) (let ((y n)) (add1-m y)))
+(define (spl-ls n) (let-syntax ((a2 (syntax-rules () ((_ x) (+ x 2))))) (a2 n)))
+(check "a let whose body uses a macro is spliced"
+       (list (spl-let 1) (has-text? (disassemble spl-let) "CLOSURE")) '(2 #f))
+(check "a let-syntax using its own macro is spliced"
+       (list (spl-ls 1) (has-text? (disassemble spl-ls) "CLOSURE")) '(3 #f))
+(check "a let with a macro defining ten names, frame of 250"
+       (in-frame 250 '((let () (defs10-m) 7))) 7)
+(check "a let with a macro defining ten names, frame of 230"
+       (in-frame 230 '((let () (defs10-m) 7))) 7)
 (define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
 (check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
 (define-syntax swap-case
@@ -635,6 +653,15 @@
 (define (tail-guard n) (if (= n 0) 'done (let* ((m (- n 1))) (tail-guard m))))
 (check "tail calls in cond, case, when, let*"
        (list (tail-cond 200000) (tail-case 200000) (tail-when 200000) (tail-guard 200000)) '(done done done done))
+
+;; Re-review of b2342370: a program's own `when` used through its
+;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
+;; since it redefines `when`.
+(define-syntax when
+  (syntax-rules () ((_ c x) (begin (define t1 c) (define t2 c) (define t3 c) (define t4 c)
+                                   (define t5 c) (define t6 c) (define t7 c) (define t8 c) x))))
+(check "a macro reached through an Akkadian alias, frame of 250"
+       (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
