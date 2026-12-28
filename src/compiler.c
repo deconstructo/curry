@@ -1574,71 +1574,85 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     }
 }
 
-/* At least as many locals as the definitions written in body add to the
- * frame that its lambda is spliced into (see ir_emit's IR_CALL). Each form
- * is counted on its own (form_defined_names), so a name defined twice
- * counts twice, as prescan_body reserves a slot for each define-values
- * formal and record binding; a define-record-type adds its hidden
- * descriptor (compile_define_record_type); the CAS forms count every
- * symbol in them. Counting a form that is not a definition (a use of a
- * body macro named like a definer) only gives a higher bound. A macro use
- * that expands to definitions is not seen. */
-static int body_locals_walk(Compiler *c, val_t body, int depth) {
-    if (depth > 64) return MAX_LOCALS;
-    int n = 0;
-    for (; vis_pair(body) && n < MAX_LOCALS; body = vcdr(body)) {
-        val_t f = vcar(body);
-        if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
-        val_t h = form_keyword(c, f);
-        if (h == S_BEGIN) {
-            n += body_locals_walk(c, vcdr(f), depth + 1);
-        } else if (h == S_LET_SYNTAX || h == S_LETREC_SYNTAX) {
-            /* compile_let_syntax reserves its body's definitions here */
-            if (vis_pair(vcdr(f))) n += body_locals_walk(c, vcdr(vcdr(f)), depth + 1);
-        } else if (h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
-                   h == S_DEFINE_ALGEBRA) {
-            val_t stack = scm_cons(vcdr(f), V_NIL);
-            int budget = 4 * MAX_LOCALS;
-            while (vis_pair(stack) && n < MAX_LOCALS) {
-                if (budget-- == 0) return MAX_LOCALS;   /* too large to count */
-                val_t x = vcar(stack); stack = vcdr(stack);
-                if (vis_symbol(x)) n++;
-                else if (vis_pair(x)) stack = scm_cons(vcar(x), scm_cons(vcdr(x), stack));
-            }
-        } else {
-            val_t names = V_NIL;
-            int k = 0;
-            form_defined_names(c, f, &names, &k);
-            n += k + (h == S_DEFINE_RECORD_TYPE);
-        }
-    }
-    return n;
+/* An upper bound on the locals a body adds to the frame it is spliced
+ * into (a let, a literal lambda call, an inlined known lambda; see
+ * ir_emit's IR_CALL). Only some forms add locals here: definitions (also
+ * those of a let inside the body, which is spliced too), a let-syntax or
+ * letrec-syntax wherever it stands (compile_let_syntax reserves its body's
+ * definitions in this frame even inside an expression), and macro uses
+ * (old expander: a use may expand to either). Such a form, found anywhere
+ * in the body, vectors included, counts every symbol in it: each name it
+ * defines is spelled in it. A define-record-type also counts the names it
+ * defines without spelling them (R6RS) and its hidden descriptor. Other
+ * forms count nothing. The walk stops at MAX_LOCALS, and past a node
+ * budget or a depth (a quoted datum may be circular) it gives MAX_LOCALS:
+ * not spliced. Only a macro use that defines more names than it spells
+ * can still exceed the bound. */
+typedef struct { Compiler *c; long budget; int n; } LocalsBound;
+
+static bool lb_spend(LocalsBound *lb, int depth) {
+    if (--lb->budget < 0 || depth > 200) { lb->n = MAX_LOCALS; return false; }
+    return lb->n < MAX_LOCALS;
 }
 
-/* Whether x holds let-syntax or letrec-syntax outside quote. A quoted
- * datum may be circular, so quote is skipped and the walk has a node
- * budget: past it, or too deep, the answer is yes (do not splice). */
-static bool mentions_let_syntax(val_t x, long *budget, int depth) {
-    if (depth > 200) return true;
-    for (; vis_pair(x); x = vcdr(x)) {
-        if (--*budget < 0) return true;
-        val_t a = vcar(x);
-        if (a == S_LET_SYNTAX || a == S_LETREC_SYNTAX) return true;
-        if (a == S_QUOTE) return false;   /* (quote d): d is data */
-        if (vis_pair(a) && mentions_let_syntax(a, budget, depth + 1)) return true;
+/* Every symbol in x. */
+static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
+    for (;; x = vcdr(x)) {
+        if (!lb_spend(lb, depth)) return;
+        if (vis_symbol(x)) { lb->n++; return; }
+        if (vis_vector(x)) {
+            Vector *v = as_vec(x);
+            for (uint32_t i = 0; i < v->len; i++) lb_count_all(lb, v->data[i], depth + 1);
+            return;
+        }
+        if (!vis_pair(x)) return;
+        if (vcar(x) == S_DEFINE_RECORD_TYPE) {
+            val_t names = V_NIL;
+            int k = 0;
+            form_defined_names(lb->c, x, &names, &k);
+            lb->n += k + 1;
+        }
+        lb_count_all(lb, vcar(x), depth + 1);
     }
-    return x == S_LET_SYNTAX || x == S_LETREC_SYNTAX;
+}
+
+static bool lb_adds_locals(Compiler *c, val_t head) {
+    val_t h = lang_translate(head);
+    if (h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
+        h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
+        h == S_DEFINE_ALGEBRA || h == S_LET_SYNTAX || h == S_LETREC_SYNTAX)
+        return true;
+    val_t t;
+    return resolve_macro(c, head, &t);
+}
+
+/* x is an element of a body or of a form: a form that adds locals counts
+ * whole, any other is searched. */
+static void lb_search(LocalsBound *lb, val_t x, int depth) {
+    if (vis_vector(x)) {
+        Vector *v = as_vec(x);
+        for (uint32_t i = 0; i < v->len; i++) {
+            if (!lb_spend(lb, depth)) return;
+            lb_search(lb, v->data[i], depth + 1);
+        }
+        return;
+    }
+    if (!vis_pair(x)) return;
+    if (vis_symbol(vcar(x)) && lb_adds_locals(lb->c, vcar(x))) { lb_count_all(lb, x, depth); return; }
+    for (; vis_pair(x); x = vcdr(x)) {
+        if (!lb_spend(lb, depth)) return;
+        lb_search(lb, vcar(x), depth + 1);
+    }
 }
 
 int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
-    /* compile_let_syntax reserves its body's definitions in the frame it
-     * is compiled in, even inside an expression: the walk does not look
-     * there, so such a body is never counted as fitting. let-syntax is
-     * rare, and the new expander removes it before the compiler. */
-    long budget = 1L << 16;
-    if (mentions_let_syntax(body, &budget, 0)) return MAX_LOCALS;
-    return body_locals_walk(c, body, 0);
+    LocalsBound lb = { c, 1L << 16, 0 };
+    for (val_t p = body; vis_pair(p); p = vcdr(p)) {
+        if (!lb_spend(&lb, 0)) break;
+        lb_search(&lb, vcar(p), 1);
+    }
+    return lb.n < MAX_LOCALS ? lb.n : MAX_LOCALS;
 }
 
 void lambda_prescan(Compiler *c, val_t body, int line) {

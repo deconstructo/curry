@@ -548,6 +548,20 @@
 (check "let-syntax with definitions inside an expression of a lambda call, frame of 253"
        (in-frame 253 '(((lambda () (list (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
        '(10))
+(check "a parameter named quote before a let-syntax, frame of 253"
+       (in-frame 253 '(((lambda (quote) (list quote (let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))) 5)))
+       '(5 10))
+(check "let-syntax in a quasiquoted vector, frame of 253"
+       (in-frame 253 '(((lambda () `#(,(let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '#(10))
+(define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
+(define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
+(check "a macro expanding to let-syntax, frame of 253"
+       (in-frame 253 '(((lambda () (list (ls-wrap (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
+       '(10))
+(check "a macro expanding to a definition, frame of 253"
+       (in-frame 253 '(((lambda () (mydef a 1) (mydef b 2) (mydef c 3) (mydef d 4) (+ a b c d)))))
+       10)
 (check "a known lambda with define-values, frame of 252"
        (in-frame 252 '((define g (lambda () (define-values (a b c d) (values 1 2 3 4)) a)) (g)))
        1)
