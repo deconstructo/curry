@@ -816,8 +816,10 @@
          (written (macroexpand-1 '(mx-sw x y))) "(let ((tmp x)) (set! x y) (set! y tmp))")
   (check "macroexpand expands the head until it is no macro use"
          (written (macroexpand '(mx-twice q))) "(let ((tmp q)) (set! q q) (set! q tmp))")
-  (check "an introduced binder is not the symbol it prints as"
-         (eq? (car (car (cadr (macroexpand '(mx-sw x y))))) 'tmp) #f)
+  (check "an introduced binder whose name the user also uses is not the symbol it prints as"
+         (eq? (car (car (cadr (macroexpand '(mx-sw tmp y))))) 'tmp) #f)
+  (check "a binder whose name nothing else uses keeps its symbol"
+         (eq? (car (car (cadr (macroexpand '(mx-sw x y))))) 'tmp) #t)
   (check "eval of the expansion: the macro's binder does not capture the user's name"
          (mx-eval '(mx-uses-t mx-t)) 101)
   (check "macroexpand: named let" (mx-eval '(mx-named mx-t)) '(100 2 1 0))
@@ -855,6 +857,11 @@
 (define-syntax mx-nl (syntax-rules () ((_) (let lp ((lp 1)) lp))))
 (define-syntax mx-dv (syntax-rules () ((_ x) (let () (define-values (mx-t) (values 5)) (list mx-t x)))))
 (define-syntax mx-dot (syntax-rules () ((_) (let ((a 1) . b) a))))
+(define mx-x 'global-x)
+(define-syntax mx-locm (syntax-rules () ((_ v) (let ((v 1)) (define-syntax g (syntax-rules () ((_) v))) (g)))))
+(define-syntax mx-lets (syntax-rules () ((_ v) (let ((v 1)) (let-syntax ((g (syntax-rules () ((_) v)))) (g))))))
+(define-syntax mx-q (syntax-rules () ((_ a) 'a)))
+(define-syntax mx-dodot (syntax-rules () ((_) (do ((i 0) . j) (#t)))))
 (when new-expander?
   (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
   (check "macroexpand: a user binder named if" (mx-same (mx-ubif if)) #t)
@@ -866,6 +873,11 @@
   (check "macroexpand: an unquote in a dotted tail" (mx-same (mx-dq mx-t)) #t)
   (check "macroexpand: a named let's var named as the let" (mx-same (mx-nl)) #t)
   (check "macroexpand: define-values in a body" (mx-same (mx-dv mx-t)) #t)
+  (check "macroexpand: a user binder seen only by a local macro's template" (mx-same (mx-locm mx-x)) #t)
+  (check "macroexpand: a user binder seen only by let-syntax's template" (mx-same (mx-lets mx-x)) #t)
+  (check "macroexpand: a user binder a macro use in the output quotes" (mx-same (mx-let1 y 1 (eq? (mx-q y) 'y))) #t)
+  (check "macroexpand: a do with a dotted bindings list stays as written"
+         (written (macroexpand '(mx-dodot))) "(do ((i 0) . j) (#t))")
   (check "macroexpand: a dotted bindings list stays as written"
          (written (macroexpand '(mx-dot))) "(let ((a 1) . b) a)"))
 (check "macroexpand: no macro use is returned as it is"

@@ -2888,7 +2888,9 @@ val_t expand_toplevel(val_t f) {
 /* env: the bindings in scope, newest first, ((id . sym) ...); by: the
  * same entries chained by name (symbol -> list of entries), so a lookup
  * walks only the bindings of its own name. */
-typedef struct { val_t env, by; Scope *use; } Md;   /* use: the use-site scope */
+/* clash: the names that appear with more than one scope set in the output
+ * (symbol -> #t); seen: each name's first scope set (symbol -> cptr). */
+typedef struct { val_t env, by; Scope *use; val_t clash, seen; } Md;   /* use: the use-site scope */
 
 static val_t md_expr(Md *m, val_t v);
 static val_t md_map(Md *m, val_t items, val_t tail, val_t (*f)(Md *, val_t));
@@ -2903,10 +2905,14 @@ static val_t md_lookup(Md *m, val_t id) {
     return V_FALSE;
 }
 
-/* id bound here: a fresh symbol printing as its name, whoever wrote it, so
- * neither the macro's binder nor the user's captures the other's names. */
+/* id bound here. A name the output holds with two scope sets could capture
+ * or be captured as plain data, so its binder (the macro's or the user's)
+ * gets a fresh symbol printing as the name. Any other binder keeps its
+ * name, so the places this walk leaves as written (a local macro's
+ * template, a macro use's operands) still refer to it. */
 static val_t md_bind(Md *m, val_t id) {
-    val_t sym = fresh_local(sym_cstr(id_sym(id)));
+    val_t sym = id_sym(id);
+    if (hash_has(m->clash, sym)) sym = fresh_local(sym_cstr(sym));
     val_t e = scm_cons(id, sym);
     m->env = scm_cons(e, m->env);
     hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
@@ -3053,7 +3059,7 @@ static val_t md_qq(Md *m, val_t v, int depth) {
         for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
         val_t keep = vptr(nv);
         for (uint32_t i = 0; i < vec->len; i++)
-            nv->data[i] = md_qq(m, child(vec->data[i], as_stx(v), src_of(v)), depth);
+            gc_wb_slot(&nv->data[i], md_qq(m, child(vec->data[i], as_stx(v), src_of(v)), depth));
         return keep;
     }
     if (!is_list_stx(v)) return vis_stx(v) ? strip(v) : v;
@@ -3075,6 +3081,34 @@ static val_t md_qq(Md *m, val_t v, int depth) {
         out_stx(&o, md_qq(m, x, depth), x);
     }
     return out_done(&o, vis_nil(t) ? V_NIL : md_qq(m, t, depth));
+}
+
+/* Notes in m->clash each name that appears with two scope sets anywhere
+ * in v (quoted data too). memo: the syntax objects walked, so shared
+ * structure is walked once. */
+static void md_clashes(Md *m, val_t v, val_t memo) {
+    check_c_stack_depth("macroexpand");
+    if (!vis_stx(v)) return;
+    if (is_id(v)) {
+        val_t sym = id_sym(v);
+        const ScopeSet *set = as_stx(v)->scopes;
+        val_t first = hash_ref(m->seen, sym, V_FALSE);
+        if (first == V_FALSE) hash_set(m->seen, sym, v);
+        else if (!sset_equal(as_stx(first)->scopes, set)) hash_set(m->clash, sym, V_TRUE);
+        return;
+    }
+    val_t d = as_stx(v)->datum;
+    if (vis_vector(d)) {
+        Vector *vec = as_vec(d);
+        for (uint32_t i = 0; i < vec->len; i++) md_clashes(m, child(vec->data[i], as_stx(v), src_of(v)), memo);
+        return;
+    }
+    if (!vis_pair(d)) return;
+    if (hash_has(memo, d)) return;
+    hash_set(memo, d, V_TRUE);
+    val_t t, items = stx_list(v, &t);
+    for (val_t p = items; vis_pair(p); p = vcdr(p)) md_clashes(m, vcar(p), memo);
+    md_clashes(m, t, memo);
 }
 
 static val_t md_expr(Md *m, val_t v) {
@@ -3130,6 +3164,11 @@ static val_t md_expr(Md *m, val_t v) {
     case K_DO: {   /* (do ((var init step) ...) (test res ...) body ...) */
         if (n < 3 || !is_list_stx(nth(items, 1))) return strip(v);
         val_t bt, bi = stx_list(nth(items, 1), &bt);
+        if (!vis_nil(bt)) return strip(v);   /* a dotted list: as written */
+        for (val_t p = bi; vis_pair(p); p = vcdr(p)) {
+            val_t ct;
+            if (is_list_stx(vcar(p))) { stx_list(vcar(p), &ct); if (!vis_nil(ct)) return strip(v); }
+        }
         Out inits = { V_NIL };
         for (val_t p = bi; vis_pair(p); p = vcdr(p)) {   /* inits first, outside */
             val_t ct, ci = is_list_stx(vcar(p)) ? stx_list(vcar(p), &ct) : V_NIL;
@@ -3212,12 +3251,13 @@ val_t expand_macroexpand_1(val_t form, bool *expanded) {
     if (!mb) return form;
     uint64_t lo = g_prune_lo;
     g_prune_lo = scope_next_id();
-    Md m = { V_NIL, hash_make(SET_CMP_EQ), NULL };
+    Md m = { V_NIL, hash_make(SET_CMP_EQ), NULL, hash_make(SET_CMP_EQ), hash_make(SET_CMP_EQ) };
     val_t out = V_VOID;
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, {
         out = expand_use_in(v, mb, NULL, &m.use, false);
+        md_clashes(&m, out, hash_make(SET_CMP_EQ));
         out = md_expr(&m, out);
     }, raised = true);
     g_prune_lo = lo;
