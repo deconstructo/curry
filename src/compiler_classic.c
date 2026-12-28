@@ -2587,6 +2587,7 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_GUARD_CALL_CC) return SF_GUARD_CALL_CC;
     if (head == S_RECEIVE && vis_pair(args) && vis_pair(vcdr(args)))
         return SF_RECEIVE;
+    if (head == S_CASE_LAMBDA) return SF_CASE_LAMBDA;
     if (head == S_DEFINE_RECORD_TYPE) return SF_DEFINE_RECORD_TYPE;
     if (head == S_DEFINE_SYNTAX) return SF_DEFINE_SYNTAX;
     if (head == S_LET_SYNTAX || head == S_LETREC_SYNTAX) return SF_LET_SYNTAX;
@@ -2968,6 +2969,17 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     case SF_RECEIVE:
         compile_receive(c, args, tail, line);
         return;
+
+    /* (case-lambda (formals body ...) ...): the lambda that picks a clause
+     * by the number of arguments, as the new expander lowers it
+     * (derived.c), from the form as written (the old expander's). */
+    case SF_CASE_LAMBDA: {
+        val_t low = dv_lower(S_CASE_LAMBDA, args, (uint32_t)line);
+        if (low == V_FALSE)
+            scm_raise(V_FALSE, "case-lambda: each clause must be (formals body ...)");
+        compile(c, low, tail, line);
+        return;
+    }
 
     case SF_DEFINE_RECORD_TYPE:
         compile_define_record_type(c, args, line);

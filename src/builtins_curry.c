@@ -1475,6 +1475,28 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 
+/* (%case-lambda-pick args arities): the index of the first clause of a
+ * case-lambda that takes as many arguments as the list args holds (the
+ * lowering in expand/derived.c). An arity is n for exactly n, -(n+1) for
+ * n or more. */
+static val_t prim_case_lambda_pick(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    intptr_t n = 0;
+    val_t a = av[0];
+    for (; vis_pair(a); a = vcdr(a)) n++;
+    if (!vis_nil(a)) scm_raise(V_FALSE, "case-lambda: the arguments are not a list");
+    if (!vis_vector(av[1])) scm_raise(V_FALSE, "case-lambda: the arities are not a vector");
+    Vector *spec = as_vec(av[1]);
+    for (uint32_t i = 0; i < spec->len; i++) {
+        val_t e = spec->data[i];
+        if (!vis_fixnum(e)) continue;
+        intptr_t k = vunfix(e);
+        if (k >= 0 ? n == k : n >= -k - 1) return vfix((intptr_t)i);
+    }
+    scm_raise_irritants(EC_WRONG_NUMBER_OF_ARGUMENTS, scm_cons(vfix(n), V_NIL),
+                        "case-lambda: no clause takes %ld argument%s", (long)n, n == 1 ? "" : "s");
+}
+
 /* #987: the tokens of the procedural top-level define-syntax forms this
  * process compiled whose code has not run yet. The compiler defined each
  * macro already, so the code's own definition is skipped once. */
@@ -3728,6 +3750,7 @@ void builtins_curry_register(val_t env) {
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
     DEF("%define-syntax-in!", prim_define_syntax_in, 3, 3);
     DEF("%syntax-not-compiled-here?", prim_syntax_not_compiled_here, 1, 1);
+    DEF("%case-lambda-pick",   prim_case_lambda_pick,   2, 2);
     DEF("%define-global!",      prim_define_global_bang,    2, 2);
 
     /* Parallel map / reduce */

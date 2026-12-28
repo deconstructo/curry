@@ -536,7 +536,7 @@ static bool form_name_overridable(val_t name) {
     return name == S_WHEN || name == S_UNLESS || name == S_DELAY ||
            name == S_DELAY_FORCE || name == S_VALUES || name == S_APPLY ||
            name == S_CALL_WITH_VALUES || name == S_PARAMETERIZE ||
-           name == S_GUARD || name == S_RECEIVE ||
+           name == S_GUARD || name == S_RECEIVE || name == S_CASE_LAMBDA ||
            name == S_WITH_EXCEPTION_HANDLER || name == S_SYMBOLIC ||
            name == S_WITH_ASSUMPTIONS || name == S_DEFINE_RULE ||
            name == S_DEFINE_RULESET || name == S_DEFINE_ALGEBRA ||

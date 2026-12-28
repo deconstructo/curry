@@ -71,6 +71,7 @@ AKK_SF("and",             "u",                 "𒌋")     /* U = the conjunctio
 AKK_SF("or",              "lū",                "𒇻")     /* LU */
 AKK_SF("cond",            "šumma-ribûm",       "𒋗")     /* ŠU = hand/choice */
 AKK_SF("case",            "ana",               "𒀀𒈾")   /* A.NA = for/to */
+AKK_SF("case-lambda",     "epēšum-minûtim",    "𒇽𒀀𒈾") /* LU2.A.NA = lambda + case: making, by count */
 AKK_SF("when",            "inūma",             "𒌑")     /* UD = time/when! */
 AKK_SF("unless",          "lā-inūma",          "𒉡𒌑")   /* NU.UD = not-when */
 AKK_SF("do",              "alākum",            "𒄿")     /* I = to go */

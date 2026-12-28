@@ -293,6 +293,7 @@ static const char *desugar_names[] = {
     "%parameterize", "%with-assumptions",
     "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
     "%syntax-not-compiled-here?",   /* #987: compile_define_syntax */
+    "%case-lambda-pick",            /* expand/derived.c: case-lambda */
     "%expander-transformer",   /* expand.c: a procedural macro's definition */
     "%delay-promise", "%delay-force-promise", "%raise",
     "%sc\x01" "env",   /* syntax_case.c's SC_ENV, read by every syntax-case expansion */
@@ -373,20 +374,13 @@ void modules_init(void) {
      * Everything lives in one flat namespace, so (scheme base), (scheme inexact),
      * (scheme write), etc. all expose the same bindings.
      *
-     * NOT "case-lambda": per R7RS, (scheme case-lambda) is its own real
-     * library, not part of the flat-namespace core (scheme base) exposes --
-     * it was listed here for a while regardless, which meant
-     * (import (scheme case-lambda)) silently SUCCEEDED while providing
-     * nothing (GLOBAL_ENV has no case-lambda binding), failing only later
-     * with a confusing unbound-variable error at the first actual use
-     * site instead of a clean "library not found" at import time. Real
-     * implementation lives at lib/curry/modules/scheme/case-lambda.sld,
-     * resolved the normal on-disk way now that it's no longer intercepted
-     * by this alias table first. */
+     * (scheme case-lambda) too: case-lambda is a core form (#866), though
+     * R7RS puts it in a library of its own. */
     static const char *scheme_libs[] = {
         "base", "char", "complex", "cxr",
         "eval", "file", "inexact", "lazy", "load",
         "process-context", "r5rs", "read", "repl", "time", "write",
+        "case-lambda",
         NULL
     };
     val_t scheme_sym = sym_intern_cstr("scheme");

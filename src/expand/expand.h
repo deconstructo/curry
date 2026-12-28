@@ -39,6 +39,10 @@ val_t expand_temporary(void);                      /* a fresh identifier */
 /* A transformer expression this expander already evaluated: its procedure,
  * once (the compiler's compile-time evaluation takes it). */
 bool   expand_take_transformer(val_t expr, val_t *out);
+/* A derived form (head . operands) as the core forms it means (derived.c),
+ * or V_FALSE if its operands are malformed. The compiler lowers
+ * case-lambda with it, so both expanders give the same code. */
+val_t dv_lower(val_t head, val_t ops, uint32_t src);
 /* Around one compile: the transformers it did not take are dropped, and a
  * macro procedure the expander was running is not taken as run by it. */
 typedef struct { size_t n; void *direct, *prev_unit, *unit; } ExpandMark;

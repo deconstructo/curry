@@ -462,6 +462,15 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
         return body_is_closed(c, body2, &inner, budget);
     }
 
+    if (head == S_CASE_LAMBDA) {   /* each clause as a lambda */
+        for (val_t p = vcdr(expr); vis_pair(p); p = vcdr(p)) {
+            if (!vis_pair(vcar(p))) return false;
+            BoundScope inner = { scope, collect_param_names(vcar(vcar(p))) };
+            if (!body_is_closed(c, vcdr(vcar(p)), &inner, budget)) return false;
+        }
+        return true;
+    }
+
     if (head == S_RECEIVE) {
         val_t formals  = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
         val_t rest2    = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;

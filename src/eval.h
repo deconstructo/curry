@@ -274,6 +274,7 @@ int        ctl_depth_noescape(void);   /* ctl_depth() without the call/cc escape
 /* Like scm_raise, but stamps a stable machine-legible symbol code (e.g.
  * 'wrong-type-argument) on the error object; see docs/reference/error-codes.md. */
 void scm_raise_code(val_t code, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
+void scm_raise_irritants(val_t code, val_t irritants, const char *fmt, ...) __attribute__((noreturn, format(printf, 3, 4)));
 
 /* VM operand-stack/frame/upvalue state — saved/restored across an ExnHandler
  * unwind the same way OP_PUSH_HANDLER already does for purely in-VM catches

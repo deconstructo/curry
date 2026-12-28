@@ -121,6 +121,7 @@ add_test(NAME call_cc_share COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME full_continuations_handlers
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/full_continuations_handlers_test.sh $<TARGET_FILE:curry>)
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
+add_test(NAME case_lambda_core COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/case_lambda_core_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
 add_test(NAME global_form_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_form_shadowing_tests.scm)
 add_test(NAME global_shadowing_cache

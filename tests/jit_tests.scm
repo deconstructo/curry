@@ -347,7 +347,9 @@
 ;;; The exact case that surfaced #111: (scheme case-lambda)'s own expansion
 ;;; leaves its internal %case-lambda-help helper call unexpanded in
 ;;; src_lambda, and case-lambda itself is a special form this JIT tier has
-;;; never implemented.
+;;; never implemented. case-lambda is now a core form (#866), lowered to a
+;;; lambda before this tier sees it; the test still covers the dispatch
+;;; when hot.
 (import (scheme case-lambda))
 (define jit-cl-count
   (case-lambda

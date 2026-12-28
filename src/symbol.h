@@ -67,6 +67,7 @@ extern val_t
     S_ELSE, S_ARROW, S_DOT, S_REST,
     /* actor primitives */
     S_SPAWN, S_SEND, S_RECEIVE, S_SELF, S_LINK, S_MONITOR,
+    S_CASE_LAMBDA,
     /* common identifiers */
     S_ERROR, S_FILE_ERROR, S_READ_ERROR,
     /* stable machine-legible error codes — docs/reference/error-codes.md */
