@@ -1562,6 +1562,25 @@ static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
     return ok ? 0 : -1;
 }
 
+/* The folder holding path belongs to us or to root. */
+static bool dir_is_ours(const char *path) {
+    const char *slash = strrchr(path, '/');
+    struct stat ds;
+    int r;
+    if (!slash) r = stat(".", &ds);
+    else if (slash == path) r = stat("/", &ds);
+    else {
+        size_t n = (size_t)(slash - path);
+        char *dir = malloc(n + 1);
+        if (!dir) return false;
+        memcpy(dir, path, n);
+        dir[n] = 0;
+        r = stat(dir, &ds);
+        free(dir);
+    }
+    return r == 0 && (ds.st_uid == geteuid() || ds.st_uid == 0);
+}
+
 /* The file written in place, as before #977: for a target that is not a
  * regular file, or where no file can be made beside it (a read-only
  * folder, a name too long for a temporary one). A regular file that fails
@@ -1637,6 +1656,11 @@ static int write_scc(const char *scc_path, uint64_t hash,
          * of ours there) */
         if (e == EACCES || e == EROFS || e == ENAMETOOLONG || e == EPERM) {
             if (existed && st.st_nlink > 1) { errno = EMLINK; return -1; }
+            /* An existing file in a folder owned by someone else is not
+             * written in place: its owner could link one of our files
+             * there and unlink it again between our open and fstat, and
+             * nothing in the opened file would show it. */
+            if (existed && !dir_is_ours(scc_path)) { errno = EACCES; return -1; }
             return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file);
         }
         return -1;
