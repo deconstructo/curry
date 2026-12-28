@@ -1574,20 +1574,24 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     }
 }
 
-/* Extra locals the definitions in body add besides their names: a
- * define-record-type's hidden descriptor (compile_define_record_type),
- * and, for the CAS forms, every symbol in them (a bound high enough). */
-static int body_extra_locals(Compiler *c, val_t body, int depth) {
-    int n = 0;
+/* At least as many locals as the definitions written in body add to the
+ * frame that its lambda is spliced into (see ir_emit's IR_CALL). Each form
+ * is counted on its own (form_defined_names), so a name defined twice
+ * counts twice, as prescan_body reserves a slot for each define-values
+ * formal and record binding; a define-record-type adds its hidden
+ * descriptor (compile_define_record_type); the CAS forms count every
+ * symbol in them. Counting a form that is not a definition (a use of a
+ * body macro named like a definer) only gives a higher bound. A macro use
+ * that expands to definitions is not seen. */
+static int body_locals_walk(Compiler *c, val_t body, int depth) {
     if (depth > 64) return MAX_LOCALS;
+    int n = 0;
     for (; vis_pair(body) && n < MAX_LOCALS; body = vcdr(body)) {
         val_t f = vcar(body);
         if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
         val_t h = form_keyword(c, f);
         if (h == S_BEGIN) {
-            n += body_extra_locals(c, vcdr(f), depth + 1);
-        } else if (h == S_DEFINE_RECORD_TYPE) {
-            n++;
+            n += body_locals_walk(c, vcdr(f), depth + 1);
         } else if (h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
                    h == S_DEFINE_ALGEBRA) {
             val_t stack = scm_cons(vcdr(f), V_NIL);
@@ -1598,21 +1602,19 @@ static int body_extra_locals(Compiler *c, val_t body, int depth) {
                 if (vis_symbol(x)) n++;
                 else if (vis_pair(x)) stack = scm_cons(vcar(x), scm_cons(vcdr(x), stack));
             }
+        } else {
+            val_t names = V_NIL;
+            int k = 0;
+            form_defined_names(c, f, &names, &k);
+            n += k + (h == S_DEFINE_RECORD_TYPE);
         }
     }
     return n;
 }
 
-/* At least as many locals as the definitions written in body add to the
- * frame that its lambda is spliced into (see ir_emit's IR_CALL). Counted
- * from the forms as written, as the prescan reads them: a macro use that
- * expands to definitions is not seen. */
 int body_locals_bound(Compiler *c, val_t body) {
     check_c_stack_depth("compile");
-    val_t names = V_NIL;
-    int count = 0;
-    literal_body_names(c, body, &names, &count, 0);
-    return count + body_extra_locals(c, body, 0);
+    return body_locals_walk(c, body, 0);
 }
 
 void lambda_prescan(Compiler *c, val_t body, int line) {

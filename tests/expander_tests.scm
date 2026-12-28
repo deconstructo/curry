@@ -524,6 +524,16 @@
                   (interaction-environment)))
            1))
   '(249 250 251 252 253))
+;; A name defined twice takes two slots: counted twice (re-review of 2e-1).
+(for-each
+  (lambda (n)
+    (check (list "define-values twice in a lambda call, frame of" n)
+           ((eval `(lambda ()
+                     ,@(upto n (lambda (i) (list 'define (sym "v" i) i)))
+                     ((lambda () (define-values (a b) (values 2 3)) (define-values (a b) (values 4 5)) (list a b))))
+                  (interaction-environment)))
+           '(4 5)))
+  '(252 253 254))
 (define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
 (check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
 (define-syntax swap-case
