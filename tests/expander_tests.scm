@@ -999,6 +999,50 @@
 ;; into them (R7RS 4.2.8). Both expanders give the same answers.
 (define qq-l '(1 2))
 (define qq-x 9)
+;; At the outermost level, an unquote of several operands inserts each,
+;; and an unquote-splicing of several splices each (R6RS 11.17): this is
+;; what the second stage of a nested ,,@ is. Only the first was kept, and
+;; in the new expander the rest were resolved at top level.
+(check "#1015: the second stage of `(a `(b ,,@l))"
+       (eval (cadr `(a `(b ,,@qq-l))) (environment '(scheme base))) '(b 1 2))
+(check "#1015: the second stage of ,@,@"
+       (eval (cadr `(a `(b ,@,@'('(7) '(8))))) (environment '(scheme base))) '(b 7 8))
+(define qq-y 'global)
+(check "#1015: every operand is in the template's scope"
+       (let ((qq-y 'local)) `(p (unquote qq-y 7))) '(p local 7))
+(check "#1015: several operands in a vector"
+       `#(a (unquote 1 2) (unquote-splicing '(3) '(4))) '#(a 1 2 3 4))
+(check "#1015: (unquote) inserts nothing"
+       `(a (unquote) b) '(a b))
+(check "#1015: several operands outside a list raise"
+       (guard (e (#t 'raised))
+         (eval '(let ((a 1) (b 2)) `(x unquote a b)) (environment '(scheme base))))
+       'raised)
+;; #1021: #,@ of a value that is not a list raises an error naming #,@ in
+;; both expanders (the old one dropped it; the new one blamed with-syntax).
+(define (qs-splice-error tmpl)
+  (guard (e ((error-object? e)
+             (and (string? (error-object-message e))
+                  (let loop ((i 0))
+                    (cond ((> (+ i 17) (string-length (error-object-message e))) 'other)
+                          ((string=? (substring (error-object-message e) i (+ i 17)) "unsyntax-splicing") 'raised)
+                          (else (loop (+ i 1)))))))
+            (#t 'other))
+    (eval `(let () (define-syntax qs-m (lambda (x) ,tmpl)) (qs-m)) (environment '(scheme base)))))
+(check "#1021: #,@ of a number" (qs-splice-error '(quasisyntax '(a (unsyntax-splicing 5)))) 'raised)
+(check "#1021: #,@ of an improper list"
+       (qs-splice-error '(quasisyntax '(a (unsyntax-splicing (syntax (1 . 2))) b))) 'raised)
+(check "#1021: #,@ of a number in a vector" (qs-splice-error '(quasisyntax '#(a (unsyntax-splicing 5)))) 'raised)
+(check "#1021: #,@ of a list of syntax still splices"
+       (syntax->datum #`(a #,@(list #'x #'y) c)) '(a x y c))
+;; #1022: a dotted #` tail is a quasisyntax, a level up.
+(define qs-sx 9)
+(check "#1022: (a . #`(b #,#,x))" (syntax->datum #`(a . #`(b #,#,qs-sx))) '(a quasisyntax (b (unsyntax 9))))
+(check "#1022: (a . #`(b #,x)) keeps the inner #,"
+       (syntax->datum #`(a . #`(b #,qs-sx))) '(a quasisyntax (b (unsyntax qs-sx))))
+(define qs-dl #'(1 2))
+(check "#1015: a dotted #,#,@ (b . #,#,@l)"
+       (syntax->datum #`(a #`(b . #,#,@qs-dl))) '(a (quasisyntax (b unsyntax 1 2))))
 (check "#1015: `(a `(b ,,@l))" `(a `(b ,,@qq-l)) '(a `(b (unquote 1 2))))
 (check "#1015: `(a `(b ,@,@l))" `(a `(b ,@,@qq-l)) '(a `(b (unquote-splicing 1 2))))
 (check "#1015: `(a `(b ,,l)) unchanged" `(a `(b ,,qq-l)) '(a `(b ,(1 2))))

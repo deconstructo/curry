@@ -1827,21 +1827,19 @@ static val_t qq(val_t v, int depth, val_t memo) {
     if (!vis_pair(s->datum)) return strip(v);
     val_t tail, items = stx_list(v, &tail);
     val_t h = vcar(items);
-    /* above the outermost level, (unquote x ...) with any number of
-     * operands: each goes down a level (the compiler splices a ,@ among
-     * them, #1015) */
-    if (vis_nil(tail) && depth > 1 && list_len(items) >= 2 &&
+    /* (unquote x ...) with one operand or more: at the outermost level each
+     * is expanded here (the compiler splices them, R6RS); above it each goes
+     * down a level, so that a ,@ among them splices (#1015). Only the first
+     * was expanded at the outermost level, and the rest went to the
+     * compiler as names, resolved at top level. */
+    if (vis_nil(tail) && list_len(items) >= 2 &&
         (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING))) {
         Out ao = { V_NIL };
-        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) out_stx(&ao, qq(vcar(p), depth - 1, memo), vcar(p));
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
+            out_stx(&ao, depth == 1 ? expand_expr(vcar(p)) : qq(vcar(p), depth - 1, memo), vcar(p));
         return scm_cons_src(id_sym(h), out_done(&ao, V_NIL), s->src);
     }
     if (vis_nil(tail) && list_len(items) == 2) {
-        if (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING)) {
-            val_t arg = nth(items, 1);
-            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
-            return scm_cons_src(id_sym(h), scm_cons(a, V_NIL), s->src);
-        }
         if (qq_kw(h, S_QUASIQUOTE))
             return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1, memo), V_NIL), s->src);
     }
@@ -2273,6 +2271,12 @@ static val_t qs_walk_items(val_t items, val_t tail, int level, QsBinds *b, bool 
     val_t nt = V_VOID;
     for (val_t p = items; vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
+        /* (a . #`e) reads as (a quasisyntax e): a level up (#1022) */
+        if (dotted && p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_QUASISYNTAX)) {
+            val_t e = vcar(vcdr(p));
+            nt = mk(list2(c, qs_walk(e, level + 1, b)), scopes, src, NULL, true);
+            break;
+        }
         /* (a . #,e) reads as (a unsyntax e) */
         if (dotted && p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_UNSYNTAX)) {
             val_t e = vcar(vcdr(p));
@@ -2281,8 +2285,11 @@ static val_t qs_walk_items(val_t items, val_t tail, int level, QsBinds *b, bool 
                 b->pats = scm_cons(nt, b->pats);
                 b->es = scm_cons(e, b->es);
             } else {
-                val_t a = qs_walk(e, level - 1, b);
-                nt = mk(list2(c, a), scopes, src, NULL, true);
+                /* its operand goes down a level as a list, so that a #,@
+                 * there splices, as in qs_walk_operands (#1015) */
+                val_t r = qs_walk_items(vcdr(p), V_NIL, level - 1, b, false, scopes, src);
+                if (r == V_VOID) r = vcdr(p);
+                nt = mk(scm_cons(c, r), scopes, src, NULL, true);
             }
             changed = true;
             break;
@@ -2293,7 +2300,10 @@ static val_t qs_walk_items(val_t items, val_t tail, int level, QsBinds *b, bool 
                 val_t tv = qs_temp();
                 val_t ell = mk(S_REST, g_top_set, src_of(c), NULL, false);
                 b->pats = scm_cons(mk(list2(tv, ell), g_top_set, src_of(c), NULL, true), b->pats);
-                b->es = scm_cons(nth(ci, 1), b->es);
+                /* checked a list, for an error that names #,@ (#1021) */
+                val_t chk = mk(list2(mk(sym_intern_cstr("%unsyntax-splicing-list"), g_top_set, src_of(c), NULL, false),
+                                     nth(ci, 1)), g_top_set, src_of(c), NULL, true);
+                b->es = scm_cons(chk, b->es);
                 out_stx(&o, tv, c);
                 out_stx(&o, ell, c);
                 changed = true;

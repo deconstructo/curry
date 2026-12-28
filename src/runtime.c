@@ -709,6 +709,26 @@ static bool qq_has_unquote(val_t form) {
     return false;
 }
 
+/* At depth 0, an element (unquote e ...) or (unquote-splicing e ...) of a
+ * list or vector, with other than one operand, onto acc, the rest's
+ * expansion: R6RS 11.17, each operand's value is an element (or each is
+ * spliced). Such forms come from a nested ,,@ (#1015): the second stage of
+ * `(a `(b ,,@l)) is `(b (unquote 1 2)), which is (b 1 2). V_VOID if elt
+ * is not one. One operand stays with the cases in expand_qq. */
+static bool qq_is_multi(val_t elt) {
+    if (!vis_pair(elt) || (vcar(elt) != S_UNQUOTE && vcar(elt) != S_UNQUOTE_SPLICING)) return false;
+    int n = scm_list_length(vcdr(elt));
+    return n >= 0 && n != 1;
+}
+static val_t qq_multi_element(val_t elt, val_t acc) {
+    if (!qq_is_multi(elt)) return V_VOID;
+    val_t ops = scm_reverse(vcdr(elt));
+    const char *f = vcar(elt) == S_UNQUOTE ? "%cons" : "%append";
+    for (; vis_pair(ops); ops = vcdr(ops))
+        acc = make_gen_pair(sym_intern_cstr(f), make_pair(vcar(ops), make_pair(acc, V_NIL)));
+    return acc;
+}
+
 val_t expand_qq(val_t form, val_t env, int depth) {
     check_c_stack_depth("quasiquote");
     /* A vector template (#539): expanded as the list of its elements, then
@@ -723,7 +743,10 @@ val_t expand_qq(val_t form, val_t env, int depth) {
         val_t acc = make_quote_form(make_pair(V_NIL, V_NIL));
         for (uint32_t i = v->len; i > 0; i--) {
             val_t e = v->data[i - 1];
-            if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
+            val_t m = depth == 0 ? qq_multi_element(e, acc) : V_VOID;
+            if (m != V_VOID) {
+                acc = m;
+            } else if (vis_pair(e) && vcar(e) == S_UNQUOTE_SPLICING && vis_pair(vcdr(e)) && depth == 0) {
                 acc = make_gen_pair(sym_intern_cstr("%append"),
                         make_pair(vcadr(e), make_pair(acc, V_NIL)));
             } else {
@@ -746,7 +769,11 @@ val_t expand_qq(val_t form, val_t env, int depth) {
      * one that is ,@ at depth 0 splices (#1015, R7RS 4.2.8):
      * `(a `(b ,,@l)) with l (1 2) is (a `(b (unquote 1 2))). */
     if (head == S_UNQUOTE && vis_pair(rest)) {
-        if (depth == 0) return vcar(rest);
+        if (depth == 0) {
+            if (!vis_nil(vcdr(rest)))
+                scm_raise(V_FALSE, "quasiquote: unquote with more than one operand outside a list");
+            return vcar(rest);
+        }
         return make_gen_pair(sym_intern_cstr("%cons"), make_pair(
             make_quote_form(make_pair(S_UNQUOTE, V_NIL)),
             make_pair(expand_qq(rest, env, depth-1), V_NIL)));
@@ -760,6 +787,8 @@ val_t expand_qq(val_t form, val_t env, int depth) {
     /* ,@ in the car splices at depth 0. At a deeper level it is kept as
      * (unquote-splicing <x one level down>), consed on like any other
      * element: R7RS `(a `(b ,@(c d))) is (a `(b ,@(c d))); it was spliced. */
+    if (depth == 0 && qq_is_multi(head))
+        return qq_multi_element(head, expand_qq(rest, env, depth));
     if (vis_pair(head) && vcar(head) == S_UNQUOTE_SPLICING && vis_pair(vcdr(head)) && depth == 0) {
         val_t tail_qq = expand_qq(rest, env, depth);
         return make_gen_pair(sym_intern_cstr("%append"),
