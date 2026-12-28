@@ -769,15 +769,6 @@
          (list (simplify (sym-expr 'rr-big 5)) (simplify (sym-expr 'rr-big 1))))
        '(big small))
 
-;; Re-review of b2342370: a program's own `when` used through its
-;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
-;; since it redefines `when`.
-(define-syntax when
-  (syntax-rules () ((_ c x) (begin (define t1 c) (define t2 c) (define t3 c) (define t4 c)
-                                   (define t5 c) (define t6 c) (define t7 c) (define t8 c) x))))
-(check "a macro reached through an Akkadian alias, frame of 250"
-       (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
-
 ;; Re-review of d1137b2a: a global macro named like a core keyword is not
 ;; used for it (the keyword wins), so the bound must not expand it either.
 (define-syntax define-values (syntax-rules () ((_ . r) 'nothing)))
@@ -992,6 +983,16 @@
 (check "macroexpand: no macro use is returned as it is"
        (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
        '((car x) 5 (if a b)))
+
+;; Re-review of b2342370: a program's own `when` used through its
+;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
+;; since it redefines `when`, and a program's own macro of a form's name
+;; is that macro from there on.
+(define-syntax when
+  (syntax-rules () ((_ c x) (begin (define t1 c) (define t2 c) (define t3 c) (define t4 c)
+                                   (define t5 c) (define t6 c) (define t7 c) (define t8 c) x))))
+(check "a macro reached through an Akkadian alias, frame of 250"
+       (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

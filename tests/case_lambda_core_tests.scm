@@ -64,6 +64,15 @@
        (guard (e (#t 'raised)) (eval '(case-lambda (x)) (interaction-environment)))
        'raised)
 
+(check "no clauses: a procedure no call fits"
+       (guard (e ((error-object? e) (error-object-irritants e))) ((case-lambda) 1 2))
+       '(2))
+(define circ (list 1))
+(set-cdr! circ circ)
+(check "the helper refuses a circular list"
+       (guard (e (#t 'raised)) (%case-lambda-pick circ '#(0)))
+       'raised)
+
 ;; A program's own case-lambda takes the name over, as for receive.
 (define (case-lambda . xs) (cons 'mine xs))
 (check "a program's own definition of the name" (case-lambda 1 2) '(mine 1 2))

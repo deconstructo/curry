@@ -379,7 +379,7 @@ static val_t guard(val_t ops) {
  * clause is just its lambda. The names are the core's, so a program that
  * defines length, = or error does not change what this means. */
 static val_t case_lambda(val_t ops) {
-    if (!vis_pair(ops) || !proper(ops)) return V_FALSE;
+    if (!proper(ops)) return V_FALSE;
     int n = len(ops);
     Vector *spec = CURRY_NEW_FLEX(Vector, (uint32_t)n);
     spec->hdr.type = T_VECTOR; spec->hdr.flags = 0; spec->len = (uint32_t)n;
@@ -393,18 +393,19 @@ static val_t case_lambda(val_t ops) {
         for (; vis_pair(f); f = vcdr(f), k++)
             if (!vis_symbol(vcar(f))) return V_FALSE;
         if (!vis_nil(f) && !vis_symbol(f)) return V_FALSE;
-        spec->data[i] = vfix(vis_nil(f) ? k : -(k + 1));
+        gc_wb_slot(&spec->data[i], vfix(vis_nil(f) ? k : -(k + 1)));
         lams = scm_cons(lambda(vcar(cl), vcdr(cl)), lams);
     }
     if (n == 1) return vcar(lams);
     val_t args = temp("args"), idx = temp("clause");
+    val_t pick = gen(sym_intern_cstr("%case-lambda-pick"), l2(args, quote(vptr(spec))));
+    if (n == 0) return lambda(args, l1(pick));   /* (case-lambda): no clause takes any call */
     val_t chain = V_VOID;
     i = n - 1;
     for (val_t p = lams; vis_pair(p); p = vcdr(p), i--) {   /* the last clause first */
         val_t arm = gen(S_APPLY, l2(vcar(p), args));
         chain = i == n - 1 ? arm : iff(gen(S_GUARD_EQ, l2(idx, vfix(i))), arm, chain);
     }
-    val_t pick = gen(sym_intern_cstr("%case-lambda-pick"), l2(args, quote(vptr(spec))));
     return lambda(args, l1(let1(idx, pick, l1(chain))));
 }
 

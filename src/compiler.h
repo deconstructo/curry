@@ -34,6 +34,7 @@ bool  compiler_global_macro_p(val_t name);       /* an old-expander macro (expan
 val_t compiler_deferred_raise(val_t exn);
 bool  compiler_form_hidden(val_t name);          /* #557, for expand.c */
 void  compiler_note_form_defined(val_t name);    /* #557, for expand.c */
+bool  compiler_form_overridable(val_t name);     /* #557, for expand.c */
 
 /* True once any (include ...) or (include-ci ...) was compiled in this process.
  * The .scc cache is keyed on the script's own text, so code that has another

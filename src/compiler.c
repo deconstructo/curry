@@ -501,7 +501,14 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
 val_t transformer_value(Compiler *c, val_t xfm) {
     val_t t;
     if (vis_symbol(xfm) && resolve_macro(c, xfm, &t)) return t;
-    return compile_time_eval(xfm);
+    t = compile_time_eval(xfm);
+    /* A name resolve_macro did not take, whose global value is a macro: a
+     * local variable hides that macro here. Evaluated without the locals,
+     * it gave the macro, which became a macro wrapped in another. */
+    if (vis_symbol(xfm) && vis_syntax(t))
+        scm_raise(V_FALSE, "define-syntax: %s is not a macro here (a local variable hides it)",
+                  sym_cstr(xfm));
+    return t;
 }
 
 /* Is name a macro of the old expander where the current form is compiled
@@ -634,6 +641,11 @@ bool compiler_form_hidden(val_t name) {
 }
 void compiler_note_form_defined(val_t name) {
     compiler_note_defined_name(g_compile_target_env, name);
+}
+/* Whether a top-level definition (define or define-syntax) of name hides
+ * the form of that name: for the new expander's define-syntax. */
+bool compiler_form_overridable(val_t name) {
+    return vis_symbol(name) && form_name_overridable(name);
 }
 
 /* Called as a top-level (define ...) is compiled, before its value, so the

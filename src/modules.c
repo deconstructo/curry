@@ -374,13 +374,13 @@ void modules_init(void) {
      * Everything lives in one flat namespace, so (scheme base), (scheme inexact),
      * (scheme write), etc. all expose the same bindings.
      *
-     * (scheme case-lambda) too: case-lambda is a core form (#866), though
-     * R7RS puts it in a library of its own. */
+     * Not (scheme case-lambda): case-lambda is a core form (#866), but the
+     * library (lib/curry/modules/scheme/case-lambda.sld) exports a macro of
+     * its own, so that an import can rename or prefix it. */
     static const char *scheme_libs[] = {
         "base", "char", "complex", "cxr",
         "eval", "file", "inexact", "lazy", "load",
         "process-context", "r5rs", "read", "repl", "time", "write",
-        "case-lambda",
         NULL
     };
     val_t scheme_sym = sym_intern_cstr("scheme");
@@ -906,7 +906,7 @@ static void note_body_definitions(val_t forms, val_t lib_env, int depth) {
         val_t form = vcar(f);
         if (!vis_pair(form)) continue;
         if (vcar(form) == S_BEGIN) { note_body_definitions(vcdr(form), lib_env, depth + 1); continue; }
-        if (vcar(form) != S_DEFINE || !vis_pair(vcdr(form))) continue;
+        if ((vcar(form) != S_DEFINE && vcar(form) != S_DEFINE_SYNTAX) || !vis_pair(vcdr(form))) continue;
         val_t target = vcar(vcdr(form));
         if (vis_pair(target)) target = vcar(target);
         compiler_note_defined_name(lib_env, target);

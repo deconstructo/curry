@@ -1090,8 +1090,29 @@ static val_t env_binding(val_t id) {
  * noted in this compile's scope, so that its uses are passed through. */
 static void bind_top_macro(val_t id, val_t spec) {
     val_t t = top_id(id_sym(id), as_stx(id)->src);
-    if (vis_fixnum(resolve(t))) return;
+    /* A form's name: the form, unless a definition may take the name over
+     * (#557: when, receive, case-lambda, ...). Then the name is hidden from
+     * here on, and a use finds the macro in the environment, by name. */
+    bool hide = false;
+    if (vis_fixnum(resolve(t))) {
+        if (!compiler_form_overridable(id_sym(id))) return;
+        compiler_note_form_defined(id_sym(id));
+        hide = true;
+    }
     val_t b = macro_of_spec(t, spec);
+    if (hide) {
+        if (!is_old_macro(b)) {
+            val_t tr = top_transformer(b, spec);
+            if (tr != V_FALSE) {
+                Syntax *syn = CURRY_NEW(Syntax);
+                syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+                syn->transformer = tr;
+                syn->xb = b;
+                env_define(target_env(), id_sym(id), vptr(syn));
+            }
+        }
+        return;   /* the core form stays bound in the top scope */
+    }
     if (is_old_macro(b)) {
         if (g_unit) scope_bind(id_sym(id), top_set(), b);
         return;

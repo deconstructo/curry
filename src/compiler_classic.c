@@ -743,6 +743,10 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
     sr_set_current_local_vars(saved_vars);
 
     if (c->scope_depth == 0) {
+        /* #557: a program's or library's own macro named like a form that a
+         * definition may take over (when, receive, case-lambda, ...) is
+         * that macro from here on, as a define of the name is a variable */
+        compiler_note_defined_name(c->chunk->target_env, name);
         /* Issue #257: this immediate definition exists only so a LATER
          * top-level form compiled in this same run (before this chunk's
          * own bytecode ever executes) can already see `name` as a macro
@@ -862,7 +866,7 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
  * behavior elsewhere) — this is a static namelist for a rename
  * decision, not construction-time visibility, so it doesn't need the
  * unsupported procedural-invocation case above. */
-COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line, bool rec) {
     require_min_args(args, 1, "let-syntax");  /* shared with letrec-syntax */
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -885,16 +889,23 @@ COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool ta
     val_t saved_vars = sr_get_current_local_vars();
     sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
 
+    /* letrec-syntax adds each macro before the next transformer is made,
+     * so an alias may name an earlier sibling. let-syntax makes them all
+     * first: an alias (z m) names the m outside, not a sibling m. */
     val_t b = bindings;
+    val_t made = V_NIL;
     ExnHandler ls_h;
     SCM_PROTECT(ls_h, {
         while (vis_pair(b)) {
             val_t bind = vcar(b);
             val_t name = vcar(bind);
             val_t xfm  = transformer_value(c, vcar(vcdr(bind)));
-            add_syntax_local(c, name, xfm);
+            if (rec) add_syntax_local(c, name, xfm);
+            else made = scm_cons(scm_cons(name, xfm), made);
             b = vcdr(b);
         }
+        for (made = scm_reverse(made); vis_pair(made); made = vcdr(made))
+            add_syntax_local(c, vcar(vcar(made)), vcdr(vcar(made)));
     }, { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
          scm_raise_val(ls_h.exn); });
     sr_set_current_local_macros(saved_locals);
@@ -3026,7 +3037,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
 
     case SF_LET_SYNTAX:
-        compile_let_syntax(c, args, tail, line);
+        compile_let_syntax(c, args, tail, line, head == S_LETREC_SYNTAX);
         return;
 
     case SF_SYMBOLIC:

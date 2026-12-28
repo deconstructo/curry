@@ -1456,6 +1456,10 @@ static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     if (av[2] != V_VOID && !vis_env(av[2]))
         scm_raise(V_FALSE, "define-syntax: not an environment");
     env_define(vis_env(av[2]) ? av[2] : GLOBAL_ENV, av[0], vptr(syn));
+    /* #557: a run from the .scc cache does not compile, so a macro named
+     * like a form hides the form as the code runs (OP_DEF_GLOBAL does the
+     * same for a define) */
+    compiler_note_defined_name(av[2], av[0]);
     return V_VOID;
 }
 
@@ -1473,6 +1477,7 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
     syn->transformer = macro_transformer_of(av[1]);
     env_define(av[2], av[0], vptr(syn));
+    compiler_note_defined_name(av[2], av[0]);   /* #557, as above */
     return V_VOID;
 }
 
@@ -1482,10 +1487,8 @@ static val_t prim_define_syntax_in(int ac, val_t *av, void *ud) {
  * n or more. */
 static val_t prim_case_lambda_pick(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    intptr_t n = 0;
-    val_t a = av[0];
-    for (; vis_pair(a); a = vcdr(a)) n++;
-    if (!vis_nil(a)) scm_raise(V_FALSE, "case-lambda: the arguments are not a list");
+    intptr_t n = scm_list_length(av[0]);   /* -1: improper or circular */
+    if (n < 0) scm_raise(V_FALSE, "case-lambda: the arguments are not a list");
     if (!vis_vector(av[1])) scm_raise(V_FALSE, "case-lambda: the arities are not a vector");
     Vector *spec = as_vec(av[1]);
     for (uint32_t i = 0; i < spec->len; i++) {

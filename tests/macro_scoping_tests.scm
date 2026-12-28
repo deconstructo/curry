@@ -343,7 +343,19 @@
 (check "#1017: a let-syntax alias of a let-syntax macro"
        (let-syntax ((h (syntax-rules () ((_ x) (- x 1))))) (let-syntax ((g h)) (g 10))) 9)
 (check "#1017: a body alias of a local procedural macro"
-       (let () (define-syntax h (lambda (stx) ''local-proc)) (define-syntax g h) (g)) 'local-proc)
+       (let () (define-syntax h (lambda (stx) ''local-proc)) (define-syntax g h) (g)) 'local-proc);; A let-syntax alias names the macro outside, not a sibling (the old
+;; expander added each binding before it made the next transformer).
+(define-syntax ls-m (syntax-rules () ((_) 'outer)))
+(check "#1017: a let-syntax alias is not a sibling's"
+       (let-syntax ((ls-m (syntax-rules () ((_) 'inner))) (ls-z ls-m)) (ls-z)) 'outer)
+(check "#1017: a letrec-syntax alias may name an earlier sibling"
+       (letrec-syntax ((lr-a (syntax-rules () ((_) 'a))) (lr-b lr-a)) (lr-b)) 'a)
+(check "#1017: an alias of a macro a local variable hides raises"
+       (guard (e (#t 'raised))
+         (eval '(let ((al-h (lambda (a) 'var))) (let-syntax ((s2 al-h)) (s2 1)))
+               (interaction-environment)))
+       'raised)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
