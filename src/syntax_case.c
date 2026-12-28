@@ -574,17 +574,23 @@ static bool qs_is_form(val_t t, val_t head) {
 
 static val_t qs_walk(val_t t, int level, QsState *st);
 
-static val_t qs_walk_list(val_t t, int level, QsState *st) {
+/* dotted: (a . #,b) reads as (a unsyntax b), a dotted unsyntax; not in a
+ * vector's items, which have no tail: #(a unsyntax e) is three items. It
+ * was read as dotted, and the vector made from the improper list had
+ * length -1. */
+static val_t qs_walk_list(val_t t, int level, QsState *st, bool dotted) {
     val_t out = V_NIL;
     bool first = true;
     while (vis_pair(t)) {
-        /* (a . #,b) reads as (a unsyntax b): the tail is itself an unsyntax. */
-        if (!first && (qs_is_form(t, S_UNSYNTAX) || qs_is_form(t, S_QUASISYNTAX))) break;
+        if (dotted && !first && (qs_is_form(t, S_UNSYNTAX) || qs_is_form(t, S_QUASISYNTAX))) break;
         first = false;
         val_t e = vcar(t);
         if (level == 1 && qs_is_form(e, S_UNSYNTAX_SPLICING)) {
             val_t ph = qs_fresh(st);
-            st->splices = scm_cons(sc_list(3, SC_CONS, sc_quote(ph), vcadr(e)), st->splices);
+            /* checked a list: a value that is not one was dropped (#1021) */
+            /* generated, so no local binding of the name hides it (#560) */
+            val_t chk = sc_gen_call(sym_intern_cstr("%unsyntax-splicing-list"), scm_cons(vcadr(e), V_NIL));
+            st->splices = scm_cons(sc_list(3, SC_CONS, sc_quote(ph), chk), st->splices);
             out = scm_cons(sr_default_ellipsis(), scm_cons(ph, out));
         } else {
             out = scm_cons(qs_walk(e, level, st), out);
@@ -605,20 +611,22 @@ static val_t qs_walk(val_t t, int level, QsState *st) {
             st->holes = scm_cons(sc_list(3, SC_CONS, sc_quote(ph), vcadr(t)), st->holes);
             return ph;
         }
-        return sc_list(2, S_UNSYNTAX, qs_walk(vcadr(t), level - 1, st));
+        return scm_cons(S_UNSYNTAX, qs_walk_list(vcdr(t), level - 1, st, false));
     }
     if (qs_is_form(t, S_QUASISYNTAX))
         return sc_list(2, S_QUASISYNTAX, qs_walk(vcadr(t), level + 1, st));
     /* #,@ above the outermost level goes down a level as #, does (#1011);
-     * at level 1 it splices, which qs_walk_list handles */
+     * at level 1 it splices, which qs_walk_list handles. The operands of
+     * either go down as a list, so that one that is #,@ there splices
+     * (#1015): #`(a #`(b #,#,@l)) with l (1 2) is (a #`(b #,1 2)). */
     if (level > 1 && qs_is_form(t, S_UNSYNTAX_SPLICING))
-        return sc_list(2, S_UNSYNTAX_SPLICING, qs_walk(vcadr(t), level - 1, st));
-    if (vis_pair(t)) return qs_walk_list(t, level, st);
+        return scm_cons(S_UNSYNTAX_SPLICING, qs_walk_list(vcdr(t), level - 1, st, false));
+    if (vis_pair(t)) return qs_walk_list(t, level, st, true);
     if (vis_vector(t)) {
         Vector *v = as_vec(t);
         val_t lst = V_NIL;
         for (int i = (int)v->len - 1; i >= 0; i--) lst = scm_cons(v->data[i], lst);
-        val_t walked = qs_walk_list(lst, level, st);
+        val_t walked = qs_walk_list(lst, level, st, false);
         int n = scm_list_length(walked);
         Vector *r = CURRY_NEW_FLEX(Vector, (uint32_t)n);
         r->hdr.type = T_VECTOR; r->hdr.flags = 0; r->len = (uint32_t)n;

@@ -1,4 +1,5 @@
 #include "expand/expand.h"
+#include "expand/scope.h"
 #include "builtins_internal.h"
 #include "compiler.h"
 #include "modules.h"
@@ -1434,8 +1435,31 @@ static val_t prim_ifourier(int ac, val_t *av, void *ud)
 
 /* ---- Definitions made by compiled code at run time ---- */
 
-/* (%define-syntax! name transformer env): what a compiled top-level define-syntax
- * runs when its bytecode executes (the compile-time definition came first). */
+/* (%unsyntax-splicing-list v): v, if it is a list as #,@ splices it (a list
+ * whose spine may be wrapped in syntax objects at any pair); else an error
+ * that names #,@ (#1021). The old expander dropped such a value, and the
+ * new one raised "with-syntax: a pattern does not match its value". */
+static val_t qs_next(val_t v) {
+    while (vis_stx(v)) v = as_stx(v)->datum;
+    return vis_pair(v) ? vcdr(v) : V_VOID;
+}
+static val_t prim_unsyntax_splicing_list(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    val_t fast = av[0], slow = av[0];
+    for (unsigned long n = 0;; n++) {
+        val_t f = fast;
+        while (vis_stx(f)) f = as_stx(f)->datum;
+        if (vis_nil(f)) return av[0];
+        if (!vis_pair(f)) break;
+        fast = vcdr(f);
+        if (n & 1) {
+            slow = qs_next(slow);
+            if (slow == fast) break;   /* circular */
+        }
+    }
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "unsyntax-splicing: #,@ needs a list, and its value is not one");
+}
+
 /* A transformer value as a define-syntax takes it: a macro (the value of an
  * alias's name, (define-syntax g h), as the compiled code evaluates it) is
  * its own transformer, not a macro wrapped in another (#1017). */
@@ -1443,6 +1467,8 @@ static val_t macro_transformer_of(val_t t) {
     return vis_syntax(t) ? as_syntax(t)->transformer : t;
 }
 
+/* (%define-syntax! name transformer env): what a compiled top-level define-syntax
+ * runs when its bytecode executes (the compile-time definition came first). */
 static val_t prim_define_syntax_bang(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
     if (!vis_symbol(av[0])) scm_raise(V_FALSE, "define-syntax: name must be a symbol");
@@ -3757,6 +3783,7 @@ void builtins_curry_register(val_t env) {
     DEF("quad-frac-diff",       prim_quad_frac_diff,        3, 4);
     DEF("quad-frac-int",        prim_quad_frac_int,         3, 4);
     DEF("%define-syntax!",      prim_define_syntax_bang,    3, 3);
+    DEF("%unsyntax-splicing-list", prim_unsyntax_splicing_list, 1, 1);
     DEF("%define-syntax-in!", prim_define_syntax_in, 3, 3);
     DEF("%syntax-not-compiled-here?", prim_syntax_not_compiled_here, 1, 1);
     DEF("%case-lambda-pick",   prim_case_lambda_pick,   2, 2);

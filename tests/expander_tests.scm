@@ -984,6 +984,107 @@
        (list (macroexpand '(car x)) (macroexpand 5) (macroexpand '(if a b)))
        '((car x) 5 (if a b)))
 
+;; ---- #1015, #1016: nested unquote-splicing; #,@ in a vector ---------------
+;; Above the outermost level, the operands of an unquote (or unsyntax) go
+;; down a level as a list, so one that is ,@ at the outermost level splices
+;; into them (R7RS 4.2.8). Both expanders give the same answers.
+(define qq-l '(1 2))
+(define qq-x 9)
+;; At the outermost level, an unquote of several operands inserts each,
+;; and an unquote-splicing of several splices each (R6RS 11.17): this is
+;; what the second stage of a nested ,,@ is. Only the first was kept, and
+;; in the new expander the rest were resolved at top level.
+(check "#1015: the second stage of `(a `(b ,,@l))"
+       (eval (cadr `(a `(b ,,@qq-l))) (environment '(scheme base))) '(b 1 2))
+(check "#1015: the second stage of ,@,@"
+       (eval (cadr `(a `(b ,@,@'('(7) '(8))))) (environment '(scheme base))) '(b 7 8))
+(define qq-y 'global)
+(check "#1015: every operand is in the template's scope"
+       (let ((qq-y 'local)) `(p (unquote qq-y 7))) '(p local 7))
+(check "#1015: several operands in a vector"
+       `#(a (unquote 1 2) (unquote-splicing '(3) '(4))) '#(a 1 2 3 4))
+(check "#1015: (unquote) inserts nothing"
+       `(a (unquote) b) '(a b))
+(check "#1015: several operands outside a list raise"
+       (guard (e (#t 'raised))
+         (eval '(let ((a 1) (b 2)) `(x unquote a b)) (environment '(scheme base))))
+       'raised)
+;; #1021: #,@ of a value that is not a list raises an error naming #,@ in
+;; both expanders (the old one dropped it; the new one blamed with-syntax).
+(define (qs-splice-error tmpl)
+  (guard (e ((error-object? e)
+             (and (string? (error-object-message e))
+                  (let loop ((i 0))
+                    (cond ((> (+ i 17) (string-length (error-object-message e))) 'other)
+                          ((string=? (substring (error-object-message e) i (+ i 17)) "unsyntax-splicing") 'raised)
+                          (else (loop (+ i 1)))))))
+            (#t 'other))
+    (eval `(let () (define-syntax qs-m (lambda (x) ,tmpl)) (qs-m)) (environment '(scheme base)))))
+(check "#1021: #,@ of a number" (qs-splice-error '(quasisyntax '(a (unsyntax-splicing 5)))) 'raised)
+(check "#1021: #,@ of an improper list"
+       (qs-splice-error '(quasisyntax '(a (unsyntax-splicing (syntax (1 . 2))) b))) 'raised)
+(check "#1021: #,@ of a number in a vector" (qs-splice-error '(quasisyntax '#(a (unsyntax-splicing 5)))) 'raised)
+(check "#1021: #,@ of a list of syntax still splices"
+       (syntax->datum #`(a #,@(list #'x #'y) c)) '(a x y c))
+;; #1022: a dotted #` tail is a quasisyntax, a level up.
+(define qs-sx 9)
+(check "#1022: (a . #`(b #,#,x))" (syntax->datum #`(a . #`(b #,#,qs-sx))) '(a quasisyntax (b (unsyntax 9))))
+(check "#1022: (a . #`(b #,x)) keeps the inner #,"
+       (syntax->datum #`(a . #`(b #,qs-sx))) '(a quasisyntax (b (unsyntax qs-sx))))
+;; Review of ef654227: a local binding of the check's name does not hide
+;; it; several operands of an unquote in a syntax-rules template, and a
+;; dotted unquote there, are code in the template's scope (the old
+;; expander walked them as data, so a template's binder was not renamed).
+(check "#1021: a local %unsyntax-splicing-list does not hide the check"
+       (let ((%unsyntax-splicing-list (lambda (x) '(local)))) (syntax->datum #`(a #,@(list 1 2) b)))
+       '(a 1 2 b))
+(define-syntax qq-sr1 (syntax-rules () ((_ v) (let ((tmp 1)) `(r (unquote tmp v))))))
+(check "#1015: several unquote operands in a syntax-rules template"
+       (cdr (let ((tmp 99)) (qq-sr1 tmp))) '(1 99))
+(define-syntax qq-sr2 (syntax-rules () ((_ v) (let ((tmp 1)) `(r (unquote-splicing (list tmp) (list v)))))))
+(check "#1015: several unquote-splicing operands in a syntax-rules template"
+       (cdr (let ((tmp 99)) (qq-sr2 tmp))) '(1 99))
+(define-syntax qq-sr3 (syntax-rules () ((_ v) (let ((tmp 1)) `(r . ,tmp)))))
+(check "a dotted unquote in a syntax-rules template" (cdr (qq-sr3 0)) 1)
+(check "an improper unquote-splicing operand list raises"
+       (guard (e (#t 'raised)) (eval '`(a (unquote-splicing (list 1) . 2)) (environment '(scheme base))))
+       'raised)
+(check "an improper unquote-splicing operand list in a vector raises"
+       (guard (e (#t 'raised)) (eval '`#(a (unquote-splicing (list 1) . 5)) (environment '(scheme base))))
+       'raised)
+(define-syntax qq-sr4 (syntax-rules () ((_) (let ((tmp 1)) `#(x unquote tmp)))))
+(check "a vector's unquote symbol in a syntax-rules template is data"
+       (vector-length (qq-sr4)) 3)
+(define qs-dl #'(1 2))
+(check "#1015: a dotted #,#,@ (b . #,#,@l)"
+       (syntax->datum #`(a #`(b . #,#,@qs-dl))) '(a (quasisyntax (b unsyntax 1 2))))
+(check "#1015: `(a `(b ,,@l))" `(a `(b ,,@qq-l)) '(a `(b (unquote 1 2))))
+(check "#1015: `(a `(b ,@,@l))" `(a `(b ,@,@qq-l)) '(a `(b (unquote-splicing 1 2))))
+(check "#1015: `(a `(b ,,l)) unchanged" `(a `(b ,,qq-l)) '(a `(b ,(1 2))))
+(check "#1015: three levels" `(a `(b `(c ,,,@qq-l))) '(a `(b `(c ,(unquote 1 2)))))
+(check "#1015: a dotted ,, tail" `(a `(b . ,,qq-x)) '(a `(b . ,9)))
+(check "#1015: in a vector at level 2" `(a `#(b ,,@qq-l)) '(a `#(b (unquote 1 2))))
+(check "#1015: #,#,@" (syntax->datum (let ((l #'(1 2))) #`(a #`(b #,#,@l))))
+       '(a (quasisyntax (b (unsyntax 1 2)))))
+(check "#1015: #,@#,@" (syntax->datum (let ((l #'(1 2))) #`(a #`(b #,@#,@l))))
+       '(a (quasisyntax (b (unsyntax-splicing 1 2)))))
+(check "#1015: #,#,@ three levels"
+       (syntax->datum (let ((l #'(1 2))) #`(a #`(b #`(c #,#,#,@l)))))
+       '(a (quasisyntax (b (quasisyntax (c (unsyntax (unsyntax 1 2))))))))
+(check "#1016: #,@ in a vector splices" (let ((l '(1 2))) (syntax->datum #`#(a #,@l)))
+       '#(a 1 2))
+(check "#1016: two #,@ in a vector" (syntax->datum (let ((l #'(1 2))) #`#(a #,@l b #,@l)))
+       '#(a 1 2 b 1 2))
+(check "#1016: #,@ of an empty list in a vector" (syntax->datum (let ((l #'())) #`#(a #,@l)))
+       '#(a))
+(check "#1016: #, in a vector" (let ((l '(1 2))) (syntax->datum #`#(a #,l))) '#(a (1 2)))
+;; A vector has no dotted tail: unsyntax among its items is a symbol. The
+;; old expander read #(a unsyntax e) as (a . #,e) and made a vector of
+;; length -1.
+(check "a vector's unsyntax item is a symbol"
+       (syntax->datum (let ((e #'5)) #`#(a unsyntax e))) '#(a unsyntax e))
+(check "#`(a . #,x) still unsyntaxes the tail"
+       (syntax->datum (let ((x #'9)) #`(a . #,x))) '(a . 9))
 ;; Re-review of b2342370: a program's own `when` used through its
 ;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
 ;; since it redefines `when`, and a program's own macro of a form's name

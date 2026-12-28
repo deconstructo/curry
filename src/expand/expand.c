@@ -1849,12 +1849,19 @@ static val_t qq(val_t v, int depth, val_t memo) {
     if (!vis_pair(s->datum)) return strip(v);
     val_t tail, items = stx_list(v, &tail);
     val_t h = vcar(items);
+    /* (unquote x ...) with one operand or more: at the outermost level each
+     * is expanded here (the compiler splices them, R6RS); above it each goes
+     * down a level, so that a ,@ among them splices (#1015). Only the first
+     * was expanded at the outermost level, and the rest went to the
+     * compiler as names, resolved at top level. */
+    if (vis_nil(tail) && list_len(items) >= 2 &&
+        (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING))) {
+        Out ao = { V_NIL };
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
+            out_stx(&ao, depth == 1 ? expand_expr(vcar(p)) : qq(vcar(p), depth - 1, memo), vcar(p));
+        return scm_cons_src(id_sym(h), out_done(&ao, V_NIL), s->src);
+    }
     if (vis_nil(tail) && list_len(items) == 2) {
-        if (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING)) {
-            val_t arg = nth(items, 1);
-            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
-            return scm_cons_src(id_sym(h), scm_cons(a, V_NIL), s->src);
-        }
         if (qq_kw(h, S_QUASIQUOTE))
             return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1, memo), V_NIL), s->src);
     }
@@ -2273,63 +2280,38 @@ static val_t qs_walk(val_t t, int level, QsBinds *b) {
     return r;
 }
 
-static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
-    check_c_stack_depth("quasisyntax");
-    Stx *s = as_stx(t);
-    if (vis_vector(s->datum)) {
-        Vector *vec = as_vec(s->datum);
-        val_t r = V_NIL;
-        bool changed = false;
-        for (uint32_t i = 0; i < vec->len; i++) {
-            val_t c = child(vec->data[i], s, s->src);
-            val_t w = qs_walk(c, level, b);
-            changed = changed || w != c;
-            r = scm_cons(w, r);
-        }
-        if (!changed) return t;
-        r = rev(r);
-        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
-        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++, r = vcdr(r)) nv->data[i] = vcar(r);
-        return mk(vptr(nv), s->scopes, s->src, NULL, true);
-    }
-    if (!vis_pair(s->datum)) return t;
-    val_t tail, items = stx_list(t, &tail);
-    if (qs_form(items, tail, S_UNSYNTAX)) {
-        if (level == 0) {
-            val_t tv = qs_temp();
-            b->pats = scm_cons(tv, b->pats);
-            b->es = scm_cons(nth(items, 1), b->es);
-            return tv;
-        }
-        val_t a = qs_walk(nth(items, 1), level - 1, b);
-        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
-    }
-    /* #,@ above level 0 goes down a level as #, does (#1011); at level 0
-     * it splices, which the list walk below handles */
-    if (level > 0 && qs_form(items, tail, S_UNSYNTAX_SPLICING)) {
-        val_t a = qs_walk(nth(items, 1), level - 1, b);
-        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
-    }
-    if (qs_form(items, tail, S_QUASISYNTAX)) {
-        val_t a = qs_walk(nth(items, 1), level + 1, b);
-        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
-    }
+/* The items of a list template (tail its dotted tail, V_NIL if none),
+ * walked at level: at level 0 an item #,@e splices, (t ...) with t bound
+ * to e's list. The walked list (its items syntax), or V_VOID if nothing
+ * changed. dotted: (a . #,e), read as (a unsyntax e), is a dotted
+ * unsyntax; not in a vector's items, which have no tail. scopes and src
+ * are the list's, for what is made. */
+static val_t qs_walk_items(val_t items, val_t tail, int level, QsBinds *b, bool dotted,
+                           ScopeSet *scopes, uint32_t src) {
     Out o = { V_NIL };
     bool changed = false;
     val_t nt = V_VOID;
     for (val_t p = items; vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
+        /* (a . #`e) reads as (a quasisyntax e): a level up (#1022) */
+        if (dotted && p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_QUASISYNTAX)) {
+            val_t e = vcar(vcdr(p));
+            nt = mk(list2(c, qs_walk(e, level + 1, b)), scopes, src, NULL, true);
+            break;
+        }
         /* (a . #,e) reads as (a unsyntax e) */
-        if (p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_UNSYNTAX)) {
+        if (dotted && p != items && vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) && is_named(c, S_UNSYNTAX)) {
             val_t e = vcar(vcdr(p));
             if (level == 0) {
                 nt = qs_temp();
                 b->pats = scm_cons(nt, b->pats);
                 b->es = scm_cons(e, b->es);
             } else {
-                val_t a = qs_walk(e, level - 1, b);
-                nt = mk(list2(c, a), s->scopes, s->src, NULL, true);
+                /* its operand goes down a level as a list, so that a #,@
+                 * there splices, as in qs_walk_operands (#1015) */
+                val_t r = qs_walk_items(vcdr(p), V_NIL, level - 1, b, false, scopes, src);
+                if (r == V_VOID) r = vcdr(p);
+                nt = mk(scm_cons(c, r), scopes, src, NULL, true);
             }
             changed = true;
             break;
@@ -2340,7 +2322,10 @@ static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
                 val_t tv = qs_temp();
                 val_t ell = mk(S_REST, g_top_set, src_of(c), NULL, false);
                 b->pats = scm_cons(mk(list2(tv, ell), g_top_set, src_of(c), NULL, true), b->pats);
-                b->es = scm_cons(nth(ci, 1), b->es);
+                /* checked a list, for an error that names #,@ (#1021) */
+                val_t chk = mk(list2(mk(sym_intern_cstr("%unsyntax-splicing-list"), g_top_set, src_of(c), NULL, false),
+                                     nth(ci, 1)), g_top_set, src_of(c), NULL, true);
+                b->es = scm_cons(chk, b->es);
                 out_stx(&o, tv, c);
                 out_stx(&o, ell, c);
                 changed = true;
@@ -2352,8 +2337,58 @@ static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
         out_stx(&o, w, c);
     }
     if (nt == V_VOID) nt = vis_nil(tail) ? V_NIL : qs_walk(tail, level, b);
-    if (!changed && nt == tail) return t;
-    return mk(out_done(&o, nt), s->scopes, s->src, NULL, true);
+    if (!changed && nt == tail) return V_VOID;
+    return out_done(&o, nt);
+}
+
+
+/* (#, x) or (#,@ x) above level 0, t, whose head is items' first: its
+ * operands go down a level as a list, so that one that is #,@ there
+ * splices (#1015): #`(a #`(b #,#,@l)) with l (1 2) is (a #`(b #,1 2)). */
+static val_t qs_walk_operands(val_t t, val_t items, int level, QsBinds *b) {
+    const Stx *s = as_stx(t);
+    val_t r = qs_walk_items(vcdr(items), V_NIL, level - 1, b, false, s->scopes, s->src);
+    return r == V_VOID ? t : mk(scm_cons(vcar(items), r), s->scopes, s->src, NULL, true);
+}
+
+static val_t qs_walk_in(val_t t, int level, QsBinds *b) {
+    check_c_stack_depth("quasisyntax");
+    Stx *s = as_stx(t);
+    if (vis_vector(s->datum)) {
+        /* walked as the list of its items, so that #,@ splices (#1016) */
+        Vector *vec = as_vec(s->datum);
+        val_t l = V_NIL;
+        for (uint32_t i = vec->len; i > 0; i--) l = scm_cons(child(vec->data[i - 1], s, s->src), l);
+        val_t r = qs_walk_items(l, V_NIL, level, b, false, s->scopes, s->src);
+        if (r == V_VOID) return t;
+        uint32_t n = 0;
+        for (val_t p = r; vis_pair(p); p = vcdr(p)) n++;
+        Vector *nv = CURRY_NEW_FLEX(Vector, n);
+        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = n;
+        for (uint32_t i = 0; i < n; i++, r = vcdr(r)) nv->data[i] = vcar(r);
+        return mk(vptr(nv), s->scopes, s->src, NULL, true);
+    }
+    if (!vis_pair(s->datum)) return t;
+    val_t tail, items = stx_list(t, &tail);
+    if (qs_form(items, tail, S_UNSYNTAX)) {
+        if (level == 0) {
+            val_t tv = qs_temp();
+            b->pats = scm_cons(tv, b->pats);
+            b->es = scm_cons(nth(items, 1), b->es);
+            return tv;
+        }
+        return qs_walk_operands(t, items, level, b);
+    }
+    /* #,@ above level 0 goes down a level as #, does (#1011); at level 0
+     * it splices, which the list walk below handles */
+    if (level > 0 && qs_form(items, tail, S_UNSYNTAX_SPLICING))
+        return qs_walk_operands(t, items, level, b);
+    if (qs_form(items, tail, S_QUASISYNTAX)) {
+        val_t a = qs_walk(nth(items, 1), level + 1, b);
+        return a == nth(items, 1) ? t : mk(list2(vcar(items), a), s->scopes, s->src, NULL, true);
+    }
+    val_t r = qs_walk_items(items, tail, level, b, true, s->scopes, s->src);
+    return r == V_VOID ? t : mk(r, s->scopes, s->src, NULL, true);
 }
 
 static val_t expand_quasisyntax(val_t v, val_t items) {
