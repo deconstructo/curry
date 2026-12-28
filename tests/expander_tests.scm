@@ -862,6 +862,9 @@
 (define-syntax mx-lets (syntax-rules () ((_ v) (let ((v 1)) (let-syntax ((g (syntax-rules () ((_) v)))) (g))))))
 (define-syntax mx-q (syntax-rules () ((_ a) 'a)))
 (define-syntax mx-dodot (syntax-rules () ((_) (do ((i 0) . j) (#t)))))
+(define-syntax mx-shadow (syntax-rules () ((_ v b) (let ((mx-x 1)) (let ((v 2)) b)))))
+(define-syntax mx-wrap (syntax-rules () ((_ e) (let ((v0 0)) e))))
+(define (mx-nest n) (let loop ((i 0) (d 'x)) (if (= i n) d (loop (+ i 1) (list d)))))
 (when new-expander?
   (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
   (check "macroexpand: a user binder named if" (mx-same (mx-ubif if)) #t)
@@ -876,6 +879,11 @@
   (check "macroexpand: a user binder seen only by a local macro's template" (mx-same (mx-locm mx-x)) #t)
   (check "macroexpand: a user binder seen only by let-syntax's template" (mx-same (mx-lets mx-x)) #t)
   (check "macroexpand: a user binder a macro use in the output quotes" (mx-same (mx-let1 y 1 (eq? (mx-q y) 'y))) #t)
+  (check "macroexpand: a let-syntax body is walked as a body" (mx-same (mx-shadow mx-x (let-syntax () mx-x))) #t)
+  (check "macroexpand: deep quoted data is left alone"
+         (pair? (macroexpand (list 'mx-wrap (list 'quote (mx-nest 100000))))) #t)
+  (check "macroexpand: circular quoted data is left alone"
+         (let ((c (list 1 2))) (set-cdr! (cdr c) c) (pair? (macroexpand (list 'mx-wrap (list 'quote c))))) #t)
   (check "macroexpand: a do with a dotted bindings list stays as written"
          (written (macroexpand '(mx-dodot))) "(do ((i 0) . j) (#t))")
   (check "macroexpand: a dotted bindings list stays as written"

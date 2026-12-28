@@ -2882,8 +2882,11 @@ val_t expand_toplevel(val_t f) {
  * symbol that prints as written, and so does each reference to it in the
  * form's scope (the same identifier: the same name and scopes); every
  * other name is its symbol. So eval of the output means what the use
- * means. Binders of macro uses in the output are not known yet, and keep
- * their names. */
+ * means, with one limit: what this walk leaves as written (a local
+ * macro's transformer, a define-syntax, the operands of a macro use still
+ * in the output, which may bind or quote them) keeps plain names, so where
+ * one of those names clashes with a renamed binder, eval of the output can
+ * differ from the use. Exact output there needs syntax objects. */
 
 /* env: the bindings in scope, newest first, ((id . sym) ...); by: the
  * same entries chained by name (symbol -> list of entries), so a lookup
@@ -3084,8 +3087,11 @@ static val_t md_qq(Md *m, val_t v, int depth) {
 }
 
 /* Notes in m->clash each name that appears with two scope sets anywhere
- * in v (quoted data too). memo: the syntax objects walked, so shared
- * structure is walked once. */
+ * in v outside quoted data. memo: the data walked, so shared structure is
+ * walked once. It is keyed on the datum, not the syntax object: a datum
+ * shared under two parents with different pending scopes would be walked
+ * once only, but nothing builds that today (syntax-rules copies carry the
+ * same scopes, datum->syntax copies its datum). */
 static void md_clashes(Md *m, val_t v, val_t memo) {
     check_c_stack_depth("macroexpand");
     if (!vis_stx(v)) return;
@@ -3098,14 +3104,18 @@ static void md_clashes(Md *m, val_t v, val_t memo) {
         return;
     }
     val_t d = as_stx(v)->datum;
+    if ((vis_vector(d) || vis_pair(d)) && hash_has(memo, d)) return;
     if (vis_vector(d)) {
+        hash_set(memo, d, V_TRUE);
         Vector *vec = as_vec(d);
         for (uint32_t i = 0; i < vec->len; i++) md_clashes(m, child(vec->data[i], as_stx(v), src_of(v)), memo);
         return;
     }
     if (!vis_pair(d)) return;
-    if (hash_has(memo, d)) return;
     hash_set(memo, d, V_TRUE);
+    /* quoted data is never renamed, so it cannot clash (and may be deep or
+     * circular) */
+    if (md_kind(m, v) == K_QUOTE) return;
     val_t t, items = stx_list(v, &t);
     for (val_t p = items; vis_pair(p); p = vcdr(p)) md_clashes(m, vcar(p), memo);
     md_clashes(m, t, memo);
@@ -3123,8 +3133,11 @@ static val_t md_expr(Md *m, val_t v) {
     #define HEAD(rest) scm_cons_src(id_sym(head), (rest), src)
     if (!vis_nil(t)) k = 0;   /* a dotted form: as written */
     switch (k) {
+    case K_LET_SYNTAX:   /* (let-syntax ((name spec) ...) body ...): the specs as written */
+        if (n < 2) return strip(v);
+        return HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
     case K_QUOTE: case K_RAW: case K_INCLUDE: case K_DEFINE_RECORD_TYPE:
-    case K_SYMBOLIC: case K_DEFINE_ALGEBRA: case K_DEFINE_SYNTAX: case K_LET_SYNTAX:
+    case K_SYMBOLIC: case K_DEFINE_ALGEBRA: case K_DEFINE_SYNTAX:
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
         return strip(v);
     case K_QUASIQUOTE:
