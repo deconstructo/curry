@@ -32,6 +32,7 @@
 #include "../builtins.h"
 #include "../set.h"
 #include "../sx_algebra.h"
+#include "../gc.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -365,6 +366,49 @@ static val_t guard(val_t ops) {
     return let(l3(sel, exn, tv), l3(V_FALSE, V_FALSE, V_FALSE), l1(inner));
 }
 
+/* ---- case-lambda ------------------------------------------------------ */
+
+/* (case-lambda (formals body ...) ...):
+ *   (lambda args
+ *     (let ((i (%case-lambda-pick args '#(arity ...))))
+ *       (if (%guard-eq i 0) (apply (lambda formals0 body0 ...) args)
+ *           ... (apply (lambda formalsN bodyN ...) args))))
+ * An arity is n for exactly n arguments, -(n+1) for n or more. The helper
+ * counts the arguments once and raises if no clause takes them, so the
+ * last clause needs no test; a call is a tail call (OP_TAIL_APPLY). One
+ * clause is just its lambda. The names are the core's, so a program that
+ * defines length, = or error does not change what this means. */
+static val_t case_lambda(val_t ops) {
+    if (!proper(ops)) return V_FALSE;
+    int n = len(ops);
+    Vector *spec = CURRY_NEW_FLEX(Vector, (uint32_t)n);
+    spec->hdr.type = T_VECTOR; spec->hdr.flags = 0; spec->len = (uint32_t)n;
+    val_t lams = V_NIL;
+    int i = 0;
+    for (val_t p = ops; vis_pair(p); p = vcdr(p), i++) {
+        val_t cl = vcar(p);
+        if (!vis_pair(cl) || !proper(cl) || !vis_pair(vcdr(cl))) return V_FALSE;
+        val_t f = vcar(cl);
+        intptr_t k = 0;
+        for (; vis_pair(f); f = vcdr(f), k++)
+            if (!vis_symbol(vcar(f))) return V_FALSE;
+        if (!vis_nil(f) && !vis_symbol(f)) return V_FALSE;
+        gc_wb_slot(&spec->data[i], vfix(vis_nil(f) ? k : -(k + 1)));
+        lams = scm_cons(lambda(vcar(cl), vcdr(cl)), lams);
+    }
+    if (n == 1) return vcar(lams);
+    val_t args = temp("args"), idx = temp("clause");
+    val_t pick = gen(sym_intern_cstr("%case-lambda-pick"), l2(args, quote(vptr(spec))));
+    if (n == 0) return lambda(args, l1(pick));   /* (case-lambda): no clause takes any call */
+    val_t chain = V_VOID;
+    i = n - 1;
+    for (val_t p = lams; vis_pair(p); p = vcdr(p), i--) {   /* the last clause first */
+        val_t arm = gen(S_APPLY, l2(vcar(p), args));
+        chain = i == n - 1 ? arm : iff(gen(S_GUARD_EQ, l2(idx, vfix(i))), arm, chain);
+    }
+    return lambda(args, l1(let1(idx, pick, l1(chain))));
+}
+
 /* ---- Entry ------------------------------------------------------------ */
 
 /* ---- The CAS forms (2e-2): the calls the compiler built for them ---------- */
@@ -397,6 +441,7 @@ val_t dv_lower(val_t head, val_t ops, uint32_t src) {
     if (head == S_LET_STAR)      return let_star(ops);
     if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) return let_values(ops, head == S_LET_VALUES);
     if (head == S_RECEIVE)       return receive(ops);
+    if (head == S_CASE_LAMBDA)   return case_lambda(ops);
     if (head == S_DO)            return do_form(ops);
     if (head == S_WHEN)          return when_form(ops, false);
     if (head == S_UNLESS)        return when_form(ops, true);

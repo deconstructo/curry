@@ -62,7 +62,7 @@
       "name": "constant.numeric.cuneiform.curry"
     },
     {
-      "match": "(?<![^\\s()\\[\\]'\"`,;])(?:šakānum\\-ṭupšarrim|šakānum\\-nikkassī|leqûm\\-tadārum\\-w|pašārum\\-šapārum|šakānum\\-ṣimtim|leqûm\\-tadārum|naṭālum\\-arkûm|riksum\\-dannum|leqûm\\-watrum|šumma\\-ribûm|ṭupšarrūtum|kīma\\-libbi|bīt\\-ṭuppi|lā\\-inūma|nikkassū|ištartu|maḫārum|naṣārum|pašārum|wālādum|šakānum|šapārum|alākum|epēšum|erēbum|riksum|šīmtum|inūma|leqûm|qebûm|waṣûm|šanûm|šumma|kīma|ana|𒅁𒄀𒌋|𒆠𒈠𒅁|𒇲𒁹𒃲|𒉡𒆠𒊕|lū|𒀀𒈾|𒁀𒀀|𒁀𒌝|𒁹𒆠|𒁹𒈷|𒁹𒋻|𒁹𒌝|𒂍𒌝|𒂗𒉡|𒅁𒀀|𒅁𒄀|𒅁𒌋|𒆠𒂗|𒆠𒈠|𒇲𒁹|𒈠𒄭|𒉡𒆠|𒉡𒌑|𒋗𒈠|𒌑𒀸|𒌝𒌋|u|𒀸|𒁹|𒂗|𒄿|𒅁|𒇻|𒇽|𒈷|𒋗|𒌋|𒌑|𒌝)(?![^\\s()\\[\\]'\"`,;])",
+      "match": "(?<![^\\s()\\[\\]'\"`,;])(?:šakānum\\-ṭupšarrim|šakānum\\-nikkassī|leqûm\\-tadārum\\-w|pašārum\\-šapārum|epēšum\\-minûtim|šakānum\\-ṣimtim|leqûm\\-tadārum|naṭālum\\-arkûm|riksum\\-dannum|leqûm\\-watrum|šumma\\-ribûm|ṭupšarrūtum|kīma\\-libbi|bīt\\-ṭuppi|lā\\-inūma|nikkassū|ištartu|maḫārum|naṣārum|pašārum|wālādum|šakānum|šapārum|alākum|epēšum|erēbum|riksum|šīmtum|inūma|leqûm|qebûm|waṣûm|šanûm|šumma|kīma|ana|𒅁𒄀𒌋|𒆠𒈠𒅁|𒇲𒁹𒃲|𒇽𒀀𒈾|𒉡𒆠𒊕|lū|𒀀𒈾|𒁀𒀀|𒁀𒌝|𒁹𒆠|𒁹𒈷|𒁹𒋻|𒁹𒌝|𒂍𒌝|𒂗𒉡|𒅁𒀀|𒅁𒄀|𒅁𒌋|𒆠𒂗|𒆠𒈠|𒇲𒁹|𒈠𒄭|𒉡𒆠|𒉡𒌑|𒋗𒈠|𒌑𒀸|𒌝𒌋|u|𒀸|𒁹|𒂗|𒄿|𒅁|𒇻|𒇽|𒈷|𒋗|𒌋|𒌑|𒌝)(?![^\\s()\\[\\]'\"`,;])",
       "name": "keyword.control.akkadian.curry"
     },
     {
@@ -146,7 +146,7 @@
       "name": "constant.numeric.curry"
     },
     {
-      "match": "(?<![^\\s()\\[\\]'\"`,;])(?:%guard\\-with\\-exception\\-handler|define\\-record\\-type|unsyntax\\-splicing|unquote\\-splicing|with\\-assumptions|%guard\\-call/cc|%guard\\-reraise|define\\-algebra|define\\-library|define\\-ruleset|with\\-precision|define\\-syntax|define\\-values|letrec\\-syntax|parameterize|syntax\\-error|syntax\\-rules|cond\\-expand|define\\-rule|delay\\-force|let\\*\\-values|quasisyntax|syntax\\-case|with\\-syntax|file\\-error|include\\-ci|let\\-syntax|let\\-values|quasiquote|read\\-error|%guard\\-eq|immutable|defined\\?|monitor!|symbolic|unsyntax|include|letrec\\*|library|mutable|unquote|define|except|export|fields|import|lambda|letrec|prefix|rename|syntax|unless|begin|delay|guard|link!|quote|case|cond|else|let\\*|only|set!|when|\\.\\.\\.|and|for|let|=>|do|if|or|→)(?![^\\s()\\[\\]'\"`,;])",
+      "match": "(?<![^\\s()\\[\\]'\"`,;])(?:%guard\\-with\\-exception\\-handler|define\\-record\\-type|unsyntax\\-splicing|unquote\\-splicing|with\\-assumptions|%guard\\-call/cc|%guard\\-reraise|define\\-algebra|define\\-library|define\\-ruleset|with\\-precision|define\\-syntax|define\\-values|letrec\\-syntax|parameterize|syntax\\-error|syntax\\-rules|case\\-lambda|cond\\-expand|define\\-rule|delay\\-force|let\\*\\-values|quasisyntax|syntax\\-case|with\\-syntax|file\\-error|include\\-ci|let\\-syntax|let\\-values|quasiquote|read\\-error|%guard\\-eq|immutable|defined\\?|monitor!|symbolic|unsyntax|include|letrec\\*|library|mutable|unquote|define|except|export|fields|import|lambda|letrec|prefix|rename|syntax|unless|begin|delay|guard|link!|quote|case|cond|else|let\\*|only|set!|when|\\.\\.\\.|and|for|let|=>|do|if|or|→)(?![^\\s()\\[\\]'\"`,;])",
       "name": "keyword.control.curry"
     },
     {

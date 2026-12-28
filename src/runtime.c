@@ -670,6 +670,18 @@ void scm_raise_code(val_t code, const char *fmt, ...) {
     va_end(ap); /* unreachable: raise_formatted never returns */
 }
 
+/* Like scm_raise_code, with irritants (a list), as (error-object-irritants e)
+ * gives them. */
+void scm_raise_irritants(val_t code, val_t irritants, const char *fmt, ...) {
+    char msg[512];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    val_t e = make_error(V_FALSE, code, msg);
+    GC_WB(as_err(e), irritants, irritants);
+    scm_raise_val(e);
+}
+
 /* ---- Quasiquote expansion (used by compiler at compile time) ---- */
 
 /* A call the expander builds to an internal procedure (%cons, ...): no

@@ -736,13 +736,17 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
     }
     ExnHandler ds_h;
     if (transformer == V_VOID) SCM_PROTECT(ds_h,
-        transformer = compile_time_eval(xfm_expr),
+        transformer = transformer_value(c, xfm_expr),
         { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
           scm_raise_val(ds_h.exn); });
     sr_set_current_local_macros(saved_locals);
     sr_set_current_local_vars(saved_vars);
 
     if (c->scope_depth == 0) {
+        /* #557: a program's or library's own macro named like a form that a
+         * definition may take over (when, receive, case-lambda, ...) is
+         * that macro from here on, as a define of the name is a variable */
+        compiler_note_defined_name(c->chunk->target_env, name);
         /* Issue #257: this immediate definition exists only so a LATER
          * top-level form compiled in this same run (before this chunk's
          * own bytecode ever executes) can already see `name` as a macro
@@ -772,6 +776,7 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
 
         val_t literals, rules, ellipsis;
         val_t runtime_xfm_expr;
+        val_t token = V_FALSE;
         if (sr_transformer_data(transformer, &literals, &rules, &ellipsis)) {
             /* Pass this chunk's own target_env (chunk.h) through as a 4th,
              * quoted argument so the runtime-rebuilt transformer's def_env
@@ -793,6 +798,13 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
             runtime_xfm_expr = kw_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
         } else {
             runtime_xfm_expr = xfm_expr;
+            /* #987: the run-time definition is skipped when this process
+             * compiled the code, which defined the macro already: the
+             * expression, side effects and all, runs once. The token is a
+             * fresh pair, recorded now; code read back from the .scc cache
+             * holds a new pair, which was never recorded, and so defines. */
+            token = scm_cons(name, V_NIL);
+            syntax_token_record(token);
         }
 
         /* Issue #257 (continued): this SECOND definition is the one that
@@ -809,6 +821,10 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
                       scm_cons(kw_cons(S_QUOTE, scm_cons(name, V_NIL)),
                        scm_cons(runtime_xfm_expr,
                         scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
+        if (token != V_FALSE)   /* (if (%syntax-not-compiled-here? 'token) call) */
+            call = kw_cons(S_IF, scm_cons(scm_cons(sym_intern_cstr("%syntax-not-compiled-here?"),
+                                                   scm_cons(kw_cons(S_QUOTE, scm_cons(token, V_NIL)), V_NIL)),
+                                          scm_cons(call, V_NIL)));
         compile_seq(c, scm_cons(call, V_NIL), false, line);
     } else {
         /* The prescan registered a macro it built already; registering it
@@ -850,7 +866,7 @@ COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int 
  * behavior elsewhere) — this is a static namelist for a rename
  * decision, not construction-time visibility, so it doesn't need the
  * unsupported procedural-invocation case above. */
-COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line) {
+COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line, bool rec) {
     require_min_args(args, 1, "let-syntax");  /* shared with letrec-syntax */
     val_t bindings = vcar(args);
     val_t body     = vcdr(args);
@@ -873,16 +889,23 @@ COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool ta
     val_t saved_vars = sr_get_current_local_vars();
     sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
 
+    /* letrec-syntax adds each macro before the next transformer is made,
+     * so an alias may name an earlier sibling. let-syntax makes them all
+     * first: an alias (z m) names the m outside, not a sibling m. */
     val_t b = bindings;
+    val_t made = V_NIL;
     ExnHandler ls_h;
     SCM_PROTECT(ls_h, {
         while (vis_pair(b)) {
             val_t bind = vcar(b);
             val_t name = vcar(bind);
-            val_t xfm  = compile_time_eval(vcar(vcdr(bind)));
-            add_syntax_local(c, name, xfm);
+            val_t xfm  = transformer_value(c, vcar(vcdr(bind)));
+            if (rec) add_syntax_local(c, name, xfm);
+            else made = scm_cons(scm_cons(name, xfm), made);
             b = vcdr(b);
         }
+        for (made = scm_reverse(made); vis_pair(made); made = vcdr(made))
+            add_syntax_local(c, vcar(vcar(made)), vcdr(vcar(made)));
     }, { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
          scm_raise_val(ls_h.exn); });
     sr_set_current_local_macros(saved_locals);
@@ -2611,6 +2634,7 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_GUARD_CALL_CC) return SF_GUARD_CALL_CC;
     if (head == S_RECEIVE && vis_pair(args) && vis_pair(vcdr(args)))
         return SF_RECEIVE;
+    if (head == S_CASE_LAMBDA) return SF_CASE_LAMBDA;
     if (head == S_DEFINE_RECORD_TYPE) return SF_DEFINE_RECORD_TYPE;
     if (head == S_DEFINE_SYNTAX) return SF_DEFINE_SYNTAX;
     if (head == S_LET_SYNTAX || head == S_LETREC_SYNTAX) return SF_LET_SYNTAX;
@@ -2993,6 +3017,17 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         compile_receive(c, args, tail, line);
         return;
 
+    /* (case-lambda (formals body ...) ...): the lambda that picks a clause
+     * by the number of arguments, as the new expander lowers it
+     * (derived.c), from the form as written (the old expander's). */
+    case SF_CASE_LAMBDA: {
+        val_t low = dv_lower(S_CASE_LAMBDA, args, (uint32_t)line);
+        if (low == V_FALSE)
+            scm_raise(V_FALSE, "case-lambda: each clause must be (formals body ...)");
+        compile(c, low, tail, line);
+        return;
+    }
+
     case SF_DEFINE_RECORD_TYPE:
         compile_define_record_type(c, args, line);
         return;
@@ -3002,7 +3037,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
 
     case SF_LET_SYNTAX:
-        compile_let_syntax(c, args, tail, line);
+        compile_let_syntax(c, args, tail, line, head == S_LETREC_SYNTAX);
         return;
 
     case SF_SYMBOLIC:

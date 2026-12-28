@@ -717,6 +717,10 @@ typedef struct EnvFrame {
                                  (src/expand/expand.c, env_scope); NULL until
                                  first needed. Kept here, not in a table, so
                                  that it dies with the environment. */
+    val_t            hidden_forms; /* #557: the form names a top-level definition
+                                 here took over (compiler.c), a list of
+                                 symbols; 0 or V_NIL if none. Kept here so
+                                 that it dies with the environment. */
 } EnvFrame;
 
 /* Multiple return values */

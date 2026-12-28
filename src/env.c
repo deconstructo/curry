@@ -240,6 +240,7 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
     f->hcap   = 0;
     f->version = 0;
     f->xscope = NULL;
+    GC_WB(f, hidden_forms, V_NIL);   /* gc_alloc ran since CURRY_NEW */
     return f;
 }
 
@@ -534,6 +535,7 @@ static val_t env_new_root_permanent(void) {
     f->hcap    = 0;
     f->version = 0;
     f->xscope  = NULL;
+    f->hidden_forms = V_NIL;
     return vptr(f);
 }
 

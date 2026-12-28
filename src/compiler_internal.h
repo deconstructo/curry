@@ -197,6 +197,12 @@ struct Compiler {
      * (visible_local_names). */
     val_t prescan_vars;
     int   prescan_var_count;   /* length of prescan_vars (add_name's cap) */
+    /* #1018: the names of the body's own define-syntax forms (the literal
+     * ones, as literal_body_names finds them), during its prescan. A
+     * transformer the prescan builds does not rename them in its templates,
+     * as the real compile does not (with_visible_local_macros): a macro
+     * defined later in the body is still the body's. */
+    val_t prescan_macros;
     /* #509: the first prescan pass's prescan_syntax entries, during the
      * second pass only. A procedural (not syntax-rules) body-local
      * transformer does not depend on the local-name lists the second pass
@@ -244,7 +250,7 @@ typedef enum {
     SF_LETREC, SF_LET_VALUES, SF_LET_STAR_VALUES, SF_AND, SF_OR, SF_COND,
     SF_CASE, SF_WHEN, SF_UNLESS, SF_DELAY, SF_DELAY_FORCE, SF_DO,
     SF_VALUES, SF_APPLY, SF_CALL_WITH_VALUES, SF_PARAMETERIZE, SF_GUARD,
-    SF_WITH_EXCEPTION_HANDLER, SF_GUARD_WEH, SF_GUARD_RERAISE, SF_GUARD_EQ, SF_GUARD_CALL_CC, SF_RECEIVE, SF_DEFINE_RECORD_TYPE,
+    SF_WITH_EXCEPTION_HANDLER, SF_GUARD_WEH, SF_GUARD_RERAISE, SF_GUARD_EQ, SF_GUARD_CALL_CC, SF_RECEIVE, SF_CASE_LAMBDA, SF_DEFINE_RECORD_TYPE,
     SF_DEFINE_SYNTAX, SF_LET_SYNTAX, SF_SYMBOLIC, SF_WITH_ASSUMPTIONS,
     SF_DEFINE_RULE, SF_DEFINE_RULESET, SF_DEFINE_ALGEBRA, SF_MODULE_FORM,
     SF_MACRO,
@@ -279,6 +285,7 @@ void patch_jump(Compiler *c, int placeholder);
 
 /* #448: boxing of captured, assigned variables -- see compiler.c, BoxSession. */
 val_t compile_time_eval(val_t expr);    /* compiler_classic.c */
+void syntax_token_record(val_t token);  /* builtins_curry.c, #987 */
 void box_bind(Compiler *c, int slot);   /* a boxable local was just initialised */
 void box_mark_assigned(Compiler *c, val_t name);
 void box_mark_captured(Compiler *c, int slot);
@@ -294,6 +301,7 @@ void end_scope(Compiler *c, int line);
 
 int  add_syntax_local(Compiler *c, val_t name, val_t transformer);
 bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer);
+val_t transformer_value(Compiler *c, val_t xfm);   /* #1017: a macro's name is that macro */
 /* #557: is `form`'s head, a special form's name, bound as a local variable
  * or local macro here (and the form not built by the compiler)? */
 /* #514: keyword_shadowed and resolve_macro walk every enclosing Compiler for

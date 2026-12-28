@@ -63,7 +63,7 @@ typedef enum {
     K_QUOTE = 1, K_QUASIQUOTE, K_EXPRS, K_BEGIN, K_COND_EXPAND, K_INCLUDE, K_RAW,
     K_DEFINE, K_DEFINE_VALUES, K_DEFINED_P, K_SET, K_LAMBDA, K_LET, K_LET_STAR,
     K_LETREC, K_LET_VALUES, K_LET_STAR_VALUES, K_COND, K_CASE, K_DO,
-    K_PARAMETERIZE, K_GUARD, K_RECEIVE, K_DEFINE_RECORD_TYPE, K_DEFINE_SYNTAX,
+    K_PARAMETERIZE, K_GUARD, K_RECEIVE, K_CASE_LAMBDA, K_DEFINE_RECORD_TYPE, K_DEFINE_SYNTAX,
     K_LET_SYNTAX, K_SYMBOLIC, K_WITH_ASSUMPTIONS, K_DEFINE_ALGEBRA,
     K_SYNTAX_CASE, K_SYNTAX, K_QUASISYNTAX, K_WITH_SYNTAX,
 } Kind;
@@ -89,7 +89,8 @@ static const struct { val_t *sym; Kind k; } core_forms[] = {
     { &S_PARAMETERIZE, K_PARAMETERIZE }, { &S_GUARD, K_GUARD },
     { &S_WITH_EXCEPTION_HANDLER, K_EXPRS }, { &S_GUARD_WEH, K_EXPRS },
     { &S_GUARD_RERAISE, K_EXPRS }, { &S_GUARD_EQ, K_EXPRS }, { &S_GUARD_CALL_CC, K_EXPRS },
-    { &S_RECEIVE, K_RECEIVE }, { &S_DEFINE_RECORD_TYPE, K_DEFINE_RECORD_TYPE },
+    { &S_RECEIVE, K_RECEIVE }, { &S_CASE_LAMBDA, K_CASE_LAMBDA },
+    { &S_DEFINE_RECORD_TYPE, K_DEFINE_RECORD_TYPE },
     { &S_DEFINE_SYNTAX, K_DEFINE_SYNTAX }, { &S_LET_SYNTAX, K_LET_SYNTAX },
     { &S_LETREC_SYNTAX, K_LET_SYNTAX }, { &S_SYMBOLIC, K_SYMBOLIC },
     { &S_WITH_ASSUMPTIONS, K_WITH_ASSUMPTIONS }, { &S_DEFINE_RULE, K_RAW },
@@ -1089,8 +1090,29 @@ static val_t env_binding(val_t id) {
  * noted in this compile's scope, so that its uses are passed through. */
 static void bind_top_macro(val_t id, val_t spec) {
     val_t t = top_id(id_sym(id), as_stx(id)->src);
-    if (vis_fixnum(resolve(t))) return;
+    /* A form's name: the form, unless a definition may take the name over
+     * (#557: when, receive, case-lambda, ...). Then the name is hidden from
+     * here on, and a use finds the macro in the environment, by name. */
+    bool hide = false;
+    if (vis_fixnum(resolve(t))) {
+        if (!compiler_form_overridable(id_sym(id))) return;
+        compiler_note_form_defined(id_sym(id));
+        hide = true;
+    }
     val_t b = macro_of_spec(t, spec);
+    if (hide) {
+        if (!is_old_macro(b)) {
+            val_t tr = top_transformer(b, spec);
+            if (tr != V_FALSE) {
+                Syntax *syn = CURRY_NEW(Syntax);
+                syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+                syn->transformer = tr;
+                syn->xb = b;
+                env_define(target_env(), id_sym(id), vptr(syn));
+            }
+        }
+        return;   /* the core form stays bound in the top scope */
+    }
     if (is_old_macro(b)) {
         if (g_unit) scope_bind(id_sym(id), top_set(), b);
         return;
@@ -2842,6 +2864,20 @@ static val_t expand_core(val_t v, int core, val_t items) {
         val_t f = bind_formals(nth(items, 1), sc, &seen);
         if (f == V_VOID) return strip(v);
         return derived(v, core, scm_cons(f, scm_cons(e, expand_body(list_scope(drop(items, 3), sc)))));
+    }
+
+    case K_CASE_LAMBDA: {
+        /* each clause as a lambda's (formals body ...), then lowered */
+        Out o = { V_NIL };
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
+            if (!is_list_stx(vcar(p))) return strip(v);
+            val_t ct, ci = stx_list(vcar(p), &ct);
+            if (!vis_nil(ct) || list_len(ci) < 2) return strip(v);
+            val_t lp = lambda_parts(vcar(ci), vcdr(ci));
+            if (lp == V_VOID) return strip(v);
+            out_stx(&o, lp, vcar(p));
+        }
+        return derived(v, core, out_done(&o, V_NIL));
     }
 
     case K_PARAMETERIZE: {
