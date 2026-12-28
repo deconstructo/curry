@@ -251,8 +251,9 @@ COMPILE_NOINLINE static void compile_define_values(Compiler *c, val_t args, int 
         for (val_t q = vars; vis_pair(q); q = vcdr(q))
             if (vcar(q) == rest)
                 scm_raise(V_FALSE, "define-values: duplicate variable %s", sym_cstr(rest));
-        if (count >= 256)
-            scm_raise(V_FALSE, "define-values: too many formals (compiler limit: max 256)");
+        /* the names and the rest are one call's arguments (max 255) */
+        if (count >= 255)
+            scm_raise(V_FALSE, "define-values: too many formals (compiler limit: 254 and a rest)");
         val_t rt = sym_make_uninterned("r", 1);
         __atomic_fetch_or(&as_sym(rt)->hdr.flags, SYM_RENAMED, __ATOMIC_RELAXED);
         val_t temps = rt, outs = scm_cons(rt, V_NIL), names = scm_cons(rest, V_NIL);
