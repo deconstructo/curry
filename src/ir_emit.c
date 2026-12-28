@@ -90,42 +90,6 @@ static CURRY_THREAD_LOCAL int g_last_lambda_upval_count = -1;
  * c's own pre-existing locals, before (b) OP_SLIDE compacts every spliced local away, leaving only the
  * inlined body's final value on the stack -- exactly where a real call's
  * return value would have ended up. No new opcode needed. */
-/* At least as many locals as the definitions written in body add to the
- * frame its lambda is spliced into (a body's own definitions, and those in
- * a begin at its top): the splice is made only when they fit, else the
- * lambda is called and has a frame of its own. Counted from the forms as
- * written, so a macro use that expands to definitions is not seen, which
- * leaves the error compile_lambda's add_local raises then. Before 2e the
- * guard counted only the parameters, and a literal ((lambda ...) ...) with
- * definitions in a nearly full frame stopped compiling once it was
- * spliced like a let. */
-static int body_locals_bound(val_t body) {
-    check_c_stack_depth("compile");   /* begins nested deep */
-    int n = 0;
-    for (val_t p = body; vis_pair(p) && n < MAX_LOCALS; p = vcdr(p)) {
-        val_t f = vcar(p);
-        if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
-        val_t h = lang_translate(vcar(f));
-        if (h == S_BEGIN) {
-            n += body_locals_bound(vcdr(f));
-        } else if (h == S_DEFINE) {
-            n++;
-        } else if (h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE || h == S_SYMBOLIC ||
-                   h == S_DEFINE_RULE || h == S_DEFINE_RULESET || h == S_DEFINE_ALGEBRA) {
-            /* each name it may define is a symbol in it: count them all */
-            val_t stack = scm_cons(vcdr(f), V_NIL);
-            int budget = 4 * MAX_LOCALS;
-            while (vis_pair(stack) && n < MAX_LOCALS && budget-- > 0) {
-                val_t x = vcar(stack); stack = vcdr(stack);
-                if (vis_symbol(x)) n++;
-                else if (vis_pair(x)) stack = scm_cons(vcar(x), scm_cons(vcdr(x), stack));
-            }
-            if (budget <= 0) n = MAX_LOCALS;   /* too large to count: no splice */
-        }
-    }
-    return n;
-}
-
 /* `known_params` (Tier 2.4, wrapper elision): NULL for the existing
  * Tier 2.3 named-candidate call site, or the let/let*-desugared wrapper's
  * own per-param closedness analysis (ir_lower_let/ir_lower_let_star) when
@@ -506,8 +470,11 @@ void ir_emit(Compiler *c, IRNode *n) {
          * ordinary, always-safe call path further below, which emits the
          * callee as a real closure and calls it -- exactly what happened
          * before this landing existed. */
+        /* The body's definitions go in this frame too (body_locals_bound,
+         * compiler.c): a call with definitions in a nearly full frame
+         * stopped compiling once it was spliced like a let (review of 2e). */
         if (head == V_FALSE && n->as.call.callee->kind == IR_LAMBDA &&
-            c->local_count + argc + body_locals_bound(n->as.call.callee->as.lambda.body) < MAX_LOCALS) {
+            c->local_count + argc + body_locals_bound(c, n->as.call.callee->as.lambda.body) < MAX_LOCALS) {
             ir_emit_inline_call(c, n->as.call.callee->as.lambda.params,
                                  n->as.call.callee->as.lambda.body,
                                  n->as.call.args, argc, n,

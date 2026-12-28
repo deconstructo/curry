@@ -1715,6 +1715,12 @@ static void compile_do(Compiler *c, val_t args, bool tail, int line) {
      * first loop below on a spec with no init. */
     for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2))
         require_min_args(vcar(vs2), 2, "do");
+    /* A variable bound twice is an error (R7RS 4.2.4); it made the loop
+     * below never end. */
+    for (val_t a = var_specs; vis_pair(a); a = vcdr(a))
+        for (val_t b = vcdr(a); vis_pair(b); b = vcdr(b))
+            if (vcar(vcar(a)) == vcar(vcar(b)) && vis_symbol(vcar(vcar(a))))
+                scm_raise(V_FALSE, "do: duplicate variable %s", sym_cstr(vcar(vcar(a))));
 
     /* The loop is a closure over its variables that tail-calls itself, as a
      * named let does (#644). A back jump inside a closure called once never

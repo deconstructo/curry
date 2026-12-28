@@ -232,6 +232,9 @@ static val_t do_form(val_t ops) {
         binds = scm_cons(l2(vcar(s), vcar(vcdr(s))), binds);
         steps = scm_cons(n == 3 ? vcar(vcdr(vcdr(s))) : vcar(s), steps);
     }
+    val_t vars = V_NIL;
+    for (val_t b = binds; vis_pair(b); b = vcdr(b)) vars = scm_cons(vcar(vcar(b)), vars);
+    if (has_duplicate(vars)) return V_FALSE;   /* the compiler's do error */
     val_t loop = temp("<do>");   /* the profilers leave a chunk of this name out (vm.c) */
     val_t again = scm_cons(loop, rev(steps));
     val_t res = vis_nil(vcdr(term)) ? V_VOID : seq(vcdr(term));

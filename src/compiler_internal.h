@@ -314,6 +314,8 @@ static inline val_t kw_cons(val_t keyword, val_t rest) {
  * translated), or V_FALSE when a local binding hides it. */
 val_t form_keyword(Compiler *c, val_t form);
 unsigned long next_bind_seq(void);
+/* A bound on the locals the definitions in body add to a frame (compiler.c). */
+int body_locals_bound(Compiler *c, val_t body);
 
 int  add_local(Compiler *c, val_t name);
 int  reserve_pending_slot(Compiler *c);

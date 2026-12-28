@@ -1574,6 +1574,47 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
     }
 }
 
+/* Extra locals the definitions in body add besides their names: a
+ * define-record-type's hidden descriptor (compile_define_record_type),
+ * and, for the CAS forms, every symbol in them (a bound high enough). */
+static int body_extra_locals(Compiler *c, val_t body, int depth) {
+    int n = 0;
+    if (depth > 64) return MAX_LOCALS;
+    for (; vis_pair(body) && n < MAX_LOCALS; body = vcdr(body)) {
+        val_t f = vcar(body);
+        if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
+        val_t h = form_keyword(c, f);
+        if (h == S_BEGIN) {
+            n += body_extra_locals(c, vcdr(f), depth + 1);
+        } else if (h == S_DEFINE_RECORD_TYPE) {
+            n++;
+        } else if (h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
+                   h == S_DEFINE_ALGEBRA) {
+            val_t stack = scm_cons(vcdr(f), V_NIL);
+            int budget = 4 * MAX_LOCALS;
+            while (vis_pair(stack) && n < MAX_LOCALS) {
+                if (budget-- == 0) return MAX_LOCALS;   /* too large to count */
+                val_t x = vcar(stack); stack = vcdr(stack);
+                if (vis_symbol(x)) n++;
+                else if (vis_pair(x)) stack = scm_cons(vcar(x), scm_cons(vcdr(x), stack));
+            }
+        }
+    }
+    return n;
+}
+
+/* At least as many locals as the definitions written in body add to the
+ * frame that its lambda is spliced into (see ir_emit's IR_CALL). Counted
+ * from the forms as written, as the prescan reads them: a macro use that
+ * expands to definitions is not seen. */
+int body_locals_bound(Compiler *c, val_t body) {
+    check_c_stack_depth("compile");
+    val_t names = V_NIL;
+    int count = 0;
+    literal_body_names(c, body, &names, &count, 0);
+    return count + body_extra_locals(c, body, 0);
+}
+
 void lambda_prescan(Compiler *c, val_t body, int line) {
     /* This body's expansions go into a table of their own, merged into the
      * Compiler's table at the end, so the first expansion's entries can be

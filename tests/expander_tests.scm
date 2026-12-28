@@ -510,8 +510,20 @@
        '(y . 2))
 (check "let: a variable bound twice is an error (#995)" (compile-error? '(let ((a 1) (a 2)) a)) 'error)
 (check "let*: a variable bound twice is not" (let* ((a 1) (a (+ a 1))) a) 2)
+(check "do: a variable bound twice is an error" (compile-error? '(do ((i 0 (+ i 1)) (i 0)) ((= i 2) i))) 'error)
 (check "delay with no expression is an error (#996)" (compile-error? '(delay)) 'error)
 (check "delay-force with no expression is an error (#996)" (compile-error? '(delay-force)) 'error)
+;; An R6RS record type defines names its form does not spell, and a hidden
+;; descriptor: counted too (re-review of 2e-1).
+(for-each
+  (lambda (n)
+    (check (list "an R6RS record type in a lambda call, frame of" n)
+           ((eval `(lambda ()
+                     ,@(upto n (lambda (i) (list 'define (sym "v" i) i)))
+                     ((lambda () (define-record-type p (fields a)) (p-a (make-p v1)))))
+                  (interaction-environment)))
+           1))
+  '(249 250 251 252 253))
 (define-syntax my-unless (syntax-rules () ((_ c e ...) (if c #f (begin e ...)))))
 (check "a macro's output inside cond" (cond ((my-unless #f 1)) (else 'no)) 1)
 (define-syntax swap-case
