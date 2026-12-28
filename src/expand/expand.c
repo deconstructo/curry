@@ -504,12 +504,16 @@ static bool memq_(val_t l, val_t x) {
     return false;
 }
 
-/* The local the symbol names with these scopes, or V_FALSE. */
+static val_t local_macro_of(val_t b);
+
+/* The local the symbol names with these scopes, or V_FALSE: a renamed
+ * variable, or a local macro this expander runs, under the name the
+ * compiler gets for it (#1007). */
 static val_t local_of(val_t sym, const ScopeSet *set) {
     val_t b;
-    if (scope_resolve(sym, set, &b) == RESOLVE_OK && vis_symbol(b) && !sym_is_interned(b)
-        && b != g_env_tag) return b;
-    return V_FALSE;
+    if (scope_resolve(sym, set, &b) != RESOLVE_OK || b == g_env_tag) return V_FALSE;
+    if (vis_symbol(b) && !sym_is_interned(b)) return b;
+    return local_macro_of(b);
 }
 
 static void used_raw(val_t x, const ScopeSet *set, val_t *found, val_t seen) {
@@ -629,6 +633,7 @@ typedef struct {
     bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
     val_t     name;
     val_t     out;       /* proc's expression, expanded (for the compiler); V_FALSE if none */
+    val_t     outname;   /* a local one's name for the compiler (local_macro_name); V_FALSE until made */
 } MacroB;
 
 static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
@@ -810,6 +815,7 @@ static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     mb->def_set = def_set;
     mb->name = name;
     mb->out = V_FALSE;
+    mb->outname = V_FALSE;
     return mb;
 }
 
@@ -946,6 +952,35 @@ static val_t prim_xt(int ac, val_t *av, void *ud) {
 }
 
 /* What the compiler gets for the transformer of the macro id names. */
+static val_t fresh_local(const char *name);
+
+/* The name the compiler gets for a local macro (let-syntax, letrec-syntax,
+ * a body's define-syntax) bound as id. One this expander runs has every
+ * use expanded here, so the compiler's own registration of it is only in
+ * the way: under the plain name it would take a user's call of the same
+ * name, which resolves elsewhere, for a use (#1007). So it gets a fresh
+ * name. One the old expander runs (a transformer this one could not
+ * evaluate) keeps the plain name, which its uses left in the output
+ * carry. */
+static val_t macro_outname(MacroB *mb) {
+    if (mb->outname == V_FALSE) mb->outname = fresh_local(sym_cstr(mb->name));
+    return mb->outname;
+}
+
+static ScopeSet *prune_set(ScopeSet *set);
+
+/* b's name for the compiler if it is a local macro this expander runs
+ * (bound in a body: its scopes hold a binder scope), else V_FALSE. */
+static val_t local_macro_of(val_t b) {
+    if (is_sr_raw(b) && prune_set(mb_of(b)->def_set) != mb_of(b)->def_set) return macro_outname(mb_of(b));
+    return V_FALSE;
+}
+
+static val_t local_macro_name(val_t id) {
+    val_t b = resolve(id);
+    return is_sr_raw(b) ? macro_outname(mb_of(b)) : id_sym(id);
+}
+
 static val_t transformer_out(val_t id, val_t spec) {
     val_t b = is_id(id) ? resolve(id) : V_FALSE;
     if (is_sr_raw(b) && !mb_of(b)->m && mb_of(b)->out != V_FALSE && !is_id(spec)) {
@@ -2832,7 +2867,12 @@ static val_t expand_core(val_t v, int core, val_t items) {
          * gets the form: the old expander has the macro too, for uses it
          * gets as data (the operands of an old-expander macro use). */
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
-        return form(v, core, scm_cons(id_sym(nth(items, 1)), scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
+        {
+            val_t id = nth(items, 1);
+            bool local = prune_set(as_stx(id)->scopes) != as_stx(id)->scopes;   /* in a body */
+            val_t name = local ? local_macro_name(id) : id_sym(id);
+            return form(v, core, scm_cons(name, scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
+        }
 
     case K_LET_SYNTAX: {
         /* (let-syntax ((name transformer) ...) body ...): the names are
@@ -2862,7 +2902,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
             for (val_t q = vcdr(xi); vis_pair(q); q = vcdr(q))
                 out_stx(&so, transformer_out(is_id(vcar(xi)) ? stx_scope(vcar(xi), sc, false) : V_FALSE,
                                              rec ? stx_scope(vcar(q), sc, false) : vcar(q)), vcar(q));
-            val_t name = is_id(vcar(xi)) ? id_sym(vcar(xi)) : strip(vcar(xi));
+            val_t name = is_id(vcar(xi)) ? local_macro_name(stx_scope(vcar(xi), sc, false)) : strip(vcar(xi));
             out_stx(&o, scm_cons_src(name, out_done(&so, V_NIL), src_of(b)), b);
         }
         return form(v, core, scm_cons_src(out_done(&o, bt == V_NIL ? V_NIL : strip(bt)),

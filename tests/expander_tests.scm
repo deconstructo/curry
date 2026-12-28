@@ -844,6 +844,19 @@
 (check "quasiquote: a bound unquote"
        (let ((unquote 5)) `(a ,unquote)) '(a 5))
 
+;; #1007: a local macro a template introduces does not capture a call of
+;; the same name in the user's operand (the old expander still does)
+(define (h1007) 'global)
+(define-syntax ls1007 (syntax-rules () ((_ e) (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax lr1007 (syntax-rules () ((_ e) (letrec-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
+(define-syntax ds1007 (syntax-rules () ((_ e) (let () (define-syntax h1007 (syntax-rules () ((_) 'local))) (list (h1007) e)))))
+(when new-expander?
+  (check "a template's let-syntax does not capture the user's call" (ls1007 (h1007)) '(local global))
+  (check "a template's letrec-syntax does not capture the user's call" (lr1007 (h1007)) '(local global))
+  (check "a template's define-syntax does not capture the user's call" (ds1007 (h1007)) '(local global)))
+(check "a let-syntax macro still works in its own body"
+       (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (h1007)) 'local)
+
 ;; Malformed binding forms raise a compile error (no crash, no silent
 ;; acceptance, no endless loop).
 (define (bad? form) (raises? (lambda () (eval form (interaction-environment)))))
