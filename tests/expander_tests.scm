@@ -554,6 +554,9 @@
 (check "let-syntax in a quasiquoted vector, frame of 253"
        (in-frame 253 '(((lambda () `#(,(let-syntax () (define a 1) (define b 2) (define c 3) (define d 4) (+ a b c d)))))))
        '#(10))
+(check "a quoted circular define-record-type in a let body compiles"
+       (eval '(let ((x 1)) (car '(define-record-type p (fields . #0=(a . #0#))))) (interaction-environment))
+       'define-record-type)
 (define-syntax ls-wrap (syntax-rules () ((_ b ...) (let-syntax () b ...))))
 (define-syntax mydef (syntax-rules () ((_ n v) (define n v))))
 (check "a macro expanding to let-syntax, frame of 253"

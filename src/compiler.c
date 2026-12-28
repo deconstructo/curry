@@ -1583,7 +1583,7 @@ static void literal_body_names(Compiler *c, val_t body, val_t *names, int *count
  * (old expander: a use may expand to either). Such a form, found anywhere
  * in the body, vectors included, counts every symbol in it: each name it
  * defines is spelled in it. A define-record-type also counts the names it
- * defines without spelling them (R6RS) and its hidden descriptor. Other
+ * may define without spelling them (R6RS) and its hidden descriptor. Other
  * forms count nothing. The walk stops at MAX_LOCALS, and past a node
  * budget or a depth (a quoted datum may be circular) it gives MAX_LOCALS:
  * not spliced. Only a macro use that defines more names than it spells
@@ -1607,10 +1607,16 @@ static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
         }
         if (!vis_pair(x)) return;
         if (vcar(x) == S_DEFINE_RECORD_TYPE) {
-            val_t names = V_NIL;
-            int k = 0;
-            form_defined_names(lb->c, x, &names, &k);
-            lb->n += k + 1;
+            /* It defines at most a constructor, a predicate and, per field,
+             * an accessor and a mutator, plus a hidden descriptor: fewer
+             * than twice its symbols plus three. Counted from the symbols,
+             * inside the budget: the form may be quoted data, even
+             * circular, so it is not parsed. */
+            int before = lb->n;
+            lb_count_all(lb, vcdr(x), depth + 1);
+            int syms = lb->n - before;
+            lb->n += 2 * syms + 3;
+            return;
         }
         lb_count_all(lb, vcar(x), depth + 1);
     }
