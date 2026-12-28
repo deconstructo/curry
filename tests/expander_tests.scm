@@ -796,6 +796,18 @@
 (check "define-values: distinct names"
        (let () (define-values (c d) (values 3 4)) (list c d)) '(3 4))
 
+;; #1002: a template whose quoted data shares its parts compiles in time
+;; linear in the data, not in its unfolding (40 levels: 2^40 paths).
+(when new-expander?
+  (define (sh-shared n) (let loop ((i 0) (x '(leaf))) (if (= i n) x (loop (+ i 1) (cons x x)))))
+  (eval `(define-syntax sh-m (syntax-rules () ((_) ',(sh-shared 40)))) (interaction-environment))
+  (check "a template with shared quoted data, 40 levels"
+         (let ((r (eval '(sh-m) (interaction-environment)))) (eq? (car r) (cdr r))) #t))
+(check "an escaped ellipsis next to shared data"
+       (let ()
+         (define-syntax esc (syntax-rules () ((_ a) '((... ...) a (... ...)))))
+         (esc 1))
+       '(... 1 ...))
 ;; Malformed binding forms raise a compile error (no crash, no silent
 ;; acceptance, no endless loop).
 (define (bad? form) (raises? (lambda () (eval form (interaction-environment)))))
