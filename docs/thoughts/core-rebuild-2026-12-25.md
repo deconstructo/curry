@@ -113,7 +113,7 @@ Measured 2026-12-25, `main` at 1ed20143, Release with `BUILD_LLVM=ON` and `BUILD
 
 **curry = 11.2× Chez** (geometric mean).
 
-This corrects `flat-closures-2026-12-21.md` section 7.2, which gives 8.37×: that figure was divided by the upstream `results.Chez` file, which was measured on another machine (#941). The saved results of that run give 11.9×.
+This corrects `flat-closures-2026-12-21.md` section 7.2, which gave 8.37× (corrected there since): that figure was divided by the upstream `results.Chez` file, which was measured on another machine (#941). The saved results of that run give 11.9×.
 
 Kaappi on the same machine and suite: section 10 (about 3× slower than curry overall, up to 7× faster on calls with fixnums).
 
