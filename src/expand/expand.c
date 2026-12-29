@@ -1372,8 +1372,11 @@ static val_t unwrap_rec(val_t v, val_t *memo) {
 static val_t proc_input(val_t in) { return ex_unwrap(in); }
 
 /* Set only around a template's constants (ex_prune_record, ex_prune_only). */
-static CURRY_THREAD_LOCAL ScopeSet *g_prune_only;   /* drop exactly these */
-static CURRY_THREAD_LOCAL ScopeSet *g_prune_seen;   /* add what is dropped here */
+/* A thread-local is no root for the collector: each points at what its
+ * setter's frame holds (the drop set is also the XLazy's or the caller's;
+ * the dropped set grows in a volatile local of ex_prune_record). */
+static CURRY_THREAD_LOCAL ScopeSet *g_prune_only;            /* gc-ok: drop exactly these */
+static CURRY_THREAD_LOCAL ScopeSet *volatile *g_prune_seen;  /* gc-ok: add what is dropped to *g_prune_seen */
 
 static ScopeSet *prune_set(ScopeSet *set) {
     ScopeSet *r = set;
@@ -1385,7 +1388,7 @@ static ScopeSet *prune_set(ScopeSet *set) {
     for (const ScopeSet *p = set; p && p->n && p->sc->id >= g_prune_lo; p = p->rest)
         if (p->sc->binder) {
             r = sset_remove(r, p->sc);
-            if (g_prune_seen) g_prune_seen = sset_add(g_prune_seen, p->sc);
+            if (g_prune_seen) *g_prune_seen = sset_add(*g_prune_seen, p->sc);
         }
     return r;
 }
@@ -1460,14 +1463,16 @@ val_t ex_prune(val_t v) {
 /* The two modes are put back if the prune raises (it checks the C stack),
  * so no later prune_set sees them. */
 val_t ex_prune_record(val_t v, ScopeSet **dropped) {
-    ScopeSet *seen0 = g_prune_seen, *only0 = g_prune_only;
-    g_prune_seen = *dropped;
+    ScopeSet *volatile *seen0 = g_prune_seen;
+    ScopeSet *only0 = g_prune_only;
+    ScopeSet *volatile seen = *dropped;   /* in this frame, which the collector scans */
+    g_prune_seen = &seen;
     g_prune_only = NULL;
     volatile val_t r = V_FALSE;
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, r = ex_prune(v), raised = true);
-    if (!raised) *dropped = g_prune_seen;
+    if (!raised) *dropped = seen;
     g_prune_seen = seen0;
     g_prune_only = only0;
     if (raised) scm_raise_val(h.exn);
@@ -1475,7 +1480,8 @@ val_t ex_prune_record(val_t v, ScopeSet **dropped) {
 }
 
 val_t ex_prune_only(val_t v, ScopeSet *drop) {
-    ScopeSet *seen0 = g_prune_seen, *only0 = g_prune_only;
+    ScopeSet *volatile *seen0 = g_prune_seen;
+    ScopeSet *only0 = g_prune_only;
     g_prune_seen = NULL;
     g_prune_only = drop;
     volatile val_t r = V_FALSE;
