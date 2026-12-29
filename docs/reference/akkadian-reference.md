@@ -388,7 +388,7 @@ Example:
 
 ```
 𒀭 ḫiṭītu — lā nikkassum:
-  +: not a number: "hello"
+  +: not a number: a value of type string
 ```
 
 See [`error-codes.md`](error-codes.md) for the stable machine-legible `error-object-code`/`condition-code` registry underlying these messages.

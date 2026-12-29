@@ -214,6 +214,14 @@
   (check-rel "#895: (atan 1e200+1e200i), imaginary" (imag-part r) 5e-201))
 (check "#895: (atan 10^400 - 1i): the imaginary zero has the sign of y"
        (sgn (imag-part (atan (make-rectangular (expt 10 400) -1)))) -1)
+;; review: a signed zero real part with a part beyond a double keeps its side
+(define B (expt 10 400))
+(check-rel "#895: (atan -0.0+10^400 i) follows -0.0" (real-part (atan (make-rectangular -0.0 B))) (- pi/2))
+(check-rel "#895: (atan -0.0-10^400 i)" (real-part (atan (make-rectangular -0.0 (- B)))) (- pi/2))
+(check-rel "#895: (atan 0.0-10^400 i) follows +0.0" (real-part (atan (make-rectangular 0.0 (- B)))) pi/2)
+(check-rel "#895: (asinh -0.0+10^400 i)" (real-part (asinh (make-rectangular -0.0 B))) -921.7271843781781)
+(check-rel "#895: (asinh 0.0-10^400 i)" (real-part (asinh (make-rectangular 0.0 (- B)))) 921.7271843781781)
+(check-rel "#895: (asinh 0.0-10^400 i), imaginary" (imag-part (asinh (make-rectangular 0.0 (- B)))) (- pi/2))
 (check "#895: exact +i is still an error"
        (guard (e (#t (error-object-code e))) (atan (make-rectangular 0 1))) 'division-by-zero)
 (check "#895: inexact +i is the pole" (imag-part (atan (make-rectangular 0.0 1.0))) +inf.0)

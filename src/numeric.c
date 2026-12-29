@@ -447,7 +447,7 @@ double num_to_double(val_t v) {
     if (vis_surreal(v))  return sur_to_double(v);
     if (vis_mpfr(v))     return mpfr_to_double(v);
     scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
-                   "a real number is required, got a value of type %s", num_type_name(v));
+                   "not a number: a value of type %s", num_type_name(v));
 }
 
 long num_to_long(val_t v) {
@@ -714,7 +714,7 @@ static void arith_type_fail(const char *who, val_t a, val_t b) {
     const char *hint = vis_mv(bad) ? " (mv+, mv- and mv* work on multivectors)"
                      : vis_ival(bad)    ? " (use interval-lo and interval-hi for the endpoints)"
                      : "";
-    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: a number is required, got a value of type %s%s",
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a number: a value of type %s%s",
                    who, num_type_name(bad), hint);
 }
 
@@ -2458,14 +2458,17 @@ val_t num_atan(val_t v) {
         if (complex_fits_double(v)) return complex_fn_libm(v, catan_via_catanh);   /* #895 */
         val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
         if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
-            /* A part beyond a double, |z| > 1e308. On the cut (an exact zero
-             * real part, |y| > 1), atan(iy) = sign(y) pi/2 + i/y to double
-             * precision, and i/y underflows to a zero of the sign of y.
-             * Elsewhere atan z = -i atanh(iz) (C99 G.6), through the
-             * large-argument forms of atanh. */
-            if (re == vfix(0)) {
-                double sg = num_is_negative(im) ? -1.0 : 1.0;
-                return num_make_complex(num_make_float(sg * M_PI / 2), num_make_float(copysign(0.0, sg)));
+            /* A part beyond a double, |z| > 1e308. On the cut (a zero real
+             * part, |y| > 1), atan(iy) = +-pi/2 + i/y to double precision: the
+             * side is the sign of an inexact zero (C99), and for an exact one
+             * the sign of y (R7RS's formula), as complex_fn_libm does; i/y
+             * underflows to a zero of the sign of y. complex_inverse would
+             * drop the sign of the zero. Elsewhere atan z = -i atanh(iz) (C99
+             * G.6), through the large-argument forms of atanh. */
+            if (num_is_zero(re) && (re == vfix(0) || vis_flonum(re))) {
+                double sy = num_is_negative(im) ? -1.0 : 1.0;
+                double x0 = re == vfix(0) ? copysign(0.0, sy) : vfloat(re);
+                return num_make_complex(num_make_float(copysign(M_PI / 2, x0)), num_make_float(copysign(0.0, sy)));
             }
             val_t w = complex_inverse(num_make_complex(num_neg(im), re), CI_ATANH);
             /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
@@ -2692,17 +2695,18 @@ val_t num_asinh(val_t v) {
     if (vis_complex(v)) {
         val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
         if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
-            /* A part beyond a double, |z| > 1e308 (#895). On the cut (an exact
-             * zero real part), with the sign of y as above:
-             * asinh(iy) = sign(y) (ln 2|y| + i pi/2) to double precision.
-             * Elsewhere asinh z = i asin(-iz) (C99 G.6), through the
-             * large-argument forms of asin. */
-            if (re == vfix(0)) {
+            /* A part beyond a double, |z| > 1e308 (#895). On the cut (a zero
+             * real part), asinh(iy) = +-ln 2|y| + sign(y) i pi/2 to double
+             * precision, the real part's sign that of an inexact zero, or of y
+             * for an exact one, as in atan above. Elsewhere asinh z =
+             * i asin(-iz) (C99 G.6), through the large-argument forms of asin. */
+            if (num_is_zero(re) && (re == vfix(0) || vis_flonum(re))) {
                 double m; long e;
                 huge_frexp(im, &m, &e);
-                double sg = m < 0 ? -1.0 : 1.0;
+                double sy = m < 0 ? -1.0 : 1.0;
+                double x0 = re == vfix(0) ? copysign(0.0, sy) : vfloat(re);
                 double L = (double)e * M_LN2 + log(fabs(m)) + M_LN2;
-                return num_make_complex(num_make_float(sg * L), num_make_float(sg * M_PI / 2));
+                return num_make_complex(num_make_float(copysign(L, x0)), num_make_float(sy * M_PI / 2));
             }
             val_t w = complex_inverse(num_make_complex(im, num_neg(re)), CI_ASIN);
             return num_make_complex(num_neg(num_imag_part(w)), num_real_part(w));

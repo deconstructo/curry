@@ -228,7 +228,7 @@ tradition demands:
 
 ```
 𒀭 ḫiṭītu — lā nikkassum:
-  +: not a number: "hello"
+  +: not a number: a value of type string
 ```
 
 This isn't a cosmetic skin over English error text — special forms and

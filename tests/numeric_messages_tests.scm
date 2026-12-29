@@ -35,31 +35,41 @@
        (string=? (substring s 0 (string-length prefix)) prefix)))
 
 (check "#938: + names itself and the type"
-       (message (lambda () (+ 'a 1))) "+: a number is required, got a value of type symbol")
-(check "#938: -" (message (lambda () (- 'a 1))) "-: a number is required, got a value of type symbol")
-(check "#938: unary -" (message (lambda () (- 'a))) "-: a number is required, got a value of type symbol")
-(check "#938: *" (message (lambda () (* "s" 2))) "*: a number is required, got a value of type string")
-(check "#938: /" (message (lambda () (/ 'a 2))) "/: a number is required, got a value of type symbol")
+       (message (lambda () (+ 'a 1))) "+: not a number: a value of type symbol")
+(check "#938: -" (message (lambda () (- 'a 1))) "-: not a number: a value of type symbol")
+(check "#938: unary -" (message (lambda () (- 'a))) "-: not a number: a value of type symbol")
+(check "#938: *" (message (lambda () (* "s" 2))) "*: not a number: a value of type string")
+(check "#938: /" (message (lambda () (/ 'a 2))) "/: not a number: a value of type symbol")
 (check "#938: / of an inexact by a symbol"
-       (message (lambda () (/ 2.0 'a))) "/: a number is required, got a value of type symbol")
+       (message (lambda () (/ 2.0 'a))) "/: not a number: a value of type symbol")
 (check "#938: + of an inexact and a symbol"
-       (message (lambda () (+ 1.0 'a))) "+: a number is required, got a value of type symbol")
+       (message (lambda () (+ 1.0 'a))) "+: not a number: a value of type symbol")
 (check "#938: + of a rational and a char"
-       (message (lambda () (+ 1/2 #\a))) "+: a number is required, got a value of type char")
+       (message (lambda () (+ 1/2 #\a))) "+: not a number: a value of type char")
 (check "#938: + of a complex and a symbol"
-       (message (lambda () (+ 1+2i 'a))) "+: a number is required, got a value of type symbol")
+       (message (lambda () (+ 1+2i 'a))) "+: not a number: a value of type symbol")
 (check "#938: multivectors are pointed at mv+"
        (message (lambda () (+ (mv-e 3 0 0 1) (mv-e 3 0 0 2))))
-       "+: a number is required, got a value of type multivector (mv+, mv- and mv* work on multivectors)")
+       "+: not a number: a value of type multivector (mv+, mv- and mv* work on multivectors)")
 (check "#938: intervals are pointed at their endpoints"
        (starts-with? (message (lambda () (+ (make-interval 1 2) 1)))
-                     "+: a number is required, got a value of type interval")
+                     "+: not a number: a value of type interval")
        #t)
 (check "#938: a quaternion and a symbol"
        (message (lambda () (+ (make-quaternion 1 2 3 4) 'a)))
-       "a real number is required, got a value of type symbol")
+       "not a number: a value of type symbol")
 (check "#938: an exact integer operation" (message (lambda () (gcd 'a 2)))
        "exact integer required, got a value of type symbol")
+;; the message keeps the preamble of its kind (src/akkadian.h: "not a number")
+(check "#938: the preamble is lā nikkassum"
+       (guard (e ((error-object? e)
+                  (let ((m (error-object-message e)) (k "lā nikkassum"))
+                    (let loop ((i 0))
+                      (cond ((> (+ i (string-length k)) (string-length m)) #f)
+                            ((string=? (substring m i (+ i (string-length k))) k) #t)
+                            (else (loop (+ i 1))))))))
+         (+ 'a 1))
+       #t)
 (check "#938: the error is a wrong-type error"
        (guard (e (#t (error-object-code e))) (+ 'a 1))
        'wrong-type-argument)
