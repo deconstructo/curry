@@ -82,8 +82,10 @@
 ;; #1031: abs gave back what it did not know: (abs 'a) was a, (abs 3+4i) 3+4i.
 (check "#1031: abs of a symbol" (message (lambda () (abs 'a))) "abs: not a number: a value of type symbol")
 (check "#1031: abs of a string" (message (lambda () (abs "s"))) "abs: not a number: a value of type string")
-(check "#1031: abs of a complex number is its magnitude, as a quaternion's is its norm"
-       (list (abs 3+4i) (abs (make-quaternion 1 2 2 0))) '(5.0 3.0))
+(check "#1031: abs of a complex number raises, as in R7RS, Chez and Racket"
+       (message (lambda () (abs 3+4i))) "abs: not a real number: a complex number (magnitude gives |z|)")
+(check "#1031: magnitude of a complex number, and abs of a quaternion (its norm), are unchanged"
+       (list (magnitude 3+4i) (abs (make-quaternion 1 2 2 0))) '(5.0 3.0))
 (check "#1031: abs of real numbers is unchanged" (list (abs -5) (abs -1/2) (abs -2.5)) '(5 1/2 2.5))
 (check "#1031: gcd still says what it needs" (message (lambda () (gcd 1+2i 3)))
        "exact integer required, got a complex number")

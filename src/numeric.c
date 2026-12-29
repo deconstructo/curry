@@ -1186,9 +1186,10 @@ val_t num_abs(val_t a) {
         return num_make_float(hypot(hypot(q->a, q->b), hypot(q->c, q->d)));
     }
     if (vis_oct(a)) return num_oct_norm(a);
-    /* a complex number: its magnitude, as a quaternion's and an octonion's
-     * abs are their norms (#1031: it came back unchanged) */
-    if (vis_complex(a)) return num_magnitude(a);
+    /* R7RS defines abs for real numbers only, and Chez and Racket raise for a
+     * complex one; it came back unchanged (#1031). magnitude gives |z|. */
+    if (vis_complex(a))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "abs: not a real number: a complex number (magnitude gives |z|)");
     /* anything else came back unchanged: (abs 'a) was a (#1031) */
     arith_type_fail("abs", a, a);
 }
