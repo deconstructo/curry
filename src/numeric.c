@@ -17,6 +17,7 @@ static const char *num_type_name(val_t v) {
     val_t tn = type_of_val(v);
     return vis_symbol(tn) ? as_sym(tn)->data : "unknown";
 }
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -2570,6 +2571,27 @@ static double exact_log_abs(val_t v) {
     return (double)e * M_LN2 + log(fabs(m));
 }
 
+/* The parts of re + im i as doubles scaled by a common power of 2, xs 2^E and
+ * ys 2^E, for ln|z| and arg z when an exact part is beyond a double (#1030).
+ * A part more than 2^4000 below the other is a zero of its own sign; a zero
+ * part keeps its sign. An infinite or NaN part is passed as it is, and the
+ * other part then as a finite double of its sign (1.0), which is all arg and
+ * ln|z| need beside an infinity; E is 0 then. */
+static void complex_scaled_parts(val_t re, val_t im, double *xs, double *ys, long *E) {
+    if (part_nonfinite(re) || part_nonfinite(im)) {
+        *E = 0;
+        *xs = part_nonfinite(re) ? num_to_double(re) : num_is_zero(re) ? num_to_double(re) : (num_is_negative(re) ? -1.0 : 1.0);
+        *ys = part_nonfinite(im) ? num_to_double(im) : num_is_zero(im) ? num_to_double(im) : (num_is_negative(im) ? -1.0 : 1.0);
+        return;
+    }
+    double mx, my; long ex, ey;
+    huge_frexp(re, &mx, &ex); huge_frexp(im, &my, &ey);
+    long e = mx == 0.0 ? ey : my == 0.0 ? ex : (ex > ey ? ex : ey);
+    *xs = mx == 0.0 ? mx : ex - e < -4000 ? copysign(0.0, mx) : ldexp(mx, (int)(ex - e));
+    *ys = my == 0.0 ? my : ey - e < -4000 ? copysign(0.0, my) : ldexp(my, (int)(ey - e));
+    *E = e;
+}
+
 val_t num_log(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_log);
     if (vis_surreal(v)) return sur_lift(v, "log", num_log, d_log);
@@ -2599,17 +2621,8 @@ val_t num_log(val_t v) {
         /* An exact part beyond a double (#1030): ln|z| and arg z from the parts
          * scaled by a common power of 2, as huge_inverse does. A part more than
          * 2^4000 below the other is a zero of its own sign. */
-        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
-        if (part_nonfinite(re) || part_nonfinite(im)) {
-            double a = num_to_double(re), b = num_to_double(im);
-            return num_make_complex(num_make_float(log(hypot(a, b))), num_make_float(atan2(b, a)));
-        }
-        double mx, my; long ex, ey;
-        huge_frexp(re, &mx, &ex); huge_frexp(im, &my, &ey);
-        long E = mx == 0.0 ? ey : my == 0.0 ? ex : (ex > ey ? ex : ey);
-        /* a zero part keeps its sign: arg(-x - 0.0i) is -pi */
-        double xs = mx == 0.0 ? mx : ex - E < -4000 ? copysign(0.0, mx) : ldexp(mx, (int)(ex - E));
-        double ys = my == 0.0 ? my : ey - E < -4000 ? copysign(0.0, my) : ldexp(my, (int)(ey - E));
+        double xs, ys; long E;
+        complex_scaled_parts(as_cpx(v)->real, as_cpx(v)->imag, &xs, &ys, &E);
         double lg = (double)E * M_LN2 + log(hypot(xs, ys));
         return num_make_complex(num_make_float(lg), num_make_float(atan2(ys, xs)));
     }
@@ -3062,13 +3075,29 @@ val_t num_imag_part(val_t v) {
     return vis_complex(v) ? as_cpx(v)->imag : vfix(0);
 }
 val_t num_magnitude(val_t v) {
-    if (!vis_complex(v)) return num_abs(v);
-    double r = num_to_double(as_cpx(v)->real), i = num_to_double(as_cpx(v)->imag);
-    return num_make_float(sqrt(r*r + i*i));
+    if (!vis_complex(v)) {
+        if (!(vis_number(v) || vis_symbolic(v))) arith_type_fail("magnitude", v, v);   /* not abs's name */
+        return num_abs(v);
+    }
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (exact_beyond_double(re) || exact_beyond_double(im)) {
+        /* beyond a double, its parts scaled first: still +inf.0 when |z| is */
+        double xs, ys; long E;
+        complex_scaled_parts(re, im, &xs, &ys, &E);
+        return num_make_float(ldexp(hypot(xs, ys), (int)(E < INT_MIN ? INT_MIN : E > INT_MAX ? INT_MAX : E)));
+    }
+    /* hypot: the squares overflow above 1e154 */
+    return num_make_float(hypot(num_to_double(re), num_to_double(im)));
 }
 val_t num_angle(val_t v) {
     if (!vis_complex(v)) return num_make_float(num_is_negative(v) ? M_PI : 0.0);
-    return num_make_float(atan2(num_to_double(as_cpx(v)->imag), num_to_double(as_cpx(v)->real)));
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (exact_beyond_double(re) || exact_beyond_double(im)) {   /* atan2(inf, inf) is pi/4 */
+        double xs, ys; long E;
+        complex_scaled_parts(re, im, &xs, &ys, &E);
+        return num_make_float(atan2(ys, xs));
+    }
+    return num_make_float(atan2(num_to_double(im), num_to_double(re)));
 }
 val_t num_conjugate(val_t v) {
     if (vis_symbolic(v)) return sx_conj(v);
@@ -3086,7 +3115,7 @@ val_t num_quat_d(val_t v) { return num_make_float(as_quat(v)->d); }
 
 val_t num_quat_norm(val_t v) {
     Quaternion *q = as_quat(v);
-    return num_make_float(sqrt(q->a*q->a + q->b*q->b + q->c*q->c + q->d*q->d));
+    return num_make_float(hypot(hypot(q->a, q->b), hypot(q->c, q->d)));   /* squares overflow above 1e154 */
 }
 val_t num_quat_normalize(val_t v) {
     Quaternion *q = as_quat(v);

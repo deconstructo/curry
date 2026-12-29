@@ -747,8 +747,10 @@ val_t prim_num_##fn(int ac, val_t *av, void *ud) { \
     return V_TRUE; }
 NUM_CMP_ORD(lt,lt,"<") NUM_CMP_ORD(le,le,"<=") NUM_CMP_ORD(gt,gt,">") NUM_CMP_ORD(ge,ge,">=")
 
-static val_t prim_max(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_max(r,av[i]); return r;}
-static val_t prim_min(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0]; for(int i=1;i<ac;i++) r=num_min(r,av[i]); return r;}
+static val_t prim_max(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0];
+    if (ac == 1 && !vis_symbolic(r)) num_check_ordered(r, r, "max");   /* (max 'a) was a (#1032) */ for(int i=1;i<ac;i++) r=num_max(r,av[i]); return r;}
+static val_t prim_min(int ac, val_t *av, void *ud) {(void)ud; val_t r=av[0];
+    if (ac == 1 && !vis_symbolic(r)) num_check_ordered(r, r, "min"); for(int i=1;i<ac;i++) r=num_min(r,av[i]); return r;}
 static val_t prim_abs(int ac, val_t *av, void *ud) {(void)ac;(void)ud; return num_abs(av[0]);}
 /* gcd and lcm take integers, and an inexact integer is an integer (R7RS
  * 6.2.6): (gcd 4.0 6) is 2.0 and (lcm 32.0 -36) is 288.0, inexact when any

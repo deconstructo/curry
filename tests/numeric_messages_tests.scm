@@ -105,6 +105,11 @@
 (check "#1032: negative?" (message (lambda () (negative? "s"))) "negative?: not a number: a value of type string")
 (check "#1032: max of a complex number names max"
        (message (lambda () (max 1+2i 3))) "max: no ordering on complex, quaternion or octonion numbers")
+(check "#1032: max of one argument" (message (lambda () (max 'a))) "max: not a number: a value of type symbol")
+(check "#1032: min of one argument" (message (lambda () (min "s"))) "min: not a number: a value of type string")
+(check "#1032: max of one number" (max 5) 5)
+(check "#1031: magnitude names itself" (message (lambda () (magnitude 'a)))
+       "magnitude: not a number: a value of type symbol")
 (check "#1032: comparisons of numbers are unchanged"
        (list (< 1 2.5 3) (= 1 1.0) (max 1 2.0) (min 1/2 0.25) (zero? 0.0) (positive? (expt 2 100)))
        '(#t #t 2.0 0.25 #t #t))
