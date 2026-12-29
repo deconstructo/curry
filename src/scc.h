@@ -87,6 +87,8 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks);
 /* After a failed scc_write_*: true if it failed because the compiled code
  * holds a symbol made by gensym, which a .scc file cannot keep (#975). */
 bool scc_refused_gensym(void);
+/* The same for the new expander's syntax that a .scc file cannot keep. */
+bool scc_refused_syntax(void);
 
 /* Write chunks to an explicit output path (used by -c -o).  False if it failed;
    a symlink at out_path is not followed (#590).

@@ -922,6 +922,12 @@ static int curry_main(int argc, char **argv) {
         }
         if (compile_out) {
             if (!scc_write_to(compile_out, compile_file, chunks, n_chunks, compile_executable)) {
+                if (scc_refused_syntax()) {
+                    fprintf(stderr, "Error: cannot compile %s: its code holds syntax a .scc file "
+                                    "cannot keep (a scope of another library's environment, or a "
+                                    "local macro whose transformer is a procedure)\n", compile_file);
+                    return 1;
+                }
                 if (scc_refused_gensym()) {
                     fprintf(stderr, "Error: cannot compile %s: its code holds a symbol made by "
                                     "gensym, which a .scc file cannot keep\n", compile_file);
@@ -934,6 +940,12 @@ static int curry_main(int argc, char **argv) {
                     compile_file, compile_out, n_chunks, n_chunks == 1 ? "" : "s");
         } else {
             if (!scc_write_beside(compile_file, chunks, n_chunks)) {
+                if (scc_refused_syntax()) {
+                    fprintf(stderr, "Error: cannot compile %s: its code holds syntax a .scc file "
+                                    "cannot keep (a scope of another library's environment, or a "
+                                    "local macro whose transformer is a procedure)\n", compile_file);
+                    return 1;
+                }
                 if (scc_refused_gensym()) {
                     fprintf(stderr, "Error: cannot compile %s: its code holds a symbol made by "
                                     "gensym, which a .scc file cannot keep\n", compile_file);

@@ -78,6 +78,7 @@ typedef struct {
     PTab      sc, set, obj;
     bool      envs_made;   /* reading: the environments' scopes made, before any local one */
     uint32_t  budget;
+    uint32_t  budget_at_mark;   /* given back with the numbers by a rollback */
 } PState;
 
 static CURRY_THREAD_LOCAL PState *ps;   /* gc-ok: also in the frame of expand_persist_begin's caller */
@@ -96,7 +97,9 @@ void expand_persist_end(void) { ps = NULL; }
 
 /* the three counts, 21 bits each (PS_MAX_SCOPES is 1 << 20) */
 uint64_t expand_persist_mark(void) {
-    return ps ? (uint64_t)ps->sc.n << 42 | (uint64_t)ps->set.n << 21 | ps->obj.n : 0;
+    if (!ps) return 0;
+    ps->budget_at_mark = ps->budget;   /* one unit is written at a time */
+    return (uint64_t)ps->sc.n << 42 | (uint64_t)ps->set.n << 21 | ps->obj.n;
 }
 
 static uint32_t hslot(const void *k, uint32_t cap) {
@@ -132,6 +135,7 @@ void expand_persist_rollback(uint64_t mark) {
     tab_cut(&ps->sc,  (uint32_t)(mark >> 42 & m21));
     tab_cut(&ps->set, (uint32_t)(mark >> 21 & m21));
     tab_cut(&ps->obj, (uint32_t)(mark & m21));
+    ps->budget = ps->budget_at_mark;
 }
 
 static bool h_get(const PTab *t, const void *k, uint32_t *idx) {
@@ -255,14 +259,19 @@ static bool write_x(FILE *f, val_t v) {
             val_t lits, src = sc_pattern_src((const ScPattern *)c->ptr, &lits);
             return scc_io_u8(f, X_PATTERN) && scc_io_const(f, src) && scc_io_const(f, lits);
         }
-        case XCPTR_TEMPLATE:
-            return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, sc_template_src((const ScTemplate *)c->ptr));
+        case XCPTR_TEMPLATE: {
+            const ScTemplate *t = (const ScTemplate *)c->ptr;
+            return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, sc_template_src(t))
+                && w_set(f, sc_template_dropped(t));
+        }
         case XCPTR_PATTERN_LAZY: {   /* read from a cache and written again: as read */
             const XLazy *z = (const XLazy *)c->ptr;
             return scc_io_u8(f, X_PATTERN) && scc_io_const(f, z->src) && scc_io_const(f, z->lits);
         }
-        case XCPTR_TEMPLATE_LAZY:
-            return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, ((const XLazy *)c->ptr)->src);
+        case XCPTR_TEMPLATE_LAZY: {
+            const XLazy *z = (const XLazy *)c->ptr;
+            return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, z->src) && w_set(f, z->drop);
+        }
         case XCPTR_MACRO: {
             const MacroB *mb = (const MacroB *)c->ptr;
             if (!mb->m) return false;   /* a procedure: not written */
@@ -286,10 +295,11 @@ static bool numbered(val_t v) { return vtype(v) == T_STX || vtype(v) == T_CPTR; 
 
 bool expand_persist_write(FILE *f, val_t v) {
     if (!ps || !expand_persist_owns(v)) return false;
+    /* the depth checked first, as the reader checks it before any kind */
+    if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
     uint32_t idx;
     if (numbered(v) && h_get(&ps->obj, (void *)v, &idx))
         return scc_io_u8(f, X_REF) && scc_io_u32(f, idx);
-    if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
     ps_depth++;
     bool ok = write_x(f, v);
     ps_depth--;
@@ -479,16 +489,19 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
         z->done = NULL;
         z->src = src;
         z->lits = lits;
+        z->drop = NULL;
         gc_wb_slot(out, ex_cptr(z, XCPTR_PATTERN_LAZY));
         return true;
     }
     case X_TEMPLATE: {
         val_t src = V_FALSE;
-        if (!scc_in_const(f, &src) || !vis_stx(src)) return false;
+        ScopeSet *drop;
+        if (!scc_in_const(f, &src) || !vis_stx(src) || !r_set(f, &drop)) return false;
         XLazy *z = (XLazy *)gc_alloc(sizeof(XLazy));
         z->done = NULL;
         z->src = src;
         z->lits = V_NIL;
+        z->drop = drop;   /* only ever takes scopes off: a forged one cannot add any */
         gc_wb_slot(out, ex_cptr(z, XCPTR_TEMPLATE_LAZY));
         return true;
     }
@@ -497,7 +510,7 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
         val_t name = V_FALSE, spec = V_FALSE, sname = V_FALSE, outname = V_FALSE;
         ScopeSet *def_set;
         if (!scc_in_u8(f, &direct) || direct > 1) return false;
-        if (!scc_in_const(f, &name) || !r_set(f, &def_set)) return false;
+        if (!scc_in_const(f, &name) || !vis_symbol(name) || !r_set(f, &def_set)) return false;
         if (!scc_in_const(f, &spec) || !vis_stx(spec)) return false;
         if (!scc_in_const(f, &sname)) return false;
         if (!scc_in_const(f, &outname) || (outname != V_FALSE && !is_renamed(outname))) return false;
@@ -514,7 +527,7 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
     }
     case X_DIRECT: {
         val_t name = V_FALSE;
-        if (!scc_in_const(f, &name)) return false;
+        if (!scc_in_const(f, &name) || !vis_symbol(name)) return false;
         MacroB *mb = ex_new_macro(name, ex_top_set());
         mb->direct = true;
         gc_wb_slot(out, ex_cptr(mb, XCPTR_DIRECT));

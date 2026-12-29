@@ -23,6 +23,12 @@ val_t ex_unwrap(val_t v);
 /* A template constant: ex_unwrap, and without the binding scopes of the
  * transformer's own code. */
 val_t ex_prune(val_t v);
+/* ex_prune, adding the scopes it drops to *dropped (a template compiled
+ * now: the .scc cache keeps what it dropped). */
+val_t ex_prune_record(val_t v, ScopeSet **dropped);
+/* ex_unwrap, dropping exactly the scopes in drop (a template compiled from
+ * a .scc cache: g_prune_lo means nothing for scopes made by a load). */
+val_t ex_prune_only(val_t v, ScopeSet *drop);
 /* syntax->datum. */
 val_t ex_strip(val_t v);
 /* What identifier id refers to (see expand.c, resolve). */
@@ -68,6 +74,12 @@ val_t      sc_pattern_src(const ScPattern *p, val_t *lits);   /* what sc_pattern
  * if malformed. */
 typedef struct ScTemplate ScTemplate;
 ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding));
+/* The same, from a .scc cache: its constants drop exactly the scopes in
+ * drop, what the template dropped when it was first compiled. */
+ScTemplate *sc_template_replay(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding),
+                               ScopeSet *drop);
+/* The scopes the template's constants dropped (an empty set if none). */
+ScopeSet   *sc_template_dropped(const ScTemplate *t);
 uint32_t    sc_template_nvars(const ScTemplate *t);
 val_t       sc_template_bind(const ScTemplate *t, uint32_t i);
 /* The template itself if it holds no pattern variable and no ellipsis, else V_VOID. */
@@ -109,6 +121,7 @@ typedef struct {
     void *done;   /* the ScPattern or ScTemplate once compiled; published by CAS */
     val_t src;
     val_t lits;   /* a pattern's literals */
+    ScopeSet *drop;   /* a template's: the scopes its constants drop */
 } XLazy;
 
 /* expand.c, for persist.c */

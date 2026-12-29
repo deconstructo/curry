@@ -22,7 +22,17 @@
 #     (it defines a macro with the library's define-getter) is not cached,
 #     since a program's cache cannot name another library's environment,
 #     and still runs;
-#   - a cache with bytes changed is refused or still runs, without a crash.
+#   - a template compiled from a cache drops the same scopes as from
+#     source (code review): a transformer's own local `helper` is not
+#     what its template's `helper` means, both for a cached library's macro
+#     used by a program compiled now and for a program's macro used by
+#     eval after its cache is read;
+#   - a cache with bytes changed is refused or still runs, without a crash;
+#   - under the new expander, forged files from the security review: each
+#     procedure that syntax-case output calls swapped for another (they
+#     took a pattern, template or macro record from any value), and a
+#     pattern made malformed (it was compiled at first use to a null
+#     pointer): each raises or runs, and the malformed pattern raises.
 # The caches go under a HOME made for the test.
 
 set -uo pipefail
@@ -132,6 +142,36 @@ expect "second run: from caches"  "$(run "$CURRY" "$P")" "$want"
 expect "third run: from caches"   "$(run "$CURRY" "$P")" "$want"
 expect "caches used"              "$(timing "$P")" "HIT 1 0"
 
+# pruning: the template's helper is the library's variable, 42
+mkdir -p "$dir/lib/t"
+cat > "$dir/lib/t/pr.sld" <<'EOF'
+(define-library (t pr)
+  (export m helper)
+  (import (scheme base))
+  (begin
+    (define helper 42)
+    (define-syntax m
+      (lambda (stx)
+        (let ((helper 1))
+          (syntax-case stx () ((_ a) (syntax (list helper a)))))))))
+EOF
+for i in 1 2 3; do   # the program changes, so it compiles; the library's cache is used
+    printf '(import (scheme base) (scheme write) (t pr))\n(display (m 5)) ; %s\n' "$i" > "$dir/s/pr.scm"
+    expect "pruning, cached library ($i)" "$(run "$CURRY" "$dir/s/pr.scm")" "(42 5)"
+done
+cat > "$dir/s/pr2.scm" <<'EOF'
+(import (scheme base) (scheme write) (scheme eval) (scheme repl))
+(define helper 42)
+(define-syntax m
+  (lambda (stx)
+    (let ((helper 1))
+      (syntax-case stx () ((_ a) (syntax (list helper a)))))))
+(display (list (m 5) (eval '(m 6) (interaction-environment))))
+EOF
+for i in 1 2; do
+    expect "pruning, eval after the program's cache ($i)" "$(run "$CURRY" "$dir/s/pr2.scm")" "((42 5) (42 6))"
+done
+
 P2="$dir/s/prog2.scm"
 cat > "$P2" <<'EOF'
 (import (scheme base) (scheme write) (t sc))
@@ -170,6 +210,44 @@ EOF
             rm -f "$C"
         done
     done
+fi
+
+if [ "${CURRY_EXPANDER:-}" = new ] && command -v python3 >/dev/null 2>&1; then
+    F="$dir/forge"; mkdir -p "$F"
+    printf "%s\n" "(define (f x) (syntax-case x () ((a b zqz) (syntax b))))" \
+        "(display (f '(1 2 3)))" > "$F/p.scm"
+    printf "%s\n" "(define (f x) (syntax-case x () ((a ... b zqz) (syntax b))))" \
+        "(display (f '(1 2 3)))" > "$F/q.scm"
+    HOME="$dir/home" "$CURRY" -c "$F/p.scm" -o "$F/p.scc" >/dev/null 2>&1
+    HOME="$dir/home" "$CURRY" -c "$F/q.scm" -o "$F/q.scc" >/dev/null 2>&1
+    # p-<site>-<n>.scc: CTAG_EXPAND (16), X_PRIM (2), index -> n
+    python3 - "$F" <<'EOF'
+import sys
+d = sys.argv[1]
+b = open(d + '/p.scc', 'rb').read()
+for k, i in enumerate(i for i in range(len(b) - 2) if b[i] == 16 and b[i + 1] == 2 and b[i + 2] < 6):
+    for n in range(6):
+        if n != b[i + 2]:
+            f = bytearray(b); f[i + 2] = n
+            open(f'{d}/p-{k}-{n}.scc', 'wb').write(bytes(f))
+q = open(d + '/q.scc', 'rb').read()
+for k, i in enumerate(i for i in range(len(q) - 2) if q[i:i + 3] == b'zqz'):
+    f = bytearray(q); f[i:i + 3] = b'...'
+    open(f'{d}/q-{k}.scc', 'wb').write(bytes(f))
+EOF
+    n=0; crashed=0
+    for c in "$F"/p-*.scc "$F"/q-*.scc; do
+        [ -f "$c" ] || continue
+        n=$((n + 1))
+        HOME="$dir/home" "$CURRY" "$c" >/dev/null 2>&1; st=$?
+        if [ "$st" -ge 128 ]; then crashed=$((crashed + 1)); echo "  killed by signal $((st - 128)): $(basename "$c")"; fi
+    done
+    if [ "$n" -ge 10 ] && [ "$crashed" -eq 0 ]; then ok "forged files: $n run, none crashed"
+    else bad "forged files: $n run, $crashed crashed"; fi
+    qout="$(for c in "$F"/q-*.scc; do [ -f "$c" ] && HOME="$dir/home" "$CURRY" "$c" 2>&1; done)"
+    if [[ "$qout" == *"malformed pattern in a cache"* ]]
+    then ok "forged files: a malformed cached pattern raises"
+    else bad "forged files: no malformed-pattern error"; fi
 fi
 
 echo "passed $pass, failed $fail"

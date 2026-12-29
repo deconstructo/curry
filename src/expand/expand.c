@@ -1371,10 +1371,22 @@ static val_t unwrap_rec(val_t v, val_t *memo) {
 
 static val_t proc_input(val_t in) { return ex_unwrap(in); }
 
+/* Set only around a template's constants (ex_prune_record, ex_prune_only). */
+static CURRY_THREAD_LOCAL ScopeSet *g_prune_only;   /* drop exactly these */
+static CURRY_THREAD_LOCAL ScopeSet *g_prune_seen;   /* add what is dropped here */
+
 static ScopeSet *prune_set(ScopeSet *set) {
     ScopeSet *r = set;
+    if (g_prune_only) {
+        for (const ScopeSet *p = set; p && p->n; p = p->rest)
+            if (sset_has(g_prune_only, p->sc)) r = sset_remove(r, p->sc);
+        return r;
+    }
     for (const ScopeSet *p = set; p && p->n && p->sc->id >= g_prune_lo; p = p->rest)
-        if (p->sc->binder) r = sset_remove(r, p->sc);
+        if (p->sc->binder) {
+            r = sset_remove(r, p->sc);
+            if (g_prune_seen) g_prune_seen = sset_add(g_prune_seen, p->sc);
+        }
     return r;
 }
 
@@ -1443,6 +1455,37 @@ val_t ex_prune(val_t v) {
     v = ex_unwrap(v);
     if (!vis_pair(v) && !vis_vector(v)) return prune_rec(v, V_FALSE);
     return prune_rec(v, hash_make(SET_CMP_EQ));
+}
+
+/* The two modes are put back if the prune raises (it checks the C stack),
+ * so no later prune_set sees them. */
+val_t ex_prune_record(val_t v, ScopeSet **dropped) {
+    ScopeSet *seen0 = g_prune_seen, *only0 = g_prune_only;
+    g_prune_seen = *dropped;
+    g_prune_only = NULL;
+    volatile val_t r = V_FALSE;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, r = ex_prune(v), raised = true);
+    if (!raised) *dropped = g_prune_seen;
+    g_prune_seen = seen0;
+    g_prune_only = only0;
+    if (raised) scm_raise_val(h.exn);
+    return r;
+}
+
+val_t ex_prune_only(val_t v, ScopeSet *drop) {
+    ScopeSet *seen0 = g_prune_seen, *only0 = g_prune_only;
+    g_prune_seen = NULL;
+    g_prune_only = drop;
+    volatile val_t r = V_FALSE;
+    ExnHandler h;
+    bool raised = false;
+    SCM_PROTECT(h, r = ex_prune(v), raised = true);
+    g_prune_seen = seen0;
+    g_prune_only = only0;
+    if (raised) scm_raise_val(h.exn);
+    return r;
 }
 
 /* The expansion of v, a use of the macro mb. owner: the body whose
@@ -2141,9 +2184,9 @@ static val_t expand_body(val_t forms) {
  * The clause's pattern variables are bound in a scope of its own to
  * (g_pv_tag local . depth); a (syntax template) in the body is compiled
  * with them (rules.c) and becomes (build 'template local ...). The
- * compiled pattern and template are C structures quoted into the code; a
- * unit holding them is not written to the .scc cache (until 2d writes
- * syntax). with-syntax and quasisyntax are built on the same clause. */
+ * compiled pattern and template are C structures quoted into the code; the
+ * .scc cache writes them as the syntax they were compiled from
+ * (persist.c). with-syntax and quasisyntax are built on the same clause. */
 
 /* kind (XCPTR_*, internal.h): what the .scc cache writes it as */
 static val_t cptr_of(void *p, uint32_t kind) {
@@ -2469,7 +2512,10 @@ static void *lazy_done(XLazy *z, bool pattern) {
     void *d = __atomic_load_n(&z->done, __ATOMIC_ACQUIRE);
     if (d) return d;
     void *fresh = pattern ? (void *)sc_pattern(z->src, z->lits)
-                          : (void *)sc_template(z->src, pvar_of, pvar_depth);
+                          : (void *)sc_template_replay(z->src, pvar_of, pvar_depth, z->drop);
+    /* as expand_template_for and syntax-case's clauses raise for source */
+    if (!fresh) scm_raise(V_FALSE, pattern ? "syntax-case: malformed pattern in a cache (a misplaced ellipsis)"
+                                           : "syntax: malformed template in a cache (a misplaced ellipsis)");
     void *expected = NULL;
     if (__atomic_compare_exchange_n(&z->done, &expected, fresh, false,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
@@ -2477,15 +2523,24 @@ static void *lazy_done(XLazy *z, bool pattern) {
     return expected;
 }
 
+/* The procedures below are reached from compiled code, which a forged
+ * .scc file controls: every argument they take a pointer from is checked
+ * to be the kind they expect. */
 const ScPattern *ex_pattern_of(val_t v) {
-    CPtr *c = as_cptr(v);
-    return c->hdr.flags == XCPTR_PATTERN_LAZY ? (const ScPattern *)lazy_done((XLazy *)c->ptr, true)
-                                              : (const ScPattern *)c->ptr;
+    if (vis_cptr(v)) {
+        CPtr *c = as_cptr(v);
+        if (c->hdr.flags == XCPTR_PATTERN) return (const ScPattern *)c->ptr;
+        if (c->hdr.flags == XCPTR_PATTERN_LAZY) return (const ScPattern *)lazy_done((XLazy *)c->ptr, true);
+    }
+    scm_raise(V_FALSE, "syntax-case: not a compiled pattern");
 }
 const ScTemplate *ex_template_of(val_t v) {
-    CPtr *c = as_cptr(v);
-    return c->hdr.flags == XCPTR_TEMPLATE_LAZY ? (const ScTemplate *)lazy_done((XLazy *)c->ptr, false)
-                                               : (const ScTemplate *)c->ptr;
+    if (vis_cptr(v)) {
+        CPtr *c = as_cptr(v);
+        if (c->hdr.flags == XCPTR_TEMPLATE) return (const ScTemplate *)c->ptr;
+        if (c->hdr.flags == XCPTR_TEMPLATE_LAZY) return (const ScTemplate *)lazy_done((XLazy *)c->ptr, false);
+    }
+    scm_raise(V_FALSE, "syntax: not a compiled template");
 }
 
 static val_t prim_match(int ac, val_t *av, void *ud) {
@@ -2501,6 +2556,8 @@ static val_t prim_build(int ac, val_t *av, void *ud) {
 static val_t prim_build_direct(int ac, val_t *av, void *ud) {
     (void)ud;
     const ScTemplate *st = ex_template_of(av[0]);
+    if (!vis_cptr(av[1]) || as_cptr(av[1])->hdr.flags != XCPTR_DIRECT)
+        scm_raise(V_FALSE, "syntax: not a macro's record");
     if (g_direct == (MacroB *)as_cptr(av[1])->ptr) return sc_build_stx(st, ac - 2, av + 2);
     return sc_build(st, ac - 2, av + 2);
 }

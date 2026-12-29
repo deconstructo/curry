@@ -701,6 +701,7 @@ struct ScTemplate {
     TNode   *t;
     Rule     r;        /* nvars, depth, ids (for errors) */
     val_t   *binds;    /* per variable: its pattern variable's binding */
+    ScopeSet *dropped; /* the scopes pruning took off its constants */
 };
 
 /* The distinct pattern variables t refers to, into *acc (newest first) as
@@ -744,9 +745,10 @@ static void sc_scan_in(val_t t, val_t (*pvar)(val_t), val_t *acc, uint32_t *n, v
         for (val_t it = vec_items(t); vis_pair(it); it = vcdr(it)) sc_scan_in(vcar(it), pvar, acc, n, seen);
 }
 
-static void sc_prune(TNode *n);
+static void sc_prune(TNode *n, ScopeSet *drop, ScopeSet **dropped);
 
-ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding)) {
+static ScTemplate *sc_template_in(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding),
+                                  ScopeSet *drop) {
     compiler_check_finite_datum(ex_strip(tmpl), "syntax");
     val_t acc = V_NIL;
     uint32_t n = 0;
@@ -770,15 +772,32 @@ ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of
     memset(tc.stamp, 0, nv1 * sizeof(uint32_t));
     st->t = tcomp(&tc, tmpl, false);
     if (tc.bad) return NULL;
-    sc_prune(st->t);
+    st->dropped = drop ? drop : sset_empty();
+    sc_prune(st->t, drop, &st->dropped);
     return st;
 }
 
-/* The template's constants pruned (ex_prune), once, when it is compiled. */
-static void sc_prune(TNode *n) {
-    if (n->k == T_CONST) { n->stx = ex_prune(n->stx); return; }
-    for (uint32_t i = 0; i < n->n; i++) sc_prune(n->item[i]);
-    if (n->tail) sc_prune(n->tail);
+ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding)) {
+    return sc_template_in(tmpl, pvar, depth_of, NULL);
+}
+
+ScTemplate *sc_template_replay(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of)(val_t binding),
+                               ScopeSet *drop) {
+    return sc_template_in(tmpl, pvar, depth_of, drop ? drop : sset_empty());
+}
+
+ScopeSet *sc_template_dropped(const ScTemplate *t) { return t->dropped; }
+
+/* The template's constants pruned, once, when it is compiled: by the
+ * expander's threshold (ex_prune_record, noting what is dropped), or, from
+ * a cache, of exactly the scopes in drop. */
+static void sc_prune(TNode *n, ScopeSet *drop, ScopeSet **dropped) {
+    if (n->k == T_CONST) {
+        n->stx = drop ? ex_prune_only(n->stx, drop) : ex_prune_record(n->stx, dropped);
+        return;
+    }
+    for (uint32_t i = 0; i < n->n; i++) sc_prune(n->item[i], drop, dropped);
+    if (n->tail) sc_prune(n->tail, drop, dropped);
 }
 
 uint32_t sc_template_nvars(const ScTemplate *t) { return t->r.nvars; }

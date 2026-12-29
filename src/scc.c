@@ -317,6 +317,9 @@ static bool write_const_body(FILE *f, val_t v);
 /* Set when the last write was refused for an uninterned symbol, so that
  * --compile can say why (scc_refused_gensym). */
 static CURRY_THREAD_LOCAL bool scc_saw_uninterned;
+/* Likewise for the new expander's data that cannot be written (a scope of
+ * another library's environment, a local procedural macro). */
+static CURRY_THREAD_LOCAL bool scc_saw_syntax;
 /* The new expander's renamed locals (SYM_RENAMED) in the file being written
  * or read: symbol -> index when writing, index -> symbol when reading. Each
  * is written as its index in order of first appearance, and its name; the
@@ -429,7 +432,7 @@ static int const_kind(val_t v) {
             /* What the new expander owns is written before this is asked
              * (expand_persist_owns); any other is not written, and the unit
              * runs from source, as one with an uninterned symbol does. */
-            scc_saw_uninterned = true;
+            scc_saw_syntax = true;
             return -1;
         default:
             /* Every other heap type (Closure, Primitive, Continuation, ...)
@@ -456,7 +459,7 @@ static int const_kind(val_t v) {
 static bool write_const_body(FILE *f, val_t v) {
     if (expand_persist_owns(v)) {   /* v22 */
         bool ok = wb(f, CTAG_EXPAND) && expand_persist_write(f, v);
-        if (!ok) scc_saw_uninterned = true;
+        if (!ok) scc_saw_syntax = true;
         return ok;
     }
     int kind = const_kind(v);
@@ -1867,7 +1870,7 @@ static int write_scc_file(FILE *f, uint64_t hash, const SccBody *b,
     scc_renamed = renamed;
     scc_renamed_n = 0;
     void *volatile xp = expand_persist_begin();   /* kept in this frame */
-    scc_saw_uninterned = false;
+    scc_saw_uninterned = false; scc_saw_syntax = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
     scc_envs = NULL;   /* a raise out of a library's write or load can leave it set */
     scc_n_envs = 0;
@@ -2173,7 +2176,8 @@ static bool read_scc(const char *scc_path, const char *src_path,
  *       0, a constant: a step modules.c replays (a list of data);
  *       1, a chunk: a unit, compiled;
  *       2, a constant: a unit kept as its source form, compiled at load (one
- *          the cache cannot hold: the new expander's syntax-case output).
+ *          the cache cannot hold: a gensym symbol, or new-expander data
+ *          persist.c does not write).
  * scc_lib_write is given the plan as a list whose units are pairs
  * (chunk . form); scc_lib_load gives back a list whose units are chunks, or
  * pairs (#f . form) for those kept as source. */
@@ -2385,9 +2389,10 @@ void scc_key_free(SccKey *key) {
 }
 
 bool scc_refused_gensym(void) { return scc_saw_uninterned; }
+bool scc_refused_syntax(void) { return scc_saw_syntax; }
 
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
-    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
+    scc_saw_uninterned = false; scc_saw_syntax = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     char *p = malloc(strlen(src_path) + 5);
@@ -2401,7 +2406,7 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
 
 bool scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
-    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
+    scc_saw_uninterned = false; scc_saw_syntax = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     SccBody b = { SCC_KIND_PROGRAM, chunks, n_chunks, &g_deps, NULL, 0, V_NIL };
