@@ -50,9 +50,9 @@ bool  expand_persist_read(SccIn *f, val_t *out);
  * collector finds the table through it). */
 void *expand_persist_begin(void);
 void  expand_persist_end(void);
-/* The scopes numbered so far, and taking out those numbered after a mark
+/* The scopes and sets numbered so far, and taking out those numbered after a mark
  * (a unit that is then kept as source). */
-uint32_t expand_persist_mark(void);
-void     expand_persist_rollback(uint32_t mark);
+uint64_t expand_persist_mark(void);
+void     expand_persist_rollback(uint64_t mark);
 
 #endif

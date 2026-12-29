@@ -45,6 +45,7 @@
 #define X_DIRECT   6
 #define X_PVTAG    7
 #define X_ENVTAG   8
+#define X_REF      9   /* a syntax object, pattern, template or macro written before, by number */
 
 #define SREF_ROOT  0
 #define SREF_ENV   1
@@ -56,15 +57,25 @@
 #define PS_STX_BUDGET  (1u << 22)   /* syntax objects in one file: shared data is written per path */
 #define PS_MAX_DEPTH   2000
 
-/* The scopes of the file being written or read, by number. Writing: an
- * open-addressed table from scope to number besides. GC memory, reached
- * from the frame of the write or read (expand_persist_begin). */
+/* Things numbered in the order the file first uses them: its scopes; its
+ * scope sets (shared by most syntax objects of one template); and its
+ * syntax objects, patterns, templates and macros, numbered once written
+ * whole (a chunk's source form quotes what its constants hold, and each
+ * enclosing chunk keeps its own source form, so without numbers a
+ * template nested d lambdas deep is written d times, and compiled again
+ * d times on load). Writing: an open-addressed table from thing to number
+ * besides. GC memory, reached from the frame of the write or read
+ * (expand_persist_begin). */
 typedef struct {
-    Scope   **sc;
+    void    **a;
     uint32_t  n, cap;
-    Scope   **hkey;
+    void    **hkey;
     uint32_t *hval;
     uint32_t  hcap;
+} PTab;
+
+typedef struct {
+    PTab      sc, set, obj;
     bool      envs_made;   /* reading: the environments' scopes made, before any local one */
     uint32_t  budget;
 } PState;
@@ -83,56 +94,67 @@ void *expand_persist_begin(void) {
 
 void expand_persist_end(void) { ps = NULL; }
 
-uint32_t expand_persist_mark(void) { return ps ? ps->n : 0; }
+/* the three counts, 21 bits each (PS_MAX_SCOPES is 1 << 20) */
+uint64_t expand_persist_mark(void) {
+    return ps ? (uint64_t)ps->sc.n << 42 | (uint64_t)ps->set.n << 21 | ps->obj.n : 0;
+}
 
-static uint32_t hslot(const Scope *sc, uint32_t cap) {
-    uint64_t h = (uint64_t)(uintptr_t)sc * 0x9E3779B97F4A7C15ull;
+static uint32_t hslot(const void *k, uint32_t cap) {
+    uint64_t h = (uint64_t)(uintptr_t)k * 0x9E3779B97F4A7C15ull;
     return (uint32_t)(h >> 32) & (cap - 1);
 }
 
-static void h_put(Scope *sc, uint32_t idx) {
-    uint32_t i = hslot(sc, ps->hcap);
-    while (ps->hkey[i]) i = (i + 1) & (ps->hcap - 1);
-    ps->hkey[i] = sc;
-    ps->hval[i] = idx;
+static void h_put(PTab *t, void *k, uint32_t idx) {
+    uint32_t i = hslot(k, t->hcap);
+    while (t->hkey[i]) i = (i + 1) & (t->hcap - 1);
+    t->hkey[i] = k;
+    t->hval[i] = idx;
 }
 
-static void h_rebuild(uint32_t cap) {
-    ps->hkey = (Scope **)gc_alloc((size_t)cap * sizeof(Scope *));
-    ps->hval = (uint32_t *)gc_alloc_atomic((size_t)cap * sizeof(uint32_t));
-    memset(ps->hkey, 0, (size_t)cap * sizeof(Scope *));
-    ps->hcap = cap;
-    for (uint32_t i = 0; i < ps->n; i++) h_put(ps->sc[i], i);
+static void h_rebuild(PTab *t, uint32_t cap) {
+    t->hkey = (void **)gc_alloc((size_t)cap * sizeof(void *));
+    t->hval = (uint32_t *)gc_alloc_atomic((size_t)cap * sizeof(uint32_t));
+    memset(t->hkey, 0, (size_t)cap * sizeof(void *));
+    t->hcap = cap;
+    for (uint32_t i = 0; i < t->n; i++) h_put(t, t->a[i], i);
 }
 
-void expand_persist_rollback(uint32_t mark) {
-    if (!ps || mark >= ps->n) return;
-    for (uint32_t i = mark; i < ps->n; i++) ps->sc[i] = NULL;
-    ps->n = mark;
-    if (ps->hcap) h_rebuild(ps->hcap);
+static void tab_cut(PTab *t, uint32_t n) {
+    if (n >= t->n) return;
+    for (uint32_t i = n; i < t->n; i++) t->a[i] = NULL;
+    t->n = n;
+    if (t->hcap) h_rebuild(t, t->hcap);
 }
 
-static bool h_get(const Scope *sc, uint32_t *idx) {
-    if (!ps->hcap) return false;
-    for (uint32_t i = hslot(sc, ps->hcap); ps->hkey[i]; i = (i + 1) & (ps->hcap - 1))
-        if (ps->hkey[i] == sc) { *idx = ps->hval[i]; return true; }
+void expand_persist_rollback(uint64_t mark) {
+    if (!ps) return;
+    const uint64_t m21 = (1u << 21) - 1;
+    tab_cut(&ps->sc,  (uint32_t)(mark >> 42 & m21));
+    tab_cut(&ps->set, (uint32_t)(mark >> 21 & m21));
+    tab_cut(&ps->obj, (uint32_t)(mark & m21));
+}
+
+static bool h_get(const PTab *t, const void *k, uint32_t *idx) {
+    if (!t->hcap) return false;
+    for (uint32_t i = hslot(k, t->hcap); t->hkey[i]; i = (i + 1) & (t->hcap - 1))
+        if (t->hkey[i] == k) { *idx = t->hval[i]; return true; }
     return false;
 }
 
-/* sc as number ps->n */
-static bool ps_push(Scope *sc, bool hashed) {
-    if (ps->n >= PS_MAX_SCOPES) return false;
-    if (ps->n == ps->cap) {
-        uint32_t cap = ps->cap ? ps->cap * 2 : 64;
-        Scope **a = (Scope **)gc_alloc((size_t)cap * sizeof(Scope *));
-        if (ps->n) memcpy(a, ps->sc, (size_t)ps->n * sizeof(Scope *));
-        ps->sc = a;
-        ps->cap = cap;
+/* k as number t->n */
+static bool tab_push(PTab *t, void *k, bool hashed) {
+    if (t->n >= PS_MAX_SCOPES) return false;
+    if (t->n == t->cap) {
+        uint32_t cap = t->cap ? t->cap * 2 : 64;
+        void **a = (void **)gc_alloc((size_t)cap * sizeof(void *));
+        if (t->n) memcpy(a, t->a, (size_t)t->n * sizeof(void *));
+        t->a = a;
+        t->cap = cap;
     }
-    ps->sc[ps->n++] = sc;
+    t->a[t->n++] = k;
     if (hashed) {
-        if ((ps->n + 1) * 2 > ps->hcap) h_rebuild(ps->hcap ? ps->hcap * 2 : 128);
-        else h_put(sc, ps->n - 1);
+        if ((t->n + 1) * 2 > t->hcap) h_rebuild(t, t->hcap ? t->hcap * 2 : 128);
+        else h_put(t, k, t->n - 1);
     }
     return true;
 }
@@ -162,12 +184,15 @@ bool expand_persist_owns(val_t v) {
 
 static bool w_scope(FILE *f, Scope *sc);
 
+/* A set: 0 and its members the first time (the number it then takes is
+ * the next), 1 and its number after. The empty set is never numbered. */
 static bool w_set(FILE *f, const ScopeSet *set) {
-    uint32_t n = set ? set->n : 0;
-    if (n > PS_MAX_SET || !scc_io_u32(f, n)) return false;
+    uint32_t n = set ? set->n : 0, idx;
+    if (n && h_get(&ps->set, set, &idx)) return scc_io_u8(f, 1) && scc_io_u32(f, idx);
+    if (n > PS_MAX_SET || !scc_io_u8(f, 0) || !scc_io_u32(f, n)) return false;
     for (const ScopeSet *p = set; p && p->n; p = p->rest)
         if (!w_scope(f, p->sc)) return false;
-    return true;
+    return n == 0 || tab_push(&ps->set, (void *)set, true);
 }
 
 static bool w_scope(FILE *f, Scope *sc) {
@@ -183,10 +208,10 @@ static bool w_scope(FILE *f, Scope *sc) {
         return scc_io_u8(f, SREF_ENV) && scc_io_u32(f, i);
     }
     uint32_t idx;
-    if (h_get(sc, &idx)) return scc_io_u8(f, SREF_LOCAL) && scc_io_u32(f, idx);
+    if (h_get(&ps->sc, sc, &idx)) return scc_io_u8(f, SREF_LOCAL) && scc_io_u32(f, idx);
     if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
-    idx = ps->n;
-    if (!ps_push(sc, true)) return false;
+    idx = ps->sc.n;
+    if (!tab_push(&ps->sc, sc, true)) return false;
     ps_depth++;
     bool ok = scc_io_u8(f, SREF_LOCAL) && scc_io_u32(f, idx) && scc_io_u8(f, sc->binder ? 1 : 0);
     if (ok) ok = sc->use_of ? scc_io_u8(f, 1) && w_scope(f, sc->use_of) : scc_io_u8(f, 0);
@@ -251,13 +276,19 @@ static bool write_x(FILE *f, val_t v) {
     }
 }
 
+static bool numbered(val_t v) { return vtype(v) == T_STX || vtype(v) == T_CPTR; }
+
 bool expand_persist_write(FILE *f, val_t v) {
     if (!ps || !expand_persist_owns(v)) return false;
+    uint32_t idx;
+    if (numbered(v) && h_get(&ps->obj, (void *)v, &idx))
+        return scc_io_u8(f, X_REF) && scc_io_u32(f, idx);
     if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
     ps_depth++;
     bool ok = write_x(f, v);
     ps_depth--;
-    return ok;
+    /* numbered once whole, as the reader numbers it once read */
+    return ok && (!numbered(v) || tab_push(&ps->obj, (void *)v, true));
 }
 
 /* ---- Reading ---- */
@@ -265,14 +296,25 @@ bool expand_persist_write(FILE *f, val_t v) {
 static bool r_scope(SccIn *f, Scope **out);
 
 static bool r_set(SccIn *f, ScopeSet **out) {
+    uint8_t seen;
     uint32_t n;
-    if (!scc_in_u32(f, &n) || n > PS_MAX_SET || !scc_in_fits(f, n, 1)) return false;
+    if (!scc_in_u8(f, &seen) || seen > 1 || !scc_in_u32(f, &n)) return false;
+    if (seen) {
+        if (n >= ps->set.n) return false;
+        *out = (ScopeSet *)ps->set.a[n];
+        return true;
+    }
+    if (n > PS_MAX_SET || !scc_in_fits(f, n, 1)) return false;
     ScopeSet *set = sset_empty();
     for (uint32_t i = 0; i < n; i++) {
         Scope *sc;
         if (!r_scope(f, &sc)) return false;
         set = sset_add(set, sc);
     }
+    /* numbered as written: a set the writer saw twice in its members is one
+     * set, so n members make a set of n */
+    if (set->n != n) return false;
+    if (n && !tab_push(&ps->set, set, false)) return false;
     *out = set;
     return true;
 }
@@ -326,12 +368,12 @@ static bool r_scope(SccIn *f, Scope **out) {
         return false;
     }
     if (!scc_in_u32(f, &idx)) return false;
-    if (idx < ps->n) { *out = ps->sc[idx]; return true; }
-    if (idx != ps->n) return false;   /* numbered in order of first use */
+    if (idx < ps->sc.n) { *out = (Scope *)ps->sc.a[idx]; return true; }
+    if (idx != ps->sc.n) return false;   /* numbered in order of first use */
     if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
     make_env_scopes();
     Scope *sc = scope_new();
-    if (!ps_push(sc, false)) return false;
+    if (!tab_push(&ps->sc, sc, false)) return false;
     *out = sc;
     ps_depth++;
     bool ok = false;
@@ -400,10 +442,17 @@ static bool sym_list(val_t l) {
     return vis_nil(l);
 }
 
-static bool read_x(SccIn *f, val_t *out) {
+static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
     uint8_t k;
     if (!scc_in_u8(f, &k)) return false;
+    *kind = k;
     switch (k) {
+    case X_REF: {
+        uint32_t i;
+        if (!scc_in_u32(f, &i) || i >= ps->obj.n) return false;
+        gc_wb_slot(out, (val_t)ps->obj.a[i]);
+        return true;
+    }
     case X_PVTAG:  gc_wb_slot(out, ex_pv_tag()); return true;
     case X_ENVTAG: gc_wb_slot(out, ex_env_tag()); return true;
     case X_PRIM: {
@@ -475,7 +524,10 @@ bool expand_persist_read(SccIn *f, val_t *out) {
     if (ps_depth >= PS_MAX_DEPTH || c_stack_exhausted()) return false;
     ex_init();   /* the root scope, the tags and the procedures */
     ps_depth++;
-    bool ok = read_x(f, out);
+    uint8_t k = 0;
+    bool ok = read_x(f, out, &k);
     ps_depth--;
-    return ok;
+    /* numbered as the writer numbered it: once read whole */
+    bool defines = k == X_STX || k == X_PATTERN || k == X_TEMPLATE || k == X_MACRO || k == X_DIRECT;
+    return ok && (!defines || tab_push(&ps->obj, (void *)*out, false));
 }

@@ -175,27 +175,32 @@
 
 /* ── Write helpers ──────────────────────────────────────────────────────── */
 
-static bool wb(FILE *f, uint8_t v) { return fputc(v, f) != EOF; }
+/* Every stream written here is this write's own (the file it opened, or a
+ * memory stream for one unit) and no other thread uses it, so the bytes go
+ * out with putc_unlocked: fputc and fwrite lock the stream on each call,
+ * and with one call per field that locking took most of a write's time. */
+static bool wb(FILE *f, uint8_t v) { return putc_unlocked(v, f) != EOF; }
 
 static bool wu32(FILE *f, uint32_t v) {
-    uint8_t b[4] = { v, v>>8, v>>16, v>>24 };
-    return fwrite(b, 1, 4, f) == 4;
+    for (int i = 0; i < 4; i++, v >>= 8)
+        if (putc_unlocked((uint8_t)v, f) == EOF) return false;
+    return true;
 }
 
 static bool wi32(FILE *f, int32_t v)  { return wu32(f, (uint32_t)v); }
 
 static bool wu64(FILE *f, uint64_t v) {
-    uint8_t b[8] = {
-        (uint8_t)v,       (uint8_t)(v>>8),
-        (uint8_t)(v>>16), (uint8_t)(v>>24),
-        (uint8_t)(v>>32), (uint8_t)(v>>40),
-        (uint8_t)(v>>48), (uint8_t)(v>>56)
-    };
-    return fwrite(b, 1, 8, f) == 8;
+    for (int i = 0; i < 8; i++, v >>= 8)
+        if (putc_unlocked((uint8_t)v, f) == EOF) return false;
+    return true;
 }
 
 static bool wbytes(FILE *f, const void *p, uint32_t n) {
-    return n == 0 || fwrite(p, 1, n, f) == n;
+    if (n > 64) return fwrite(p, 1, n, f) == n;
+    const uint8_t *b = p;
+    for (uint32_t i = 0; i < n; i++)
+        if (putc_unlocked(b[i], f) == EOF) return false;
+    return true;
 }
 
 static bool wstr(FILE *f, const char *s, uint32_t len) {
@@ -2188,7 +2193,7 @@ static bool write_unit(FILE *f, val_t step) {
     size_t size = 0;
     FILE *ms = open_memstream(&buf, &size);
     uint32_t renamed_n0 = scc_renamed_n;
-    uint32_t scopes0 = expand_persist_mark();
+    uint64_t scopes0 = expand_persist_mark();
     scc_rlog_n = 0;
     scc_rlog_on = true;
     bool ok = ms && write_chunk(ms, vunptr(Chunk, vcar(step)));
