@@ -133,11 +133,11 @@ printf '(import (scheme base) (scheme write) (t plain))\n(display plain-value)\n
 
 want='(10 8 3 #t 10 3 1 6 6 42 7)(2 1)'
 expect "first run"                      "$(run "$CURRY" "$M")" "$want"
-cached="$(find "$dir/home" -name '*.lib.scc' | wc -l | tr -d ' ')"
+cached="$(find "$dir/home" -name '*.lscc' | wc -l | tr -d ' ')"
 expect "caches written (all but the include)" "$cached" 5
 expect "second run: same output"        "$(run "$CURRY" "$M")" "$want"
 expect "second run: libraries cached"   "$(libs "$M")" "5 1"
-expect "second run: no include cache"   "$(find "$dir/home" -name 'inc.sld.lib.scc' | wc -l | tr -d ' ')" 0
+expect "second run: no include cache"   "$(find "$dir/home" -name 'inc.sld.lscc' | wc -l | tr -d ' ')" 0
 expect "plain file: first run"          "$(run "$CURRY" "$P")" 99
 expect "plain file: cached"             "$(libs "$P")" "1 0"
 expect "plain file: from the cache"     "$(run "$CURRY" "$P")" 99
@@ -158,10 +158,10 @@ expect "--clear-cache: same output"     "$(run "$CURRY" --clear-cache "$M")" '(1
 
 rm -rf "$dir/home2"; mkdir -p "$dir/home2"
 HOME="$dir/home2" CURRY_MODULE_PATH="$dir/lib" CURRY_LIB_CACHE=off "$CURRY" "$M" >/dev/null 2>&1
-expect "CURRY_LIB_CACHE=off: none written" "$(find "$dir/home2" -name '*.lib.scc' | wc -l | tr -d ' ')" 0
+expect "CURRY_LIB_CACHE=off: none written" "$(find "$dir/home2" -name '*.lscc' | wc -l | tr -d ' ')" 0
 
 # a damaged cache is refused, and the library compiled again
-C="$(find "$dir/home" -name 'user.sld.lib.scc')"
+C="$(find "$dir/home" -name 'user.sld.lscc')"
 size=$(wc -c < "$C" | tr -d ' ')
 head -c $((size / 2)) "$C" > "$C.cut" && cat "$C.cut" > "$C" && rm -f "$C.cut"
 expect "cut cache: same output"         "$(run "$CURRY" "$M")" '(15 12 3 #t 10 3 1 6 6 42 7)(2 1)'
@@ -178,7 +178,9 @@ for _ in range(4):
     b[i] = r.randrange(256)
 open(p, 'wb').write(bytes(b))
 EOF
-        out="$(run "$CURRY" "$M")"
+        out="$(run "$CURRY" "$M")"; st=$?
+        # a crash's message comes from the shell, outside what is captured
+        if [ "$st" -ge 128 ]; then bad "changed bytes ($seed): killed by signal $((st - 128))"; continue; fi
         case "$out" in
             *'(15 12 3 #t 10 3 1 6 6 42 7)(2 1)'*) ok "changed bytes ($seed): same output" ;;
             *) # a change the checks cannot see (in a string or a number) may
@@ -189,9 +191,90 @@ EOF
                esac ;;
         esac
         run "$CURRY" --clear-cache "$M" >/dev/null   # a fresh cache for the next round
-        C="$(find "$dir/home" -name 'user.sld.lib.scc')"
+        C="$(find "$dir/home" -name 'user.sld.lscc')"
     done
 fi
+
+# --- found in review (2026-12-29) ---
+mkdir -p "$dir/lib/u"
+
+# an include in a library's body: the included file is a dependency
+printf '(define inc-v 1)\n' > "$dir/lib/u/inc-body.scm"
+cat > "$dir/lib/u/inc.sld" <<'EOF'
+(define-library (u inc) (export inc-v) (import (scheme base)) (begin (include "inc-body.scm")))
+EOF
+I="$dir/s/inc.scm"
+printf '(import (scheme base) (scheme write) (u inc))\n(display inc-v)\n' > "$I"
+expect "body include: first run"        "$(run "$CURRY" "$I")" 1
+expect "body include: cached"           "$(libs "$I")" "1 0"
+printf '(define inc-v 2)\n' > "$dir/lib/u/inc-body.scm"
+expect "body include: file changed"     "$(run "$CURRY" "$I")" 2
+
+# a program's own macro, which a library uses without importing it, is not
+# kept in the library's cache for other programs
+cat > "$dir/lib/u/dl.sld" <<'EOF'
+(define-library (u dl) (export fv) (import (scheme base)) (begin (define (fv) (pmac 21))))
+EOF
+P1="$dir/s/pmac1.scm"; P2="$dir/s/pmac2.scm"
+cat > "$P1" <<'EOF'
+(define-syntax pmac (syntax-rules () ((_ x) (* 2 x))))
+(import (scheme base) (scheme write) (u dl))
+(display (fv))
+EOF
+printf '(import (scheme base) (scheme write) (u dl))\n(display (guard (e (#t (quote unbound))) (fv)))\n' > "$P2"
+expect "program macro: first program"   "$(run "$CURRY" "$P1")" 42
+expect "program macro: not cached"      "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 0
+expect "program macro: other program"   "$(run "$CURRY" "$P2")" unbound
+
+# a library the program defines under the name of a library file: a cache
+# compiled against the file's macros is not used
+cat > "$dir/lib/u/y.sld" <<'EOF'
+(define-library (u y) (export m) (import (scheme base)) (begin (define-syntax m (syntax-rules () ((_ x) (* 2 x))))))
+EOF
+cat > "$dir/lib/u/x.sld" <<'EOF'
+(define-library (u x) (export f) (import (scheme base) (u y)) (begin (define (f) (m 21))))
+EOF
+A="$dir/s/ya.scm"; B="$dir/s/yb.scm"
+printf '(import (scheme base) (scheme write) (u x))\n(display (f))\n' > "$A"
+cat > "$B" <<'EOF'
+(define-library (u y) (export m) (import (scheme base)) (begin (define-syntax m (syntax-rules () ((_ x) (* 3 x))))))
+(import (scheme base) (scheme write) (u x))
+(display (f))
+EOF
+expect "program's library: file's first" "$(run "$CURRY" "$A")" 42
+expect "program's library: file's again" "$(run "$CURRY" "$A")" 42
+expect "program's library: its own"      "$(run "$CURRY" "$B")" 63
+
+# two libraries in a file, the second importing the first: a library that
+# imports the second is cached
+cat > "$dir/lib/u/two.sld" <<'EOF'
+(define-library (u two-a) (export a) (import (scheme base)) (begin (define a 1)))
+(define-library (u two) (export b) (import (scheme base) (u two-a)) (begin (define b (+ a 1))))
+EOF
+cat > "$dir/lib/u/outer.sld" <<'EOF'
+(define-library (u outer) (export c) (import (scheme base) (u two)) (begin (define c (+ b 1))))
+EOF
+O="$dir/s/outer.scm"
+printf '(import (scheme base) (scheme write) (u outer))\n(display c)\n' > "$O"
+expect "two in a file: first run"       "$(run "$CURRY" "$O")" 3
+expect "two in a file: both cached"     "$(libs "$O")" "2 0"
+touch "$dir/lib/u/outer.sld"; printf '\n' >> "$dir/lib/u/outer.sld"
+expect "two in a file: outer compiled"  "$(libs "$O")" "1 1"
+expect "two in a file: outer cached"    "$(libs "$O")" "2 0"
+
+# cond-expand's (library X) loads X, from the cache as from source
+cat > "$dir/lib/u/side.sld" <<'EOF'
+(define-library (u side) (export) (import (scheme base) (scheme write)) (begin (display "side ")))
+EOF
+cat > "$dir/lib/u/ce.sld" <<'EOF'
+(define-library (u ce) (export has) (import (scheme base))
+  (cond-expand ((library (u side)) (begin (define has #t))) (else (begin (define has #f)))))
+EOF
+E="$dir/s/ce.scm"
+printf '(import (scheme base) (scheme write) (u ce))\n(display has)\n' > "$E"
+expect "cond-expand library: first run" "$(run "$CURRY" "$E")" "side #t"
+expect "cond-expand library: cached"    "$(run "$CURRY" "$E")" "side #t"
+expect "cond-expand library: counts"    "$(libs "$E")" "2 0"
 
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

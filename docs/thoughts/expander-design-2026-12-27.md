@@ -193,6 +193,15 @@ Items 1–4 above, with these differences and additions:
 - **Speed.** The first version saved about 1 ms of the 13–14 ms that five libraries took to import. Reading the cache was as slow as compiling: each field was its own `fread`, at 70–85 ns a call on macOS, and every check hashed each file in full. The reader now reads a file whole and parses it in memory, and a file's hash is remembered within a process (by device, inode, size and times). Measured in Release on `bench/e2` (median of 15 runs, program cache warm), the import of five libraries (`srfi 1`, `41`, `133`, `158`, `curry matchable`) went from 12.6 ms to 6.9 ms under the old expander and from 14.2 ms to 6.9 ms under the new one. A single library takes 0.2–2.5 ms instead of 1.8–5.6 ms.
 - **What is left in an import** (measured before the hash change): imports into the library's environment about 2 ms for the five, running the units 0.4 ms, reading the caches the rest. Half of what is read is the source form each chunk keeps (`src_lambda`, for the JIT and `procedure-lambda`); a symbol table per file and reading those forms only when needed are the next steps if imports must get faster.
 - `--timings` shows how many libraries came from their caches and how many were compiled; `--clear-cache` compiles them again; `CURRY_LIB_CACHE=off` turns library caches off.
+- **Review fixes** (code and security reviews, 2026-12-29):
+  - An `include` inside a body, or at a file's top level, is compiled into the code: the included file is now a dependency (`scm_with_included_forms` notes it), for program caches too.
+  - A library body can use a macro that the program defined or imported into the global environment (an older bug: a body should see only its imports). The cache kept that expansion for every program; a compile that uses such a macro is now not cached (`modules_note_macro_use`).
+  - A cache is used only if each library it imports that is already loaded came from the file its name finds now (`plan_imports_ok`, `Module.file`); a program can define a library under a file library's name.
+  - Every unit in the plan must capture nothing; a forged step could carry one that read past its closure.
+  - `cond-expand`'s `(library X)` loads X: the plan records it (`LSTEP_LOAD`) and the replay loads it at the same point.
+  - A file with two libraries, the second importing the first, no longer stops the libraries that import it being cached.
+  - The cache's name ends in `.lscc`, which no program's cache can have.
+  - A file's hash is remembered only once the file is two seconds old: a rewrite of the same size within the same second leaves the same times where they are kept to the second.
 
 ### 3.8 Akkadian and cuneiform names
 

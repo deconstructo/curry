@@ -694,13 +694,14 @@ typedef struct {
      * from, for code that imports it while a library file is compiled.
      * MOD_ORIGIN_FILE: a library file; scc_deps, the files its definition
      * depended on (scc.h's SccDepSet). MOD_ORIGIN_PENDING: a library file
-     * still loading (owner, its modules.c record). MOD_ORIGIN_OTHER: defined
+     * still loading (owner, its modules.c record). file: the file's real path. MOD_ORIGIN_OTHER: defined
      * by a program, eval or the REPL, or by a file whose dependencies are not
      * known: an importer's cache cannot be checked against it. 0: built in,
      * or a C module. */
     uint8_t          origin;
     void            *scc_deps;
     void            *owner;
+    char            *file;      /* MOD_ORIGIN_FILE: the real path of its file (malloc'd) */
 } Module;
 
 enum { MOD_ORIGIN_BUILTIN = 0, MOD_ORIGIN_FILE, MOD_ORIGIN_PENDING, MOD_ORIGIN_OTHER };

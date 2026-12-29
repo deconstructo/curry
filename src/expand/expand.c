@@ -40,6 +40,7 @@
 #include "scope.h"
 #include "internal.h"
 #include "../symbol.h"
+#include "../modules.h"
 #include "../env.h"
 #include "../gc.h"
 #include "../eval.h"
@@ -1122,7 +1123,9 @@ static val_t env_binding(val_t id) {
     }
     if (!slot) return sym;
     val_t v = env_slot_load(slot);
-    return vis_syntax(v) ? syntax_binding(as_syntax(v), sym) : sym;
+    if (!vis_syntax(v)) return sym;
+    modules_note_macro_use(sym, slot);   /* a program's macro: see modules.c */
+    return syntax_binding(as_syntax(v), sym);
 }
 
 /* A top-level define-syntax. A top-level name is one name, whatever scopes

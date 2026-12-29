@@ -242,7 +242,7 @@ static CURRY_THREAD_LOCAL LibRec *g_librec;   /* gc-ok: the record is in load_sc
 
 /* The steps of a plan, besides units (pairs (chunk . form)): lists headed by
  * one of these fixnums. */
-enum { LSTEP_LIB, LSTEP_EXPORT, LSTEP_IMPORT, LSTEP_NOTE, LSTEP_END };
+enum { LSTEP_LIB, LSTEP_EXPORT, LSTEP_IMPORT, LSTEP_NOTE, LSTEP_END, LSTEP_LOAD };
 
 /* The record that units compiled for env, a library being recorded, go to. */
 static LibRec *rec_for(val_t env) {
@@ -292,9 +292,35 @@ static Module *register_library(val_t name_list, val_t mod_env, val_t exports, b
 
 /* Where a module came from (object.h's Module.origin), set once its file's
  * dependencies are known: an importer compiled later notes them. */
-static void set_origin(Module *m, SccDepSet *deps) {
-    if (deps) m->scc_deps = deps;
-    __atomic_store_n(&m->origin, deps ? MOD_ORIGIN_FILE : MOD_ORIGIN_OTHER, __ATOMIC_RELEASE);
+static void set_origin(Module *m, SccDepSet *deps, const char *file) {
+    if (deps && file) { m->scc_deps = deps; m->file = (char *)file; }
+    __atomic_store_n(&m->origin, deps && file ? MOD_ORIGIN_FILE : MOD_ORIGIN_OTHER, __ATOMIC_RELEASE);
+}
+
+static void name_to_path(val_t name_list, char *out, size_t out_size);
+
+/* m came from the file its name finds now: an import of the name in a later
+ * run loads that file. One that another file defined (a second library in
+ * a file) is not found by its name. */
+static bool module_is_named_file(Module *m, val_t name) {
+    char base[256], found[PATH_MAX];
+    if (!m->file) return false;
+    name_to_path(name, base, sizeof base);
+    return modules_find_file(base, found) && strcmp(found, m->file) == 0;
+}
+
+/* The library an import spec names, inside its only, except, prefix and
+ * rename filters; V_FALSE if it is malformed. */
+static val_t import_spec_library(val_t spec) {
+    for (int depth = 0; depth < 64 && vis_pair(spec); depth++) {
+        val_t h = vcar(spec);
+        if ((h == S_ONLY || h == S_EXCEPT || h == S_PREFIX || h == S_RENAME || h == S_LIBRARY)
+            && vis_pair(vcdr(spec)) && vis_pair(vcar(vcdr(spec))))
+            spec = vcar(vcdr(spec));
+        else
+            return spec;
+    }
+    return V_FALSE;
 }
 
 /* A library just defined: one of the file's own, recorded, or else one
@@ -306,15 +332,25 @@ static void rec_library_module(bool recorded, Module *m) {
         __atomic_store_n(&m->origin, MOD_ORIGIN_PENDING, __ATOMIC_RELEASE);
         r->mods = scm_cons(vptr(m), r->mods);
     } else {
-        set_origin(m, NULL);
+        set_origin(m, NULL, NULL);
     }
 }
 
 /* An import found m loaded: the code compiled now depends on what m's
  * definition depended on. */
-static void note_import_origin(Module *m) {
+/* The file whose cache this thread is replaying, if no source compile has
+ * started inside the replay: an import of one of its own libraries (a
+ * second library in the file importing the first) is in its dependencies
+ * already. */
+static CURRY_THREAD_LOCAL const char *g_replay_file;   /* gc-ok: malloc'd, kept by the modules */
+
+static void note_import_origin(Module *m, val_t name) {
+    if (!scc_deps_active()) return;
+    if (m->file && g_replay_file && strcmp(m->file, g_replay_file) == 0) return;
     switch (__atomic_load_n(&m->origin, __ATOMIC_ACQUIRE)) {
     case MOD_ORIGIN_FILE:
+        /* a later run that replays the import loads the file the name finds */
+        if (!module_is_named_file(m, name)) { scc_deps_break(); break; }
         scc_deps_renote(m->scc_deps);
         break;
     case MOD_ORIGIN_PENDING:
@@ -338,7 +374,10 @@ static bool plan_ok(val_t envs, val_t plan) {
     if (n_envs < 1 || scm_list_length(plan) < 0) return false;
     for (val_t p = plan; vis_pair(p); p = vcdr(p)) {
         val_t st = vcar(p);
-        if (vis_type(st, T_CHUNK)) continue;
+        if (vis_type(st, T_CHUNK)) {
+            if (vunptr(Chunk, st)->upval_count != 0) return false;   /* run with none */
+            continue;
+        }
         if (!vis_pair(st)) return false;
         if (vcar(st) == V_FALSE) continue;   /* a unit kept as source */
         if (!vis_fixnum(vcar(st))) return false;
@@ -364,6 +403,9 @@ static bool plan_ok(val_t envs, val_t plan) {
             if (!in_lib) return false;
             in_lib = false;
             break;
+        case LSTEP_LOAD:
+            if (!vis_pair(a)) return false;
+            break;
         default:
             return false;
         }
@@ -371,17 +413,54 @@ static bool plan_ok(val_t envs, val_t plan) {
     return !in_lib;
 }
 
-typedef struct { int mark; } ReplayCleanup;
-static void replay_cleanup(void *arg) { load_dir_release(((ReplayCleanup *)arg)->mark); }
+/* Every library the plan imports that is loaded already is the one the
+ * cache was compiled with: the file its name finds. One that a program or
+ * eval defined under that name, or that a file still loading defines, has
+ * other macros. (One not loaded yet is loaded by the replay, from the file
+ * the dependency check found unchanged.) */
+static bool plan_imports_ok(val_t plan) {
+    for (val_t p = plan; vis_pair(p); p = vcdr(p)) {
+        val_t st = vcar(p);
+        if (!vis_pair(st) || vcar(st) != vfix(LSTEP_IMPORT)) continue;
+        val_t name = import_spec_library(vcdr(st));
+        if (name == V_FALSE) return false;
+        Module *m = registry_lookup(name);
+        if (!m) continue;
+        switch (__atomic_load_n(&m->origin, __ATOMIC_ACQUIRE)) {
+        case MOD_ORIGIN_FILE:
+            if (!module_is_named_file(m, name)) return false;
+            break;
+        case MOD_ORIGIN_PENDING:
+        case MOD_ORIGIN_OTHER:
+            return false;
+        default:
+            break;
+        }
+    }
+    return true;
+}
+
+typedef struct { int mark; LibRec *rec; const char *replay; } ReplayCleanup;
+static void replay_cleanup(void *arg) {
+    ReplayCleanup *rc = arg;
+    g_librec = rc->rec;
+    g_replay_file = rc->replay;
+    load_dir_release(rc->mark);
+}
 
 /* Do again what loading the file did, from its cache. */
-static void replay_plan(const char *path, val_t envs, val_t plan, val_t *mods) {
+static void replay_plan(const char *path, val_t envs, val_t plan,
+                        SccDepSet *deps, const char *file) {
     val_t mod_env = vcar(envs);
     val_t env = mod_env, name = V_FALSE, exports = V_NIL;
     bool has_exports = false;
     /* as a load from source: a relative path in code that runs now (a load)
      * is the file's directory's */
-    ReplayCleanup rc = { load_dir_mark() };
+    /* what the replay does is not part of a compile that imports the
+     * library (a LSTEP_LOAD would otherwise be recorded there too) */
+    ReplayCleanup rc = { load_dir_mark(), g_librec, g_replay_file };
+    g_librec = NULL;
+    g_replay_file = file;
     load_push_dir(path);
     WindFrame *wf = wind_push_cleanup(replay_cleanup, &rc);
     for (val_t p = plan; vis_pair(p); p = vcdr(p)) {
@@ -416,12 +495,16 @@ static void replay_plan(const char *path, val_t envs, val_t plan, val_t *mods) {
             for (; vis_pair(a); a = vcdr(a)) compiler_note_defined_name(env, vcar(a));
             break;
         case LSTEP_END: {
+            /* its dependencies are the cache's, known already: a second
+             * library of the file that imports it notes them */
             Module *m = register_library(name, env, exports, has_exports);
-            set_origin(m, NULL);   /* until the replay is done */
-            *mods = scm_cons(vptr(m), *mods);
+            set_origin(m, deps, file);
             env = mod_env;
             break;
         }
+        case LSTEP_LOAD:   /* as cond-expand's (library X) did when it compiled */
+            (void)modules_available(a);
+            break;
         }
     }
     wind_pop_cleanup(wf);
@@ -429,16 +512,18 @@ static void replay_plan(const char *path, val_t envs, val_t plan, val_t *mods) {
 
 /* ---- Load a Scheme .sld / .scm library file ---- */
 
-typedef struct { LoadCleanup lc; LibRec *rec; SccDepFrame *fr; } ModLoadCleanup;
+typedef struct { LoadCleanup lc; LibRec *rec; SccDepFrame *fr; SccKey *key; const char *replay; } ModLoadCleanup;
 static void mod_load_cleanup(void *arg) {
     ModLoadCleanup *m = arg;
     /* a load that raised: what it defined has no known dependencies */
     for (val_t p = m->rec->mods; vis_pair(p); p = vcdr(p)) {
         Module *mod = vunptr(Module, vcar(p));
-        if (__atomic_load_n(&mod->origin, __ATOMIC_ACQUIRE) == MOD_ORIGIN_PENDING) set_origin(mod, NULL);
+        if (__atomic_load_n(&mod->origin, __ATOMIC_ACQUIRE) == MOD_ORIGIN_PENDING) set_origin(mod, NULL, NULL);
     }
     g_librec = m->rec->outer;
+    g_replay_file = m->replay;
     scc_deps_pop(m->fr);
+    scc_key_free(m->key);
     load_cleanup(&m->lc);
 }
 
@@ -446,14 +531,17 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
                                   const char *path) {
     val_t mod_env = env_extend(GLOBAL_ENV);
     {
-        val_t envs = V_NIL, plan = V_NIL, mods = V_NIL;
+        val_t envs = V_NIL, plan = V_NIL;
         SccDepSet *deps = NULL;
-        if (scc_lib_load(path, mod_env, &envs, &plan, &deps) && plan_ok(envs, plan)) {
-            replay_plan(path, envs, plan, &mods);
-            Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
-            set_origin(fm, deps);
-            for (val_t p = mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps);
-            return fm;
+        if (scc_lib_load(path, mod_env, &envs, &plan, &deps)) {
+            if (plan_ok(envs, plan) && plan_imports_ok(plan)) {
+                char *file = strdup(path);   /* kept by the modules for good */
+                replay_plan(path, envs, plan, file ? deps : NULL, file);
+                Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
+                set_origin(fm, file ? deps : NULL, file);
+                return fm;
+            }
+            scc_deps_free(deps);
         }
     }
     /* taken before the file is read (as a program's, #589) */
@@ -479,7 +567,8 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
      * directory-context entries behind to corrupt a later, unrelated
      * load if the error is caught and execution continues. The cleanup
      * also ends the recording and pops the dependency frame. */
-    ModLoadCleanup mc = { { load_dir_mark(), port }, &rec, fr };
+    ModLoadCleanup mc = { { load_dir_mark(), port }, &rec, fr, &key, g_replay_file };
+    g_replay_file = NULL;   /* this compile notes every import */
     load_push_dir(path);
     WindFrame *wf = wind_push_cleanup(mod_load_cleanup, &mc);
     {
@@ -503,14 +592,14 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
         for (val_t s = rec.steps; vis_pair(s); s = vcdr(s)) plan = scm_cons(vcar(s), plan);
         scc_lib_write(&key, fr, envs, plan);
     }
-    scc_key_free(&key);
     /* the file's dependencies, for code compiled later that imports what it
      * defined */
     SccDepSet *deps = scc_deps_snapshot(fr);
+    char *file = deps ? strdup(path) : NULL;
     Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
-    set_origin(fm, deps);
-    for (val_t p = rec.mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps);
-    wind_pop_cleanup(wf);
+    set_origin(fm, deps, file);
+    for (val_t p = rec.mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps, file);
+    wind_pop_cleanup(wf);   /* frees the key */
 
     return fm;
 }
@@ -697,7 +786,7 @@ void modules_init(void) {
  * means "importable right now" in other R7RS implementations too). */
 static Module *modules_try_load(val_t name_list) {
     Module *mod = registry_lookup(name_list);
-    if (mod) { note_import_origin(mod); return mod; }
+    if (mod) { note_import_origin(mod, name_list); return mod; }
 
     char path_base[256];
     name_to_path(name_list, path_base, sizeof(path_base));
@@ -814,6 +903,11 @@ bool modules_available(val_t name_list) {
         if (!vis_error(h.exn) || as_err(h.exn)->code != EC_MODULE_NOT_FOUND)
             scm_raise_val(h.exn);
     });
+    /* cond-expand's (library X) loads X: the file being recorded loads it
+     * again when its cache is replayed, at the same point */
+    LibRec *r = g_librec;
+    if (mod && r && !r->broken)
+        r->steps = scm_cons(scm_cons(vfix(LSTEP_LOAD), name_list), r->steps);
     return mod != NULL;
 }
 
@@ -1191,6 +1285,20 @@ void modules_seal_core(void) {
     static val_t core_root;
     gc_register_root_val(&core_root, core);
     core_frame = as_env(core);
+}
+
+/* A compile on this thread found the macro in slot, by name sym. If the
+ * slot is the global environment's own (not one of a library's
+ * environment, which may hold the same macro, imported) and the core does
+ * not bind sym to it, the program or eval defined or imported it there, and
+ * a library's cache would keep its expansion for other programs: a library
+ * compile in progress is not cached. */
+void modules_note_macro_use(val_t sym, val_t *slot) {
+    if (!core_frame || !scc_deps_active()) return;
+    if (slot != env_lookup_slot(GLOBAL_ENV, sym)) return;
+    val_t *c = env_lookup_slot(vptr(core_frame), sym);
+    if (c && env_slot_load(c) == env_slot_load(slot)) return;
+    scc_deps_break();
 }
 
 void modules_define_core(val_t sym, val_t val) {

@@ -65,6 +65,7 @@
 #include "compiler.h"
 #include "compiler_internal.h"
 #include "chunk.h"
+#include "modules.h"
 #include "ir.h"
 #include "opcode.h"
 #include "value.h"
@@ -480,6 +481,7 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
         if (slot) {
             val_t v = env_slot_load(slot);
             if (!vis_syntax(v)) return false;
+            modules_note_macro_use(name, slot);   /* a file's top level reaches GLOBAL_ENV */
             *out_transformer = as_syntax(v)->transformer;
             return true;
         }
@@ -488,6 +490,7 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     if (!slot) return false;
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return false;
+    modules_note_macro_use(name, slot);
     *out_transformer = as_syntax(v)->transformer;
     return true;
 }

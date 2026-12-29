@@ -20,7 +20,7 @@ ctest --test-dir build
 ./build/curry --clear-cache tests/r7rs_tests.scm   # one suite
 ```
 
-- **`.scc` caches** (under `~/.cache/curry/`) carry a hash of `src/` and `lib/` taken at build time, so a rebuild makes them miss. They also record each library the script imported and each file it loaded, and miss when one of those changes (#859); a file that `include` reads disables the cache for that script. Each library file has its own cache (`.lib.scc`), checked the same way. `--timings` shows HIT/MISS; `--clear-cache` recompiles the libraries too.
+- **`.scc` caches** (under `~/.cache/curry/`) carry a hash of `src/` and `lib/` taken at build time, so a rebuild makes them miss. They also record each library the script imported and each file it loaded, and miss when one of those changes (#859); a file that `include` reads disables the cache for that script. Each library file has its own cache (`.lscc`), checked the same way. `--timings` shows HIT/MISS; `--clear-cache` recompiles the libraries too.
 - CI builds Debug on Linux and macOS. Check the type of an existing `build/` before trusting it for VM, runtime or thread changes.
 - Register new test files in `tests/CMakeLists.txt`.
 

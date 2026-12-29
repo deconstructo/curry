@@ -111,7 +111,7 @@ void scc_init(void);
  *
  * A Scheme library file's cache: what loading it did, as a plan that
  * modules.c replays (load_scheme_module), with the compiled units in it.
- * Kept beside the program caches, as <source path>.lib.scc. CURRY_LIB_CACHE=off
+ * Kept beside the program caches, as <source path>.lscc. CURRY_LIB_CACHE=off
  * turns library caches off. */
 
 /* The dependencies of one library compile, noted while it runs (scc_note_dep,
@@ -129,6 +129,8 @@ typedef struct SccDepSet SccDepSet;
 SccDepSet *scc_deps_snapshot(SccDepFrame *fr);   /* NULL if they are not all known */
 void scc_deps_renote(const SccDepSet *set);      /* into this thread's compiles */
 void scc_deps_break(void);   /* this thread's compiles depend on something unknown */
+bool scc_deps_active(void);  /* a library compile is in progress on this thread */
+void scc_deps_free(SccDepSet *set);
 
 /* The cache's path and the source's hash, taken before the source is read. */
 SccKey scc_lib_key(const char *src_path);

@@ -1710,6 +1710,9 @@ void scm_with_included_forms(const char *path, bool fold_case, IncludeFn fn, voi
     if (vis_false(port))
         scm_raise(S_FILE_ERROR, "include: cannot open file: %s", path);
     if (fold_case) as_port(port)->flags |= PORT_FOLD_CASE;
+    /* its forms are compiled into the caller's code: a dependency of the
+     * program's and of a library's cache (#859) */
+    scc_note_dep(NULL, path, fileno(as_port(port)->u.fp));
 
     LoadCleanup lc = { load_dir_mark(), port };
     load_push_dir(path);

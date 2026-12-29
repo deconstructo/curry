@@ -49,6 +49,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
 
 /* ── Format constants ───────────────────────────────────────────────────── */
 
@@ -974,7 +975,7 @@ static bool read_chunk(SccIn *f, Chunk *c) {
     /* target_env (v21) */
     uint32_t te;
     if (!ru32(f, &te)) return false;
-    if (te == SCC_TE_DEFAULT) c->target_env = V_VOID;
+    if (te == SCC_TE_DEFAULT) GC_WB(c, target_env, V_VOID);
     else if (te == SCC_TE_GLOBAL) GC_WB(c, target_env, GLOBAL_ENV);
     else if (te < scc_n_envs) GC_WB(c, target_env, scc_envs[te]);
     else return false;
@@ -1349,6 +1350,12 @@ static bool hash_memo_get(const struct stat *st, uint64_t *h) {
 }
 
 static void hash_memo_put(const struct stat *st, uint64_t h) {
+    /* Not a file changed in the last two seconds: where the times are kept
+     * to the second, a rewrite of the same size in the same second would
+     * look the same. One changed later than that has a later change time. */
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) return;
+    if ((int64_t)now.tv_sec * 1000000000 - ST_CTIME_NS(st) < 2000000000LL) return;
     pthread_mutex_lock(&hash_memo_lock);
     uint32_t i = hash_memo_slot(st), at = i;
     for (int k = 0; k < 8; k++) {
@@ -1547,6 +1554,14 @@ void scc_deps_renote(const SccDepSet *set) {
             const SccDep *d = &set->l.d[i];
             dep_add(&fr->l, d->lib, d->opened, d->path, d->hash);
         }
+}
+
+bool scc_deps_active(void) { return dep_frames != NULL; }
+
+void scc_deps_free(SccDepSet *set) {
+    if (!set) return;
+    dep_list_free(&set->l);
+    free(set);
 }
 
 void scc_deps_break(void) {
@@ -1748,9 +1763,10 @@ static char *cache_path_kind(const char *src_path, bool lib) {
     memcpy(out, home, hlen);
     memcpy(out + hlen, infix, ilen);
     memcpy(out + hlen + ilen, abs, alen + 1);
-    /* A library's cache keeps the source's whole name, and another suffix:
-     * a program foo.scm and a library foo.sld beside it are not one file. */
-    if (lib) memcpy(out + hlen + ilen + alen, ".lib.scc", 9);
+    /* A library's cache keeps the source's whole name, and a suffix that a
+     * program's cache never has (it always ends in ".scc" after a dot or a
+     * name): a program and a library are never one file. */
+    if (lib) memcpy(out + hlen + ilen + alen, ".lscc", 6);
     else set_scc_ext(out + hlen + ilen, out + hlen + ilen);
     return out;
 }
@@ -1811,6 +1827,8 @@ static int write_scc_file(FILE *f, uint64_t hash, const SccBody *b,
     scc_renamed_n = 0;
     scc_saw_uninterned = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
+    scc_envs = NULL;   /* a raise out of a library's write or load can leave it set */
+    scc_n_envs = 0;
     if (b->kind == SCC_KIND_LIBRARY) {
         scc_envs = b->envs;
         scc_n_envs = b->n_envs;
@@ -2028,6 +2046,8 @@ static bool read_header(SccIn *f, uint8_t want_kind, const char *src_path, DepLi
    skips those 8 bytes (used when loading a .scc directly without a source). */
 static bool load_chunks_from_file(SccIn *f, const char *src_path,
                                    Chunk ***chunks_out, int *n_out) {
+    scc_envs = NULL;   /* a program has no environments of its own (CTAG_ENV); */
+    scc_n_envs = 0;    /* a raise out of a library's load can leave them set */
     skip_shebang(f);
 
     bool ok = false;
@@ -2228,6 +2248,8 @@ static bool load_lib_from_file(SccIn *f, const char *src_path, val_t mod_env,
         if (!rb(f, &tag)) goto done;
         if (tag == SCC_STEP_CONST) {
             if (!read_const(f, &step)) goto done;
+            /* a unit only as SCC_STEP_CHUNK, where its upvalues are checked */
+            if (vis_type(step, T_CHUNK)) goto done;
         } else if (tag == SCC_STEP_CHUNK) {
             Chunk *c = chunk_new();
             step = vptr(c);   /* kept in this frame while it is read */
