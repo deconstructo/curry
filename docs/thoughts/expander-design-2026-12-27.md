@@ -299,6 +299,15 @@ The second row is the one real break: intentional capture across a library bound
    - `desugar_names`;
    - the "export every helper" rule in CLAUDE.md and `writing-a-module.md`.
 
+   Done as three PRs, each merged before the next (decided 2026-12-29): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
+
+   PR 1, what changed under the new expander:
+   - Every macro use is expanded by the expander; the compiler expands none itself (`resolve_macro` finds nothing). A name the expander leaves alone is a variable: a macro defined later in the same top-level `begin` (#862), and a program's macro in a library or an `(environment ...)` that does not import it (#782, #1038).
+   - A core form's name that an import took over (`(scheme case-lambda)`, the SRFI 8 `receive` shims, a renamed `if`) resolves to the imported macro.
+   - A `(syntax-rules ...)` expression, also inside a larger transformer expression, is parsed by the expander, and its value is the macro (a quoted `XCPTR_MACRO`, which `.scc` caches store). The compiler gets that value for every `syntax-rules` transformer and for an alias. A transformer that is neither a procedure nor such a macro is an error at the definition.
+   - A `define-syntax` in a `begin` used as an expression is bound for the forms after it.
+   - One quasiquote walk reads a template as `expand_qq` does (#1025).
+
 Exit, as phase 2 item 1 of the rebuild note:
 - all tests pass on macOS and Linux, Debug and Release;
 - #863, #862, #866, #883 and #782 are closed, and #940 is closed for the open-coded names;
