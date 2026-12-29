@@ -208,78 +208,103 @@ static bool wstr(FILE *f, const char *s, uint32_t len) {
     return wu32(f, len) && wbytes(f, s, len);
 }
 
-/* Skip a shebang line (#! ...\n) if present; rewind to 0 otherwise. */
-static void skip_shebang(FILE *f) {
-    int c1 = fgetc(f);
-    if (c1 != '#') { fseek(f, 0, SEEK_SET); return; }
-    int c2 = fgetc(f);
-    if (c2 != '!') { fseek(f, 0, SEEK_SET); return; }
-    int c;
-    while ((c = fgetc(f)) != EOF && c != '\n') {}
-}
-
 /* ── Read helpers ───────────────────────────────────────────────────────── */
 
-static bool rb(FILE *f, uint8_t *v) {
-    int c = fgetc(f);
-    if (c == EOF) return false;
-    *v = (uint8_t)c;
+/* A file being loaded, read into memory whole (scc_slurp): fields are read
+ * from the buffer, not with a stdio call each, which cost 70-85 ns a call on
+ * macOS and made reading a cache as slow as compiling its source. */
+typedef struct { const uint8_t *p, *end; } SccIn;
+
+/* The whole of a regular file. #518: a file whose size we cannot get (a
+ * pipe) is not loaded. buf is malloc'd: free it after the load. */
+#define SCC_MAX_FILE (1ull << 30)
+static bool scc_slurp(FILE *f, uint8_t **buf, SccIn *in) {
+    struct stat st;
+    *buf = NULL;
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0
+        || (uint64_t)st.st_size > SCC_MAX_FILE) return false;
+    size_t n = (size_t)st.st_size;
+    uint8_t *b = malloc(n ? n : 1);
+    if (!b) return false;
+    if (n && fread(b, 1, n, f) != n) { free(b); return false; }
+    uint8_t extra;
+    if (fread(&extra, 1, 1, f) != 0) { free(b); return false; }   /* it grew since fstat */
+    *buf = b;
+    in->p = b;
+    in->end = b + n;
     return true;
 }
 
-static bool ru32(FILE *f, uint32_t *v) {
-    uint8_t b[4];
-    if (fread(b, 1, 4, f) != 4) return false;
+/* Skip a shebang line (#! ...\n) if present. */
+static void skip_shebang(SccIn *f) {
+    if (f->end - f->p < 2 || f->p[0] != '#' || f->p[1] != '!') return;
+    const uint8_t *nl = memchr(f->p, '\n', (size_t)(f->end - f->p));
+    f->p = nl ? nl + 1 : f->end;
+}
+
+static bool rbytes(SccIn *f, void *out, size_t n) {
+    if ((size_t)(f->end - f->p) < n) return false;
+    if (n) memcpy(out, f->p, n);
+    f->p += n;
+    return true;
+}
+
+static bool rb(SccIn *f, uint8_t *v) {
+    if (f->p >= f->end) return false;
+    *v = *f->p++;
+    return true;
+}
+
+static bool ru32(SccIn *f, uint32_t *v) {
+    if (f->end - f->p < 4) return false;
+    const uint8_t *b = f->p;
     *v = (uint32_t)b[0] | ((uint32_t)b[1]<<8)
        | ((uint32_t)b[2]<<16) | ((uint32_t)b[3]<<24);
+    f->p += 4;
     return true;
 }
 
-static bool ri32(FILE *f, int32_t *v) {
+static bool ri32(SccIn *f, int32_t *v) {
     uint32_t u;
     if (!ru32(f, &u)) return false;
     *v = (int32_t)u;
     return true;
 }
 
-static bool ru64(FILE *f, uint64_t *v) {
-    uint8_t b[8];
-    if (fread(b, 1, 8, f) != 8) return false;
+static bool ru64(SccIn *f, uint64_t *v) {
+    if (f->end - f->p < 8) return false;
+    const uint8_t *b = f->p;
     *v = (uint64_t)b[0]        | ((uint64_t)b[1]<<8)
        | ((uint64_t)b[2]<<16)  | ((uint64_t)b[3]<<24)
        | ((uint64_t)b[4]<<32)  | ((uint64_t)b[5]<<40)
        | ((uint64_t)b[6]<<48)  | ((uint64_t)b[7]<<56);
+    f->p += 8;
     return true;
 }
 
 /* #518: a count or length read from the file is checked against the bytes
  * left in the file before anything is allocated for it, so a ~100-byte file
- * cannot ask for gigabytes. scc_file_size is set by load_chunks_from_file
- * (a file we cannot size gets no limit). */
-static CURRY_THREAD_LOCAL uint64_t scc_file_size;
-
-static uint64_t scc_left(FILE *f) {
-    long pos = ftell(f);
-    if (pos < 0 || (uint64_t)pos >= scc_file_size) return 0;
-    return scc_file_size - (uint64_t)pos;
+ * cannot ask for gigabytes. */
+static uint64_t scc_left(const SccIn *f) {
+    return (uint64_t)(f->end - f->p);
 }
 
 /* True if `count` items of at least `min_bytes` each can still be in the file. */
-static bool scc_fits(FILE *f, uint64_t count, uint64_t min_bytes) {
+static bool scc_fits(const SccIn *f, uint64_t count, uint64_t min_bytes) {
     uint64_t left = scc_left(f);
     return min_bytes == 0 || count <= left / min_bytes;
 }
 
 /* Read a length-prefixed byte string into a malloc'd NUL-terminated buffer.
    Returns NULL on failure.  Caller must free(). */
-static char *rstr(FILE *f, uint32_t *len_out) {
+static char *rstr(SccIn *f, uint32_t *len_out) {
     uint32_t len;
     if (!ru32(f, &len)) return NULL;
     if (len == UINT32_MAX) return NULL;  /* would wrap malloc(len+1) */
     if (!scc_fits(f, len, 1)) return NULL;   /* #518 */
     char *buf = malloc(len + 1);
     if (!buf) return NULL;
-    if (len && fread(buf, 1, len, f) != len) { free(buf); return NULL; }
+    if (!rbytes(f, buf, len)) { free(buf); return NULL; }
     buf[len] = '\0';
     if (len_out) *len_out = len;
     return buf;
@@ -288,7 +313,7 @@ static char *rstr(FILE *f, uint32_t *len_out) {
 /* ── Forward declarations ───────────────────────────────────────────────── */
 
 static bool write_chunk(FILE *f, const Chunk *c);
-static bool read_chunk(FILE *f, Chunk *c);
+static bool read_chunk(SccIn *f, Chunk *c);
 static bool write_const_body(FILE *f, val_t v);
 /* Set when the last write was refused for an uninterned symbol, so that
  * --compile can say why (scc_refused_gensym). */
@@ -307,7 +332,7 @@ static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in th
 /* A raise out of a write can leave it set; every use sets it first. */
 static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;
 #define SCC_MAX_RENAMED (1u << 24)
-static bool read_const_body(FILE *f, val_t *out);
+static bool read_const_body(SccIn *f, val_t *out);
 static bool verify_chunk(const Chunk *c);
 
 /* Constants (and the chunks inside them) nest at most this deep in a .scc
@@ -353,7 +378,7 @@ static bool write_const(FILE *f, val_t v) {
     scc_depth--;
     return ok;
 }
-static bool read_const(FILE *f, val_t *out) {
+static bool read_const(SccIn *f, val_t *out) {
     if (scc_depth >= SCC_MAX_DEPTH || c_stack_exhausted()) return false;
     scc_depth++;
     bool ok = read_const_body(f, out);
@@ -609,7 +634,7 @@ static bool write_chunk(FILE *f, const Chunk *c) {
 
 /* ── Read one constant ──────────────────────────────────────────────────── */
 
-static bool read_const_body(FILE *f, val_t *out) {
+static bool read_const_body(SccIn *f, val_t *out) {
     uint8_t kind;
     if (!rb(f, &kind)) return false;
 
@@ -835,7 +860,7 @@ static bool read_const_body(FILE *f, val_t *out) {
 
 /* ── Read a Chunk ───────────────────────────────────────────────────────── */
 
-static bool read_chunk(FILE *f, Chunk *c) {
+static bool read_chunk(SccIn *f, Chunk *c) {
     if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!ri32(f, &c->arity))       return false;
     if (!ri32(f, &c->local_count)) return false;
@@ -863,7 +888,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
         if (!scc_fits(f, nlen, 1)) return false;   /* #518 */
         char *nbuf = malloc(nlen + 1);
         if (!nbuf) return false;
-        if (fread(nbuf, 1, nlen, f) != nlen) { free(nbuf); return false; }
+        if (!rbytes(f, nbuf, nlen)) { free(nbuf); return false; }
         nbuf[nlen] = '\0';
         /* Store in GC-managed memory so the pointer stays valid. */
         char *gc_name = (char *)gc_alloc_atomic(nlen + 1);
@@ -882,7 +907,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
      * buffers (chunk.c's chunk_reserve). */
     GC_WB_PTR(c, code, (uint8_t *)gc_alloc_atomic((size_t)c->code_len + 1));
     if (!c->code) return false;
-    if (c->code_len && fread(c->code, 1, (size_t)c->code_len, f) != (size_t)c->code_len)
+    if (!rbytes(f, c->code, (size_t)c->code_len))
         return false;
 
     /* Lines */
@@ -1578,7 +1603,7 @@ static bool dep_holds(const char *lib, const char *opened, const char *path,
 /* Read the dependency list.  With check, false unless every dependency still
  * holds (dep_holds).  Without check (a .scc named on the command line), the
  * list is only read past. */
-static bool read_deps(FILE *f, bool check, DepList *seen) {
+static bool read_deps(SccIn *f, bool check, DepList *seen) {
     uint32_t n;
     if (!ru32(f, &n) || n > SCC_MAX_DEPS) return false;
     if (!scc_fits(f, n, 20)) return false;   /* three lengths and a hash */
@@ -1909,16 +1934,16 @@ static int write_scc(const char *scc_path, uint64_t hash,
  * source at src_path as it is now, whose dependencies still hold. With
  * src_path NULL (a .scc named on the command line) the hash and the
  * dependencies are only read past. seen, if not NULL, gets the dependencies. */
-static bool read_header(FILE *f, uint8_t want_kind, const char *src_path, DepList *seen) {
+static bool read_header(SccIn *f, uint8_t want_kind, const char *src_path, DepList *seen) {
     char magic[8];
-    if (fread(magic, 1, 8, f) != 8) return false;
+    if (!rbytes(f, magic, 8)) return false;
     if (memcmp(magic, SCC_MAGIC, 7) != 0) return false;
     if (magic[7] != SCC_FMT_VER) return false;
 
     uint8_t vlen;
-    if (fread(&vlen, 1, 1, f) != 1) return false;
+    if (!rb(f, &vlen)) return false;
     char vbuf[256];
-    if (fread(vbuf, 1, vlen, f) != vlen) return false;
+    if (!rbytes(f, vbuf, vlen)) return false;
     vbuf[vlen] = '\0';
     if (strcmp(vbuf, CURRY_VERSION) != 0) return false;
 
@@ -1938,7 +1963,8 @@ static bool read_header(FILE *f, uint8_t want_kind, const char *src_path, DepLis
         if (!ru64(f, &cached_h)) return false;
         if (cached_h != src_h) return false;
     } else {
-        if (fseek(f, 8, SEEK_CUR) != 0) return false;
+        uint64_t skip;
+        if (!ru64(f, &skip)) return false;
     }
     if (!read_deps(f, src_path != NULL, seen)) return false;   /* #859 */
 
@@ -1948,20 +1974,9 @@ static bool read_header(FILE *f, uint8_t want_kind, const char *src_path, DepLis
 /* Load chunks from an already-open SCC file.  If src_path is non-NULL,
    validates the cached content hash against the source file; otherwise
    skips those 8 bytes (used when loading a .scc directly without a source). */
-static bool load_chunks_from_file(FILE *f, const char *src_path,
+static bool load_chunks_from_file(SccIn *f, const char *src_path,
                                    Chunk ***chunks_out, int *n_out) {
     skip_shebang(f);
-
-    /* #518: the size bounds every count read below. A file whose size we
-     * cannot get (a pipe) is not loaded. */
-    {
-        struct stat st;
-        if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
-            *chunks_out = NULL; *n_out = 0;
-            return false;
-        }
-        scc_file_size = (uint64_t)st.st_size;
-    }
 
     bool ok = false;
     Chunk **chunks = NULL;
@@ -2021,7 +2036,11 @@ static bool read_scc(const char *scc_path, const char *src_path,
                      Chunk ***chunks_out, int *n_out) {
     FILE *f = open_own_cache(scc_path);
     if (!f) return false;
-    bool ok = load_chunks_from_file(f, src_path, chunks_out, n_out);
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in) && load_chunks_from_file(&in, src_path, chunks_out, n_out);
+    if (!ok) { *chunks_out = NULL; *n_out = 0; }
+    free(buf);
     fclose(f);
     return ok;
 }
@@ -2131,11 +2150,8 @@ bool scc_lib_write(SccKey *key, SccDepFrame *fr, val_t envs, val_t plan) {
     return write_scc(key->path, key->hash, &b, false, true) == 0;
 }
 
-static bool load_lib_from_file(FILE *f, const char *src_path, val_t mod_env,
+static bool load_lib_from_file(SccIn *f, const char *src_path, val_t mod_env,
                                val_t *envs_out, val_t *plan_out, DepList *seen) {
-    struct stat st;
-    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) return false;
-    scc_file_size = (uint64_t)st.st_size;
     if (!read_header(f, SCC_KIND_LIBRARY, src_path, seen)) return false;
 
     uint32_t n_envs, n_steps;
@@ -2200,7 +2216,11 @@ bool scc_lib_load(const char *src_path, val_t mod_env, val_t *envs_out, val_t *p
     free(p);
     if (!f) return false;
     DepList seen = { NULL, 0, 0, false };
-    bool ok = load_lib_from_file(f, src_path, mod_env, envs_out, plan_out, &seen);
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in)
+              && load_lib_from_file(&in, src_path, mod_env, envs_out, plan_out, &seen);
+    free(buf);
     fclose(f);
     if (ok) __atomic_add_fetch(&lib_n_cached, 1, __ATOMIC_RELAXED);
     /* what this library's code depends on, the code compiled now does too */
@@ -2278,7 +2298,11 @@ bool scc_load(const char *src_path, Chunk ***chunks_out, int *n_out) {
 bool scc_load_direct(const char *scc_path, Chunk ***chunks_out, int *n_out) {
     FILE *f = fopen(scc_path, "rb");
     if (!f) return false;
-    bool ok = load_chunks_from_file(f, NULL, chunks_out, n_out);
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in) && load_chunks_from_file(&in, NULL, chunks_out, n_out);
+    if (!ok) { *chunks_out = NULL; *n_out = 0; }
+    free(buf);
     fclose(f);
     return ok;
 }
