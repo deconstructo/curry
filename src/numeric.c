@@ -1889,6 +1889,46 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
 #undef QA_PART
 }
 
+/* #895: atan and asinh of a complex with a double part go through the C
+ * library's catan and casinh, which do not overflow for large parts (the
+ * formulas through ln did, giving NaN for (atan 0+1e160i)), and which follow
+ * the sign of a zero real part on the cuts of the imaginary axis, as R7RS's
+ * definition of atan does with signed zeros. An exact zero real part is
+ * neither sign: it is given the sign of the imaginary part, which puts it on
+ * the side of the cut that R7RS's formula gives it with exact arithmetic, and
+ * its result's zero real part is +0. For every complex whose parts are real
+ * numbers that fit a double: the result is inexact anyway. */
+static bool complex_fits_double(val_t v) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (!(vis_fixnum(re) || vis_bignum(re) || vis_rational(re) || vis_flonum(re)) ||
+        !(vis_fixnum(im) || vis_bignum(im) || vis_rational(im) || vis_flonum(im)))
+        return false;
+    /* an inexact part may be infinite; an exact one must fit a double */
+    return (vis_flonum(re) || isfinite(num_to_double(re))) &&
+           (vis_flonum(im) || isfinite(num_to_double(im)));
+}
+/* catan z = -i catanh(iz), as C99 G.6 defines it: Annex G gives catanh's
+ * special values (the poles at +-i among them), and libm's own catan does
+ * not always follow them ((atan 0+1i) was pi/4 + inf i on macOS). */
+static _Complex double catan_via_catanh(_Complex double z) {
+    /* the poles at +-i: catanh(-+1 +- i0) is -+inf +- i0 (G.6.2.3), which
+     * macOS's catanh does not give either */
+    if (creal(z) == 0.0 && fabs(cimag(z)) == 1.0)
+        return CMPLX(creal(z), copysign(INFINITY, cimag(z)));
+    _Complex double w = catanh(CMPLX(-cimag(z), creal(z)));
+    return CMPLX(cimag(w), -creal(w));
+}
+static val_t complex_fn_libm(val_t v, _Complex double (*f)(_Complex double)) {
+    val_t re = as_cpx(v)->real;
+    double y = num_to_double(as_cpx(v)->imag);
+    bool exact_zero = re == vfix(0);
+    double x = exact_zero ? copysign(0.0, y) : num_to_double(re);
+    _Complex double w = f(CMPLX(x, y));
+    double wr = creal(w);
+    if (exact_zero && wr == 0.0) wr = 0.0;
+    return num_make_complex(num_make_float(wr), num_make_float(cimag(w)));
+}
+
 /* A function of a quaternion through its complex function: a + v lies in the
  * plane of a + |v| i, so f(a + v) = Re f(a + |v| i) + (v/|v|) Im f(a + |v| i).
  * The complex functions handle large and infinite parts (#877); the
@@ -2409,22 +2449,38 @@ val_t num_atan(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
     if (vis_symbolic(v)) return sx_atan(v);
     if (vis_mpfr(v)) return mpfr_num_atan(v);
-    if (vis_quat(v)) {
-        Quaternion *q = as_quat(v);
-        /* hypot: the squares overflow above 1e154 (#877) */
-        double vnorm = hypot(hypot(q->b, q->c), q->d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_atan(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_atan);
     if (vis_complex(v)) {
-        /* atan(z) = (i/2) · ln((1−iz)/(1+iz)) */
-        val_t i    = num_make_complex(vfix(0), vfix(1));
-        val_t iz   = num_mul(i, v);
-        val_t half = num_make_complex(vfix(0), num_make_float(0.5));
-        return num_mul(half, num_log(num_div(num_sub(vfix(1), iz),
-                                            num_add(vfix(1), iz))));
+        /* exact +-i: the poles, an error as before (and in Chez and Racket);
+         * an inexact one is +-inf i (C99 G.6) */
+        if (as_cpx(v)->real == vfix(0) && (as_cpx(v)->imag == vfix(1) || as_cpx(v)->imag == vfix(-1)))
+            scm_raise_code(EC_DIVISION_BY_ZERO, "atan: division by zero: +i and -i are its poles");
+        if (complex_fits_double(v)) return complex_fn_libm(v, catan_via_catanh);   /* #895 */
+        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+        if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
+            /* A part beyond a double, |z| > 1e308. On the cut (an exact zero
+             * real part, |y| > 1), atan(iy) = sign(y) pi/2 + i/y to double
+             * precision, and i/y underflows to a zero of the sign of y.
+             * Elsewhere atan z = -i atanh(iz) (C99 G.6), through the
+             * large-argument forms of atanh. */
+            if (re == vfix(0)) {
+                double sg = num_is_negative(im) ? -1.0 : 1.0;
+                return num_make_complex(num_make_float(sg * M_PI / 2), num_make_float(copysign(0.0, sg)));
+            }
+            val_t w = complex_inverse(num_make_complex(num_neg(im), re), CI_ATANH);
+            /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
+            val_t wi = num_neg(num_real_part(w));
+            if (vis_flonum(wi) && vfloat(wi) == 0.0)
+                wi = num_make_float(num_is_negative(im) ? -0.0 : 0.0);
+            return num_make_complex(num_imag_part(w), wi);
+        }
+        /* Other parts (MPFR within a double's range, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
+         * which puts an exact zero real part on the side of the cut that the sign
+         * of y gives: (atan 0+2i) is pi/2 + 0.549i. (i/2) ln((1-iz)/(1+iz)) gave
+         * -pi/2 there (#895). */
+        val_t iz = num_mul(num_make_complex(vfix(0), vfix(1)), v);
+        val_t d  = num_sub(num_log(num_add(vfix(1), iz)), num_log(num_sub(vfix(1), iz)));
+        return num_mul(num_make_complex(vfix(0), num_make_float(-0.5)), d);
     }
     return num_make_float(atan(num_to_double(v)));
 }
@@ -2631,9 +2687,29 @@ val_t num_asinh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "asinh", num_asinh, d_asinh);
     if (vis_symbolic(v)) return sx_asinh(v);
     if (vis_mpfr(v)) return mpfr_num_asinh(v);
-    if (vis_quat(v) || vis_complex(v))
-        /* asinh(q) = ln(q + √(q²+1)) — works for quaternions via num_log/num_sqrt */
+    if (vis_quat(v)) return quat_apply(v, num_asinh);   /* #895 */
+    if (vis_complex(v) && complex_fits_double(v)) return complex_fn_libm(v, casinh);   /* #895 */
+    if (vis_complex(v)) {
+        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+        if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
+            /* A part beyond a double, |z| > 1e308 (#895). On the cut (an exact
+             * zero real part), with the sign of y as above:
+             * asinh(iy) = sign(y) (ln 2|y| + i pi/2) to double precision.
+             * Elsewhere asinh z = i asin(-iz) (C99 G.6), through the
+             * large-argument forms of asin. */
+            if (re == vfix(0)) {
+                double m; long e;
+                huge_frexp(im, &m, &e);
+                double sg = m < 0 ? -1.0 : 1.0;
+                double L = (double)e * M_LN2 + log(fabs(m)) + M_LN2;
+                return num_make_complex(num_make_float(sg * L), num_make_float(sg * M_PI / 2));
+            }
+            val_t w = complex_inverse(num_make_complex(im, num_neg(re)), CI_ASIN);
+            return num_make_complex(num_neg(num_imag_part(w)), num_real_part(w));
+        }
+        /* asinh(z) = ln(z + sqrt(z^2 + 1)) */
         return num_log(num_add(v, num_sqrt(num_add(num_mul(v, v), vfix(1)))));
+    }
     return num_make_float(asinh(num_to_double(v)));
 }
 val_t num_acosh(val_t v) {
