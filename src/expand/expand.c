@@ -845,7 +845,7 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
 /* spec names a macro: the binding it has. */
 static val_t macro_alias(val_t spec) {
     if (!is_id(spec)) return V_FALSE;
-    val_t b = resolve(spec);
+    val_t b = resolve_head(spec);   /* a form's name a macro took over: that macro */
     return is_sr_raw(b) ? b : V_FALSE;
 }
 
