@@ -93,6 +93,10 @@ void *expand_persist_begin(void) {
     return s;
 }
 
+/* One read or write at a time per thread: no load or write of a .scc file
+ * runs inside another (a library's load reads all its steps before running
+ * any). A read that raises leaves ps set; the next begin replaces it, and
+ * nothing uses ps outside a begin..end. */
 void expand_persist_end(void) { ps = NULL; }
 
 /* the three counts, 21 bits each (PS_MAX_SCOPES is 1 << 20) */

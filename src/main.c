@@ -924,8 +924,9 @@ static int curry_main(int argc, char **argv) {
             if (!scc_write_to(compile_out, compile_file, chunks, n_chunks, compile_executable)) {
                 if (scc_refused_syntax()) {
                     fprintf(stderr, "Error: cannot compile %s: its code holds syntax a .scc file "
-                                    "cannot keep (a scope of another library's environment, or a "
-                                    "local macro whose transformer is a procedure)\n", compile_file);
+                                    "cannot keep (such as a scope of another library's environment, "
+                                    "a local macro whose transformer is a procedure, or syntax past "
+                                    "the cache's limits)\n", compile_file);
                     return 1;
                 }
                 if (scc_refused_gensym()) {
@@ -942,8 +943,9 @@ static int curry_main(int argc, char **argv) {
             if (!scc_write_beside(compile_file, chunks, n_chunks)) {
                 if (scc_refused_syntax()) {
                     fprintf(stderr, "Error: cannot compile %s: its code holds syntax a .scc file "
-                                    "cannot keep (a scope of another library's environment, or a "
-                                    "local macro whose transformer is a procedure)\n", compile_file);
+                                    "cannot keep (such as a scope of another library's environment, "
+                                    "a local macro whose transformer is a procedure, or syntax past "
+                                    "the cache's limits)\n", compile_file);
                     return 1;
                 }
                 if (scc_refused_gensym()) {
