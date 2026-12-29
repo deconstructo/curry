@@ -256,13 +256,14 @@ what's deferred here.
 
 **Replaced by a new plan (2026-10-16).** The `gc-rewrite`/`gc-perf` plan
 (P0–P6, a precise moving collector) is not being pursued. In v1.27.0 the
-generational GC was removed and Boehm is the only collector. The goal is
-now collection without stopping all threads at once, through a
-collector that never moves objects: write-barrier audit → own non-moving
-mark-sweep (BiBOP segments) → concurrent marking with short pauses →
-per-thread handshakes. Reasons, measurements and the step list are in
-`docs/archive/generational-gc-removal.md`. None of these steps has
-started.
+generational GC was removed. The plan since then, for a collector that
+never moves objects: write-barrier audit (done) → own non-moving
+mark-sweep with BiBOP segments (done: it replaced Boehm in 2.0) →
+concurrent marking with short pauses (2.x). Per-thread handshakes, with no
+moment at which all threads are stopped, were dropped from 2.x on
+2026-12-29: short pauses are enough for now. The stages are in
+`docs/reference/gc.md`; the reasons for removing the generational GC are in
+`docs/archive/generational-gc-removal.md`.
 
 ### SRFI compatibility
 
