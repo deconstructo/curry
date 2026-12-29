@@ -55,7 +55,7 @@ Semantic versioning allows breaking changes only at 2.0. So: **every change that
 | Must be in 2.0 (breaks an interface) | Can follow in 2.x (no interface change) |
 |---|---|
 | Value representation (D1) | Concurrent marking |
-| Object layout: no `fwd`, headerless pairs (D1) | Per-thread handshakes instead of a global pause |
+| Object layout: no `fwd`, headerless pairs (D1) | |
 | The C interface for modules (D2) | |
 | The `.scc` format (it changes with every layout change anyway) | Parallel marking |
 | The macro expander, if it changes any expansion (D3) | More inlining, register allocation, unboxing |
@@ -97,7 +97,7 @@ Summarised from the conversation of 2026-12-25 and the sources in section 13. Ea
 **GHC, OCaml 5, Go.**
 - *GHC's non-moving old generation with concurrent marking and a snapshot-at-the-beginning write barrier (Gamari and Dietz, 2020).* **Taken, in 2.x.** It suits a heap where most objects never change after they are made.
 - *OCaml 5 (Sivaramakrishnan et al., 2020):* per-domain pools for each size class; concurrent major heap; it tried a minor heap per thread with a read barrier and went back to a short stop-the-world minor collection because the read barrier broke C code. **Taken:** no read barrier, ever.
-- *Go:* concurrent mark-sweep, no moving, a pacer that decides when to start marking, stacks scanned one thread at a time. **Taken, in 2.x** (the pacer and the handshakes).
+- *Go:* concurrent mark-sweep, no moving, a pacer that decides when to start marking, stacks scanned one thread at a time. **Taken, in 2.x** (the pacer). Its per-thread handshakes are not: short pauses are enough for now (decided 2026-12-29).
 
 **Erlang.** Per-process heaps and copied messages: the only design with no global pause at all. **Not taken** as the model (as Kaappi shows, it makes shared data slow); an actor with a private heap may be an option later.
 
@@ -153,7 +153,7 @@ The collector is the one in `step4-own-collector-design-2026-12-22.md`, revised 
 
 What the draft already settles, and this note keeps: segments of 64 KB to start, allocation per thread with the one global lock taken once per segment, lazy sweep (allocated bits := marked bits), a large-object space, conservative scanning of stacks and registers, finalizers on a queue, `gc.h` as the only way in.
 
-In 2.x, without interface changes: generations by mark bits (a minor collection stops at old objects; a remembered set fed by a write barrier and a scan at promotion, one flag per object so that a container is recorded once); then concurrent marking of the old generation with a snapshot barrier; then handshakes.
+In 2.x, without interface changes: generations by mark bits (a minor collection stops at old objects; a remembered set fed by a write barrier and a scan at promotion, one flag per object so that a container is recorded once); then concurrent marking of the old generation with a snapshot barrier, with short pauses at its start and end. Per-thread handshakes (no moment at which all threads are stopped together) are not planned for 2.x: short pauses at the start and end of marking are enough for now (decided 2026-12-29, Scáth).
 
 The write barrier is needed from the first generational step. It is not an interface change if every store into a heap object already goes through `GC_WB`/`gc_wb_slot` or a primitive. **Phase 1 audits that** (it was plan step 2 in October), so that 2.x needs no new rule for C modules. The rule, with object and scratch memory, is D8.
 
@@ -361,7 +361,7 @@ Exit: the call-heavy and float groups of r7rs-benchmarks at least 3× faster tha
 **Phase 4. Control.** Tiers 2–4 of the audit into Scheme; nested `vm_run` gone from the normal path; segmented stacks (D6).
 Exit: no `CTL_REENTRY`; the remaining barriers are exactly D5's list; `ctak` and `fibc` within 5× of Chez.
 
-**2.0 release.** Then 2.x: generations, concurrent marking, handshakes, ahead-of-time packages, reload.
+**2.0 release.** Then 2.x: generations, concurrent marking, ahead-of-time packages, reload. (Per-thread handshakes were dropped from 2.x on 2026-12-29: short pauses are enough for now.)
 
 No time estimates yet. Phase 1 step 3 and phase 3 are the large ones.
 

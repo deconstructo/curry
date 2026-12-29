@@ -331,11 +331,15 @@ from the discussion that led to removing the generational backend (see
    allocation, conservative stack scanning, finalizers. Done: it replaced
    Boehm in 2.0.
 3. **Concurrent marking** with short start/end pauses that do not grow with
-   the heap (as in Go).
-4. **Per-thread handshakes instead of those pauses** (on-the-fly
-   collection): no point at which all threads are stopped together.
-5. Optionally, generational collection without moving objects (sticky mark
+   the heap (as in Go). This is the goal for 2.x.
+4. Optionally, generational collection without moving objects (sticky mark
    bits).
+
+Per-thread handshakes instead of those pauses (on-the-fly collection: no
+point at which all threads are stopped together) were stage 4 of this plan.
+They were dropped from 2.x on 2026-12-29: short pauses are enough for now.
+Nothing built so far rules them out later: the safe points and the parking
+of blocking calls that they would need are part of the current collector.
 
 The value layout of 2.0 (`docs/thoughts/value-layout-2026-12-27.md`) gives
 pairs and flonums no header at all; the header of every other object is

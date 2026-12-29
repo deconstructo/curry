@@ -27,8 +27,12 @@
  *     the write barrier.
  *     Keep routing pointer stores into existing objects through these.
  *   - gc_thread_park / gc_thread_unpark: brackets around blocking
- *     calls, for per-thread handshakes. (The per-instruction safe-point poll
- *     was removed; vm.c's L_DISPATCH comment says where it would go.)
+ *     calls. A collection scans a parked thread without waiting for it to
+ *     stop; concurrent marking will scan it the same way. (Per-thread
+ *     handshakes, which would also use them, were dropped from 2.x on
+ *     2026-12-29; see docs/reference/gc.md.)
+ *     (The per-instruction safe-point poll was removed; vm.c's L_DISPATCH
+ *     comment says where it would go.)
  *
  * Also removed with it: the shadow stack (GC_AUTOFRAME), the minor-GC
  * inhibit counter (gc_inhibit_minor/gc_resume_minor) and the ext-scanner
