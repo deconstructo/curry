@@ -536,6 +536,17 @@ bool compiler_global_macro_p(val_t name) {
     return slot && vis_syntax(env_slot_load(slot));
 }
 
+/* Is name bound to a value, not a macro, where the current form is
+ * compiled (a program's own procedure named syntax-rules, say)? */
+bool compiler_name_is_value(val_t name) {
+    if (g_compile_target_env != V_VOID) {
+        val_t *slot = env_lookup_slot(g_compile_target_env, name);
+        if (slot) return !vis_syntax(env_slot_load(slot));
+    }
+    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
+    return slot && !vis_syntax(env_slot_load(slot));
+}
+
 /* ---- Top-level definitions that hide a form (#557) ----
  * R7RS lets a program or library define a variable with the name of a
  * syntactic keyword; from then on, in that scope, the name is a variable.

@@ -267,6 +267,15 @@ static Scope *binder_scope(void) {
 }
 static CURRY_THREAD_LOCAL uint64_t g_prune_lo;
 
+/* Whether set holds a scope of a local binding form: an identifier in a
+ * body, not at the top level. */
+static bool has_binder_scope(const ScopeSet *set) {
+    for (const ScopeSet *p = set; p && p->n; p = p->rest)
+        if (p->sc->binder) return true;
+    return false;
+}
+
+
 /* A syntax object is "mixed" (STX_MIXED) when its datum holds syntax
  * objects the expander put there; a datum as read holds none. Only a mixed
  * object needs pending scope changes (they are for the syntax objects
@@ -801,8 +810,8 @@ static MacroB *rules_of(val_t v) {
 
 /* What spec, a transformer that is not syntax-rules, evaluates to, now
  * (implicit phasing, E3), into mb->proc; an error it raises is raised now,
- * as the compiler does. False if it is not a procedure: the old
- * expander's then. */
+ * as the compiler does; so is a value that is neither a procedure nor a
+ * syntax-rules macro. */
 static bool eval_transformer(MacroB *mb, val_t spec) {
     uint64_t lo = g_prune_lo;
     g_prune_lo = scope_next_id();
@@ -824,7 +833,10 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
         mb->out = out;
         return true;
     }
-    if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val))) return false;
+    /* nothing else takes a transformer: an error at the definition, not
+     * at the first use, and the expression is not evaluated again */
+    if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val)))
+        scm_raise(V_FALSE, "define-syntax: the transformer is not a procedure");
     mb->proc = val;
     mb->out = out;
     return true;
@@ -1023,7 +1035,7 @@ static val_t transformer_out(val_t id, val_t spec) {
     val_t b = is_id(id) ? resolve_head(id) : V_FALSE;   /* a hidden form's name: its macro (#557) */
     /* a keyword that a definition cannot take over (the keyword wins, so
      * nothing bound the macro): the compiler still defines it */
-    if (!is_sr_raw(b) && is_id(id) && !is_id(spec)) b = macro_of_spec(id, spec);
+    if (vis_fixnum(b) && !is_id(spec)) b = macro_of_spec(id, spec);
     if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !is_id(spec)) {   /* evaluated here */
         MacroB *mb = mb_of(b);
         val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
@@ -1105,18 +1117,15 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
 }
 
 /* The binding the environment of id's scopes has for its name (see
- * env_scope): a macro there, or else the name itself, a variable. As
- * the compiler does, a library also sees the global environment's macros. */
+ * env_scope): a macro there, or else the name itself, a variable. A
+ * library or an (environment ...) sees only its own macros, not the
+ * program's in the global environment (#782, #1038). */
 static val_t env_binding(val_t id) {
     Stx *s = as_stx(id);
     val_t sym = s->datum;
     const Scope *home = s->scopes->env;   /* the newest environment scope */
     if (!home) return sym;
     val_t *slot = env_lookup_slot(home->env, sym);
-    if (!slot && home->env != GLOBAL_ENV && getenv("XFALL")) {
-        slot = env_lookup_slot(GLOBAL_ENV, sym);
-        if (slot && !vis_syntax(env_slot_load(slot))) slot = NULL;
-    }
     if (!slot) return sym;
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return sym;
@@ -2980,8 +2989,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
         return out != V_VOID ? out : strip_locals(v);
     }
 
-    case K_QUASIQUOTE:
-        if (n != 2) return strip(v);
+    case K_QUASIQUOTE:   /* (quasiquote t extra ...): the compiler takes t only */
+        if (n < 2) return strip(v);
         return form(v, core, scm_cons(qq(nth(items, 1), 1, hash_make(SET_CMP_EQ)), V_NIL));
 
     case K_EXPRS:
@@ -2997,7 +3006,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
                 val_t ft, fi = stx_list(f, &ft);
                 if (vis_nil(ft) && list_len(fi) == 3 && is_id(nth(fi, 1))) {
                     val_t id = nth(fi, 1);
-                    if (prune_set(as_stx(id)->scopes) == as_stx(id)->scopes) {
+                    if (!has_binder_scope(as_stx(id)->scopes)) {
                         bind_top_macro(id, nth(fi, 2));
                     } else {
                         Scope *sc = binder_scope();
@@ -3275,7 +3284,8 @@ static val_t expand_expr(val_t v) {
                 if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
                 return expand_core(v, (int)vunfix(b), items);
             }
-            if (b == id_sym(head) && sym_is_interned(b) && is_rules_head(b)) return expand_rules_expr(v);
+            if (b == id_sym(head) && sym_is_interned(b) && is_rules_head(b) && !compiler_name_is_value(b))
+                return expand_rules_expr(v);   /* not a program's own syntax-rules */
             /* a use of an old-expander macro: data to it, locals renamed */
             if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
                 return strip_locals(v);
@@ -3639,7 +3649,7 @@ static val_t md_expr(Md *m, val_t v) {
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
         return strip(v);
     case K_QUASIQUOTE:
-        if (n != 2) return strip(v);
+        if (n < 2) return strip(v);
         return HEAD(scm_cons(md_qq(m, nth(items, 1), 1), V_NIL));
     case K_LAMBDA:
         if (n < 2) return strip(v);

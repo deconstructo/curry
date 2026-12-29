@@ -1134,6 +1134,36 @@
          (let ((r (issue1020-mk 1))) (list r (eq? (car r) 'b)))
          '((b 1) #t)))
 
+;; From the review of piece 5 PR 1.
+(define-library (review5 own-sr)
+  (export review5-f)
+  (import (scheme base))
+  (begin (define (syntax-rules . x) (list 'mine x))
+         (define (review5-f) (syntax-rules 1 2))))
+(import (review5 own-sr))
+(check "a library's own procedure named syntax-rules" (review5-f) '(mine (1 2)))
+(define-syntax review5-m (syntax-rules () ((_) 1)))
+(check "quasiquote with an extra operand: the template is expanded"
+       (let ((x 2)) (quasiquote (a ,(review5-m) ,x) extra)) '(a 1 2))
+(define review5-count 0)
+(define review5-r
+  (guard (e (#t 'raised))
+    (eval '(define-syntax review5-bad (begin (set! review5-count (+ review5-count 1)) 5))
+          (interaction-environment))))
+(check "a transformer expression is evaluated once" review5-count 1)
+(define (review5-outer)
+  (define-syntax review5-foo
+    (begin (define-syntax review5-helper (syntax-rules () ((_) 'leaked)))
+           (syntax-rules () ((_) 1))))
+  (review5-foo))
+(check "a define-syntax inside a body's transformer" (review5-outer) 1)
+(when new-expander?
+  (check "a transformer that is not a procedure is an error at the definition"
+         review5-r 'raised)
+  (check "a define-syntax inside a body's transformer stays local"
+         (guard (e (#t 'not-leaked)) (eval '(review5-helper) (interaction-environment)))
+         'not-leaked))
+
 ;; Re-review of b2342370: a program's own `when` used through its
 ;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
 ;; since it redefines `when`, and a program's own macro of a form's name

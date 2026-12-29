@@ -601,6 +601,7 @@ SrMacro *sr_parse(val_t spec, val_t name) {
     if (hs != S_SYNTAX_RULES && lang_translate(hs) != S_SYNTAX_RULES) return NULL;
     val_t hb = ex_resolve(head);   /* syntax-rules itself, not a local of that name */
     if (!vis_symbol(hb) || !sym_is_interned(hb)) return NULL;
+    if (compiler_name_is_value(hb)) return NULL;   /* nor a program's own procedure */
     /* A pattern or template with a cycle in it never ends (#776). */
     compiler_check_finite_datum(ex_strip(spec), "syntax-rules");
 

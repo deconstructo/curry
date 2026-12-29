@@ -228,7 +228,7 @@ cat > "$P1" <<'EOF'
 (display (fv))
 EOF
 printf '(import (scheme base) (scheme write) (u dl))\n(display (guard (e (#t (quote unbound))) (fv)))\n' > "$P2"
-if [ "$CURRY_EXPANDER" = new ]; then
+if [ "${CURRY_EXPANDER:-}" = new ]; then
     expect "program macro: not seen by the library (#1038)" \
            "$(run "$CURRY" "$P1" | grep -c 'unbound variable: pmac')" 1
     expect "program macro: the library is cached" \
