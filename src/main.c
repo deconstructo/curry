@@ -638,7 +638,8 @@ static void usage(const char *argv0) {
         "                    or speedscope (implies --sample-profile)\n"
         "  --clear-cache     Delete any existing .scc cache for the script being\n"
         "                    run (in ~/.cache/curry) before compiling,\n"
-        "                    forcing a fresh compile instead of a stale cache hit\n"
+        "                    forcing a fresh compile instead of a stale cache hit;\n"
+        "                    the libraries it imports are compiled again too\n"
         "  --list-globals    Print every name in the global environment at start-up,\n"
         "                    one \"name<TAB>kind\" line each (kind: procedure,\n"
         "                    syntax or value), and exit\n",
@@ -762,8 +763,10 @@ static int curry_main(int argc, char **argv) {
                 start_sample_profile(NULL);
             else if (!strcmp(long_opts[long_idx].name, "sample-collapsed"))
                 start_sample_profile(optarg);
-            else if (!strcmp(long_opts[long_idx].name, "clear-cache"))
+            else if (!strcmp(long_opts[long_idx].name, "clear-cache")) {
                 clear_cache_flag = true;
+                scc_lib_skip_reads();   /* and the libraries it imports compile again */
+            }
             else if (!strcmp(long_opts[long_idx].name, "list-globals")) {
                 list_globals(stdout);
                 return 0;
@@ -1108,6 +1111,7 @@ static int curry_main(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    scc_init();   /* the cache's folder, from HOME as it is now */
     int rc = curry_main(argc, argv);
     curry_prepare_exit();   /* #547: before exit() destroys LLVM's globals */
     return rc;

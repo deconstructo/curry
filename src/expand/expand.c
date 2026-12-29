@@ -40,6 +40,7 @@
 #include "scope.h"
 #include "internal.h"
 #include "../symbol.h"
+#include "../modules.h"
 #include "../env.h"
 #include "../gc.h"
 #include "../eval.h"
@@ -985,8 +986,9 @@ static XProc *tagged_of(val_t t) {
 }
 /* (%expander-transformer proc direct [env]): env, if not given, the
  * global environment, so that a script's unit has nothing in it the .scc
- * cache cannot hold. (A library's units are not cached: they quote their
- * environment already, as %rebuild-syntax-rules does.) */
+ * cache cannot hold. (A library's units quote their environment, as
+ * %rebuild-syntax-rules does; the library's cache writes it as one of the
+ * file's environments, CTAG_ENV in scc.c.) */
 static val_t prim_xt(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0])))
@@ -1121,7 +1123,9 @@ static val_t env_binding(val_t id) {
     }
     if (!slot) return sym;
     val_t v = env_slot_load(slot);
-    return vis_syntax(v) ? syntax_binding(as_syntax(v), sym) : sym;
+    if (!vis_syntax(v)) return sym;
+    modules_note_macro_use(sym, slot);   /* a program's macro: see modules.c */
+    return syntax_binding(as_syntax(v), sym);
 }
 
 /* A top-level define-syntax. A top-level name is one name, whatever scopes

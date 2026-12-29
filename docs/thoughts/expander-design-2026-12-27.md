@@ -138,6 +138,71 @@ Decided 2026-12-28, from measurements in Release with the new expander:
 
 So an exported macro reaches its library's unexported macros (L1 gives this). Its free template names that are variables still mean what they mean by name where the macro is used (L2 = B). The "export every helper" rule ends for variables in step 1, with cells.
 
+#### Piece 4, proposed (2026-12-29)
+
+Scáth chose B on 2026-12-29: cache libraries as well as programs.
+
+**What the code does now:**
+- Only a top-level program is cached (`main.c`). Every library is read, expanded and compiled again at each import (`load_scheme_module`, `modules_define_library`): each body form goes through `vm_eval` against the library's environment.
+- A unit is refused by the cache (`const_kind` in `scc.c`) when its constants hold:
+  - a syntax object (`T_STX`), a compiled pattern or template (`T_CPTR`) or a primitive (`T_PRIMITIVE`): the new expander's `syntax-case` output;
+  - an environment: a library's `define-syntax` compiles to `(%define-syntax-in! 'name <transformer> <env>)`, and a procedural one to `(%expander-transformer <proc> 'direct <env>)`, with the library's environment as a constant.
+- A program's cache records the files it depends on with a content hash (#859, v19), and the build ID already separates the two expanders.
+
+**Measured** (Release, 2026-12-29, `bench/e2` at ce59e3da): an import costs 2–7 ms per library; five libraries cost 12.5 ms under the old expander and 15.4 ms under the new one; start-up is 21.6 ms. A cache saves the reading, expansion and compilation of a library, not the running of its body.
+
+**What a library's macros need.** A top-level macro does not have to be written with its scopes. `syntax_binding` rebuilds its binding from what the environment holds once the code has run: a `syntax-rules` macro from its rules, read with the scopes of its environment; a procedural one from the tagged procedure. So the only thing a library's `define-syntax` stops at is the environment constant. Syntax objects have to be written only for `syntax-case` code: the transformer's own body, with its patterns and templates. Two libraries in `lib/` use `syntax-case` (`srfi 41`, `srfi 212`), and 12 test files.
+
+**Proposed design:**
+1. **The unit's environment as a constant.** A new constant tag, written for a constant that is the environment the unit is compiled in, read back as the environment the unit is loaded into. Any other environment still refuses the unit.
+2. **A cache per library file**, beside the program caches in `~/.cache/curry`, with the same writing rules (owner only, a temporary name renamed over the old file). It holds, in order:
+   - the library's declarations other than its body (name, exports, imports, includes), which `modules.c` runs as now;
+   - the body's compiled units, in source order;
+   - the dependency list.
+   On load, the imports run as now (each imported library loads from its own cache), then the units run against the library's environment.
+3. **Dependencies.** Compiling a library records every file it reads: its own file, its `include` files, and every library file loaded while it compiles, transitively, since an imported macro's expansion is compiled into the importer's code. A `cond-expand` test on `(library ...)` records the library, or its absence (`scc_note_absent`). The cache is used only if every file still hashes the same. Today the dependency list is one list per process; it becomes one per compile in progress, so that loading library B inside library A's compile adds B's files to A's list and to the program's.
+4. **A unit the cache cannot hold** (one with `syntax-case` output, until item 5) is stored as its source form, and compiled at load. The library's other units still come from the cache.
+5. **Syntax objects in the cache** (3.7 above), in a second PR:
+   - a syntax object as its datum, source position and scope set;
+   - a scope as a number local to the file, with its bindings; the core scope and the unit environment's scope by tag; loading makes one fresh scope per number;
+   - a compiled pattern or template as the syntax it was compiled from, compiled again on load;
+   - the expander's primitives (`syntax-case-match`, `syntax`, ...) by name, from a fixed table.
+   This makes programs and libraries that use `syntax-case` cacheable.
+
+**Decisions** (Scáth, 2026-12-29: A for all four):
+- **Q1: two PRs or one?**
+  - A (recommended): first library caching with items 1–4, then syntax objects (item 5). The first is mostly `modules.c` and `scc.c`; the second is mostly the expander. Each can be reviewed alone.
+  - B: one PR for all of it.
+- **Q2: which expander?**
+  - A (recommended): both. The old expander is still the default until piece 5, and the build ID already keeps the two apart. Item 5 is new-expander only.
+  - B: the new expander only, since piece 5 deletes the old one.
+- **Q3: how to check that a cache is current?**
+  - A (recommended): content hashes of every dependency, as programs do now. Hashing a few small files costs microseconds.
+  - B: size and modification time. Faster, but misses a change that keeps both, which #859 was about.
+- **Q4: where the caches live?**
+  - A (recommended): in each user's `~/.cache/curry`, as for programs.
+  - B: also compile the installed libraries at install time and ship the caches beside them, as Chez does. This is a packaging decision; it can come later on top of A.
+
+#### Piece 4, first PR, as built (2026-12-29)
+
+Items 1–4 above, with these differences and additions:
+- **The plan** is a list of steps: a library's start (its index among the file's environments, and its name), `export`, `import`, the names the body defines (#557), the library's end, and the units. A `define-library` that is not one of the file's own forms (one that `eval` runs while the file loads) stops the file being cached, as does an `include` (for now).
+- **An import of a library that is already loaded** was the gap in item 3. The compile in progress noted nothing for it, so a library compiled after another one had loaded the same import kept a cache that did not see that import change. Each module now keeps the dependency list of the file that defined it (`Module.scc_deps`), and an import adds it to the compiles in progress. A library defined by a program, `eval` or the REPL has no list: a library file that imports one is not cached.
+- **Replay** pushes each unit's closure before running it, as `vm_eval` does: a load runs inside running code, and the frame's return takes the callee slot off. Without it a library loaded from its cache inside an argument list took one of the caller's values (the test has this case).
+- **The cache folder** is taken from `HOME` at start-up: a program that changes `HOME` (the `airports` test does) does not move where its libraries' caches are read and written.
+- **Speed.** The first version saved about 1 ms of the 13–14 ms that five libraries took to import. Reading the cache was as slow as compiling: each field was its own `fread`, at 70–85 ns a call on macOS, and every check hashed each file in full. The reader now reads a file whole and parses it in memory, and a file's hash is remembered within a process (by device, inode, size and times). Measured in Release on `bench/e2` (median of 15 runs, program cache warm), the import of five libraries (`srfi 1`, `41`, `133`, `158`, `curry matchable`) went from 12.6 ms to 6.9 ms under the old expander and from 14.2 ms to 6.9 ms under the new one. A single library takes 0.2–2.5 ms instead of 1.8–5.6 ms.
+- **What is left in an import** (measured before the hash change): imports into the library's environment about 2 ms for the five, running the units 0.4 ms, reading the caches the rest. Half of what is read is the source form each chunk keeps (`src_lambda`, for the JIT and `procedure-lambda`); a symbol table per file and reading those forms only when needed are the next steps if imports must get faster.
+- `--timings` shows how many libraries came from their caches and how many were compiled; `--clear-cache` compiles them again; `CURRY_LIB_CACHE=off` turns library caches off.
+- **Review fixes** (code and security reviews, 2026-12-29):
+  - An `include` inside a body, or at a file's top level, is compiled into the code: the included file is now a dependency (`scm_with_included_forms` notes it), for program caches too.
+  - A library body can use a macro that the program defined or imported into the global environment (an older bug: a body should see only its imports). The cache kept that expansion for every program; a compile that uses such a macro is now not cached (`modules_note_macro_use`).
+  - A cache is used only if each library it depended on, directly or through another library, that is already loaded came from the file the cache was compiled against (`dep_lib_ok` over the cache's dependency list, `plan_imports_ok`, `Module.file`); a program can define a library under a file library's name. `Module.file` is the file's real path: the standard module path has `..` in it, and a path compared as given made every library that imports an already loaded one compile again on each run (found in the re-review).
+  - Every unit in the plan must capture nothing; a forged step could carry one that read past its closure.
+  - `cond-expand`'s `(library X)` loads X: the plan records it (`LSTEP_LOAD`) and the replay loads it at the same point.
+  - A file with two libraries, the second importing the first, no longer stops the libraries that import it being cached.
+  - The cache's name ends in `.lscc`, which no program's cache can have.
+  - A file's hash is remembered only once the file is two seconds old: a rewrite of the same size within the same second leaves the same times where they are kept to the second.
+
 ### 3.8 Akkadian and cuneiform names
 
 The core library binds each Akkadian and cuneiform name to the same binding as the English one, keyword or procedure. Then:

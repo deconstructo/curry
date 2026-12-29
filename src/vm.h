@@ -227,6 +227,8 @@ val_t prim_call_cc(int ac, val_t *av, void *ud);   /* builtins.c */
 
 /* Convenience: compile and run a top-level expression */
 val_t vm_eval(val_t expr, val_t env);
+/* vm_eval's compile: expr compiled for env, as a closure, not run. */
+val_t vm_compile_in(val_t expr, val_t env);
 
 /* Stack overflow — noreturn, defined in vm.c */
 void vm_stack_overflow(void);

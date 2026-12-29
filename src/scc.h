@@ -102,4 +102,64 @@ bool scc_load_direct(const char *scc_path, Chunk ***chunks_out, int *n_out);
    A .scc beside the source is left alone: it is a file the user compiled. */
 void scc_clear(const char *src_path);
 
+/* Take the cache's folder from HOME now, at start-up: a program that changes
+ * HOME later does not move where its libraries' caches are read and written.
+ * Without it (an embedding), HOME is read at each use. */
+void scc_init(void);
+
+/* ── Library caches (expander piece 4) ──────────────────────────────────
+ *
+ * A Scheme library file's cache: what loading it did, as a plan that
+ * modules.c replays (load_scheme_module), with the compiled units in it.
+ * Kept beside the program caches, as <source path>.lscc. CURRY_LIB_CACHE=off
+ * turns library caches off. */
+
+/* The dependencies of one library compile, noted while it runs (scc_note_dep,
+ * scc_note_absent) in it and in every compile it is inside, on this thread.
+ * Pop each frame pushed, also when the compile raises. */
+typedef struct SccDepFrame SccDepFrame;
+SccDepFrame *scc_deps_push(void);
+void scc_deps_pop(SccDepFrame *fr);
+
+/* The dependencies of a library file's load, kept with the modules it
+ * defined: an import of one of them while another library is compiled notes
+ * them again in that compile (scc_deps_renote), since the importer's code is
+ * compiled with them. Never freed. */
+typedef struct SccDepSet SccDepSet;
+SccDepSet *scc_deps_snapshot(SccDepFrame *fr);   /* NULL if they are not all known */
+void scc_deps_renote(const SccDepSet *set);      /* into this thread's compiles */
+void scc_deps_break(void);   /* this thread's compiles depend on something unknown */
+bool scc_deps_active(void);  /* a library compile is in progress on this thread */
+/* fn(lib, real path or NULL if it was missing) for each library in set,
+ * until fn returns false; false if it did */
+bool scc_deps_each_lib(const SccDepSet *set,
+                       bool (*fn)(const char *lib, const char *path, void *ud), void *ud);
+void scc_deps_free(SccDepSet *set);
+
+/* The cache's path and the source's hash, taken before the source is read. */
+SccKey scc_lib_key(const char *src_path);
+
+/* Write the cache: envs, a list of the environments the code is compiled in
+ * (mod_env first); plan, a list of steps, where a unit is a pair
+ * (chunk . source form) and anything else is data. Nothing is written if a
+ * dependency could not be recorded. */
+bool scc_lib_write(SccKey *key, SccDepFrame *fr, val_t envs, val_t plan);
+
+/* Load the cache of src_path, if it is current. mod_env is the file's own
+ * frame; *envs_out gets the list of environments, mod_env first and a fresh
+ * root for each library, and *plan_out the steps, where a unit is a chunk, or
+ * (#f . form) for a unit kept as source. On success the cache's dependencies
+ * are noted, as if the library had been compiled now, and *deps_out gets
+ * them (NULL if they are not all known). */
+bool scc_lib_load(const char *src_path, val_t mod_env, val_t *envs_out, val_t *plan_out,
+                  SccDepSet **deps_out);
+
+/* How many library files this process loaded from their caches, and how
+ * many it compiled (--timings). */
+void scc_lib_counts(unsigned *cached, unsigned *compiled);
+void scc_lib_count_compiled(void);
+
+/* --clear-cache: library caches are not read in this run (they are written). */
+void scc_lib_skip_reads(void);
+
 #endif /* CURRY_SCC_H */

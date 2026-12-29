@@ -38,6 +38,7 @@
 #include "numeric.h"
 #include "modules.h"
 #include "expand/expand.h"
+#include "builtins.h"   /* scm_cons */
 
 #include <pthread.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
 
 /* ── Format constants ───────────────────────────────────────────────────── */
 
@@ -97,8 +99,12 @@
  * v19: a list of the files the script depends on, after the source hash
  * (#859; see scc.h).
  * v20: CTAG_RENAMED, a local renamed by the new expander (an uninterned
- * symbol with SYM_RENAMED): its index in the file and its name. */
-#define SCC_FMT_VER     '\x14'   /* v8: persist Chunk.uses_local_macro (issue
+ * symbol with SYM_RENAMED): its index in the file and its name.
+ * v21: library caches (expander piece 4). A kind byte after the opcode
+ * count: 0 a program, 1 a library (scc_lib_load). CTAG_ENV, an environment
+ * the file's code is compiled in, by its index in the file's list of them;
+ * and each chunk's target_env, after uses_local_macro. */
+#define SCC_FMT_VER     '\x15'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -108,23 +114,10 @@
                                     chunk. Not persisting it would silently
                                     lose the #114 fix's protection on the
                                     very next run of the same script once its
-                                    .scc cache exists. Contrast the pre-
-                                    existing, still-unpersisted target_env
-                                    field a few lines below in Chunk
-                                    (chunk.h): that one IS reached by ordinary
-                                    define-library bodies today (modules.c
-                                    compiles them against a real non-GLOBAL_ENV
-                                    target_env), but harmlessly so for .scc
-                                    purposes specifically, since library-body
-                                    chunks are compiled at runtime via vm_eval
-                                    and never pass through this file's
-                                    read/write path at all (only main.c's
-                                    top-level-script and -c paths do) --
-                                    uses_local_macro has no equivalent escape:
-                                    an ordinary hot top-level function using
-                                    let-syntax goes straight through the
-                                    normal script-caching path this file
-                                    implements.
+                                    .scc cache exists. (Chunk's target_env,
+                                    a few lines above it in chunk.h, is
+                                    persisted too since v21, for library
+                                    caches.)
                                   v7: OP_TAIL_APPLY inserted into the opcode
                                     enum (issue #102 -- apply is now tail-
                                     callable), shifting every subsequent
@@ -169,6 +162,10 @@
 #define CTAG_BYTEVEC    12
 #define CTAG_RECORD_TYPE 13
 #define CTAG_RENAMED    14   /* v20: a local the new expander renamed (SYM_RENAMED) */
+#define CTAG_ENV        15   /* v21: one of the file's environments, by index */
+
+#define SCC_KIND_PROGRAM 0
+#define SCC_KIND_LIBRARY 1
 
 /* ── Write helpers ──────────────────────────────────────────────────────── */
 
@@ -199,78 +196,103 @@ static bool wstr(FILE *f, const char *s, uint32_t len) {
     return wu32(f, len) && wbytes(f, s, len);
 }
 
-/* Skip a shebang line (#! ...\n) if present; rewind to 0 otherwise. */
-static void skip_shebang(FILE *f) {
-    int c1 = fgetc(f);
-    if (c1 != '#') { fseek(f, 0, SEEK_SET); return; }
-    int c2 = fgetc(f);
-    if (c2 != '!') { fseek(f, 0, SEEK_SET); return; }
-    int c;
-    while ((c = fgetc(f)) != EOF && c != '\n') {}
-}
-
 /* ── Read helpers ───────────────────────────────────────────────────────── */
 
-static bool rb(FILE *f, uint8_t *v) {
-    int c = fgetc(f);
-    if (c == EOF) return false;
-    *v = (uint8_t)c;
+/* A file being loaded, read into memory whole (scc_slurp): fields are read
+ * from the buffer, not with a stdio call each, which cost 70-85 ns a call on
+ * macOS and made reading a cache as slow as compiling its source. */
+typedef struct { const uint8_t *p, *end; } SccIn;
+
+/* The whole of a regular file. #518: a file whose size we cannot get (a
+ * pipe) is not loaded. buf is malloc'd: free it after the load. */
+#define SCC_MAX_FILE (1ull << 30)
+static bool scc_slurp(FILE *f, uint8_t **buf, SccIn *in) {
+    struct stat st;
+    *buf = NULL;
+    if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0
+        || (uint64_t)st.st_size > SCC_MAX_FILE) return false;
+    size_t n = (size_t)st.st_size;
+    uint8_t *b = malloc(n ? n : 1);
+    if (!b) return false;
+    if (n && fread(b, 1, n, f) != n) { free(b); return false; }
+    uint8_t extra;
+    if (fread(&extra, 1, 1, f) != 0) { free(b); return false; }   /* it grew since fstat */
+    *buf = b;
+    in->p = b;
+    in->end = b + n;
     return true;
 }
 
-static bool ru32(FILE *f, uint32_t *v) {
-    uint8_t b[4];
-    if (fread(b, 1, 4, f) != 4) return false;
+/* Skip a shebang line (#! ...\n) if present. */
+static void skip_shebang(SccIn *f) {
+    if (f->end - f->p < 2 || f->p[0] != '#' || f->p[1] != '!') return;
+    const uint8_t *nl = memchr(f->p, '\n', (size_t)(f->end - f->p));
+    f->p = nl ? nl + 1 : f->end;
+}
+
+static bool rbytes(SccIn *f, void *out, size_t n) {
+    if ((size_t)(f->end - f->p) < n) return false;
+    if (n) memcpy(out, f->p, n);
+    f->p += n;
+    return true;
+}
+
+static bool rb(SccIn *f, uint8_t *v) {
+    if (f->p >= f->end) return false;
+    *v = *f->p++;
+    return true;
+}
+
+static bool ru32(SccIn *f, uint32_t *v) {
+    if (f->end - f->p < 4) return false;
+    const uint8_t *b = f->p;
     *v = (uint32_t)b[0] | ((uint32_t)b[1]<<8)
        | ((uint32_t)b[2]<<16) | ((uint32_t)b[3]<<24);
+    f->p += 4;
     return true;
 }
 
-static bool ri32(FILE *f, int32_t *v) {
+static bool ri32(SccIn *f, int32_t *v) {
     uint32_t u;
     if (!ru32(f, &u)) return false;
     *v = (int32_t)u;
     return true;
 }
 
-static bool ru64(FILE *f, uint64_t *v) {
-    uint8_t b[8];
-    if (fread(b, 1, 8, f) != 8) return false;
+static bool ru64(SccIn *f, uint64_t *v) {
+    if (f->end - f->p < 8) return false;
+    const uint8_t *b = f->p;
     *v = (uint64_t)b[0]        | ((uint64_t)b[1]<<8)
        | ((uint64_t)b[2]<<16)  | ((uint64_t)b[3]<<24)
        | ((uint64_t)b[4]<<32)  | ((uint64_t)b[5]<<40)
        | ((uint64_t)b[6]<<48)  | ((uint64_t)b[7]<<56);
+    f->p += 8;
     return true;
 }
 
 /* #518: a count or length read from the file is checked against the bytes
  * left in the file before anything is allocated for it, so a ~100-byte file
- * cannot ask for gigabytes. scc_file_size is set by load_chunks_from_file
- * (a file we cannot size gets no limit). */
-static CURRY_THREAD_LOCAL uint64_t scc_file_size;
-
-static uint64_t scc_left(FILE *f) {
-    long pos = ftell(f);
-    if (pos < 0 || (uint64_t)pos >= scc_file_size) return 0;
-    return scc_file_size - (uint64_t)pos;
+ * cannot ask for gigabytes. */
+static uint64_t scc_left(const SccIn *f) {
+    return (uint64_t)(f->end - f->p);
 }
 
 /* True if `count` items of at least `min_bytes` each can still be in the file. */
-static bool scc_fits(FILE *f, uint64_t count, uint64_t min_bytes) {
+static bool scc_fits(const SccIn *f, uint64_t count, uint64_t min_bytes) {
     uint64_t left = scc_left(f);
     return min_bytes == 0 || count <= left / min_bytes;
 }
 
 /* Read a length-prefixed byte string into a malloc'd NUL-terminated buffer.
    Returns NULL on failure.  Caller must free(). */
-static char *rstr(FILE *f, uint32_t *len_out) {
+static char *rstr(SccIn *f, uint32_t *len_out) {
     uint32_t len;
     if (!ru32(f, &len)) return NULL;
     if (len == UINT32_MAX) return NULL;  /* would wrap malloc(len+1) */
     if (!scc_fits(f, len, 1)) return NULL;   /* #518 */
     char *buf = malloc(len + 1);
     if (!buf) return NULL;
-    if (len && fread(buf, 1, len, f) != len) { free(buf); return NULL; }
+    if (!rbytes(f, buf, len)) { free(buf); return NULL; }
     buf[len] = '\0';
     if (len_out) *len_out = len;
     return buf;
@@ -279,7 +301,7 @@ static char *rstr(FILE *f, uint32_t *len_out) {
 /* ── Forward declarations ───────────────────────────────────────────────── */
 
 static bool write_chunk(FILE *f, const Chunk *c);
-static bool read_chunk(FILE *f, Chunk *c);
+static bool read_chunk(SccIn *f, Chunk *c);
 static bool write_const_body(FILE *f, val_t v);
 /* Set when the last write was refused for an uninterned symbol, so that
  * --compile can say why (scc_refused_gensym). */
@@ -298,7 +320,7 @@ static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in th
 /* A raise out of a write can leave it set; every use sets it first. */
 static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;
 #define SCC_MAX_RENAMED (1u << 24)
-static bool read_const_body(FILE *f, val_t *out);
+static bool read_const_body(SccIn *f, val_t *out);
 static bool verify_chunk(const Chunk *c);
 
 /* Constants (and the chunks inside them) nest at most this deep in a .scc
@@ -311,6 +333,32 @@ static bool verify_chunk(const Chunk *c);
 #define SCC_MAX_DEPTH 10000
 static CURRY_THREAD_LOCAL int scc_depth;
 
+/* v21: the environments the code of the file being written or read is
+ * compiled in: a library file's own frame first, then one per library it
+ * defines (modules.c). A constant or a chunk's target_env that is one of
+ * them is written as its index; any other environment is not written, and
+ * the unit is not cached. NULL outside a library's write or load. */
+static CURRY_THREAD_LOCAL const val_t *scc_envs;   /* gc-ok: the array is in the frame of the write or load that set it */
+static CURRY_THREAD_LOCAL uint32_t     scc_n_envs;
+#define SCC_MAX_ENVS 4096
+
+#define SCC_TE_DEFAULT UINT32_MAX
+#define SCC_TE_GLOBAL  (UINT32_MAX - 1)
+
+static int env_index(val_t env) {
+    for (uint32_t i = 0; i < scc_n_envs; i++)
+        if (scc_envs[i] == env) return (int)i;
+    return -1;
+}
+
+/* The renamed locals a unit's write added to scc_renamed, so that a unit
+ * that is then not written (kept as source instead) takes them out again:
+ * the reader requires the indexes in order of first appearance. malloc'd;
+ * the symbols are also keys of scc_renamed until they are taken out. */
+static CURRY_THREAD_LOCAL val_t   *scc_rlog;   /* gc-ok: malloc'd; each symbol is also a key of scc_renamed while it is here */
+static CURRY_THREAD_LOCAL uint32_t scc_rlog_n, scc_rlog_cap;
+static CURRY_THREAD_LOCAL bool     scc_rlog_on;
+
 static bool write_const(FILE *f, val_t v) {
     if (scc_depth >= SCC_MAX_DEPTH || c_stack_exhausted()) return false;
     scc_depth++;
@@ -318,7 +366,7 @@ static bool write_const(FILE *f, val_t v) {
     scc_depth--;
     return ok;
 }
-static bool read_const(FILE *f, val_t *out) {
+static bool read_const(SccIn *f, val_t *out) {
     if (scc_depth >= SCC_MAX_DEPTH || c_stack_exhausted()) return false;
     scc_depth++;
     bool ok = read_const_body(f, out);
@@ -345,6 +393,9 @@ static int const_kind(val_t v) {
         case T_BYTEVECTOR:  return CTAG_BYTEVEC;
         case T_RECORD_TYPE: return CTAG_RECORD_TYPE;
         case T_CHUNK:       return CTAG_CHUNK;
+        case T_ENV:
+            /* one of the file's environments (v21); another is not cached */
+            return env_index(v) >= 0 ? CTAG_ENV : -1;
         case T_STX:
         case T_CPTR:
         case T_PRIMITIVE:
@@ -442,6 +493,15 @@ static bool write_const_body(FILE *f, val_t v) {
         val_t idx = hash_ref(scc_renamed, v, V_FALSE);
         if (idx == V_FALSE) {
             if (scc_renamed_n >= SCC_MAX_RENAMED) return false;
+            if (scc_rlog_on) {
+                if (scc_rlog_n == scc_rlog_cap) {
+                    uint32_t cap = scc_rlog_cap ? scc_rlog_cap * 2 : 16;
+                    val_t *nl = realloc(scc_rlog, cap * sizeof *nl);
+                    if (!nl) return false;
+                    scc_rlog = nl; scc_rlog_cap = cap;
+                }
+                scc_rlog[scc_rlog_n++] = v;
+            }
             idx = vfix(scc_renamed_n++);
             hash_set(scc_renamed, v, idx);
         }
@@ -477,6 +537,8 @@ static bool write_const_body(FILE *f, val_t v) {
     }
     case CTAG_CHUNK:
         return write_chunk(f, vunptr(Chunk, v));
+    case CTAG_ENV:
+        return wu32(f, (uint32_t)env_index(v));
     }
     return false;
 }
@@ -543,12 +605,24 @@ static bool write_chunk(FILE *f, const Chunk *c) {
     /* uses_local_macro (v8+): see SCC_FMT_VER's comment. */
     if (!wb(f, (uint8_t)c->uses_local_macro)) return false;
 
+    /* target_env (v21): the default, the global environment, or one of the
+     * file's environments by index. */
+    uint32_t te;
+    if (c->target_env == V_VOID) te = SCC_TE_DEFAULT;
+    else if (c->target_env == GLOBAL_ENV) te = SCC_TE_GLOBAL;
+    else {
+        int i = env_index(c->target_env);
+        if (i < 0) return false;
+        te = (uint32_t)i;
+    }
+    if (!wu32(f, te)) return false;
+
     return true;
 }
 
 /* ── Read one constant ──────────────────────────────────────────────────── */
 
-static bool read_const_body(FILE *f, val_t *out) {
+static bool read_const_body(SccIn *f, val_t *out) {
     uint8_t kind;
     if (!rb(f, &kind)) return false;
 
@@ -675,6 +749,12 @@ static bool read_const_body(FILE *f, val_t *out) {
         gc_wb_slot(out, sym);
         return true;
     }
+    case CTAG_ENV: {
+        uint32_t idx;
+        if (!ru32(f, &idx) || idx >= scc_n_envs) return false;
+        gc_wb_slot(out, scc_envs[idx]);
+        return true;
+    }
     case CTAG_PAIR: {
         Pair *p = CURRY_NEW_PAIR();
         p->car = V_NIL; p->cdr = V_NIL;
@@ -768,7 +848,7 @@ static bool read_const_body(FILE *f, val_t *out) {
 
 /* ── Read a Chunk ───────────────────────────────────────────────────────── */
 
-static bool read_chunk(FILE *f, Chunk *c) {
+static bool read_chunk(SccIn *f, Chunk *c) {
     if (c_stack_exhausted()) return false;   /* nested too deep: not cached / not loaded */
     if (!ri32(f, &c->arity))       return false;
     if (!ri32(f, &c->local_count)) return false;
@@ -796,7 +876,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
         if (!scc_fits(f, nlen, 1)) return false;   /* #518 */
         char *nbuf = malloc(nlen + 1);
         if (!nbuf) return false;
-        if (fread(nbuf, 1, nlen, f) != nlen) { free(nbuf); return false; }
+        if (!rbytes(f, nbuf, nlen)) { free(nbuf); return false; }
         nbuf[nlen] = '\0';
         /* Store in GC-managed memory so the pointer stays valid. */
         char *gc_name = (char *)gc_alloc_atomic(nlen + 1);
@@ -815,7 +895,7 @@ static bool read_chunk(FILE *f, Chunk *c) {
      * buffers (chunk.c's chunk_reserve). */
     GC_WB_PTR(c, code, (uint8_t *)gc_alloc_atomic((size_t)c->code_len + 1));
     if (!c->code) return false;
-    if (c->code_len && fread(c->code, 1, (size_t)c->code_len, f) != (size_t)c->code_len)
+    if (!rbytes(f, c->code, (size_t)c->code_len))
         return false;
 
     /* Lines */
@@ -891,6 +971,14 @@ static bool read_chunk(FILE *f, Chunk *c) {
     uint8_t local_macro;
     if (!rb(f, &local_macro)) return false;
     c->uses_local_macro = (bool)local_macro;
+
+    /* target_env (v21) */
+    uint32_t te;
+    if (!ru32(f, &te)) return false;
+    if (te == SCC_TE_DEFAULT) GC_WB(c, target_env, V_VOID);
+    else if (te == SCC_TE_GLOBAL) GC_WB(c, target_env, GLOBAL_ENV);
+    else if (te < scc_n_envs) GC_WB(c, target_env, scc_envs[te]);
+    else return false;
 
     return verify_chunk(c);   /* #518 */
 }
@@ -1222,6 +1310,63 @@ out:
  * what already happened in practice (an ephemeral pipe's content differs
  * across invocations, so a stat-based cache never usefully hit on one
  * anyway; the difference is doing so no longer has a content side effect). */
+/* The hashes this process has taken, by file: a library's cache, the caches
+ * of the libraries it imports and the program's cache list many of the same
+ * files, and each was hashed in full at each check. A file is known by its
+ * device, inode, size, and modification and change times; one written since
+ * changes the change time at least, and is hashed again. */
+#ifdef __APPLE__
+#define ST_MTIME_NS(st) ((int64_t)(st)->st_mtimespec.tv_sec * 1000000000 + (st)->st_mtimespec.tv_nsec)
+#define ST_CTIME_NS(st) ((int64_t)(st)->st_ctimespec.tv_sec * 1000000000 + (st)->st_ctimespec.tv_nsec)
+#else
+#define ST_MTIME_NS(st) ((int64_t)(st)->st_mtim.tv_sec * 1000000000 + (st)->st_mtim.tv_nsec)
+#define ST_CTIME_NS(st) ((int64_t)(st)->st_ctim.tv_sec * 1000000000 + (st)->st_ctim.tv_nsec)
+#endif
+typedef struct { dev_t dev; ino_t ino; off_t size; int64_t mtime, ctime; uint64_t hash; bool used; } HashMemo;
+#define HASH_MEMO_N 512   /* a power of two; when full, an entry is replaced */
+static HashMemo hash_memo[HASH_MEMO_N];
+static pthread_mutex_t hash_memo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t hash_memo_slot(const struct stat *st) {
+    uint64_t k = (uint64_t)st->st_ino * 0x9e3779b97f4a7c15ull ^ (uint64_t)st->st_dev;
+    return (uint32_t)(k >> 32) & (HASH_MEMO_N - 1);
+}
+
+static bool hash_memo_same(const HashMemo *m, const struct stat *st) {
+    return m->used && m->dev == st->st_dev && m->ino == st->st_ino && m->size == st->st_size
+        && m->mtime == ST_MTIME_NS(st) && m->ctime == ST_CTIME_NS(st);
+}
+
+static bool hash_memo_get(const struct stat *st, uint64_t *h) {
+    bool hit = false;
+    pthread_mutex_lock(&hash_memo_lock);
+    uint32_t i = hash_memo_slot(st);
+    for (int k = 0; k < 8; k++) {
+        const HashMemo *m = &hash_memo[(i + k) & (HASH_MEMO_N - 1)];
+        if (hash_memo_same(m, st)) { *h = m->hash; hit = true; break; }
+    }
+    pthread_mutex_unlock(&hash_memo_lock);
+    return hit;
+}
+
+static void hash_memo_put(const struct stat *st, uint64_t h) {
+    /* Not a file changed in the last two seconds: where the times are kept
+     * to the second, a rewrite of the same size in the same second would
+     * look the same. One changed later than that has a later change time. */
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) return;
+    if ((int64_t)now.tv_sec * 1000000000 - ST_CTIME_NS(st) < 2000000000LL) return;
+    pthread_mutex_lock(&hash_memo_lock);
+    uint32_t i = hash_memo_slot(st), at = i;
+    for (int k = 0; k < 8; k++) {
+        HashMemo *m = &hash_memo[(i + k) & (HASH_MEMO_N - 1)];
+        if (!m->used || (m->dev == st->st_dev && m->ino == st->st_ino)) { at = (i + k) & (HASH_MEMO_N - 1); break; }
+    }
+    hash_memo[at] = (HashMemo){ st->st_dev, st->st_ino, st->st_size,
+                                ST_MTIME_NS(st), ST_CTIME_NS(st), h, true };
+    pthread_mutex_unlock(&hash_memo_lock);
+}
+
 static bool src_hash(const char *src_path, uint64_t *hash_out) {
     /* Open first, then fstat() the resulting descriptor rather than
      * stat()-then-fopen() on the path: the latter has a TOCTOU window in
@@ -1236,6 +1381,7 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
     if (fd < 0) return false;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return false; }
+    if (hash_memo_get(&st, hash_out)) { close(fd); return true; }
     int flags = fcntl(fd, F_GETFL);
     if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
 
@@ -1251,8 +1397,14 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
         }
     }
     bool ok = !ferror(f);
+    /* the file as it was hashed: one written meanwhile is not remembered */
+    struct stat after;
+    bool same = ok && fstat(fileno(f), &after) == 0
+                && after.st_size == st.st_size && ST_MTIME_NS(&after) == ST_MTIME_NS(&st)
+                && ST_CTIME_NS(&after) == ST_CTIME_NS(&st);
     fclose(f);
     if (ok) *hash_out = h;
+    if (same) hash_memo_put(&st, h);
     return ok;
 }
 
@@ -1273,13 +1425,24 @@ typedef struct { char *lib; char *opened; char *path; uint64_t hash; } SccDep;
 #define SCC_MAX_DEPS     4096   /* more than this: the script is not cached */
 #define SCC_MAX_DEP_STR  4096   /* longest name or path a reader accepts */
 
+/* A list of dependencies. broken: a file that could not be recorded, or
+ * that changed between two reads: the code compiled with this list cannot be
+ * checked, so it is not written to the automatic cache. */
+typedef struct { SccDep *d; uint32_t n, cap; bool broken; } DepList;
+
+/* The process's list, for a program's cache. Any thread may load a library,
+ * hence the lock. */
 static pthread_mutex_t dep_lock = PTHREAD_MUTEX_INITIALIZER;
-static SccDep  *deps;
-static uint32_t n_deps, cap_deps;
-/* A file that could not be recorded, or that changed between two reads in
- * this process: the code compiled here cannot be checked, so it is not
- * written to the automatic cache. */
-static bool     deps_broken;
+static DepList g_deps;
+
+/* v21: the lists of the library compiles in progress on this thread,
+ * innermost first (scc_deps_push). A dependency is noted in each, and in the
+ * process's list: a library compiled inside another one's compile (an
+ * import) is a dependency of both, since the outer code holds the inner
+ * library's macros expanded. Only this thread's: a library another thread
+ * loads meanwhile is not. */
+struct SccDepFrame { DepList l; struct SccDepFrame *outer; };
+static CURRY_THREAD_LOCAL SccDepFrame *dep_frames;
 
 static bool src_hash(const char *src_path, uint64_t *hash_out);
 
@@ -1295,6 +1458,9 @@ static bool fits_dep_str(const char *s) {
  * file position (and a FILE* opened on fd that has read nothing yet) is left
  * as it was. */
 static bool fd_hash(int fd, uint64_t *hash_out) {
+    struct stat st;
+    bool known = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (known && hash_memo_get(&st, hash_out)) return true;
     uint64_t h = 14695981039346656037ULL;
     unsigned char buf[8192];
     off_t off = 0;
@@ -1307,32 +1473,129 @@ static bool fd_hash(int fd, uint64_t *hash_out) {
         off += n;
     }
     *hash_out = h;
+    struct stat after;   /* the file as it was hashed (see src_hash) */
+    if (known && fstat(fd, &after) == 0 && after.st_size == st.st_size
+        && ST_MTIME_NS(&after) == ST_MTIME_NS(&st) && ST_CTIME_NS(&after) == ST_CTIME_NS(&st))
+        hash_memo_put(&st, h);
     return true;
 }
 
-/* Append an entry; takes ownership of the strings.  Called with dep_lock. */
-static void add_dep_locked(char *lib, char *opened, char *path, uint64_t h) {
-    for (uint32_t i = 0; i < n_deps; i++) {
-        SccDep *d = &deps[i];
+/* Append an entry to L, with copies of the strings.  For the process's list,
+ * called with dep_lock. */
+static void dep_add(DepList *L, const char *lib, const char *opened,
+                    const char *path, uint64_t h) {
+    for (uint32_t i = 0; i < L->n; i++) {
+        SccDep *d = &L->d[i];
         if (path && d->path && strcmp(d->path, path) == 0 && d->hash != h) {
-            deps_broken = true;   /* changed between two reads */
-            goto drop;
+            L->broken = true;     /* changed between two reads */
+            return;
         }
         if (same_str(d->lib, lib) && same_str(d->opened, opened)
             && same_str(d->path, path) && d->hash == h)
-            goto drop;            /* already recorded */
+            return;               /* already recorded */
     }
-    if (n_deps >= SCC_MAX_DEPS) { deps_broken = true; goto drop; }
-    if (n_deps == cap_deps) {
-        uint32_t cap = cap_deps ? cap_deps * 2 : 16;
-        SccDep *nd = realloc(deps, cap * sizeof *nd);
-        if (!nd) { deps_broken = true; goto drop; }
-        deps = nd; cap_deps = cap;
+    if (L->n >= SCC_MAX_DEPS) { L->broken = true; return; }
+    if (L->n == L->cap) {
+        uint32_t cap = L->cap ? L->cap * 2 : 16;
+        SccDep *nd = realloc(L->d, cap * sizeof *nd);
+        if (!nd) { L->broken = true; return; }
+        L->d = nd; L->cap = cap;
     }
-    deps[n_deps++] = (SccDep){ lib, opened, path, h };
-    return;
-drop:
-    free(lib); free(opened); free(path);
+    char *l = lib ? strdup(lib) : NULL;
+    char *o = opened ? strdup(opened) : NULL;
+    char *p = path ? strdup(path) : NULL;
+    if ((lib && !l) || (opened && !o) || (path && !p)) {
+        free(l); free(o); free(p);
+        L->broken = true;
+        return;
+    }
+    L->d[L->n++] = (SccDep){ l, o, p, h };
+}
+
+static void dep_list_free(DepList *L) {
+    for (uint32_t i = 0; i < L->n; i++) {
+        free(L->d[i].lib); free(L->d[i].opened); free(L->d[i].path);
+    }
+    free(L->d);
+    *L = (DepList){ NULL, 0, 0, false };
+}
+
+/* Note a dependency, or with ok false one that could not be recorded, in the
+ * process's list and in each of this thread's compile lists. */
+static void dep_note_all(bool ok, const char *lib, const char *opened,
+                         const char *path, uint64_t h) {
+    pthread_mutex_lock(&dep_lock);
+    if (ok) dep_add(&g_deps, lib, opened, path, h);
+    else g_deps.broken = true;
+    pthread_mutex_unlock(&dep_lock);
+    for (SccDepFrame *fr = dep_frames; fr; fr = fr->outer) {
+        if (ok) dep_add(&fr->l, lib, opened, path, h);
+        else fr->l.broken = true;
+    }
+}
+
+struct SccDepSet { DepList l; };
+
+static SccDepSet *dep_set_copy(const DepList *L) {
+    if (L->broken) return NULL;
+    SccDepSet *set = calloc(1, sizeof *set);
+    if (!set) return NULL;
+    for (uint32_t i = 0; i < L->n; i++)
+        dep_add(&set->l, L->d[i].lib, L->d[i].opened, L->d[i].path, L->d[i].hash);
+    if (set->l.broken) { dep_list_free(&set->l); free(set); return NULL; }
+    return set;
+}
+
+SccDepSet *scc_deps_snapshot(SccDepFrame *fr) { return fr ? dep_set_copy(&fr->l) : NULL; }
+
+void scc_deps_renote(const SccDepSet *set) {
+    for (SccDepFrame *fr = dep_frames; fr; fr = fr->outer)
+        for (uint32_t i = 0; i < set->l.n; i++) {
+            const SccDep *d = &set->l.d[i];
+            dep_add(&fr->l, d->lib, d->opened, d->path, d->hash);
+        }
+}
+
+bool scc_deps_active(void) { return dep_frames != NULL; }
+
+bool scc_deps_each_lib(const SccDepSet *set,
+                       bool (*fn)(const char *lib, const char *path, void *ud), void *ud) {
+    if (!set) return true;
+    for (uint32_t i = 0; i < set->l.n; i++)
+        if (set->l.d[i].lib && !fn(set->l.d[i].lib, set->l.d[i].path, ud)) return false;
+    return true;
+}
+
+void scc_deps_free(SccDepSet *set) {
+    if (!set) return;
+    dep_list_free(&set->l);
+    free(set);
+}
+
+void scc_deps_break(void) {
+    for (SccDepFrame *fr = dep_frames; fr; fr = fr->outer) fr->l.broken = true;
+}
+
+SccDepFrame *scc_deps_push(void) {
+    SccDepFrame *fr = calloc(1, sizeof *fr);
+    if (!fr) return NULL;
+    fr->outer = dep_frames;
+    dep_frames = fr;
+    return fr;
+}
+
+void scc_deps_pop(SccDepFrame *fr) {
+    if (!fr) return;
+    /* the innermost, or else (a raise past an inner one) every one above it */
+    while (dep_frames && dep_frames != fr) {
+        SccDepFrame *in = dep_frames;
+        dep_frames = in->outer;
+        dep_list_free(&in->l);
+        free(in);
+    }
+    if (dep_frames == fr) dep_frames = fr->outer;
+    dep_list_free(&fr->l);
+    free(fr);
 }
 
 void scc_note_dep(const char *lib_path, const char *file_path, int fd) {
@@ -1360,25 +1623,11 @@ void scc_note_dep(const char *lib_path, const char *file_path, int fd) {
     ok = ok && fits_dep_str(lib_path) && fits_dep_str(real)
             && (lib_path || fits_dep_str(opened));
 
-    char *l = NULL, *o = NULL, *p = NULL;
-    if (ok) {
-        l = lib_path ? strdup(lib_path) : NULL;
-        o = lib_path ? NULL : strdup(opened);
-        p = strdup(real);
-        ok = p && (lib_path ? l != NULL : o != NULL);
-    }
-    pthread_mutex_lock(&dep_lock);
-    if (ok) add_dep_locked(l, o, p, h);
-    else { deps_broken = true; free(l); free(o); free(p); }
-    pthread_mutex_unlock(&dep_lock);
+    dep_note_all(ok, lib_path, ok && !lib_path ? opened : NULL, ok ? real : NULL, h);
 }
 
 void scc_note_absent(const char *lib_path) {
-    char *l = fits_dep_str(lib_path) ? strdup(lib_path) : NULL;
-    pthread_mutex_lock(&dep_lock);
-    if (l) add_dep_locked(l, NULL, NULL, 0);
-    else deps_broken = true;
-    pthread_mutex_unlock(&dep_lock);
+    dep_note_all(lib_path && fits_dep_str(lib_path), lib_path, NULL, NULL, 0);
 }
 
 static bool wdepstr(FILE *f, const char *s) {
@@ -1388,14 +1637,15 @@ static bool wdepstr(FILE *f, const char *s) {
 
 /* Write the dependency list.  with_deps false writes an empty one: a file
  * that -c wrote runs only when named, and is never checked against them. */
-static bool write_deps(FILE *f, bool with_deps) {
+static bool write_deps(FILE *f, const DepList *L, bool with_deps) {
     if (!with_deps) return wu32(f, 0);
-    pthread_mutex_lock(&dep_lock);
-    bool ok = !deps_broken && wu32(f, n_deps);
-    for (uint32_t i = 0; i < n_deps && ok; i++)
-        ok = wdepstr(f, deps[i].lib) && wdepstr(f, deps[i].opened)
-          && wdepstr(f, deps[i].path) && wu64(f, deps[i].hash);
-    pthread_mutex_unlock(&dep_lock);
+    bool global = L == &g_deps;
+    if (global) pthread_mutex_lock(&dep_lock);
+    bool ok = !L->broken && wu32(f, L->n);
+    for (uint32_t i = 0; i < L->n && ok; i++)
+        ok = wdepstr(f, L->d[i].lib) && wdepstr(f, L->d[i].opened)
+          && wdepstr(f, L->d[i].path) && wu64(f, L->d[i].hash);
+    if (global) pthread_mutex_unlock(&dep_lock);
     return ok;
 }
 
@@ -1428,7 +1678,7 @@ static bool dep_holds(const char *lib, const char *opened, const char *path,
 /* Read the dependency list.  With check, false unless every dependency still
  * holds (dep_holds).  Without check (a .scc named on the command line), the
  * list is only read past. */
-static bool read_deps(FILE *f, bool check) {
+static bool read_deps(SccIn *f, bool check, DepList *seen) {
     uint32_t n;
     if (!ru32(f, &n) || n > SCC_MAX_DEPS) return false;
     if (!scc_fits(f, n, 20)) return false;   /* three lengths and a hash */
@@ -1443,6 +1693,9 @@ static bool read_deps(FILE *f, bool check) {
         uint64_t h;
         ok = ok && ru64(f, &h);
         if (ok && check) ok = dep_holds(s[0], s[1], s[2], h);
+        /* "" was written for an absent string */
+        if (ok && seen) dep_add(seen, *s[0] ? s[0] : NULL, *s[1] ? s[1] : NULL,
+                                *s[2] ? s[2] : NULL, h);
         for (int k = 0; k < 3; k++) free(s[k]);
         if (!ok) return false;
     }
@@ -1491,8 +1744,17 @@ static void mkdirs_for(const char *file_path) {
    Returns malloc'd string, or NULL if realpath fails or HOME is unset or not
    absolute (a relative HOME would put the cache under the current
    directory). */
-static char *cache_path(const char *src_path) {
+static char *cache_home;   /* set once, before any thread starts (scc_init) */
+static bool  cache_home_set;
+
+void scc_init(void) {
     const char *home = getenv("HOME");
+    cache_home = home ? strdup(home) : NULL;
+    cache_home_set = true;
+}
+
+static char *cache_path_kind(const char *src_path, bool lib) {
+    const char *home = cache_home_set ? cache_home : getenv("HOME");
     if (!home || home[0] != '/') return NULL;
 
     char abs[4096];
@@ -1503,15 +1765,21 @@ static char *cache_path(const char *src_path) {
     size_t hlen  = strlen(home);
     size_t ilen  = strlen(infix);
     size_t alen  = strlen(abs);
-    char *out = malloc(hlen + ilen + alen + 5);
+    char *out = malloc(hlen + ilen + alen + 9);
     if (!out) return NULL;
 
     memcpy(out, home, hlen);
     memcpy(out + hlen, infix, ilen);
     memcpy(out + hlen + ilen, abs, alen + 1);
-    set_scc_ext(out + hlen + ilen, out + hlen + ilen);
+    /* A library's cache keeps the source's whole name, and a suffix that a
+     * program's cache never has (it always ends in ".scc" after a dot or a
+     * name): a program and a library are never one file. */
+    if (lib) memcpy(out + hlen + ilen + alen, ".lscc", 6);
+    else set_scc_ext(out + hlen + ilen, out + hlen + ilen);
     return out;
 }
+
+static char *cache_path(const char *src_path) { return cache_path_kind(src_path, false); }
 
 /* ── Low-level write / read a single .scc file ──────────────────────────── */
 
@@ -1529,7 +1797,21 @@ static uint64_t scc_build_id(void) {
  * over it only when complete, so a write that fails (or raises) part-way
  * leaves whatever scc_path held, and no reader sees a half-written file
  * (#977). */
-static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
+/* What a file holds after its header: a program's chunks, or a library's
+ * environments and plan (scc_lib_write). */
+typedef struct {
+    uint8_t        kind;       /* SCC_KIND_* */
+    Chunk        **chunks;     /* a program */
+    int            n_chunks;
+    const DepList *deps;       /* a library: its compile's list; a program: the process's */
+    const val_t   *envs;       /* a library */
+    uint32_t       n_envs;
+    val_t          plan;
+} SccBody;
+
+static bool write_lib_plan(FILE *f, const SccBody *b);
+
+static int write_scc_file(FILE *f, uint64_t hash, const SccBody *b,
                           bool executable, bool private_file) {
     bool ok = true;
     if (executable)
@@ -1543,18 +1825,29 @@ static int write_scc_file(FILE *f, uint64_t hash, Chunk **chunks, int n_chunks,
 
     ok = ok && wu64(f, scc_build_id());
     ok = ok && wu32(f, (uint32_t)OP_COUNT);
+    ok = ok && wb(f, b->kind);   /* v21 */
 
     ok = ok && wu64(f, hash);
-    ok = ok && write_deps(f, private_file);   /* #859 */
+    ok = ok && write_deps(f, b->deps, private_file);   /* #859 */
 
     volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
     scc_renamed = renamed;
     scc_renamed_n = 0;
-    ok = ok && wu32(f, (uint32_t)n_chunks);
     scc_saw_uninterned = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
-    for (int i = 0; i < n_chunks && ok; i++)
-        ok = write_chunk(f, chunks[i]);
+    scc_envs = NULL;   /* a raise out of a library's write or load can leave it set */
+    scc_n_envs = 0;
+    if (b->kind == SCC_KIND_LIBRARY) {
+        scc_envs = b->envs;
+        scc_n_envs = b->n_envs;
+        ok = ok && write_lib_plan(f, b);
+        scc_envs = NULL;
+        scc_n_envs = 0;
+    } else {
+        ok = ok && wu32(f, (uint32_t)b->n_chunks);
+        for (int i = 0; i < b->n_chunks && ok; i++)
+            ok = write_chunk(f, b->chunks[i]);
+    }
     scc_renamed = V_FALSE;
     (void)renamed;
 
@@ -1591,7 +1884,7 @@ static bool dir_is_ours(const char *path) {
  * part-way is removed, where the folder allows it; in a read-only folder
  * it cannot be, and the part-written file is left (the loader refuses it,
  * as before #977). A FIFO or device is never removed. */
-static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunks, int n_chunks,
+static int write_scc_in_place(const char *scc_path, uint64_t hash, const SccBody *b,
                               bool executable, bool private_file, const struct stat *seen) {
     bool existed = seen != NULL;
     /* #590: O_NOFOLLOW so a symlink at the output path is not written
@@ -1620,8 +1913,8 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunk
     volatile int rc = -1;
     ExnHandler h;
     bool raised = false;
-    SCM_PROTECT(h, rc = write_scc_file(f, hash, chunks, n_chunks, executable, private_file),
-                { raised = true; scc_renamed = V_FALSE; });
+    SCM_PROTECT(h, rc = write_scc_file(f, hash, b, executable, private_file),
+                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
     struct stat fst;
     bool regular = fstat(fileno(f), &fst) == 0 && S_ISREG(fst.st_mode);
@@ -1635,7 +1928,7 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, Chunk **chunk
 }
 
 static int write_scc(const char *scc_path, uint64_t hash,
-                     Chunk **chunks, int n_chunks, bool executable,
+                     const SccBody *b, bool executable,
                      bool private_file) {
     /* #590: a symlink at the output path is not written through to
      * whatever it points at, nor replaced: the write fails (ELOOP). */
@@ -1646,7 +1939,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
      * as before, not replaced; one we may not write is refused, as open()
      * refused it before */
     if (existed && !S_ISREG(st.st_mode))
-        return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed ? &st : NULL);
+        return write_scc_in_place(scc_path, hash, b, executable, private_file, existed ? &st : NULL);
     if (existed && access(scc_path, W_OK) != 0) return -1;
 
     static unsigned long counter;
@@ -1674,7 +1967,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
              * there and unlink it again between our open and fstat, and
              * nothing in the opened file would show it. */
             if (existed && !dir_is_ours(scc_path)) { errno = EACCES; return -1; }
-            return write_scc_in_place(scc_path, hash, chunks, n_chunks, executable, private_file, existed ? &st : NULL);
+            return write_scc_in_place(scc_path, hash, b, executable, private_file, existed ? &st : NULL);
         }
         return -1;
     }
@@ -1700,8 +1993,8 @@ static int write_scc(const char *scc_path, uint64_t hash,
     volatile int rc = -1;
     ExnHandler h;
     bool raised = false;
-    SCM_PROTECT(h, rc = write_scc_file(f, hash, chunks, n_chunks, executable, private_file),
-                { raised = true; scc_renamed = V_FALSE; });
+    SCM_PROTECT(h, rc = write_scc_file(f, hash, b, executable, private_file),
+                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
     if (fclose(f) != 0) rc = -1;
     if (raised || rc != 0 || rename(tmp, scc_path) != 0) {
@@ -1714,57 +2007,62 @@ static int write_scc(const char *scc_path, uint64_t hash,
     return 0;
 }
 
+/* The header of a file being loaded, up to and including its dependencies:
+ * false unless it is a file of this kind that this binary wrote, for the
+ * source at src_path as it is now, whose dependencies still hold. With
+ * src_path NULL (a .scc named on the command line) the hash and the
+ * dependencies are only read past. seen, if not NULL, gets the dependencies. */
+static bool read_header(SccIn *f, uint8_t want_kind, const char *src_path, DepList *seen) {
+    char magic[8];
+    if (!rbytes(f, magic, 8)) return false;
+    if (memcmp(magic, SCC_MAGIC, 7) != 0) return false;
+    if (magic[7] != SCC_FMT_VER) return false;
+
+    uint8_t vlen;
+    if (!rb(f, &vlen)) return false;
+    char vbuf[256];
+    if (!rbytes(f, vbuf, vlen)) return false;
+    vbuf[vlen] = '\0';
+    if (strcmp(vbuf, CURRY_VERSION) != 0) return false;
+
+    /* v17: code compiled by a binary built from other sources, or with a
+     * different opcode set, is not loaded (see SCC_FMT_VER). */
+    uint64_t build_id;
+    if (!ru64(f, &build_id) || build_id != scc_build_id()) return false;
+    uint32_t op_count;
+    if (!ru32(f, &op_count) || op_count != (uint32_t)OP_COUNT) return false;
+    uint8_t kind;   /* v21 */
+    if (!rb(f, &kind) || kind != want_kind) return false;
+
+    if (src_path) {
+        uint64_t src_h;
+        if (!src_hash(src_path, &src_h)) return false;
+        uint64_t cached_h;
+        if (!ru64(f, &cached_h)) return false;
+        if (cached_h != src_h) return false;
+    } else {
+        uint64_t skip;
+        if (!ru64(f, &skip)) return false;
+    }
+    if (!read_deps(f, src_path != NULL, seen)) return false;   /* #859 */
+
+    return true;
+}
+
 /* Load chunks from an already-open SCC file.  If src_path is non-NULL,
    validates the cached content hash against the source file; otherwise
    skips those 8 bytes (used when loading a .scc directly without a source). */
-static bool load_chunks_from_file(FILE *f, const char *src_path,
+static bool load_chunks_from_file(SccIn *f, const char *src_path,
                                    Chunk ***chunks_out, int *n_out) {
+    scc_envs = NULL;   /* a program has no environments of its own (CTAG_ENV); */
+    scc_n_envs = 0;    /* a raise out of a library's load can leave them set */
     skip_shebang(f);
-
-    /* #518: the size bounds every count read below. A file whose size we
-     * cannot get (a pipe) is not loaded. */
-    {
-        struct stat st;
-        if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
-            *chunks_out = NULL; *n_out = 0;
-            return false;
-        }
-        scc_file_size = (uint64_t)st.st_size;
-    }
 
     bool ok = false;
     Chunk **chunks = NULL;
     int n = 0;
 
-    char magic[8];
-    if (fread(magic, 1, 8, f) != 8) goto done;
-    if (memcmp(magic, SCC_MAGIC, 7) != 0) goto done;
-    if (magic[7] != SCC_FMT_VER) goto done;
-
-    uint8_t vlen;
-    if (fread(&vlen, 1, 1, f) != 1) goto done;
-    char vbuf[256];
-    if (fread(vbuf, 1, vlen, f) != vlen) goto done;
-    vbuf[vlen] = '\0';
-    if (strcmp(vbuf, CURRY_VERSION) != 0) goto done;
-
-    /* v17: code compiled by a binary built from other sources, or with a
-     * different opcode set, is not loaded (see SCC_FMT_VER). */
-    uint64_t build_id;
-    if (!ru64(f, &build_id) || build_id != scc_build_id()) goto done;
-    uint32_t op_count;
-    if (!ru32(f, &op_count) || op_count != (uint32_t)OP_COUNT) goto done;
-
-    if (src_path) {
-        uint64_t src_h;
-        if (!src_hash(src_path, &src_h)) goto done;
-        uint64_t cached_h;
-        if (!ru64(f, &cached_h)) goto done;
-        if (cached_h != src_h) goto done;
-    } else {
-        if (fseek(f, 8, SEEK_CUR) != 0) goto done;
-    }
-    if (!read_deps(f, src_path != NULL)) goto done;   /* #859 */
+    if (!read_header(f, SCC_KIND_PROGRAM, src_path, NULL)) goto done;
 
     uint32_t n_chunks;
     if (!ru32(f, &n_chunks)) goto done;
@@ -1800,20 +2098,220 @@ done:
     return ok;
 }
 
-static bool read_scc(const char *scc_path, const char *src_path,
-                     Chunk ***chunks_out, int *n_out) {
+/* An automatic cache, opened for reading: only the user's own file, not
+ * another user's (a shared HOME), nor one that others can write. */
+static FILE *open_own_cache(const char *scc_path) {
     FILE *f = fopen(scc_path, "rb");
-    if (!f) return false;
-    /* Only the user's own cache: not another user's file (a shared HOME), nor
-     * one that others can write. */
+    if (!f) return NULL;
     struct stat st;
     if (fstat(fileno(f), &st) != 0 || st.st_uid != geteuid() ||
         (st.st_mode & (S_IWGRP | S_IWOTH))) {
         fclose(f);
-        return false;
+        return NULL;
     }
-    bool ok = load_chunks_from_file(f, src_path, chunks_out, n_out);
+    return f;
+}
+
+static bool read_scc(const char *scc_path, const char *src_path,
+                     Chunk ***chunks_out, int *n_out) {
+    FILE *f = open_own_cache(scc_path);
+    if (!f) return false;
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in) && load_chunks_from_file(&in, src_path, chunks_out, n_out);
+    if (!ok) { *chunks_out = NULL; *n_out = 0; }
+    free(buf);
     fclose(f);
+    return ok;
+}
+
+/* ── Library caches (v21, expander piece 4) ────────────────────────────── */
+
+/* After the header and the dependencies, a library's file holds:
+ *   u32 the number of environments: the file's own frame, then one per
+ *       library the file defines (modules.c's order);
+ *   u32 the number of steps of the plan, then each step:
+ *       0, a constant: a step modules.c replays (a list of data);
+ *       1, a chunk: a unit, compiled;
+ *       2, a constant: a unit kept as its source form, compiled at load (one
+ *          the cache cannot hold: the new expander's syntax-case output).
+ * scc_lib_write is given the plan as a list whose units are pairs
+ * (chunk . form); scc_lib_load gives back a list whose units are chunks, or
+ * pairs (#f . form) for those kept as source. */
+
+#define SCC_STEP_CONST  0
+#define SCC_STEP_CHUNK  1
+#define SCC_STEP_SOURCE 2
+
+static bool is_unit_step(val_t step) {
+    return vis_pair(step) && vis_type(vcar(step), T_CHUNK);
+}
+
+/* One unit, compiled, or else as its source: written to memory first, so
+ * that a chunk the cache cannot hold leaves nothing in the file. */
+static bool write_unit(FILE *f, val_t step) {
+    char *buf = NULL;
+    size_t size = 0;
+    FILE *ms = open_memstream(&buf, &size);
+    uint32_t renamed_n0 = scc_renamed_n;
+    scc_rlog_n = 0;
+    scc_rlog_on = true;
+    bool ok = ms && write_chunk(ms, vunptr(Chunk, vcar(step)));
+    scc_rlog_on = false;
+    if (ms && fclose(ms) != 0) ok = false;
+    ok = ok && size <= UINT32_MAX;
+    if (ok) ok = wb(f, SCC_STEP_CHUNK) && wbytes(f, buf, (uint32_t)size);
+    else {
+        /* the renamed locals it numbered are numbered again by the next unit */
+        for (uint32_t i = 0; i < scc_rlog_n; i++) hash_delete(scc_renamed, scc_rlog[i]);
+        scc_renamed_n = renamed_n0;
+        ok = wb(f, SCC_STEP_SOURCE) && write_const(f, vcdr(step));
+    }
+    scc_rlog_n = 0;
+    free(buf);
+    return ok;
+}
+
+static bool write_lib_plan(FILE *f, const SccBody *b) {
+    uint32_t n = 0;
+    for (val_t p = b->plan; vis_pair(p); p = vcdr(p)) n++;
+    if (!wu32(f, b->n_envs) || !wu32(f, n)) return false;
+    for (val_t p = b->plan; vis_pair(p); p = vcdr(p)) {
+        val_t step = vcar(p);
+        bool ok = is_unit_step(step) ? write_unit(f, step)
+                                     : wb(f, SCC_STEP_CONST) && write_const(f, step);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static bool lib_cache_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("CURRY_LIB_CACHE");
+        on = !(e && (strcmp(e, "off") == 0 || strcmp(e, "0") == 0));
+    }
+    return on != 0;
+}
+
+static bool lib_reads_skipped;   /* --clear-cache: set once, before any thread starts */
+
+static unsigned lib_n_cached, lib_n_compiled;   /* --timings */
+void scc_lib_counts(unsigned *cached, unsigned *compiled) {
+    *cached = __atomic_load_n(&lib_n_cached, __ATOMIC_RELAXED);
+    *compiled = __atomic_load_n(&lib_n_compiled, __ATOMIC_RELAXED);
+}
+void scc_lib_count_compiled(void) { __atomic_add_fetch(&lib_n_compiled, 1, __ATOMIC_RELAXED); }
+
+void scc_lib_skip_reads(void) { lib_reads_skipped = true; }
+
+SccKey scc_lib_key(const char *src_path) {
+    SccKey k = { NULL, 0, false };
+    if (!lib_cache_on()) return k;
+    char *p = cache_path_kind(src_path, true);
+    if (!p) return k;
+    if (!src_hash(src_path, &k.hash)) { free(p); return k; }
+    k.path = p;
+    k.ok = true;
+    return k;
+}
+
+bool scc_lib_write(SccKey *key, SccDepFrame *fr, val_t envs, val_t plan) {
+    if (!key->ok || !fr || fr->l.broken) return false;
+    uint32_t n_envs = 0;
+    for (val_t p = envs; vis_pair(p); p = vcdr(p)) n_envs++;
+    if (n_envs == 0 || n_envs > SCC_MAX_ENVS) return false;
+    val_t *volatile arr = (val_t *)gc_alloc((size_t)n_envs * sizeof(val_t));   /* kept in this frame */
+    if (!arr) return false;
+    uint32_t i = 0;
+    for (val_t p = envs; vis_pair(p); p = vcdr(p)) gc_wb_slot(&arr[i++], vcar(p));
+    mkdirs_for(key->path);
+    SccBody b = { SCC_KIND_LIBRARY, NULL, 0, &fr->l, arr, n_envs, plan };
+    return write_scc(key->path, key->hash, &b, false, true) == 0;
+}
+
+static bool load_lib_from_file(SccIn *f, const char *src_path, val_t mod_env,
+                               val_t *envs_out, val_t *plan_out, DepList *seen) {
+    if (!read_header(f, SCC_KIND_LIBRARY, src_path, seen)) return false;
+
+    uint32_t n_envs, n_steps;
+    if (!ru32(f, &n_envs) || n_envs == 0 || n_envs > SCC_MAX_ENVS) return false;
+    if (!ru32(f, &n_steps) || !scc_fits(f, n_steps, 2)) return false;   /* #518 */
+    val_t *volatile envs = (val_t *)gc_alloc((size_t)n_envs * sizeof(val_t));
+    if (!envs) return false;
+    gc_wb_slot(&envs[0], mod_env);
+    for (uint32_t i = 1; i < n_envs; i++) gc_wb_slot(&envs[i], env_new_root());
+
+    bool ok = false;
+    volatile val_t steps = V_NIL;   /* in reverse */
+    volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
+    scc_renamed = renamed;
+    scc_renamed_n = 0;
+    scc_envs = envs;
+    scc_n_envs = n_envs;
+    for (uint32_t i = 0; i < n_steps; i++) {
+        uint8_t tag;
+        val_t step = V_FALSE;
+        scc_depth = 0;
+        if (!rb(f, &tag)) goto done;
+        if (tag == SCC_STEP_CONST) {
+            if (!read_const(f, &step)) goto done;
+            /* a unit only as SCC_STEP_CHUNK, where its upvalues are checked */
+            if (vis_type(step, T_CHUNK)) goto done;
+        } else if (tag == SCC_STEP_CHUNK) {
+            Chunk *c = chunk_new();
+            step = vptr(c);   /* kept in this frame while it is read */
+            if (!read_chunk(f, c)) goto done;
+            /* #518: modules.c runs a unit in a closure with no upvalues */
+            if (c->upval_count != 0) goto done;
+        } else if (tag == SCC_STEP_SOURCE) {
+            val_t form;
+            if (!read_const(f, &form)) goto done;
+            step = scm_cons(V_FALSE, form);
+        } else goto done;
+        steps = scm_cons(step, steps);
+    }
+    uint32_t sentinel;
+    if (!ru32(f, &sentinel) || sentinel != SCC_SENTINEL) goto done;
+
+    val_t plan = V_NIL, el = V_NIL;
+    for (val_t p = steps; vis_pair(p); p = vcdr(p)) plan = scm_cons(vcar(p), plan);
+    for (uint32_t i = n_envs; i > 0; i--) el = scm_cons(envs[i - 1], el);
+    *plan_out = plan;
+    *envs_out = el;
+    ok = true;
+done:
+    scc_renamed = V_FALSE;
+    scc_envs = NULL;
+    scc_n_envs = 0;
+    (void)renamed;
+    return ok;
+}
+
+bool scc_lib_load(const char *src_path, val_t mod_env, val_t *envs_out, val_t *plan_out,
+                  SccDepSet **deps_out) {
+    *deps_out = NULL;
+    if (!lib_cache_on() || lib_reads_skipped) return false;
+    char *p = cache_path_kind(src_path, true);
+    if (!p) return false;
+    FILE *f = open_own_cache(p);
+    free(p);
+    if (!f) return false;
+    DepList seen = { NULL, 0, 0, false };
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in)
+              && load_lib_from_file(&in, src_path, mod_env, envs_out, plan_out, &seen);
+    free(buf);
+    fclose(f);
+    if (ok) __atomic_add_fetch(&lib_n_cached, 1, __ATOMIC_RELAXED);
+    /* what this library's code depends on, the code compiled now does too */
+    if (ok)
+        for (uint32_t i = 0; i < seen.n; i++)
+            dep_note_all(true, seen.d[i].lib, seen.d[i].opened, seen.d[i].path, seen.d[i].hash);
+    if (ok && seen.broken) dep_note_all(false, NULL, NULL, NULL, 0);
+    if (ok) *deps_out = dep_set_copy(&seen);
+    dep_list_free(&seen);
     return ok;
 }
 
@@ -1832,7 +2330,8 @@ SccKey scc_key(const char *src_path) {
 void scc_write_key(SccKey *key, Chunk **chunks, int n_chunks) {
     if (!key->ok) return;
     mkdirs_for(key->path);
-    write_scc(key->path, key->hash, chunks, n_chunks, false, true);
+    SccBody b = { SCC_KIND_PROGRAM, chunks, n_chunks, &g_deps, NULL, 0, V_NIL };
+    write_scc(key->path, key->hash, &b, false, true);
 }
 
 void scc_key_free(SccKey *key) {
@@ -1850,7 +2349,8 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
     char *p = malloc(strlen(src_path) + 5);
     if (!p) return false;
     set_scc_ext(p, src_path);
-    bool ok = write_scc(p, hash, chunks, n_chunks, false, false) == 0;
+    SccBody b = { SCC_KIND_PROGRAM, chunks, n_chunks, &g_deps, NULL, 0, V_NIL };
+    bool ok = write_scc(p, hash, &b, false, false) == 0;
     free(p);
     return ok;
 }
@@ -1860,7 +2360,8 @@ bool scc_write_to(const char *out_path, const char *src_path,
     scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
-    return write_scc(out_path, hash, chunks, n_chunks, executable, false) == 0;
+    SccBody b = { SCC_KIND_PROGRAM, chunks, n_chunks, &g_deps, NULL, 0, V_NIL };
+    return write_scc(out_path, hash, &b, executable, false) == 0;
 }
 
 void scc_clear(const char *src_path) {
@@ -1879,7 +2380,11 @@ bool scc_load(const char *src_path, Chunk ***chunks_out, int *n_out) {
 bool scc_load_direct(const char *scc_path, Chunk ***chunks_out, int *n_out) {
     FILE *f = fopen(scc_path, "rb");
     if (!f) return false;
-    bool ok = load_chunks_from_file(f, NULL, chunks_out, n_out);
+    uint8_t *buf;
+    SccIn in;
+    bool ok = scc_slurp(f, &buf, &in) && load_chunks_from_file(&in, NULL, chunks_out, n_out);
+    if (!ok) { *chunks_out = NULL; *n_out = 0; }
+    free(buf);
     fclose(f);
     return ok;
 }
