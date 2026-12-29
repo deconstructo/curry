@@ -79,6 +79,36 @@
 (check "#938: arithmetic on numbers is unchanged" (list (+ 1 2 3.5 1/2) (* (expt 2 70) 2) (/ 6 4) (- 5))
        (list 7.0 (expt 2 71) 3/2 -5))
 
+;; #1031: abs gave back what it did not know: (abs 'a) was a, (abs 3+4i) 3+4i.
+(check "#1031: abs of a symbol" (message (lambda () (abs 'a))) "abs: not a number: a value of type symbol")
+(check "#1031: abs of a string" (message (lambda () (abs "s"))) "abs: not a number: a value of type string")
+(check "#1031: abs of a complex number is its magnitude, as a quaternion's is its norm"
+       (list (abs 3+4i) (abs (make-quaternion 1 2 2 0))) '(5.0 3.0))
+(check "#1031: abs of real numbers is unchanged" (list (abs -5) (abs -1/2) (abs -2.5)) '(5 1/2 2.5))
+(check "#1031: gcd still says what it needs" (message (lambda () (gcd 1+2i 3)))
+       "exact integer required, got a complex number")
+(check "#1031: gcd of negative integers" (list (gcd -12 18) (lcm -4 6)) '(6 12))
+;; #1032: comparisons, =, max, min, zero?, positive? and negative? of a
+;; value that is no number name themselves; they said "exact integer
+;; required" or answered #f.
+(check "#1032: <" (message (lambda () (< 'a 1))) "<: not a number: a value of type symbol")
+(check "#1032: <=, three arguments" (message (lambda () (<= 1 2 "s"))) "<=: not a number: a value of type string")
+(check "#1032: =" (message (lambda () (= 'a 1))) "=: not a number: a value of type symbol")
+(check "#1032: = compiled in a procedure" (message (lambda () ((lambda (x) (= x 1)) 'a)))
+       "=: not a number: a value of type symbol")
+(check "#1032: < compiled in a procedure" (message (lambda () ((lambda (x) (< x 1)) 'a)))
+       "<: not a number: a value of type symbol")
+(check "#1032: max" (message (lambda () (max 'a 1))) "max: not a number: a value of type symbol")
+(check "#1032: min" (message (lambda () (min 1 "s"))) "min: not a number: a value of type string")
+(check "#1032: zero?" (message (lambda () (zero? 'a))) "zero?: not a number: a value of type symbol")
+(check "#1032: positive?" (message (lambda () (positive? 'a))) "positive?: not a number: a value of type symbol")
+(check "#1032: negative?" (message (lambda () (negative? "s"))) "negative?: not a number: a value of type string")
+(check "#1032: max of a complex number names max"
+       (message (lambda () (max 1+2i 3))) "max: no ordering on complex, quaternion or octonion numbers")
+(check "#1032: comparisons of numbers are unchanged"
+       (list (< 1 2.5 3) (= 1 1.0) (max 1 2.0) (min 1/2 0.25) (zero? 0.0) (positive? (expt 2 100)))
+       '(#t #t 2.0 0.25 #t #t))
+
 (define (written x) (let ((p (open-output-string))) (write x p) (get-output-string p)))
 (check "#939: a Dirac spinor" (written (make-spinor 'dirac 1 2 3 4)) "#<spinor dirac 1.0 2.0 3.0 4.0>")
 (check "#939: a sum of Weyl spinors, in full"

@@ -1181,10 +1181,15 @@ val_t num_abs(val_t a) {
     if (vis_rational(a)) { mpq_t q; mpq_init(q); mpq_abs(q, as_rat(a)->q); val_t r=make_rat_from_mpq(q); mpq_clear(q); return r; }
     if (vis_quat(a)) {
         Quaternion *q = as_quat(a);
-        return num_make_float(sqrt(q->a*q->a + q->b*q->b + q->c*q->c + q->d*q->d));
+        /* hypot: the squares overflow above 1e154 */
+        return num_make_float(hypot(hypot(q->a, q->b), hypot(q->c, q->d)));
     }
     if (vis_oct(a)) return num_oct_norm(a);
-    return a;
+    /* a complex number: its magnitude, as a quaternion's and an octonion's
+     * abs are their norms (#1031: it came back unchanged) */
+    if (vis_complex(a)) return num_magnitude(a);
+    /* anything else came back unchanged: (abs 'a) was a (#1031) */
+    arith_type_fail("abs", a, a);
 }
 
 /* ---- Comparison ---- */
@@ -1202,7 +1207,10 @@ static int num_cmp_complex(val_t a, val_t b) {
     return (num_cmp(ar, br) == 0 && num_cmp(ai, bi) == 0) ? 0 : 1;
 }
 
-void num_check_ordered_fail(const char *who) {
+void num_check_ordered_fail(val_t a, val_t b, const char *who) {
+    /* a value that is no number at all: the error + gives it (#1032) */
+    if (!(vis_number(a) || vis_symbolic(a)) || !(vis_number(b) || vis_symbolic(b)))
+        arith_type_fail(who, a, b);
     scm_raise(V_FALSE, "%s: no ordering on complex, quaternion or octonion numbers", who);
 }
 
@@ -1302,6 +1310,9 @@ static inline bool num_unordered(val_t a, val_t b) {
  * #t, (= x 1) is #f (#437). Whether x could equal 1 is not what = asks. */
 bool num_eq(val_t a, val_t b) {
     if (vis_symbolic(a) || vis_symbolic(b)) return sx_equal(a, b);
+    /* every value num_cmp compares is a number: anything else reached the
+     * exact-integer coercion's error (#1032) */
+    if (__builtin_expect(!vis_number(a) || !vis_number(b), 0)) arith_type_fail("=", a, b);
     return num_cmp(a,b)==0 && !num_unordered(a,b);
 }
 bool num_lt(val_t a, val_t b) { return num_cmp(a,b)<0  && !num_unordered(a,b); }
@@ -1321,8 +1332,7 @@ static val_t minmax_inexact(val_t result, val_t other) {
  * whichever side it lands on, so the result doesn't depend on order. */
 val_t num_min(val_t a, val_t b) {
     if (vis_symbolic(a) || vis_symbolic(b)) return sx_min(sx_ordered_operand(a, "min"), sx_ordered_operand(b, "min"));
-    if (vis_complex(a) || vis_complex(b))
-        scm_raise(V_FALSE, "no ordering on complex numbers");
+    num_check_ordered(a, b, "min");   /* names min and the type (#1032) */
     int c = num_cmp(a,b);
     if (num_is_nan(a)) return a;
     if (num_is_nan(b)) return b;
@@ -1330,8 +1340,7 @@ val_t num_min(val_t a, val_t b) {
 }
 val_t num_max(val_t a, val_t b) {
     if (vis_symbolic(a) || vis_symbolic(b)) return sx_max(sx_ordered_operand(a, "max"), sx_ordered_operand(b, "max"));
-    if (vis_complex(a) || vis_complex(b))
-        scm_raise(V_FALSE, "no ordering on complex numbers");
+    num_check_ordered(a, b, "max");   /* names max and the type (#1032) */
     int c = num_cmp(a,b);
     if (num_is_nan(a)) return a;
     if (num_is_nan(b)) return b;
@@ -2469,7 +2478,13 @@ val_t num_atan(val_t v) {
          * an inexact one is +-inf i (C99 G.6) */
         if (as_cpx(v)->real == vfix(0) && (as_cpx(v)->imag == vfix(1) || as_cpx(v)->imag == vfix(-1)))
             scm_raise_code(EC_DIVISION_BY_ZERO, "atan: division by zero: +i and -i are its poles");
-        if (complex_fits_double(v)) return complex_fn_libm(v, catan_via_catanh);   /* #895 */
+        /* exact parts that round onto a pole, as (0, (10^400 + 1) / 10^400) does:
+         * the exact formula below, which the double would turn into an infinity (#1030) */
+        bool exact_parts = (vis_fixnum(as_cpx(v)->real) || vis_bignum(as_cpx(v)->real) || vis_rational(as_cpx(v)->real)) &&
+                           (vis_fixnum(as_cpx(v)->imag) || vis_bignum(as_cpx(v)->imag) || vis_rational(as_cpx(v)->imag));
+        bool near_pole = exact_parts && num_to_double(as_cpx(v)->real) == 0.0 &&
+                         fabs(num_to_double(as_cpx(v)->imag)) == 1.0;
+        if (complex_fits_double(v) && !near_pole) return complex_fn_libm(v, catan_via_catanh);   /* #895 */
         val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
         if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
             /* A part beyond a double, |z| > 1e308. On the cut (a zero real
@@ -2488,13 +2503,20 @@ val_t num_atan(val_t v) {
             /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
             return num_make_complex(num_imag_part(w), zero_with_sign_of(num_neg(num_real_part(w)), im));
         }
-        /* Other parts (MPFR within a double's range, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
+        /* Other parts (MPFR within a double's range, exact parts that round onto
+         * a pole, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
          * which puts an exact zero real part on the side of the cut that the sign
          * of y gives: (atan 0+2i) is pi/2 + 0.549i. (i/2) ln((1-iz)/(1+iz)) gave
          * -pi/2 there (#895). */
         val_t iz = num_mul(num_make_complex(vfix(0), vfix(1)), v);
         val_t d  = num_sub(num_log(num_add(vfix(1), iz)), num_log(num_sub(vfix(1), iz)));
-        return num_mul(num_make_complex(vfix(0), num_make_float(-0.5)), d);
+        val_t r  = num_mul(num_make_complex(vfix(0), num_make_float(-0.5)), d);
+        /* an exact zero real part off the cut gives a zero real part of no sign: +0.0,
+         * as complex_fn_libm gives */
+        if (as_cpx(v)->real == vfix(0) && vis_complex(r) && vis_flonum(as_cpx(r)->real) &&
+            vfloat(as_cpx(r)->real) == 0.0)
+            r = num_make_complex(num_make_float(0.0), as_cpx(r)->imag);
+        return r;
     }
     return num_make_float(atan(num_to_double(v)));
 }
@@ -2531,6 +2553,23 @@ val_t num_exp(val_t v) {
     }
     return num_make_float(exp(num_to_double(v)));
 }
+/* An exact integer or rational that a double cannot hold: beyond about 1e308
+ * (an infinity) or, nonzero, below about 1e-308 (0.0). An exact zero is a
+ * fixnum, so a rational that gives 0.0 is one too small (#1030). */
+static bool exact_beyond_double(val_t v) {
+    if (!vis_bignum(v) && !vis_rational(v)) return false;
+    double d = num_to_double(v);
+    return !isfinite(d) || d == 0.0;
+}
+
+/* ln|x| of an exact number from its binary mantissa and exponent, x = m 2^e:
+ * e ln 2 + ln|m|, finite for any exact x but 0 (#1030). */
+static double exact_log_abs(val_t v) {
+    double m; long e;
+    huge_frexp(v, &m, &e);
+    return (double)e * M_LN2 + log(fabs(m));
+}
+
 val_t num_log(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_log);
     if (vis_surreal(v)) return sur_lift(v, "log", num_log, d_log);
@@ -2556,12 +2595,35 @@ val_t num_log(val_t v) {
         if (qnorm == 0.0) return num_make_quat(-INFINITY, 0.0, 0.0, 0.0);
         return quat_assemble(q, log(qnorm) + k * M_LN2, acos(a / qnorm));
     }
+    if (vis_complex(v) && (exact_beyond_double(as_cpx(v)->real) || exact_beyond_double(as_cpx(v)->imag))) {
+        /* An exact part beyond a double (#1030): ln|z| and arg z from the parts
+         * scaled by a common power of 2, as huge_inverse does. A part more than
+         * 2^4000 below the other is a zero of its own sign. */
+        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+        if (part_nonfinite(re) || part_nonfinite(im)) {
+            double a = num_to_double(re), b = num_to_double(im);
+            return num_make_complex(num_make_float(log(hypot(a, b))), num_make_float(atan2(b, a)));
+        }
+        double mx, my; long ex, ey;
+        huge_frexp(re, &mx, &ex); huge_frexp(im, &my, &ey);
+        long E = mx == 0.0 ? ey : my == 0.0 ? ex : (ex > ey ? ex : ey);
+        /* a zero part keeps its sign: arg(-x - 0.0i) is -pi */
+        double xs = mx == 0.0 ? mx : ex - E < -4000 ? copysign(0.0, mx) : ldexp(mx, (int)(ex - E));
+        double ys = my == 0.0 ? my : ey - E < -4000 ? copysign(0.0, my) : ldexp(my, (int)(ey - E));
+        double lg = (double)E * M_LN2 + log(hypot(xs, ys));
+        return num_make_complex(num_make_float(lg), num_make_float(atan2(ys, xs)));
+    }
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         /* hypot, not sqrt(a*a + b*b), whose square overflows for a part above 1e154 (#706) */
         double m = hypot(a, b);
         double lg = (isinf(m) && isfinite(a) && isfinite(b)) ? log(hypot(a * 0.5, b * 0.5)) + M_LN2 : log(m);
         return num_make_complex(num_make_float(lg), num_make_float(atan2(b, a)));
+    }
+    if (exact_beyond_double(v)) {   /* #1030: the double would be an infinity or 0 */
+        double lg = exact_log_abs(v);
+        if (num_is_negative(v)) return num_make_complex(num_make_float(lg), num_make_float(M_PI));
+        return num_make_float(lg);
     }
     double x = num_to_double(v);
     if (x < 0) /* log of negative real → complex result */

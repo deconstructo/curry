@@ -334,18 +334,27 @@ PRED1(eof_object_p,vis_eof)
 PRED1(bytevector_p,vis_bytes)
 PRED1(promise_p,  vis_promise)
 
-static val_t prim_zero_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(num_is_zero(av[0])); }
+/* zero?, positive? and negative? of a value that is no number raise, as + does;
+ * they answered #f (#1032). A symbolic value asks about its assumption. */
+static void num_pred_check(val_t v, const char *who) {
+    if (!(vis_number(v) || vis_symbolic(v)))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a number: a value of type %s", who,
+                       vis_symbol(type_of_val(v)) ? as_sym(type_of_val(v))->data : "unknown");
+}
+static val_t prim_zero_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; num_pred_check(av[0], "zero?"); return vbool(num_is_zero(av[0])); }
 /* positive? / negative? of a symbolic value ask about its assumption: #t when the
  * variable is declared so, #f otherwise (rewrite-rule guards such as
  * #:when (positive? ?v) depend on #f for an unassumed variable). */
 static val_t prim_positive_p(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (vis_symbolic(av[0])) return vbool(sym_is_positive(av[0]));
+    num_pred_check(av[0], "positive?");
     return vbool(num_is_positive(av[0]));
 }
 static val_t prim_negative_p(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     if (vis_symbolic(av[0])) return vbool(sym_is_negative(av[0]));
+    num_pred_check(av[0], "negative?");
     return vbool(num_is_negative(av[0]));
 }
 static val_t prim_nan_p(int ac, val_t *av, void *ud) { (void)ac;(void)ud; return vbool(num_is_nan(av[0])); }
@@ -775,7 +784,9 @@ static val_t prim_gcd(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(0);
     if (any_flonum(ac, av)) return gcd_lcm_inexact(ac, av, false);
     if(ac==1) return gcd_lcm_one(av[0], false);
-    val_t r=num_abs(av[0]);
+    /* |n| through gcd_lcm_one, not abs: abs takes a complex number to its
+     * magnitude and raises in its own name (#1031) */
+    val_t r=gcd_lcm_one(av[0], false);
     for(int i=1;i<ac;i++) r=num_gcd(r,av[i]);
     return r;
 }
@@ -783,7 +794,9 @@ static val_t prim_lcm(int ac, val_t *av, void *ud) {
     (void)ud; if(ac==0) return vfix(1);
     if (any_flonum(ac, av)) return gcd_lcm_inexact(ac, av, true);
     if(ac==1) return gcd_lcm_one(av[0], true);
-    val_t r=num_abs(av[0]);
+    /* |n| through gcd_lcm_one, not abs: abs takes a complex number to its
+     * magnitude and raises in its own name (#1031) */
+    val_t r=gcd_lcm_one(av[0], true);
     for(int i=1;i<ac;i++) r=num_lcm(r,av[i]);
     return r;
 }

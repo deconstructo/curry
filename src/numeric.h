@@ -117,12 +117,16 @@ int num_cmp(val_t a, val_t b);    /* -1 / 0 / +1; for complex, quaternion and
  * Called by <, <=, > and >= before they compare; `who` names the operator.
  * Inline, because it is on the path of every flonum and rational comparison:
  * the common case is two tag tests. */
-void num_check_ordered_fail(const char *who) __attribute__((noreturn));
+void num_check_ordered_fail(val_t a, val_t b, const char *who) __attribute__((noreturn));
 #define NUM_HAS_NO_ORDER(v) (vis_ptr(v) && (vtype(v) == T_COMPLEX || \
                               vtype(v) == T_QUATERNION || vtype(v) == T_OCTONION))
+/* Neither a number nor a symbolic value: no ordering, and an error that names
+ * the procedure and the type (#1032). Symbolic values are decided before this. */
+#define NUM_NOT_ORDERABLE(v) (!vis_fixnum(v) && !vis_flonum(v) && \
+                              (NUM_HAS_NO_ORDER(v) || !(vis_number(v) || vis_symbolic(v))))
 static inline void num_check_ordered(val_t a, val_t b, const char *who) {
-    if (__builtin_expect(NUM_HAS_NO_ORDER(a) || NUM_HAS_NO_ORDER(b), 0))
-        num_check_ordered_fail(who);
+    if (__builtin_expect(NUM_NOT_ORDERABLE(a) || NUM_NOT_ORDERABLE(b), 0))
+        num_check_ordered_fail(a, b, who);
 }
 bool num_eq(val_t a, val_t b);
 bool num_lt(val_t a, val_t b);
