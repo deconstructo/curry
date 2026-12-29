@@ -161,5 +161,33 @@
 (check "sin(2 + 0i): imaginary part -0" (eqv? (imag-part (sin (make-rectangular 2.0 0.0))) -0.0) #t)
 (check "cos(1 + 0i): imaginary part +0" (eqv? (imag-part (cos (make-rectangular 1.0 0.0))) 0.0) #t)
 
+;; #896: quaternion sin, cos, tan, sinh, cosh and tanh go through the complex
+;; function of a + |v| i, as asin, acos, atan and acosh do: they squared the
+;; vector part, and tan was sin / cos.
+(define (q-parts q) (list (quaternion-w q) (quaternion-x q) (quaternion-y q) (quaternion-z q)))
+(define (no-nan? q) (not (memv #t (map nan? (q-parts q)))))
+(let ((r (tan (make-quaternion 0.0 800.0 0 0))))
+  (check "#896: tan(800 i) has no NaN" (no-nan? r) #t)
+  (check "#896: tan(800 i), vector" (quaternion-x r) 1.0))
+(let ((r (tan (make-quaternion 1.0 10.0 0 0))) (c (tan (make-rectangular 1.0 10.0))))
+  (check-rel "#896: tan(1 + 10 i), scalar, as the complex one" (quaternion-w r) (real-part c))
+  (check-rel "#896: tan(1 + 10 i), vector" (quaternion-x r) (imag-part c)))
+(let ((r (sin (make-quaternion 0.0 +inf.0 0 0))))
+  (check "#896: sin(inf i), scalar" (quaternion-w r) 0.0)
+  (check "#896: sin(inf i), vector" (quaternion-x r) +inf.0))
+(check "#896: sin with a vector part of 1e200 has no NaN" (no-nan? (sin (make-quaternion 0.5 0 1e200 0))) #t)
+(check "#896: cos with a vector part of 1e200 has no NaN" (no-nan? (cos (make-quaternion 0.5 0 0 1e200))) #t)
+(check "#896: tanh with a vector part of 1e200 has no NaN" (no-nan? (tanh (make-quaternion 0.5 1e200 0 0))) #t)
+(let ((r (tanh (make-quaternion 800.0 1.0 0 0))))
+  (check "#896: tanh(800 + i), scalar" (quaternion-w r) 1.0))
+;; ordinary values are unchanged, and the direction of the vector part is kept
+(let ((r (sin (make-quaternion 1.0 2.0 3.0 4.0))) (n (sqrt 29)))
+  (let ((c (sin (make-rectangular 1.0 n))))
+    (check-rel "#896: sin(1+2i+3j+4k), scalar" (quaternion-w r) (real-part c))
+    (check-rel "#896: sin(1+2i+3j+4k), j" (quaternion-y r) (* 3 (/ (imag-part c) n)))))
+(let* ((q (make-quaternion 0.3 0.1 -0.2 0.4)) (t (tan q)) (sc (/ (sin q) (cos q))))
+  (check "#896: tan is sin / cos for small parts"
+         (< (magnitude (- (quaternion-w t) (quaternion-w sc))) 1e-15) #t))
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))

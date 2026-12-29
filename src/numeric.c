@@ -1888,6 +1888,18 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
 #undef QA_PART
 }
 
+/* A function of a quaternion through its complex function: a + v lies in the
+ * plane of a + |v| i, so f(a + v) = Re f(a + |v| i) + (v/|v|) Im f(a + |v| i).
+ * The complex functions handle large and infinite parts (#877); the
+ * quaternion formulas squared the vector part (overflow above 1e154) and took
+ * tan as sin / cos (inf / inf) (#896). */
+static val_t quat_apply(val_t v, val_t (*cf)(val_t)) {
+    Quaternion *q = as_quat(v);
+    val_t z = num_make_complex(num_make_float(q->a), num_make_float(hypot(hypot(q->b, q->c), q->d)));
+    val_t w = cf(z);
+    return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+}
+
 /* A function of an octonion: a real part a and a vector part of length n
  * generate a copy of the complex numbers, since one octonion lies in an
  * associative subalgebra, so f(a + v) = Re f(a + n i) + (v/n) Im f(a + n i).
@@ -2322,16 +2334,7 @@ val_t num_asin(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
     if (vis_symbolic(v)) return sx_asin(v);
     if (vis_mpfr(v)) return mpfr_inverse(CI_ASIN, v);
-    if (vis_quat(v)) {
-        /* Project to complex plane of q, apply complex asin, reconstruct. */
-        Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_asin(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_asin);
     if (vis_complex(v)) return complex_inverse(v, CI_ASIN);
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ASIN, v, vfix(0));   /* beyond a double (#708) */
@@ -2346,15 +2349,7 @@ val_t num_acos(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
     if (vis_symbolic(v)) return sx_acos(v);
     if (vis_mpfr(v)) return mpfr_inverse(CI_ACOS, v);
-    if (vis_quat(v)) {
-        Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_acos(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_acos);
     if (vis_complex(v)) return complex_inverse(v, CI_ACOS);
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOS, v, vfix(0));   /* beyond a double (#708) */
@@ -2507,13 +2502,7 @@ val_t num_sin(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "sin", num_sin, d_sin);
     if (vis_symbolic(v)) return sx_sin(v);
     if (vis_mpfr(v)) return mpfr_num_sin(v);
-    if (vis_quat(v)) {
-        /* sin(q) = sin(a)·cosh‖v‖ + v̂·cos(a)·sinh‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, sin(a) * cosh(vnorm), cos(a) * sinh(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_sin);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(sin(a), cosh(b))), num_make_float(trig_mul(cos(a), sinh(b))));
@@ -2525,13 +2514,7 @@ val_t num_cos(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "cos", num_cos, d_cos);
     if (vis_symbolic(v)) return sx_cos(v);
     if (vis_mpfr(v)) return mpfr_num_cos(v);
-    if (vis_quat(v)) {
-        /* cos(q) = cos(a)·cosh‖v‖ − v̂·sin(a)·sinh‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, cos(a) * cosh(vnorm), -sin(a) * sinh(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_cos);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         /* A zero imaginary part is +0.0. Written as "x + 0.0" this depended on
@@ -2547,8 +2530,7 @@ val_t num_tan(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "tan", num_tan, d_tan);
     if (vis_symbolic(v)) return sx_tan(v);
     if (vis_mpfr(v)) return mpfr_num_tan(v);
-    /* sin(q) and cos(q) share the same imaginary axis v̂, so they commute */
-    if (vis_quat(v)) return num_div(num_sin(v), num_cos(v));
+    if (vis_quat(v)) return quat_apply(v, num_tan);   /* not sin / cos (#896) */
     if (vis_complex(v)) {
         /* tan z = -i tanh(iz): sin / cos was inf / inf for a large imaginary
          * part, and lost digits to cancellation (#877) */
@@ -2610,13 +2592,7 @@ val_t num_sinh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "sinh", num_sinh, d_sinh);
     if (vis_symbolic(v)) return sx_sinh(v);
     if (vis_mpfr(v)) return mpfr_num_sinh(v);
-    if (vis_quat(v)) {
-        /* sinh(q) = sinh(a)·cos‖v‖ + v̂·cosh(a)·sin‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, sinh(a) * cos(vnorm), cosh(a) * sin(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_sinh);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(cos(b), sinh(a))), num_make_float(trig_mul(sin(b), cosh(a))));
@@ -2628,13 +2604,7 @@ val_t num_cosh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "cosh", num_cosh, d_cosh);
     if (vis_symbolic(v)) return sx_cosh(v);
     if (vis_mpfr(v)) return mpfr_num_cosh(v);
-    if (vis_quat(v)) {
-        /* cosh(q) = cosh(a)·cos‖v‖ + v̂·sinh(a)·sin‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, cosh(a) * cos(vnorm), sinh(a) * sin(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_cosh);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(cos(b), cosh(a))), num_make_float(trig_mul(sin(b), sinh(a))));
@@ -2646,8 +2616,7 @@ val_t num_tanh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "tanh", num_tanh, d_tanh);
     if (vis_symbolic(v)) return sx_tanh(v);
     if (vis_mpfr(v)) return mpfr_num_tanh(v);
-    /* sinh(q) and cosh(q) share the same imaginary axis v̂, so they commute */
-    if (vis_quat(v)) return num_div(num_sinh(v), num_cosh(v));
+    if (vis_quat(v)) return quat_apply(v, num_tanh);   /* not sinh / cosh (#896) */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         double re, im;
@@ -2675,11 +2644,7 @@ val_t num_acosh(val_t v) {
     if (vis_quat(v)) {
         /* Project to the complex plane of q, apply the complex acosh, rebuild:
          * ln(q + sqrt(q^2 - 1)) is the other root when Re q < 0 (#700). */
-        Quaternion *q = as_quat(v);
-        /* hypot: the squares overflow above 1e154 (#877) */
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(hypot(hypot(q->b, q->c), q->d)));
-        val_t w = num_acosh(z);
-        return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+        return quat_apply(v, num_acosh);
     }
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOSH, v, vfix(0));   /* beyond a double (#708) */
