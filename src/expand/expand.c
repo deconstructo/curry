@@ -126,13 +126,67 @@ static val_t g_pv_tag, g_p_match, g_p_build, g_p_build_direct, g_p_nomatch, g_p_
 static val_t g_env_tag;
 static void init_syntax_case(void);
 
+static int core_index(val_t sym) {
+    for (int i = 0; i < N_CORE; i++) if (*core_forms[i].sym == sym) return i;
+    return -1;
+}
+
 static void init_core(void) {
     g_top = scope_new();
     g_top_set = sset_add(sset_empty(), g_top);
     scope_set_root(g_top);
     for (int i = 0; i < N_CORE; i++)
         scope_bind(*core_forms[i].sym, g_top_set, vfix(i));
+    /* Piece 3: an Akkadian or cuneiform form name is bound to the form, as
+     * its English name is. (unquote, syntax-rules, call/cc, ... are not
+     * core forms here: their names are still read by spelling.) */
+    int n = lang_sf_count();
+    for (int j = 0; j < n; j++) {
+        val_t foreign, english;
+        if (!lang_sf_at(j, &foreign, &english)) continue;
+        int i = core_index(english);
+        if (i >= 0) scope_bind(foreign, g_top_set, vfix(i));
+    }
     init_syntax_case();
+}
+
+val_t expand_core_form_name(int i) {
+    if (i < 0 || i >= N_CORE) return V_VOID;
+    val_t s = *core_forms[i].sym;
+    return sym_cstr(s)[0] == '%' ? V_FALSE : s;
+}
+
+/* The old expander's side of a renamed form: (name . rest) as (english .
+ * rest). Where a program hid the English name (#557), its Akkadian
+ * spelling, which the compiler translates and never hides (P1). */
+static val_t prim_form_alias(int ac, val_t *av, void *ud) {
+    (void)ac;
+    val_t english = (val_t)(uintptr_t)ud;
+    if (!vis_pair(av[0])) return av[0];
+    val_t head = english;
+    if (compiler_form_hidden(english)) {
+        val_t f = lang_sf_foreign(english);
+        if (f != V_FALSE) head = f;
+    }
+    return scm_cons(head, vcdr(av[0]));
+}
+
+val_t expand_form_alias(val_t name) {
+    if (!vis_symbol(name)) return V_FALSE;
+    val_t english = lang_translate(name);
+    int i = core_index(english);
+    if (i < 0 || expand_core_form_name(i) == V_FALSE) return V_FALSE;
+    Primitive *p = CURRY_NEW(Primitive);
+    p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
+    p->name = sym_cstr(english);
+    p->min_args = 1; p->max_args = 1;
+    p->fn = prim_form_alias;
+    p->ud = (void *)(uintptr_t)english;   /* an S_ symbol: always reached */
+    Syntax *syn = CURRY_NEW(Syntax);
+    syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+    syn->transformer = vptr(p);
+    syn->xb = vfix(i);
+    return vptr(syn);
 }
 
 /* The scope of the top-level environment env, kept on the environment
@@ -646,17 +700,11 @@ static bool is_pvar(val_t b) { return vis_pair(b) && vcar(b) == g_pv_tag; }
 static val_t pvar_local(val_t b) { return vcar(vcdr(b)); }
 static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
 
-/* As resolve, for the head of a form: an Akkadian or cuneiform name of a
- * core form is that form (until piece 3 binds the aliases themselves). */
+/* As resolve, for the head of a form: a form whose name a definition took
+ * over (#557) is that name. Its Akkadian name is still the form (P1). */
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
     if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return id_sym(id);   /* #557 */
-    if (b == id_sym(id) && vis_symbol(b)) {
-        val_t en = lang_translate(b);
-        val_t eb;
-        if (en != b && scope_resolve(en, as_stx(id)->scopes, &eb) == RESOLVE_OK && vis_fixnum(eb))
-            return eb;
-    }
     return b;
 }
 
@@ -1541,9 +1589,21 @@ static val_t expand_exprs(val_t items) {   /* a list of syntax objects */
 
 static val_t head_out(int core) { return *core_forms[core].sym; }
 
+/* The head the output gives the core form: its English name, or, where a
+ * program hid that name (#557) and the use reached the form all the same
+ * (through an Akkadian name, or a renamed import), its Akkadian name,
+ * which the compiler translates and never hides (P1). Piece 5 takes
+ * lang_translate out of the compiler and needs another marker. */
+static val_t head_for_compiler(int core) {
+    val_t e = *core_forms[core].sym;
+    if (!compiler_form_hidden(e)) return e;
+    val_t f = lang_sf_foreign(e);
+    return f != V_FALSE ? f : e;
+}
+
 /* (head . rest-out), sourced as v. */
 static val_t form(val_t v, int core, val_t rest) {
-    return scm_cons_src(head_out(core), rest, src_of(v));
+    return scm_cons_src(head_for_compiler(core), rest, src_of(v));
 }
 
 /* A derived form (head . rest-out) as the core forms it means (derived.c),

@@ -48,6 +48,15 @@ bool   expand_take_transformer(val_t expr, val_t *out);
  * or V_FALSE if its operands are malformed. The compiler lowers
  * case-lambda with it, so both expanders give the same code. */
 val_t dv_lower(val_t head, val_t ops, uint32_t src);
+
+/* Piece 3 (#1028): the core form names an import can rename, prefix or a
+ * library re-export, i from 0 while it gives a symbol (V_FALSE for one
+ * that is not for programs, such as %guard-reraise), and the value such a
+ * name is bound to: a macro whose transformer puts back the English name
+ * (the old expander) and whose binding here is the form. name is an
+ * English or Akkadian form name; V_FALSE if it is not one. */
+val_t expand_core_form_name(int i);
+val_t expand_form_alias(val_t name);
 /* Around one compile: the transformers it did not take are dropped, and a
  * macro procedure the expander was running is not taken as run by it. */
 typedef struct { size_t n; void *direct, *prev_unit, *unit; } ExpandMark;

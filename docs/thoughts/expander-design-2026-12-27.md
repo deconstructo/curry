@@ -145,6 +145,30 @@ The core library binds each Akkadian and cuneiform name to the same binding as t
 - `(matāḫum a b)` expands to the same reference as `(+ a b)`, so it is open-coded (#940; the measured gap was 74%);
 - a local variable named `šumma` shadows the keyword, as a local `if` would.
 
+#### Piece 3, as decided (2026-12-29)
+
+What the code did before piece 3: an Akkadian procedure name was a separate variable holding the same value as the English one; an Akkadian form name was translated to English by its spelling (`lang_translate`). Every alias meant the core thing, except one: in the new expander, `nikkassū` (`values`) followed a program's own `values` (#1029).
+
+**P1. What an alias of a form means after a program takes over the English name (#1029).**
+- *A. The alias names the core form (chosen).* As the procedure aliases do, as the old expander did, and as a binding imported from the core library would: a program's own `define` of `values` makes another binding.
+- *B. The alias follows the English name.* The procedure aliases would have to change too.
+
+**P2. Forms and imports (#1028).**
+- *A. Forms stay visible everywhere, as before, and an import can also give a form a new name: rename, prefix, or a library that re-exports it (chosen).* Breaks nothing. `only` and `except` still cannot hide a form.
+- *B. As R7RS: a form is visible only if imported.* `(import (only (scheme base) define))` would leave `if` unbound; eight test files, and code outside the repository, import `(scheme base)` with `only`, `except` or `prefix`.
+
+**P3. Akkadian procedure names as fast as the English ones (#940).**
+- *A. The open-coded opcodes (`+`, `car`, ...) also take the alias spellings, and check the alias's own variable when they run (chosen).* The meaning is the same as before.
+- *B. An alias shares the English name's location, as a renamed binding would.* `(set! + f)` would change `matāḫum` too.
+
+**Decided 2026-12-29 (Scáth): P1 = A, P2 = A, P3 = A.**
+
+How it is built:
+- The new expander binds each Akkadian and cuneiform form name in its core scope to the form, as it binds the English name. A local variable of that name shadows it, as before.
+- Where the English name of a form is hidden (#557) and a use reached the core form through an alias, the expander's output names the form by its Akkadian spelling, which the compiler still translates and never hides. Piece 5, which takes `lang_translate` out of the compiler, needs another marker for this.
+- An import that renames or prefixes a form, or a library that exports a form, binds the new name to a macro whose transformer puts the English name back (old expander), and whose new-expander binding is the form itself.
+- The open-code table in `ir_emit.c` matches each alias spelling of its names as well.
+
 ### 3.9 `eval`, environments and the REPL
 
 - `(environment '(scheme base))` is a fresh top-level scope with those imports. The global macros of the REPL are not in it (#782).

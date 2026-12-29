@@ -630,11 +630,21 @@ void ir_emit(Compiler *c, IRNode *n) {
              * twice; sym_intern_cstr itself is the actual synchronization
              * point, so no lock is needed here. */
             static val_t open_code_syms[OPEN_CODE_N];
+            /* #940 (piece 3, P3): each name's Akkadian and cuneiform
+             * spellings too. The opcode checks the variable the call names,
+             * the alias's own, so it means what it meant as a call. */
+            static val_t open_code_alias[OPEN_CODE_N][LANG_PR_MAX_FORMS];
+            static int open_code_nalias[OPEN_CODE_N];
             static bool open_code_syms_ready = false;
-            if (!open_code_syms_ready) {
-                for (size_t i = 0; i < OPEN_CODE_N; i++)
+            if (!__atomic_load_n(&open_code_syms_ready, __ATOMIC_ACQUIRE)) {
+                for (size_t i = 0; i < OPEN_CODE_N; i++) {
                     open_code_syms[i] = sym_intern_cstr(open_code_table[i].name);
-                open_code_syms_ready = true;
+                    open_code_nalias[i] = lang_pr_lookup(open_code_syms[i], open_code_alias[i],
+                                                         LANG_PR_MAX_FORMS);
+                }
+                /* release: a compile on another thread that sees the flag
+                 * sees the tables (both threads write the same values) */
+                __atomic_store_n(&open_code_syms_ready, true, __ATOMIC_RELEASE);
             }
             /* `!ctail` (found by independent code review, confirmed by
              * direct reproduction -- a real TCO regression, not just a
@@ -666,7 +676,12 @@ void ir_emit(Compiler *c, IRNode *n) {
             if (!ctail && (argc == 1 || argc == 2)) {
                 for (size_t oci = 0; oci < OPEN_CODE_N; oci++) {
                     if ((uint8_t)argc != open_code_table[oci].arity) continue;
-                    if (head != open_code_syms[oci]) continue;
+                    if (head != open_code_syms[oci]) {
+                        bool alias = false;
+                        for (int k = 0; k < open_code_nalias[oci]; k++)
+                            if (head == open_code_alias[oci][k]) { alias = true; break; }
+                        if (!alias) continue;
+                    }
                     int sym_ci = chunk_add_const(c->chunk, head);
                     if (sym_ci > 255) break;   /* one-byte operand: an ordinary call */
                     if (argc == 1) {
