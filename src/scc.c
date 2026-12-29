@@ -331,8 +331,7 @@ static CURRY_THREAD_LOCAL bool scc_saw_syntax;
  * (refused, #975), which running code makes and may compare with a cached
  * constant, a renamed local comes only from expanding this file, so nothing
  * outside the file can make it, and a fresh symbol per load cannot be told
- * apart. (Until piece 2b one can become a value: an old-expander macro that
- * quotes an operand naming a local. It is still made by this file alone.) V_FALSE outside a write or a load. */
+ * apart. V_FALSE outside a write or a load. */
 static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in the frame of the write or load that set it */
 /* A raise out of a write can leave it set; every use sets it first. */
 static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;

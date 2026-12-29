@@ -23,12 +23,10 @@
  * two fresh scopes: an introduction scope, flipped on the output so that
  * only what the template introduced keeps it, and a use-site scope, kept,
  * which a body drops again from the names its definitions bind (Flatt,
- * section 4). A macro of any other kind (syntax-case, er-macro-transformer)
- * is still the old expander's, which the compiler runs on this output: a
- * use of one is passed through as data, enclosing locals renamed (until
- * 2c). So are the macros of a library or of an (environment ...): a library
- * is expanded with the top-level scope only, and its macros stay the old
- * expander's until 2d gives each library its own scope.
+ * section 4). A procedural macro (syntax-case) is run here too: its
+ * procedure is evaluated when the macro is defined and called on each use.
+ * A library or an (environment ...) has a scope of its own (env_scope).
+ * The compiler expands no macro.
  *
  * Errors: where a form is malformed, it is passed through unexpanded (its
  * syntax stripped) and the compiler raises the error it raises today. The
@@ -156,9 +154,11 @@ val_t expand_core_form_name(int i) {
     return sym_cstr(s)[0] == '%' ? V_FALSE : s;
 }
 
-/* The old expander's side of a renamed form: (name . rest) as (english .
- * rest), a generated pair, so that neither a local variable named english
- * nor a program's definition of it (#557) takes the form over (P1). */
+/* The transformer of a form alias. The expander never calls it: it takes
+ * the alias's binding (Syntax.xb), the form. Called as a procedure, it
+ * gives (english . rest), a generated pair, so that neither a local
+ * variable named english nor a program's definition of it (#557) takes
+ * the form over (P1). */
 static val_t prim_form_alias(int ac, val_t *av, void *ud) {
     (void)ac;
     val_t english = (val_t)(uintptr_t)ud;
@@ -538,8 +538,8 @@ val_t ex_strip(val_t v) { return strip_raw(v); }
 
 static val_t resolve(val_t id);
 
-/* What the old expander takes as data: a macro transformer, or the operands
- * of a use of an old-expander macro (both go when 2b moves macros here).
+/* What the compiler reads itself: a form passed through raw (define-rule,
+ * import ...), or an alias's procedural transformer expression.
  * A local of the context must still be reachable from it (#361), but the
  * local has been renamed. So the locals it names outside quoted data are
  * found first, and every occurrence of those, pattern and template alike
@@ -549,7 +549,7 @@ static val_t resolve(val_t id);
  * Read data (a pure syntax object) has one scope set throughout, so it is
  * walked as raw data, each pair once (a shared structure stays linear, a
  * circular one ends), and with no local to rename it is returned as it
- * is, its sharing kept, as the old expander expects. */
+ * is, its sharing kept. */
 static bool memq_(val_t l, val_t x) {
     for (; vis_pair(l); l = vcdr(l)) if (vcar(l) == x) return true;
     return false;
@@ -655,8 +655,7 @@ static val_t out_done(Out *o, val_t tail) {
 /* ---- Bindings ----------------------------------------------------------- */
 
 /* What id refers to: a fixnum (a core form), an uninterned symbol (a local),
- * an interned symbol (a global, bound or not), (syntax-rules . macro) or
- * (define-syntax . name) (an old-expander macro). */
+ * an interned symbol (a global, bound or not), or (syntax-rules . macro). */
 static val_t env_binding(val_t id);
 
 static val_t resolve(val_t id) {
@@ -671,7 +670,6 @@ static val_t resolve(val_t id) {
 }
 val_t ex_resolve(val_t id) { return resolve(id); }
 
-static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SYNTAX; }
 /* MacroB, what a (syntax-rules . #<cptr>) binding points to: internal.h. */
 
 static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
@@ -699,7 +697,6 @@ static val_t var_of(val_t id) {
     if (is_pvar(b))
         scm_raise(V_FALSE, "syntax-case: the pattern variable %s is used outside a syntax template",
                   sym_cstr(id_sym(id)));
-    if (is_old_macro(b)) return vcdr(b);   /* an old-expander macro: its name */
     if (vis_pair(b) || vis_fixnum(b)) return id_sym(id);
     return b;
 }
@@ -718,11 +715,9 @@ static void bind_plain(val_t id) {
     scope_bind(id_sym(id), as_stx(id)->scopes, id_sym(id));
 }
 
-/* Binds id to the macro spec (its transformer, as syntax) defines: a
- * syntax-rules macro this expander runs, bound as (syntax-rules . macro),
- * or else an old-expander macro, bound as (define-syntax . name), whose
- * uses are passed through as data. In a body a macro shadows a core form
- * of its name, as the compiler's local macros do. */
+/* Binds id to the macro spec (its transformer, as syntax) defines, bound
+ * as (syntax-rules . macro), whether the macro is syntax-rules or a
+ * procedure. In a body a macro shadows a core form of its name. */
 static val_t expand_expr(val_t v);
 static val_t quoted(val_t x);
 
@@ -855,13 +850,12 @@ static val_t macro_binding(MacroB *mb) {
 
 /* The binding the macro spec defines, for id. */
 static val_t macro_of_spec(val_t id, val_t spec) {
-    if (spec == V_FALSE) return scm_cons(S_DEFINE_SYNTAX, id_sym(id));
     val_t b = macro_alias(spec);
     if (b != V_FALSE) return b;
     MacroB *mb = new_macro(id_sym(id), as_stx(id)->scopes);
     mb->m = sr_parse(spec, id_sym(id));
-    if (mb->m || eval_transformer(mb, spec)) return macro_binding(mb);
-    return scm_cons(S_DEFINE_SYNTAX, id_sym(id));   /* an old-expander macro */
+    if (!mb->m) eval_transformer(mb, spec);   /* or it raises */
+    return macro_binding(mb);
 }
 
 static void bind_macro(val_t id, val_t spec) {
@@ -942,11 +936,8 @@ static val_t list3(val_t a, val_t b, val_t c);
  * data is the procedure, the environment it was defined in, and whether it
  * is direct. The compiler gets (%transformer <proc's expression, expanded>
  * 'env 'direct) for it, so the procedure made again when the code runs (or
- * from the .scc cache) is this expander's, not the old syntax-case's. The
- * compiler, if it meets a use of it in code this expander passed through
- * (inside an old-expander macro's transformer, say), calls the primitive
- * on the form: that expands the form here, and gives the compiler the
- * output, as for any form. */
+ * from the .scc cache) is this expander's. Called as a procedure on a
+ * form, the primitive expands the form here. */
 typedef struct { val_t proc, env; bool direct; } XProc;
 
 static val_t xt_call(int ac, val_t *av, void *ud);
@@ -1012,21 +1003,17 @@ static val_t transformer_out(val_t id, val_t spec) {
 }
 
 /* The transformer to put in the Syntax this expander defines at the top
- * level, for the compiler should it read it before it defines its own: a
- * syntax-rules one the old expander can run, or the tagged procedure. */
-static val_t top_transformer(val_t b, val_t spec) {
-    if (!is_sr_raw(b)) return V_FALSE;
+ * level, for the compiler should it read it before it defines its own: the
+ * parsed syntax-rules macro, or the tagged procedure. */
+static val_t top_transformer(val_t b) {
     MacroB *mb = mb_of(b);
     if (mb->out != V_FALSE) return evaluated_transformer(mb);
-    (void)spec;
     return cptr_of(mb, XCPTR_MACRO);
 }
 
 /* The binding of a macro an environment holds (syn, under the name sym),
- * made when first needed and kept on it: from a tagged procedure; or from
- * a syntax-rules transformer's rules, read with the scopes of the
- * environment it was made in, so that its templates are that library's;
- * or else its name. */
+ * made when first needed and kept on it: from a tagged procedure, or from
+ * the parsed syntax-rules macro; or else its name. */
 static val_t syntax_binding(Syntax *syn, val_t sym) {
     val_t had = __atomic_load_n(&syn->xb, __ATOMIC_ACQUIRE);
     if (had) return had;
@@ -1041,9 +1028,8 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
         mb->direct = x->direct;
         b = macro_binding(mb);
     }
-    /* any other macro (a keyword the compiler makes a macro, syntax-rules
-     * itself, an er-macro-transformer ...): its name, as before 2d, so the
-     * compiler, which finds it by name, expands its uses */
+    /* any other transformer (only the expander makes macros now, so none
+     * should be met): its name, a variable */
     if (b == V_FALSE) return sym;
     /* Two threads may build it at once: the first one stored is used by
      * both, so that one macro has one binding (free-identifier=? and
@@ -1078,8 +1064,7 @@ static val_t env_binding(val_t id) {
  * forms of this compile; the compiler defines it again when it compiles
  * the form, and when the code runs. A core form's name keeps the form, as
  * in the compiler, which reads the form before a global macro of that
- * name. An old-expander macro is not defined (the compiler does that) but
- * noted in this compile's scope, so that its uses are passed through. */
+ * name. */
 static void bind_top_macro(val_t id, val_t spec) {
     val_t t = top_id(id_sym(id), as_stx(id)->src);
     /* A form's name: the form, unless a definition may take the name over
@@ -1092,33 +1077,12 @@ static void bind_top_macro(val_t id, val_t spec) {
         hide = true;
     }
     val_t b = macro_of_spec(t, spec);
-    if (hide) {
-        if (!is_old_macro(b)) {
-            val_t tr = top_transformer(b, spec);
-            if (tr != V_FALSE) {
-                Syntax *syn = CURRY_NEW(Syntax);
-                syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-                syn->transformer = tr;
-                syn->xb = b;
-                env_define(target_env(), id_sym(id), vptr(syn));
-            }
-        }
-        return;   /* the core form stays bound in the top scope */
-    }
-    if (is_old_macro(b)) {
-        if (g_unit) scope_bind(id_sym(id), top_set(), b);
-        return;
-    }
-    val_t tr = top_transformer(b, spec);
-    if (tr == V_FALSE) {   /* (the compiler raises the error when it defines it) */
-        if (g_unit) scope_bind(id_sym(id), top_set(), b);
-        return;
-    }
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = tr;
+    syn->transformer = top_transformer(b);
     syn->xb = b;
     env_define(target_env(), id_sym(id), vptr(syn));
+    if (hide) return;   /* the core form stays bound in the top scope */
     if (g_unit) scope_bind(id_sym(id), top_set(), g_env_tag);   /* over a variable noted before */
 }
 
@@ -1127,7 +1091,7 @@ static void bind_top_macro(val_t id, val_t spec) {
 static void unbind_top_macro(val_t id) {
     if (!is_id(id) || !g_unit) return;
     val_t b = resolve(top_id(id_sym(id), 0));
-    if (is_sr_raw(b) || is_old_macro(b)) scope_bind(id_sym(id), top_set(), id_sym(id));
+    if (is_sr_raw(b)) scope_bind(id_sym(id), top_set(), id_sym(id));
 }
 
 /* id without the use-site scopes of the body owner: the name a definition
@@ -1152,9 +1116,9 @@ static val_t proc_output(MacroB *mb, val_t out, val_t v) {
 
 /* Syntax as syntax-case code sees it: pairs, vectors and other data as
  * they are, each symbol an identifier (a syntax object with its scopes).
- * R6RS allows a syntax object to be unwrapped this far, and it is the form
- * the old expander gave, so a transformer that takes its input apart with
- * car and cdr, or maps over #'(x ...), works as before. Only symbols carry
+ * R6RS allows a syntax object to be unwrapped this far, so a transformer
+ * that takes its input apart with car and cdr, or maps over #'(x ...),
+ * works. Only symbols carry
  * scopes, so nothing is lost. */
 /* The datum x of a syntax object ctx with no syntax objects in it, each
  * symbol an identifier with ctx's scopes. Every node has the same scopes,
@@ -2080,7 +2044,8 @@ static void bind_definition(val_t f, int core, Scope *owner) {
         return;
     }
     case K_DEFINE_SYNTAX:
-        if (is_id(target)) bind_macro(unuse(target, owner), list_len(items) == 3 ? nth(items, 2) : V_FALSE);
+        /* a malformed one binds nothing: the compiler reports it */
+        if (is_id(target) && list_len(items) == 3) bind_macro(unuse(target, owner), nth(items, 2));
         return;
     case K_SYMBOLIC:
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
@@ -2557,7 +2522,7 @@ static val_t prim_build(int ac, val_t *av, void *ud) {
     return sc_build(ex_template_of(av[0]), ac - 1, av + 1);
 }
 /* (tmpl macro value ...): as syntax only when expand_use runs that macro
- * (not, say, when the old expander calls the procedure). */
+ * (not when a program calls the procedure itself). */
 static val_t prim_build_direct(int ac, val_t *av, void *ud) {
     (void)ud;
     const ScTemplate *st = ex_template_of(av[0]);
@@ -3217,9 +3182,6 @@ static val_t expand_expr(val_t v) {
             }
             if (b == id_sym(head) && sym_is_interned(b) && is_rules_head(b) && !compiler_name_is_value(b))
                 return expand_rules_expr(v);   /* not a program's own syntax-rules */
-            /* a use of an old-expander macro: data to it, locals renamed */
-            if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
-                return strip_locals(v);
         }
         if (!vis_nil(tail)) return strip(v);   /* a dotted call: the compiler's error */
         return expand_exprs(items);

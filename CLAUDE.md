@@ -28,7 +28,7 @@ ctest --test-dir build
 
 - The compiler and VM are the only evaluator; there is no tree-walking `eval()`.
 - A `define-library` body sees only what it imports, not even core builtins. `(import (scheme base))` gives the core set.
-- `syntax-rules` isn't hygienic across libraries: export everything an exported macro's expansion references.
+- An exported macro's expansion sees the library's own macros, but not its variables: export every procedure or value it references.
 - Akkadian/cuneiform aliases are declared where the name is defined: core and C-module names in `src/akkadian_names.h`; pure-Scheme library names in that library, using `(curry private lang-aliases)`.
 - Call `gc_register_thread()` at the start of every new pthread.
 - `ffi.h` is libffi's; curry's header is `curry_ffi.h`.

@@ -130,14 +130,17 @@ To build the list:
 ## The macro-expansion gotcha
 
 This is the one that isn't obvious and silently breaks at the *use site*
-rather than at definition time: curry's `syntax-rules` expansion is **not
-hygienic across `define-library` boundaries**. If an exported macro's
-expansion refers to a helper procedure, another macro, a record predicate, or
-a built-in class value, that identifier is looked up in the *importer's*
-environment when the expanded code runs — not in the defining library's
-environment. If that helper isn't also exported, the importer gets an
-`unbound-variable` error the first time they actually *use* the macro, even
-though `(import (curry X))` itself succeeded cleanly.
+rather than at definition time. The expander (`src/expand/`) gives an
+exported macro's expansion the library's own macros: a helper macro that the
+library does not export still works. It does not yet give it the library's
+**variables**. If the expansion refers to a helper procedure, a record
+predicate or a constant, that name is looked up in the *importer's*
+environment when the expanded code runs, not in the defining library's. If
+the helper isn't also exported, the importer gets an `unbound-variable` error
+the first time they actually *use* the macro, even though `(import (curry
+X))` itself succeeded cleanly; if the importer has its own definition of that
+name, the macro calls that one. (Variables are planned to follow: see
+`docs/thoughts/expander-design-2026-12-27.md`, section 3.7.)
 
 This does **not** apply to ordinary procedures — a procedure's body always
 sees its own defining lexical scope when it runs, regardless of who calls it.
@@ -158,7 +161,9 @@ expansion could reach:
   that's ordinary user-written code at the use site, not macro-generated
   code, but it still needs those bindings visible.
 - `(curry stm)`: `select`'s expansion calls the helper macros
-  `%select-try-clause` and `%select-fallback` — both exported.
+  `%select-try-clause` and `%select-fallback` — both exported. They were
+  exported before macros could reach unexported helper macros; keeping them
+  exported does no harm.
 
 If you add a new macro to one of these modules, trace its expansion the same
 way before deciding what's "just an internal helper."

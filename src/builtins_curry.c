@@ -1436,8 +1436,8 @@ static val_t prim_ifourier(int ac, val_t *av, void *ud)
 
 /* (%unsyntax-splicing-list v): v, if it is a list as #,@ splices it (a list
  * whose spine may be wrapped in syntax objects at any pair); else an error
- * that names #,@ (#1021). The old expander dropped such a value, and the
- * new one raised "with-syntax: a pattern does not match its value". */
+ * that names #,@ (#1021), not "with-syntax: a pattern does not match its
+ * value". */
 static val_t qs_next(val_t v) {
     while (vis_stx(v)) v = as_stx(v)->datum;
     return vis_pair(v) ? vcdr(v) : V_VOID;

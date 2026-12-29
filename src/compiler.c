@@ -407,18 +407,6 @@ val_t transformer_value(Compiler *c, val_t xfm) {
     return compile_time_eval(xfm);
 }
 
-/* Is name a macro of the old expander where the current form is compiled
- * (the library being compiled, then the global environment)? The new
- * expander passes a use of one through as data until 2b. */
-bool compiler_global_macro_p(val_t name) {
-    if (g_compile_target_env != V_VOID) {
-        val_t *slot = env_lookup_slot(g_compile_target_env, name);
-        if (slot) return vis_syntax(env_slot_load(slot));
-    }
-    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
-    return slot && vis_syntax(env_slot_load(slot));
-}
-
 /* Is name bound to a value, not a macro, where the current form is
  * compiled (a program's own procedure named syntax-rules, say)? */
 bool compiler_name_is_value(val_t name) {
@@ -2015,9 +2003,8 @@ static val_t compile_entry(val_t expr, bool expand) {
 
 val_t compiler_compile(val_t expr) { return compile_entry(expr, true); }
 
-/* The old expander's compile-time evaluation of a macro transformer: its
- * syntax-rules templates are data to the old expander, not code, so the new
- * one must not rename their variables. Goes when 2b moves macros. */
+/* compile_time_eval's compile of a transformer expression the expander
+ * has already expanded (transformer_out): it is not expanded twice. */
 val_t compiler_compile_unexpanded(val_t expr) { return compile_entry(expr, false); }
 
 typedef struct { val_t list; } CompileScript;

@@ -45,8 +45,8 @@ val_t dv_lower(val_t head, val_t ops, uint32_t src);
 /* Piece 3 (#1028): the core form names an import can rename, prefix or a
  * library re-export, i from 0 while it gives a symbol (V_FALSE for one
  * that is not for programs, such as %guard-reraise), and the value such a
- * name is bound to: a macro whose transformer puts back the English name
- * (the old expander) and whose binding here is the form. name is an
+ * name is bound to: a macro whose binding here is the form (and whose
+ * transformer, called as a procedure, puts back the English name). name is an
  * English or Akkadian form name; V_FALSE if it is not one. */
 val_t expand_core_form_name(int i);
 val_t expand_form_alias(val_t name);

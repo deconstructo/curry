@@ -2738,8 +2738,8 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
 
     /* (case-lambda (formals body ...) ...): the lambda that picks a clause
-     * by the number of arguments, as the new expander lowers it
-     * (derived.c), from the form as written (the old expander's). */
+     * by the number of arguments, as the expander lowers it (derived.c),
+     * for a form the expander passed through as written. */
     case SF_CASE_LAMBDA: {
         val_t low = dv_lower(S_CASE_LAMBDA, args, (uint32_t)line);
         if (low == V_FALSE)

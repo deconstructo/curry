@@ -53,10 +53,18 @@ static void init(void) {
     fprintf(stderr, "init done\n");
 }
 
-/* A case that gives the compiler a macro use in raw, unexpanded code: the
- * compiler expands no macro itself, so such a case tests nothing that runs. */
-static bool raw_macro_case(const char *src) {
-    return strstr(src, "define-syntax") != NULL;
+/* A case as the compiler gets it: read, and expanded if it uses a macro
+ * (the compiler expands none itself). The other cases stay as written, so
+ * that the compiler's own derived forms are checked too. */
+static val_t read_case(const char *src) {
+    val_t port = port_open_input_string(src, (uint32_t)strlen(src));
+    val_t expr = scm_read(port);
+    if (strstr(src, "define-syntax") || strstr(src, "my-begin2")) {
+        ExpandMark mark = expand_mark();
+        expr = expand_toplevel(expr);
+        expand_done(mark);
+    }
+    return expr;
 }
 
 static val_t run(const char *src) {
@@ -523,9 +531,7 @@ static void test_ir_self_check(void) {
          * calling it. */
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        if (raw_macro_case(cases[i])) continue;
-        val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));
-        val_t expr = scm_read(port);
+        val_t expr = read_case(cases[i]);
         char msg[256];
         snprintf(msg, sizeof(msg), "ir self-check: %s", cases[i]);
         CHECK(compiler_ir_self_check(expr), msg);
@@ -540,11 +546,9 @@ static void test_ir_self_check(void) {
      * divergence invisible to a code-only bytecode comparison (only
      * chunk->lines[] differs), which is also why compiler_ir_self_check
      * itself now compares lines[] too, not just code. */
-    if (!raw_macro_case("define-syntax")) {
+    {
         run("(define-syntax my-begin2 (syntax-rules () ((_ a b) (begin a b))))");
-        const char *src = "(my-begin2 1 2)";
-        val_t port = port_open_input_string(src, (uint32_t)strlen(src));
-        val_t expr = scm_read(port);
+        val_t expr = read_case("(my-begin2 1 2)");
         CHECK(compiler_ir_self_check(expr), "ir self-check: macro-expanded begin spine");
     }
 
@@ -764,11 +768,10 @@ static void test_ir_optimize_check(void) {
         /* guard's asymmetric scoping inside a candidate body: e resolves
          * within the clause, x throughout. */
         "(let ((f (lambda (x) (guard (e (#t (+ e x))) (raise x))))) (f 5))",
-        /* Adversarial macro-in-body: an outer-defined macro (three-tier
-         * lookup) must bail out correctly. */
+        /* A macro used in a candidate's body, defined outside it, and
+         * one defined inside it: given expanded, as the compiler gets
+         * them (read_case). */
         "(let () (define-syntax dbl (syntax-rules () ((_ x) (* 2 x)))) (let ((f (lambda (x) (dbl x)))) (+ (f 3) (f 4))))",
-        /* Adversarial internal-macro-in-body: the candidate defines its
-         * own local macro via define-syntax -- must also bail out. */
         "(let ((f (lambda () (define-syntax m (syntax-rules () ((_) 42))) (m)))) (f))",
         /* A real, confirmed miscompilation caught by independent code
          * review: a let-bound candidate referencing its own binding
@@ -874,9 +877,7 @@ static void test_ir_optimize_check(void) {
         "(guard (e (#t 'arity)) ((lambda (x) x) 1 2))",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        if (raw_macro_case(cases[i])) continue;
-        val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));
-        val_t expr = scm_read(port);
+        val_t expr = read_case(cases[i]);
         char msg[256];
         snprintf(msg, sizeof(msg), "ir optimize-check: %s", cases[i]);
         CHECK(compiler_ir_optimize_check(expr), msg);
@@ -911,10 +912,9 @@ static void test_ir_inline_fires(void) {
         "(let () (define (sq x) (* x x)) (define ops (list sq sq)) ((car ops) 7))",
         "(let () (define (sum10 x) (+ x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x)) (sum10 1))",
         /* Tier 2.4: let/let*-bound candidates that must correctly NOT
-         * fire -- a real capture, a rest-param, and macro use in body. */
+         * fire -- a real capture and a rest-param. */
         "(let* ((n 5) (f (lambda (x) (+ x n)))) (f 1))",
         "(let ((f (lambda args (apply + args)))) (f 1 2 3))",
-        "(let () (define-syntax dbl (syntax-rules () ((_ x) (* 2 x)))) (let ((f (lambda (x) (dbl x)))) (+ (f 3) (f 4))))",
         /* Self/sibling-reference regression -- see the matching
          * test_ir_optimize_check cases' own comment for the full
          * rationale. */
@@ -923,17 +923,13 @@ static void test_ir_inline_fires(void) {
         "(let* ((f (lambda (x) (+ x f)))) (guard (e (#t 'correctly-unbound)) (f 1)))",
     };
     for (size_t i = 0; i < sizeof(should_fire) / sizeof(should_fire[0]); i++) {
-        if (raw_macro_case(should_fire[i])) continue;
-        val_t port = port_open_input_string(should_fire[i], (uint32_t)strlen(should_fire[i]));
-        val_t expr = scm_read(port);
+        val_t expr = read_case(should_fire[i]);
         char msg[256];
         snprintf(msg, sizeof(msg), "ir inline fires: %s", should_fire[i]);
         CHECK(compiler_ir_inline_fired_check(expr), msg);
     }
     for (size_t i = 0; i < sizeof(should_not_fire) / sizeof(should_not_fire[0]); i++) {
-        if (raw_macro_case(should_not_fire[i])) continue;
-        val_t port = port_open_input_string(should_not_fire[i], (uint32_t)strlen(should_not_fire[i]));
-        val_t expr = scm_read(port);
+        val_t expr = read_case(should_not_fire[i]);
         char msg[256];
         snprintf(msg, sizeof(msg), "ir inline correctly withheld: %s", should_not_fire[i]);
         CHECK(!compiler_ir_inline_fired_check(expr), msg);

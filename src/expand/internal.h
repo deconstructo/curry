@@ -46,8 +46,8 @@ val_t dv_lower(val_t head, val_t ops, uint32_t src);
 typedef struct SrMacro SrMacro;
 
 /* The macro a (syntax-rules ...) transformer defines, named name (a
- * symbol, for errors); NULL if spec is not a syntax-rules form this
- * expander takes (the old expander then handles the macro). */
+ * symbol, for errors); NULL if spec is not a syntax-rules form (then it
+ * is a procedure's expression). */
 SrMacro *sr_parse(val_t spec, val_t name);
 /* The expansion of use (a syntax object, the whole form, the macro's
  * introduction scope already added): the template of the first rule that
