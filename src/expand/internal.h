@@ -98,6 +98,18 @@ typedef struct {
 #define XCPTR_TEMPLATE 2u   /* a ScTemplate, likewise */
 #define XCPTR_MACRO    3u   /* a MacroB, in a (syntax-rules . #<cptr>) binding */
 #define XCPTR_DIRECT   4u   /* a direct macro's MacroB, quoted only to be compared (prim_build_direct) */
+#define XCPTR_PATTERN_LAZY  5u   /* an XLazy: a pattern read from a cache, compiled at first use */
+#define XCPTR_TEMPLATE_LAZY 6u   /* an XLazy: a template likewise */
+
+/* A pattern or template read from a .scc cache (expand/persist.c): its
+ * source, compiled the first time a match or build needs it. Most
+ * macros a cached library defines are never expanded in a run whose
+ * program is cached too. */
+typedef struct {
+    void *done;   /* the ScPattern or ScTemplate once compiled; published by CAS */
+    val_t src;
+    val_t lits;   /* a pattern's literals */
+} XLazy;
 
 /* expand.c, for persist.c */
 void        ex_init(void);
@@ -109,6 +121,10 @@ ScopeSet   *ex_top_set(void);
 MacroB     *ex_new_macro(val_t name, ScopeSet *def_set);
 val_t       ex_cptr(void *p, uint32_t kind);
 ScTemplate *ex_template(val_t tmpl);   /* sc_template, pattern variables resolved here */
+/* The compiled pattern or template a quoted pointer holds, compiling an
+ * XLazy one now (a damaged cache's source raises the compiler's error). */
+const ScPattern  *ex_pattern_of(val_t cptr);
+const ScTemplate *ex_template_of(val_t cptr);
 val_t       ex_prim(int i);            /* V_FALSE past the last */
 #define EX_N_PRIMS 6
 

@@ -172,7 +172,7 @@ bool expand_persist_owns(val_t v) {
     case T_STX:       return true;
     case T_CPTR: {
         uint32_t k = as_cptr(v)->hdr.flags;
-        return k >= XCPTR_PATTERN && k <= XCPTR_DIRECT;
+        return k >= XCPTR_PATTERN && k <= XCPTR_TEMPLATE_LAZY;
     }
     case T_PRIMITIVE: return prim_index(v) >= 0;
     case T_SYMBOL:    return v == ex_pv_tag() || v == ex_env_tag();
@@ -257,6 +257,12 @@ static bool write_x(FILE *f, val_t v) {
         }
         case XCPTR_TEMPLATE:
             return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, sc_template_src((const ScTemplate *)c->ptr));
+        case XCPTR_PATTERN_LAZY: {   /* read from a cache and written again: as read */
+            const XLazy *z = (const XLazy *)c->ptr;
+            return scc_io_u8(f, X_PATTERN) && scc_io_const(f, z->src) && scc_io_const(f, z->lits);
+        }
+        case XCPTR_TEMPLATE_LAZY:
+            return scc_io_u8(f, X_TEMPLATE) && scc_io_const(f, ((const XLazy *)c->ptr)->src);
         case XCPTR_MACRO: {
             const MacroB *mb = (const MacroB *)c->ptr;
             if (!mb->m) return false;   /* a procedure: not written */
@@ -469,21 +475,21 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
         val_t src = V_FALSE, lits = V_FALSE;
         if (!scc_in_const(f, &src) || !vis_stx(src)) return false;
         if (!scc_in_const(f, &lits) || !sym_list(lits)) return false;
-        ScPattern *volatile p = NULL;
-        ExnHandler h;
-        SCM_PROTECT(h, p = sc_pattern(src, lits), p = NULL);
-        if (!p) return false;
-        gc_wb_slot(out, ex_cptr((void *)p, XCPTR_PATTERN));
+        XLazy *z = (XLazy *)gc_alloc(sizeof(XLazy));
+        z->done = NULL;
+        z->src = src;
+        z->lits = lits;
+        gc_wb_slot(out, ex_cptr(z, XCPTR_PATTERN_LAZY));
         return true;
     }
     case X_TEMPLATE: {
         val_t src = V_FALSE;
         if (!scc_in_const(f, &src) || !vis_stx(src)) return false;
-        ScTemplate *volatile t = NULL;
-        ExnHandler h;
-        SCM_PROTECT(h, t = ex_template(src), t = NULL);
-        if (!t) return false;
-        gc_wb_slot(out, ex_cptr((void *)t, XCPTR_TEMPLATE));
+        XLazy *z = (XLazy *)gc_alloc(sizeof(XLazy));
+        z->done = NULL;
+        z->src = src;
+        z->lits = V_NIL;
+        gc_wb_slot(out, ex_cptr(z, XCPTR_TEMPLATE_LAZY));
         return true;
     }
     case X_MACRO: {

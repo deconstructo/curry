@@ -2462,19 +2462,45 @@ static val_t to_syntax(val_t x) {
     return mk(x, sset_empty(), 0, NULL, mixed_checked(x, "syntax-case"));
 }
 
+/* An XLazy's compiled form: the first thread to need it compiles it; one
+ * that loses the race uses the winner's (both are the same, from the same
+ * source). The CAS is the store, as in env_scope: its old value is NULL. */
+static void *lazy_done(XLazy *z, bool pattern) {
+    void *d = __atomic_load_n(&z->done, __ATOMIC_ACQUIRE);
+    if (d) return d;
+    void *fresh = pattern ? (void *)sc_pattern(z->src, z->lits)
+                          : (void *)sc_template(z->src, pvar_of, pvar_depth);
+    void *expected = NULL;
+    if (__atomic_compare_exchange_n(&z->done, &expected, fresh, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return fresh;
+    return expected;
+}
+
+const ScPattern *ex_pattern_of(val_t v) {
+    CPtr *c = as_cptr(v);
+    return c->hdr.flags == XCPTR_PATTERN_LAZY ? (const ScPattern *)lazy_done((XLazy *)c->ptr, true)
+                                              : (const ScPattern *)c->ptr;
+}
+const ScTemplate *ex_template_of(val_t v) {
+    CPtr *c = as_cptr(v);
+    return c->hdr.flags == XCPTR_TEMPLATE_LAZY ? (const ScTemplate *)lazy_done((XLazy *)c->ptr, false)
+                                               : (const ScTemplate *)c->ptr;
+}
+
 static val_t prim_match(int ac, val_t *av, void *ud) {
     (void)ac; (void)ud;
-    return sc_match((ScPattern *)as_cptr(av[1])->ptr, to_syntax(av[0]));
+    return sc_match(ex_pattern_of(av[1]), to_syntax(av[0]));
 }
 static val_t prim_build(int ac, val_t *av, void *ud) {
     (void)ud;
-    return sc_build((ScTemplate *)as_cptr(av[0])->ptr, ac - 1, av + 1);
+    return sc_build(ex_template_of(av[0]), ac - 1, av + 1);
 }
 /* (tmpl macro value ...): as syntax only when expand_use runs that macro
  * (not, say, when the old expander calls the procedure). */
 static val_t prim_build_direct(int ac, val_t *av, void *ud) {
     (void)ud;
-    ScTemplate *st = (ScTemplate *)as_cptr(av[0])->ptr;
+    const ScTemplate *st = ex_template_of(av[0]);
     if (g_direct == (MacroB *)as_cptr(av[1])->ptr) return sc_build_stx(st, ac - 2, av + 2);
     return sc_build(st, ac - 2, av + 2);
 }
