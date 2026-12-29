@@ -456,6 +456,9 @@ add_test(NAME scc_dependencies
 add_test(NAME scc_library_cache
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_library_cache.sh
             $<TARGET_FILE:curry>)
+add_test(NAME scc_syntax_cache
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_scc_syntax_cache.sh
+            $<TARGET_FILE:curry>)
 # Gap G1 (flat closures): the box pass keeps only code whose captured,
 # assigned locals are all boxed (#862's programs included). Its second part
 # uses a hook that exists only in Debug builds and is skipped in others.

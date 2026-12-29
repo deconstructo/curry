@@ -677,16 +677,7 @@ static val_t resolve(val_t id) {
 val_t ex_resolve(val_t id) { return resolve(id); }
 
 static bool is_old_macro(val_t b) { return vis_pair(b) && vcar(b) == S_DEFINE_SYNTAX; }
-/* What a (syntax-rules . #<cptr>) binding points to. */
-typedef struct {
-    SrMacro  *m;         /* a syntax-rules macro, or NULL */
-    val_t     proc;      /* else a transformer procedure (2c) */
-    ScopeSet *def_set;   /* the scopes of the name where it was defined: plain data in the output gets them */
-    bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
-    val_t     name;
-    val_t     out;       /* proc's expression, expanded (for the compiler); V_FALSE if none */
-    val_t     outname;   /* a local one's name for the compiler (local_macro_name); V_FALSE until made */
-} MacroB;
+/* MacroB, what a (syntax-rules . #<cptr>) binding points to: internal.h. */
 
 static bool is_sr_raw(val_t b) { return vis_pair(b) && vcar(b) == S_SYNTAX_RULES; }
 static MacroB *mb_of(val_t b) { return (MacroB *)as_cptr(vcdr(b))->ptr; }
@@ -865,11 +856,10 @@ static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     return mb;
 }
 
+static val_t cptr_of(void *p, uint32_t kind);
+
 static val_t macro_binding(MacroB *mb) {
-    CPtr *c = CURRY_NEW(CPtr);
-    c->hdr.type = T_CPTR; c->hdr.flags = 0;
-    c->ptr = mb;
-    return scm_cons(S_SYNTAX_RULES, vptr(c));
+    return scm_cons(S_SYNTAX_RULES, cptr_of(mb, XCPTR_MACRO));
 }
 
 /* The binding the macro spec defines, for id. */
@@ -2155,9 +2145,10 @@ static val_t expand_body(val_t forms) {
  * unit holding them is not written to the .scc cache (until 2d writes
  * syntax). with-syntax and quasisyntax are built on the same clause. */
 
-static val_t cptr_of(void *p) {
+/* kind (XCPTR_*, internal.h): what the .scc cache writes it as */
+static val_t cptr_of(void *p, uint32_t kind) {
     CPtr *c = CURRY_NEW(CPtr);
-    c->hdr.type = T_CPTR; c->hdr.flags = 0;
+    c->hdr.type = T_CPTR; c->hdr.flags = kind;
     c->ptr = p;
     return vptr(c);
 }
@@ -2205,7 +2196,7 @@ static val_t sc_clause(val_t x, const ScPattern *p, val_t us, val_t fender_out, 
     if (fender_out != V_VOID)
         run = list4(S_IF, list3(S_APPLY, list3(S_LAMBDA, us, fender_out), m), run, call_next);
     val_t test = list4(S_IF, m, run, call_next);
-    val_t match = list3(quoted(g_p_match), x, quoted(cptr_of((void *)p)));
+    val_t match = list3(quoted(g_p_match), x, quoted(cptr_of((void *)p, XCPTR_PATTERN)));
     return let1(next, list3(S_LAMBDA, V_NIL, next_out), let1(m, match, test, src), src);
 }
 
@@ -2223,8 +2214,8 @@ static val_t expand_template_for(val_t t, MacroB *direct) {
     for (uint32_t i = sc_template_nvars(st); i-- > 0; )
         args = scm_cons(pvar_local(sc_template_bind(st, i)), args);
     if (direct) return scm_cons(quoted(g_p_build_direct),
-                                scm_cons(quoted(cptr_of(st)), scm_cons(quoted(cptr_of(direct)), args)));
-    return scm_cons(quoted(g_p_build), scm_cons(quoted(cptr_of(st)), args));
+                                scm_cons(quoted(cptr_of(st, XCPTR_TEMPLATE)), scm_cons(quoted(cptr_of(direct, XCPTR_DIRECT)), args)));
+    return scm_cons(quoted(g_p_build), scm_cons(quoted(cptr_of(st, XCPTR_TEMPLATE)), args));
 }
 static val_t expand_template(val_t t) { return expand_template_for(t, NULL); }
 
@@ -2265,7 +2256,7 @@ static val_t expand_syntax_case(val_t v, val_t items) {
         val_t bt = V_NIL, bi = direct && kind_of(body) == K_SYNTAX ? stx_list(body, &bt) : V_NIL;
         val_t body_out = vis_nil(bt) && list_len(bi) == 2 ? expand_template_for(nth(bi, 1), direct)
                                                           : expand_expr(body);
-        done = scm_cons(list4(cptr_of(pat), us, fender_out, scm_cons(body_out, V_NIL)), done);
+        done = scm_cons(list4(cptr_of(pat, 0), us, fender_out, scm_cons(body_out, V_NIL)), done);
     }
     val_t chain = list2(quoted(g_p_nomatch), x);
     for (; vis_pair(done); done = vcdr(done)) {
@@ -3633,4 +3624,30 @@ val_t expand_macroexpand_1(val_t form, bool *expanded) {
     if (raised) scm_raise_val(h.exn);
     *expanded = true;
     return out;
+}
+
+/* ---- For the .scc cache (persist.c) ---- */
+
+void      ex_init(void)                       { pthread_once(&g_once, init_core); }
+val_t     ex_pv_tag(void)                     { return g_pv_tag; }
+val_t     ex_env_tag(void)                    { return g_env_tag; }
+int       ex_core_count(void)                 { return N_CORE; }
+Scope    *ex_env_scope(val_t env)             { return env_scope(env); }
+ScopeSet *ex_top_set(void)                    { return g_top_set; }
+MacroB   *ex_new_macro(val_t name, ScopeSet *s) { return new_macro(name, s); }
+val_t     ex_cptr(void *p, uint32_t kind)     { return cptr_of(p, kind); }
+ScTemplate *ex_template(val_t t)              { return sc_template(t, pvar_of, pvar_depth); }
+
+/* The procedures syntax-case output quotes, by a number that the .scc
+ * cache writes: the order is part of its format. */
+val_t ex_prim(int i) {
+    switch (i) {
+    case 0: return g_p_match;
+    case 1: return g_p_build;
+    case 2: return g_p_build_direct;
+    case 3: return g_p_nomatch;
+    case 4: return g_p_list;
+    case 5: return g_p_wsfail;
+    default: return V_FALSE;
+    }
 }

@@ -75,6 +75,7 @@ struct SrMacro {
     val_t    name;
     uint32_t nrules;
     Rule    *rule;
+    val_t    spec;   /* the (syntax-rules ...) it was parsed from: the .scc cache keeps it */
 };
 
 /* ---- Shared helpers ------------------------------------------------------ */
@@ -620,6 +621,7 @@ SrMacro *sr_parse(val_t spec, val_t name) {
 
     SrMacro *m = CURRY_NEW(SrMacro);
     m->name = name;
+    m->spec = spec;
     m->nrules = list_len(rest);
     m->rule = (Rule *)gc_alloc((m->nrules ? m->nrules : 1) * sizeof(Rule));
     memset(m->rule, 0, (m->nrules ? m->nrules : 1) * sizeof(Rule));
@@ -654,6 +656,7 @@ struct ScPattern {
     uint32_t nvars;
     val_t   *ids;
     uint8_t *depth;
+    val_t    src, lits;   /* what it was compiled from: the .scc cache keeps them */
 };
 
 ScPattern *sc_pattern(val_t pat, val_t lits) {
@@ -661,6 +664,8 @@ ScPattern *sc_pattern(val_t pat, val_t lits) {
     PCtx pc = { S_REST, lits, V_NIL, V_NIL, 0, false };
     if (memq_(lits, S_REST)) pc.ell = V_FALSE;
     ScPattern *p = CURRY_NEW(ScPattern);
+    p->src = pat;
+    p->lits = lits;
     p->pat = pcomp(&pc, pat, 0);
     if (pc.bad) return NULL;
     p->nvars = pc.nvars;
@@ -676,6 +681,8 @@ ScPattern *sc_pattern(val_t pat, val_t lits) {
 }
 
 uint32_t sc_pattern_nvars(const ScPattern *p) { return p->nvars; }
+val_t    sc_pattern_src(const ScPattern *p, val_t *lits) { *lits = p->lits; return p->src; }
+val_t    sr_macro_spec(const SrMacro *m, val_t *name) { *name = m->name; return m->spec; }
 val_t    sc_pattern_id(const ScPattern *p, uint32_t i) { return p->ids[i]; }
 uint32_t sc_pattern_depth(const ScPattern *p, uint32_t i) { return p->depth[i]; }
 
@@ -690,6 +697,7 @@ val_t sc_match(const ScPattern *p, val_t input) {
 }
 
 struct ScTemplate {
+    val_t    src;      /* what it was compiled from: the .scc cache keeps it */
     TNode   *t;
     Rule     r;        /* nvars, depth, ids (for errors) */
     val_t   *binds;    /* per variable: its pattern variable's binding */
@@ -744,6 +752,7 @@ ScTemplate *sc_template(val_t tmpl, val_t (*pvar)(val_t id), uint32_t (*depth_of
     uint32_t n = 0;
     sc_scan(tmpl, pvar, &acc, &n);
     ScTemplate *st = CURRY_NEW(ScTemplate);
+    st->src = tmpl;
     st->binds = (val_t *)gc_alloc((n ? n : 1) * sizeof(val_t));
     st->r.nvars = n;
     st->r.depth = (uint8_t *)gc_alloc_atomic(n ? n : 1);
@@ -773,6 +782,7 @@ static void sc_prune(TNode *n) {
 }
 
 uint32_t sc_template_nvars(const ScTemplate *t) { return t->r.nvars; }
+val_t    sc_template_src(const ScTemplate *t) { return t->src; }
 val_t    sc_template_bind(const ScTemplate *t, uint32_t i) { return t->binds[i]; }
 val_t    sc_template_const(const ScTemplate *t) { return t->t->k == T_CONST ? t->t->stx : V_VOID; }
 

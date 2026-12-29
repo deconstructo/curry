@@ -47,6 +47,7 @@ SrMacro *sr_parse(val_t spec, val_t name);
  * introduction scope already added): the template of the first rule that
  * matches, before the introduction scope is flipped. Raises if none does. */
 val_t    sr_apply(SrMacro *m, val_t use);
+val_t    sr_macro_spec(const SrMacro *m, val_t *name);   /* what sr_parse was given */
 
 /* ---- syntax-case (rules.c, piece 2c) ---- */
 
@@ -60,6 +61,7 @@ uint32_t   sc_pattern_depth(const ScPattern *p, uint32_t i);   /* its ellipses *
 /* The values of the variables in order, as a list, or V_FALSE. input: a
  * syntax object. */
 val_t      sc_match(const ScPattern *p, val_t input);
+val_t      sc_pattern_src(const ScPattern *p, val_t *lits);   /* what sc_pattern was given */
 
 /* A (syntax template): pvar gives the pattern variable binding an
  * identifier resolves to, or V_FALSE; depth_of a binding's ellipses. NULL
@@ -73,9 +75,41 @@ val_t       sc_template_const(const ScTemplate *t);
 /* The syntax object the template builds from the variables' values. */
 val_t       sc_build(const ScTemplate *t, int nvals, const val_t *vals);
 val_t       sc_build_stx(const ScTemplate *t, int nvals, const val_t *vals);   /* the same, as syntax */
+val_t       sc_template_src(const ScTemplate *t);   /* what sc_template was given */
 
 /* Two bindings are the same (free-identifier=? of the identifiers that
  * resolve to them). */
 bool     ex_same_binding(val_t a, val_t b);
+
+/* What a (syntax-rules . #<cptr>) binding points to (expand.c). */
+typedef struct {
+    SrMacro  *m;         /* a syntax-rules macro, or NULL */
+    val_t     proc;      /* else a transformer procedure (2c) */
+    ScopeSet *def_set;   /* the scopes of the name where it was defined: plain data in the output gets them */
+    bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
+    val_t     name;
+    val_t     out;       /* proc's expression, expanded (for the compiler); V_FALSE if none */
+    val_t     outname;   /* a local one's name for the compiler (local_macro_name); V_FALSE until made */
+} MacroB;
+
+/* CPtr.hdr.flags of the expander's pointers: what each is, for the .scc
+ * cache (persist.c). 0: one the cache does not write. */
+#define XCPTR_PATTERN  1u   /* a ScPattern, quoted into syntax-case output */
+#define XCPTR_TEMPLATE 2u   /* a ScTemplate, likewise */
+#define XCPTR_MACRO    3u   /* a MacroB, in a (syntax-rules . #<cptr>) binding */
+#define XCPTR_DIRECT   4u   /* a direct macro's MacroB, quoted only to be compared (prim_build_direct) */
+
+/* expand.c, for persist.c */
+void        ex_init(void);
+val_t       ex_pv_tag(void);
+val_t       ex_env_tag(void);
+int         ex_core_count(void);
+Scope      *ex_env_scope(val_t env);
+ScopeSet   *ex_top_set(void);
+MacroB     *ex_new_macro(val_t name, ScopeSet *def_set);
+val_t       ex_cptr(void *p, uint32_t kind);
+ScTemplate *ex_template(val_t tmpl);   /* sc_template, pattern variables resolved here */
+val_t       ex_prim(int i);            /* V_FALSE past the last */
+#define EX_N_PRIMS 6
 
 #endif /* CURRY_EXPAND_INTERNAL_H */
