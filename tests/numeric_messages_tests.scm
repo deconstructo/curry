@@ -58,6 +58,9 @@
 (check "#938: a quaternion and a symbol"
        (message (lambda () (+ (make-quaternion 1 2 3 4) 'a)))
        "not a number: a value of type symbol")
+(check "#938: a quaternion where a real number is required"
+       (message (lambda () (expt 2 (make-quaternion 1 2 3 4))))
+       "a real number is required, got a value of type quaternion")
 (check "#938: an exact integer operation" (message (lambda () (gcd 'a 2)))
        "exact integer required, got a value of type symbol")
 ;; the message keeps the preamble of its kind (src/akkadian.h: "not a number")

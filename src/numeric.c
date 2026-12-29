@@ -446,6 +446,9 @@ double num_to_double(val_t v) {
     }
     if (vis_surreal(v))  return sur_to_double(v);
     if (vis_mpfr(v))     return mpfr_to_double(v);
+    if (vis_number(v))   /* a quaternion, an octonion: a number, but not a real one */
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                       "a real number is required, got a value of type %s", num_type_name(v));
     scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
                    "not a number: a value of type %s", num_type_name(v));
 }
@@ -1918,6 +1921,17 @@ static _Complex double catan_via_catanh(_Complex double z) {
     _Complex double w = catanh(CMPLX(-cimag(z), creal(z)));
     return CMPLX(cimag(w), -creal(w));
 }
+/* Negative, or -0.0: the side a zero takes for the sign of a result's zero part. */
+static bool num_negative_or_minus_zero(val_t v) {
+    return vis_flonum(v) ? signbit(vfloat(v)) != 0 : num_is_negative(v);
+}
+/* complex_inverse gives an underflowed or zero part as +0.0: give it the sign
+ * of y, the sign C99 gives the imaginary part of atan and asinh. */
+static val_t zero_with_sign_of(val_t part, val_t y) {
+    if (vis_flonum(part) && vfloat(part) == 0.0)
+        return num_make_float(num_negative_or_minus_zero(y) ? -0.0 : 0.0);
+    return part;
+}
 static val_t complex_fn_libm(val_t v, _Complex double (*f)(_Complex double)) {
     val_t re = as_cpx(v)->real;
     double y = num_to_double(as_cpx(v)->imag);
@@ -2472,10 +2486,7 @@ val_t num_atan(val_t v) {
             }
             val_t w = complex_inverse(num_make_complex(num_neg(im), re), CI_ATANH);
             /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
-            val_t wi = num_neg(num_real_part(w));
-            if (vis_flonum(wi) && vfloat(wi) == 0.0)
-                wi = num_make_float(num_is_negative(im) ? -0.0 : 0.0);
-            return num_make_complex(num_imag_part(w), wi);
+            return num_make_complex(num_imag_part(w), zero_with_sign_of(num_neg(num_real_part(w)), im));
         }
         /* Other parts (MPFR within a double's range, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
          * which puts an exact zero real part on the side of the cut that the sign
@@ -2709,7 +2720,7 @@ val_t num_asinh(val_t v) {
                 return num_make_complex(num_make_float(copysign(L, x0)), num_make_float(sy * M_PI / 2));
             }
             val_t w = complex_inverse(num_make_complex(im, num_neg(re)), CI_ASIN);
-            return num_make_complex(num_neg(num_imag_part(w)), num_real_part(w));
+            return num_make_complex(num_neg(num_imag_part(w)), zero_with_sign_of(num_real_part(w), im));
         }
         /* asinh(z) = ln(z + sqrt(z^2 + 1)) */
         return num_log(num_add(v, num_sqrt(num_add(num_mul(v, v), vfix(1)))));

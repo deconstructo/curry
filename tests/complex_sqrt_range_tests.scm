@@ -222,6 +222,10 @@
 (check-rel "#895: (asinh -0.0+10^400 i)" (real-part (asinh (make-rectangular -0.0 B))) -921.7271843781781)
 (check-rel "#895: (asinh 0.0-10^400 i)" (real-part (asinh (make-rectangular 0.0 (- B)))) 921.7271843781781)
 (check-rel "#895: (asinh 0.0-10^400 i), imaginary" (imag-part (asinh (make-rectangular 0.0 (- B)))) (- pi/2))
+(check "#895: (atan 10^400-0.0i): a -0.0 imaginary part keeps its sign"
+       (sgn (imag-part (atan (make-rectangular B -0.0)))) -1)
+(check "#895: (asinh 10^400-0.0i)" (sgn (imag-part (asinh (make-rectangular B -0.0)))) -1)
+(check "#895: (asinh -10^400+0.0i)" (sgn (imag-part (asinh (make-rectangular (- B) 0.0)))) 1)
 (check "#895: exact +i is still an error"
        (guard (e (#t (error-object-code e))) (atan (make-rectangular 0 1))) 'division-by-zero)
 (check "#895: inexact +i is the pole" (imag-part (atan (make-rectangular 0.0 1.0))) +inf.0)
