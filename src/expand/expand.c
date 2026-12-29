@@ -1046,6 +1046,16 @@ static val_t transformer_out(val_t id, val_t spec) {
     }
     /* syntax-rules: the macro parsed here, which the compiler stores as it is */
     if (is_sr_raw(b) && mb_of(b)->m && !is_id(spec)) return quoted(cptr_of(mb_of(b), XCPTR_MACRO));
+    if (is_id(spec)) {   /* an alias: the macro, as the compiler can find it */
+        val_t ab = macro_alias(spec);
+        if (ab != V_FALSE) {
+            MacroB *amb = mb_of(ab);
+            if (amb->m) return quoted(cptr_of(amb, XCPTR_MACRO));
+            val_t ln = local_macro_of(ab);   /* a local procedural one: its name there */
+            if (ln != V_FALSE) return ln;
+            if (vis_symbol(amb->name)) return amb->name;   /* a top-level one: its own name */
+        }
+    }
     return strip_transformer(spec);   /* an alias, or an old-expander macro */
 }
 

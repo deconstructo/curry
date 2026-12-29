@@ -356,6 +356,23 @@
                (interaction-environment)))
        'raised)
 
+;; Aliases of aliases, local and top-level, rules and procedural (piece 5
+;; re-review: the new expander gave "unbound variable: foo").
+(define-syntax alias-mw (syntax-rules () ((_ c e) (if c (list 'mw e) #f))))
+(define-syntax alias-gp (lambda (x) (syntax-case x () ((_ e) #'(list 'gp e)))))
+(check "let-syntax alias of a let-syntax alias"
+       (let-syntax ((foo alias-mw)) (let-syntax ((g foo)) (g #t 3))) '(mw 3))
+(check "letrec-syntax alias of an alias"
+       (letrec-syntax ((x alias-mw) (y x)) (y #t 6)) '(mw 6))
+(define (alias-body-rules) (define-syntax a alias-mw) (define-syntax b a) (b #t 5))
+(check "body alias of an alias (syntax-rules)" (alias-body-rules) '(mw 5))
+(check "let-syntax alias of a local procedural macro"
+       (let-syntax ((p (lambda (x) (syntax-case x () ((_ e) #'(list 'p e))))))
+         (let-syntax ((q p)) (q 1)))
+       '(p 1))
+(define (alias-body-proc) (define-syntax a alias-gp) (define-syntax b a) (b 3))
+(check "body alias of an alias (procedural)" (alias-body-proc) '(gp 3))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")
 (newline)
