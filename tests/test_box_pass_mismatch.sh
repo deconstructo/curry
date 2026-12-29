@@ -7,10 +7,12 @@
 # Before, a second pass that bound other locals kept unboxed code or boxed
 # the wrong locals without a word.
 #
-# Part 1 runs in every build: a macro used before its define-syntax in the
-# same top-level begin makes the second pass compile a different program
-# (#862, still open: which meaning is right is that issue's question). The
-# boxes must still land on the captured, assigned variable.
+# Part 1 runs in every build: under the old expander, a macro used before
+# its define-syntax in the same top-level begin makes the second pass
+# compile a different program (#862). The boxes must still land on the
+# captured, assigned variable. Under the new expander (CURRY_EXPANDER=new)
+# the forms are expanded in order, so such a use is a variable in both
+# passes: there m is defined before the begin, and (e) checks #862 itself.
 # Part 2 needs a hook that exists only in Debug builds,
 # CURRY_DEBUG_BOX_MISMATCH, which makes no pass agree, to reach the error;
 # it is skipped in other builds.
@@ -28,6 +30,12 @@ bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
 MSG="compile: internal error: the compiler could not decide which variables of this form need a box"
 
+# Under the new expander, m is defined first: the line is put before file $1.
+new_first() {
+    [ "$CURRY_EXPANDER" = new ] || return 0
+    { printf '%s\n' "$2"; cat "$1"; } > "$1.t" && mv "$1.t" "$1"
+}
+
 # -- Part 1: #862, in every build ------------------------------------------
 # Pass 1 registers m; pass 2 then expands the uses of m that come before it.
 # (a) pass 2 binds more boxable locals than pass 1
@@ -37,6 +45,7 @@ cat > "$dir/count.scm" <<'EOF'
   (define-syntax m (syntax-rules () ((_ x) (let ((y x)) (list y y))))))
 (display ((f)))
 EOF
+new_first "$dir/count.scm" '(define-syntax m (syntax-rules () ((_ x) (let ((y x)) (list y y)))))'
 out="$("$CURRY" --clear-cache "$dir/count.scm" 2>&1)"
 [ "$out" = "(1 1)" ] && ok "#862 (a): more locals in pass 2: compiles, set! seen" \
                      || bad "#862 (a): more locals in pass 2: compiles, set! seen (got: $out)"
@@ -54,6 +63,7 @@ cat > "$dir/order.scm" <<'EOF'
 (newline)
 (display (disassemble c))
 EOF
+new_first "$dir/order.scm" "(define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y))))"
 out="$("$CURRY" --clear-cache "$dir/order.scm" 2>&1)"
 case "$out" in
     "(2 3)"*) ok "#862 (b): other locals in pass 2: the counter counts" ;;
@@ -79,6 +89,7 @@ cat > "$dir/replay.scm" <<'EOF'
       ((_ a b) (list 'm a b)))))
 (display ((f)))
 EOF
+new_first "$dir/replay.scm" "(define-syntax m (syntax-rules () ((_ x) (let-syntax ((k (syntax-rules () ((_ y z) (list 'k y z))))) (k x 'extra))) ((_ a b) (list 'm a b))))"
 out="$("$CURRY" --clear-cache "$dir/replay.scm" 2>&1)"
 case "$out" in   # (k... and not (k ...: the quoted k may be renamed (#863)
     "(k"*" 1 extra)") ok "#864: a later pass does not give k the transformer of m" ;;
@@ -101,6 +112,32 @@ EOF
 out="$("$CURRY" --clear-cache "$dir/once.scm" 2>&1)"
 [ "$out" = "(1 1)" ] && ok "a source transformer runs once after a generated one" \
                      || bad "a source transformer runs once after a generated one (got: $out)"
+
+# (e) #862 under the new expander: a use before the define-syntax in the
+# same top-level begin is a variable, whether or not a second pass runs
+# (the issue's b.scm and c.scm agree).
+if [ "$CURRY_EXPANDER" = new ]; then
+    cat > "$dir/b862.scm" <<'EOF'
+(begin
+  (define (f)
+    (list (m (let ((z 0)) z))
+          (let ((n 0)) (lambda () (set! n (+ n 1)) n))
+          (m 5)))
+  (define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y)))))
+(display (guard (e (#t 'not-a-macro-here)) (car (f))))
+EOF
+    cat > "$dir/c862.scm" <<'EOF'
+(begin
+  (define (f) (list (m (let ((z 0)) z)) (m 5)))
+  (define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y)))))
+(display (guard (e (#t 'not-a-macro-here)) (car (f))))
+EOF
+    b="$("$CURRY" --clear-cache "$dir/b862.scm" 2>&1)"
+    c="$("$CURRY" --clear-cache "$dir/c862.scm" 2>&1)"
+    [ "$b" = not-a-macro-here ] && [ "$c" = not-a-macro-here ] \
+        && ok "#862: a use before the define-syntax is a variable, with or without a second pass" \
+        || bad "#862: a use before the define-syntax is a variable (got: $b / $c)"
+fi
 
 # -- Part 2: the Debug hook ------------------------------------------------
 if [ "$2" != "Debug" ]; then

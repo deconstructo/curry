@@ -567,8 +567,10 @@ static bool rule_comp(Rule *r, val_t rs, val_t ell, val_t lits) {
     if (vis_pair(as_stx(pat)->datum)) {
         val_t pt, pi = ex_stx_list(pat, &pt);   /* the keyword is ignored */
         r->pat = pseq(&pc, P_LIST, vcdr(pi), pt, 0);
+    } else if (vis_vector(as_stx(pat)->datum)) {
+        r->pat = NULL;   /* a vector never matches a use, which is a list */
     } else {
-        r->pat = NULL;   /* a pattern that is not a list never matches */
+        scm_raise(V_FALSE, "syntax-rules: pattern must be a list or vector");
     }
     if (pc.bad) return false;
     r->nvars = pc.nvars;
@@ -599,6 +601,7 @@ SrMacro *sr_parse(val_t spec, val_t name) {
     if (hs != S_SYNTAX_RULES && lang_translate(hs) != S_SYNTAX_RULES) return NULL;
     val_t hb = ex_resolve(head);   /* syntax-rules itself, not a local of that name */
     if (!vis_symbol(hb) || !sym_is_interned(hb)) return NULL;
+    if (compiler_name_is_value(hb)) return NULL;   /* nor a program's own procedure */
     /* A pattern or template with a cycle in it never ends (#776). */
     compiler_check_finite_datum(ex_strip(spec), "syntax-rules");
 

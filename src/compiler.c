@@ -457,7 +457,7 @@ static bool list_memq(val_t list, val_t x) {
  * Callers that only use the boolean result for analysis get the marking
  * too -- harmless, since a true result there means the same head will be
  * classified for real compilation of the same body. */
-bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
+static bool macro_named(Compiler *c, val_t name, val_t *out_transformer) {
     if (!vis_symbol(name)) return false;
     if (c->prescan_vars != V_NIL && list_memq(c->prescan_vars, name))
         return false;
@@ -495,6 +495,16 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
+/* Under the new expander every macro use is expanded before the compiler
+ * sees the form, so a head is never a macro here: a name the expander left
+ * as it is (a macro defined later in a top-level begin, #862; a program's
+ * macro a library or an (environment ...) does not import, #782, #1038)
+ * is a variable. */
+bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
+    if (expand_enabled()) return false;
+    return macro_named(c, name, out_transformer);
+}
+
 /* What a define-syntax, let-syntax or letrec-syntax transformer expression
  * xfm means here. A name that a macro binds (a local one, or one in the
  * library or global environment) is that macro: an alias (#1017). The
@@ -503,7 +513,8 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
  * at all. */
 val_t transformer_value(Compiler *c, val_t xfm) {
     val_t t;
-    if (vis_symbol(xfm) && resolve_macro(c, xfm, &t)) return t;
+    if (xfm == V_FALSE) return V_FALSE;   /* the new expander's local alias: nothing to run */
+    if (vis_symbol(xfm) && macro_named(c, xfm, &t)) return t;   /* an alias */
     t = compile_time_eval(xfm);
     /* A name resolve_macro did not take, whose global value is a macro: a
      * local variable hides that macro here. Evaluated without the locals,
@@ -524,6 +535,17 @@ bool compiler_global_macro_p(val_t name) {
     }
     val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
     return slot && vis_syntax(env_slot_load(slot));
+}
+
+/* Is name bound to a value, not a macro, where the current form is
+ * compiled (a program's own procedure named syntax-rules, say)? */
+bool compiler_name_is_value(val_t name) {
+    if (g_compile_target_env != V_VOID) {
+        val_t *slot = env_lookup_slot(g_compile_target_env, name);
+        if (slot) return !vis_syntax(env_slot_load(slot));
+    }
+    val_t *slot = env_lookup_slot(GLOBAL_ENV, name);
+    return slot && !vis_syntax(env_slot_load(slot));
 }
 
 /* ---- Top-level definitions that hide a form (#557) ----

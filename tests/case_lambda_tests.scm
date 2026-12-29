@@ -84,6 +84,12 @@
 
 ;;; Summary
 
+;; An alias to the imported case-lambda macro (piece 5 review).
+(define-syntax cl-alias case-lambda)
+(check "define-syntax alias to case-lambda" ((cl-alias ((x) (list 'a x))) 1) '(a 1))
+(check "let-syntax alias to case-lambda"
+       (let-syntax ((my-cl case-lambda)) ((my-cl ((x) (list 'b x))) 2)) '(b 2))
+
 (newline)
 (display pass) (display " passed, ")
 (display fail) (display " failed")

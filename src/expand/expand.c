@@ -267,6 +267,15 @@ static Scope *binder_scope(void) {
 }
 static CURRY_THREAD_LOCAL uint64_t g_prune_lo;
 
+/* Whether set holds a scope of a local binding form: an identifier in a
+ * body, not at the top level. */
+static bool has_binder_scope(const ScopeSet *set) {
+    for (const ScopeSet *p = set; p && p->n; p = p->rest)
+        if (p->sc->binder) return true;
+    return false;
+}
+
+
 /* A syntax object is "mixed" (STX_MIXED) when its datum holds syntax
  * objects the expander put there; a datum as read holds none. Only a mixed
  * object needs pending scope changes (they are for the syntax objects
@@ -692,7 +701,9 @@ static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
  * over (#557) is that name. Its Akkadian name is still the form (P1). */
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
-    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return id_sym(id);   /* #557 */
+    /* #557: what the environment holds under that name, a macro (an import
+     * of (scheme case-lambda), say) or a variable */
+    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return env_binding(id);
     return b;
 }
 
@@ -791,10 +802,16 @@ static CURRY_THREAD_LOCAL unsigned g_same_n;
 /* The macro expand_use is running the procedure of, directly. */
 static CURRY_THREAD_LOCAL MacroB *g_direct;
 
+/* The macro a (syntax-rules ...) expression's value is (expand_rules_expr), or
+ * NULL. */
+static MacroB *rules_of(val_t v) {
+    return vis_cptr(v) && as_cptr(v)->hdr.flags == XCPTR_MACRO ? (MacroB *)as_cptr(v)->ptr : NULL;
+}
+
 /* What spec, a transformer that is not syntax-rules, evaluates to, now
  * (implicit phasing, E3), into mb->proc; an error it raises is raised now,
- * as the compiler does. False if it is not a procedure: the old
- * expander's then. */
+ * as the compiler does; so is a value that is neither a procedure nor a
+ * syntax-rules macro. */
 static bool eval_transformer(MacroB *mb, val_t spec) {
     uint64_t lo = g_prune_lo;
     g_prune_lo = scope_next_id();
@@ -809,7 +826,17 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     val_t val = compile_time_eval(out);
-    if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val))) return false;
+    MacroB *rules = rules_of(val);
+    if (rules) {   /* (begin (side-effect) (syntax-rules ...)), say */
+        mb->m = rules->m;
+        mb->direct = false;
+        mb->out = out;
+        return true;
+    }
+    /* nothing else takes a transformer: an error at the definition, not
+     * at the first use, and the expression is not evaluated again */
+    if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val)))
+        scm_raise(V_FALSE, "define-syntax: the transformer is not a procedure");
     mb->proc = val;
     mb->out = out;
     return true;
@@ -818,31 +845,10 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
 /* spec names a macro: the binding it has. */
 static val_t macro_alias(val_t spec) {
     if (!is_id(spec)) return V_FALSE;
-    val_t b = resolve(spec);
+    val_t b = resolve_head(spec);   /* a form's name a macro took over: that macro */
     return is_sr_raw(b) ? b : V_FALSE;
 }
 
-/* A transformer with syntax-rules in it that sr_parse did not take, such
- * as (begin (side-effect) (syntax-rules ...)): the old expander's, which
- * evaluates it where its template can see the enclosing locals. */
-static bool mentions_rules(val_t x, val_t seen) {
-    check_c_stack_depth("expand");
-    for (;;) {
-        if (vis_symbol(x)) return x == S_SYNTAX_RULES || lang_translate(x) == S_SYNTAX_RULES;
-        if (vis_vector(x)) {
-            Vector *vec = as_vec(x);
-            for (uint32_t i = 0; i < vec->len; i++) if (mentions_rules(vec->data[i], seen)) return true;
-            return false;
-        }
-        if (!vis_pair(x) || hash_has(seen, x)) return false;
-        hash_set(seen, x, V_TRUE);
-        if (mentions_rules(vcar(x), seen)) return true;
-        x = vcdr(x);
-    }
-}
-static bool is_rules_form(val_t spec) {
-    return mentions_rules(strip(spec), hash_make(SET_CMP_EQ));
-}
 
 static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     MacroB *mb = CURRY_NEW(MacroB);
@@ -869,7 +875,7 @@ static val_t macro_of_spec(val_t id, val_t spec) {
     if (b != V_FALSE) return b;
     MacroB *mb = new_macro(id_sym(id), as_stx(id)->scopes);
     mb->m = sr_parse(spec, id_sym(id));
-    if (mb->m || (!is_rules_form(spec) && eval_transformer(mb, spec))) return macro_binding(mb);
+    if (mb->m || eval_transformer(mb, spec)) return macro_binding(mb);
     return scm_cons(S_DEFINE_SYNTAX, id_sym(id));   /* an old-expander macro */
 }
 
@@ -981,6 +987,7 @@ static XProc *tagged_of(val_t t) {
  * file's environments, CTAG_ENV in scc.c.) */
 static val_t prim_xt(int ac, val_t *av, void *ud) {
     (void)ud;
+    if (rules_of(av[0])) return av[0];   /* (syntax-rules ...) */
     if (!(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0])))
         scm_raise(V_FALSE, "define-syntax: the transformer is not a procedure");
     val_t env = ac > 2 ? av[2] : GLOBAL_ENV;
@@ -1018,17 +1025,43 @@ static val_t local_macro_name(val_t id) {
     return is_sr_raw(b) ? macro_outname(mb_of(b)) : id_sym(id);
 }
 
+/* The value of the transformer this expander evaluated for mb: the macro
+ * itself for syntax-rules, else its procedure, tagged. */
+static val_t evaluated_transformer(MacroB *mb) {
+    return mb->m ? cptr_of(mb, XCPTR_MACRO) : tagged_proc(mb->proc, target_env(), mb->direct);
+}
+
 static val_t transformer_out(val_t id, val_t spec) {
-    val_t b = is_id(id) ? resolve(id) : V_FALSE;
-    if (is_sr_raw(b) && !mb_of(b)->m && mb_of(b)->out != V_FALSE && !is_id(spec)) {
+    val_t b = is_id(id) ? resolve_head(id) : V_FALSE;   /* a hidden form's name: its macro (#557) */
+    /* a keyword that a definition cannot take over (the keyword wins, so
+     * nothing bound the macro): the compiler still defines it */
+    if (vis_fixnum(b) && !is_id(spec)) b = macro_of_spec(id, spec);
+    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !is_id(spec)) {   /* evaluated here */
         MacroB *mb = mb_of(b);
         val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
                         quoted(mb->direct ? V_TRUE : V_FALSE));
         if (target_env() != GLOBAL_ENV) d = scm_append(d, scm_cons(quoted(target_env()), V_NIL));
-        pre_record(d, tagged_proc(mb->proc, target_env(), mb->direct));   /* not evaluated twice */
+        pre_record(d, evaluated_transformer(mb));   /* not evaluated twice */
         return d;
     }
-    return strip_transformer(spec);   /* syntax-rules, an alias, or an old-expander macro */
+    /* syntax-rules: the macro parsed here, which the compiler stores as it is */
+    if (is_sr_raw(b) && mb_of(b)->m && !is_id(spec)) return quoted(cptr_of(mb_of(b), XCPTR_MACRO));
+    /* An alias. The compiler expands no macro under this expander, so for a
+     * local one (let-syntax, letrec-syntax, a body) it only stores what it
+     * gets: the parsed macro, or for a procedural one #f, as an alias's
+     * name may mean nothing to it (one alias of another shares its macro's
+     * binding, and so its output name; an import may rename the macro). A
+     * top-level one is defined in the environment, by the macro or, for a
+     * procedural one, by its name as written, which is bound there. */
+    if (is_id(spec)) {
+        val_t ab = macro_alias(spec);
+        if (ab != V_FALSE) {
+            MacroB *amb = mb_of(ab);
+            if (amb->m) return quoted(cptr_of(amb, XCPTR_MACRO));
+            if (is_id(id) && has_binder_scope(as_stx(id)->scopes)) return V_FALSE;
+        }
+    }
+    return strip_transformer(spec);   /* an alias, or an old-expander macro */
 }
 
 /* The transformer to put in the Syntax this expander defines at the top
@@ -1037,12 +1070,9 @@ static val_t transformer_out(val_t id, val_t spec) {
 static val_t top_transformer(val_t b, val_t spec) {
     if (!is_sr_raw(b)) return V_FALSE;
     MacroB *mb = mb_of(b);
-    if (!mb->m) return tagged_proc(mb->proc, target_env(), mb->direct);
-    val_t d = strip(spec), r = V_FALSE;
-    ExnHandler h;
-    bool raised = false;
-    SCM_PROTECT(h, r = compile_time_eval(d), raised = true);   /* (syntax-rules ...): pure */
-    return raised ? V_FALSE : r;
+    if (mb->out != V_FALSE) return evaluated_transformer(mb);
+    (void)spec;
+    return cptr_of(mb, XCPTR_MACRO);
 }
 
 /* The binding of a macro an environment holds (syn, under the name sym),
@@ -1056,7 +1086,10 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
     val_t t = syn->transformer, b = V_FALSE;
     val_t lits, rules, ell;
     XProc *x = tagged_of(t);
-    if (x) {
+    MacroB *rmb = rules_of(t);
+    if (rmb) {
+        b = macro_binding(rmb);
+    } else if (x) {
         MacroB *mb = new_macro(sym, sset_add(g_top_set, env_scope(x->env)));
         mb->proc = x->proc;
         mb->direct = x->direct;
@@ -1099,18 +1132,15 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
 }
 
 /* The binding the environment of id's scopes has for its name (see
- * env_scope): a macro there, or else the name itself, a variable. As
- * the compiler does, a library also sees the global environment's macros. */
+ * env_scope): a macro there, or else the name itself, a variable. A
+ * library or an (environment ...) sees only its own macros, not the
+ * program's in the global environment (#782, #1038). */
 static val_t env_binding(val_t id) {
     Stx *s = as_stx(id);
     val_t sym = s->datum;
     const Scope *home = s->scopes->env;   /* the newest environment scope */
     if (!home) return sym;
     val_t *slot = env_lookup_slot(home->env, sym);
-    if (!slot && home->env != GLOBAL_ENV) {
-        slot = env_lookup_slot(GLOBAL_ENV, sym);
-        if (slot && !vis_syntax(env_slot_load(slot))) slot = NULL;
-    }
     if (!slot) return sym;
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return sym;
@@ -1926,53 +1956,98 @@ static bool has_qq_marker(val_t x, val_t memo) {
  * expander take them: (let ((unquote 5)) `(a ,unquote)) is (a 5) (#1008). */
 static bool qq_kw(val_t v, val_t sym) { return is_id(v) && id_sym(v) == sym; }
 
-static val_t qq(val_t v, int depth, val_t memo) {
+/* The walk of a quasiquote template, as the compiler's expand_qq
+ * (src/runtime.c) reads it, so that a part is expanded here exactly when
+ * the compiler will evaluate it (#1025). d is expand_qq's depth: 0 where an
+ * unquote's operand is code. A template's code is expanded by code(ctx, x),
+ * the rest is data, as written; memo (or V_FALSE) keeps a part with no
+ * unquote in it as it is, without a walk. */
+typedef struct {
+    val_t (*code)(void *ctx, val_t x);
+    void  *ctx;
+    val_t  memo;
+} QqWalk;
+
+static val_t qqw(QqWalk *w, val_t v, int d);
+
+/* An element of a list or vector: at depth 0, (unquote e ...) and
+ * (unquote-splicing e ...) have every operand as code (one, or R6RS's
+ * several, #1015); an improper one is the compiler's error, left as
+ * written. */
+static val_t qq_elem(QqWalk *w, val_t e, int d) {
+    if (d == 0 && is_list_stx(e)) {
+        val_t t, items = stx_list(e, &t);
+        val_t h = vcar(items);
+        if (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING)) {
+            if (!vis_nil(t)) return strip(e);
+            Out o = { V_NIL };
+            for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) out_stx(&o, w->code(w->ctx, vcar(p)), vcar(p));
+            return scm_cons_src(id_sym(h), out_done(&o, V_NIL), src_of(e));
+        }
+    }
+    return qqw(w, e, d);
+}
+
+/* The list whose elements from items on are syntax objects, with tail (a
+ * dotted tail's syntax, or V_NIL), read as expand_qq reads a pair: each
+ * position is the head of the rest. (unquote . rest) is a dotted unquote
+ * at depth 0 and takes the rest a level down above it; (quasiquote x ...)
+ * takes x a level up and drops what follows, as the compiler does. */
+static val_t qq_list(QqWalk *w, val_t items, val_t tail, int d) {
+    Out o = { V_NIL };
+    for (val_t p = items; ; p = vcdr(p)) {
+        if (!vis_pair(p)) return out_done(&o, vis_nil(tail) ? V_NIL : qqw(w, tail, d));
+        val_t h = vcar(p), r = vcdr(p);
+        if (vis_pair(r) && qq_kw(h, S_UNQUOTE)) {
+            if (d > 0) { out_stx(&o, S_UNQUOTE, h); d--; continue; }
+            if (vis_pair(vcdr(r)) || !vis_nil(tail)) {   /* the compiler's error: as written */
+                Out rest = { V_NIL };
+                for (val_t q = p; vis_pair(q); q = vcdr(q)) out_stx(&rest, strip(vcar(q)), vcar(q));
+                return out_done(&o, out_done(&rest, vis_nil(tail) ? V_NIL : strip(tail)));
+            }
+            out_stx(&o, S_UNQUOTE, h);
+            return out_done(&o, scm_cons(w->code(w->ctx, vcar(r)), V_NIL));
+        }
+        if (vis_pair(r) && qq_kw(h, S_QUASIQUOTE)) {
+            out_stx(&o, S_QUASIQUOTE, h);
+            return out_done(&o, scm_cons(qqw(w, vcar(r), d + 1), V_NIL));
+        }
+        if (vis_pair(r) && d > 0 && qq_kw(h, S_UNQUOTE_SPLICING)) {
+            out_stx(&o, S_UNQUOTE_SPLICING, h);
+            d--;
+            continue;
+        }
+        out_stx(&o, qq_elem(w, h, d), h);
+    }
+}
+
+static val_t qqw(QqWalk *w, val_t v, int d) {
     check_c_stack_depth("expand");
     Stx *s = as_stx(v);
     /* a part with nothing unquoted is a constant, as written */
-    if (!is_mixed(s) && compound(s->datum) && !has_qq_marker(s->datum, memo))
+    if (w->memo != V_FALSE && !is_mixed(s) && compound(s->datum) && !has_qq_marker(s->datum, w->memo))
         return s->datum;
     if (vis_vector(s->datum)) {
         Vector *vec = as_vec(s->datum);
         Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
         nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = qq(child(vec->data[i], s, s->src), depth, memo);
-        return vptr(nv);
+        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
+        val_t keep = vptr(nv);
+        for (uint32_t i = 0; i < vec->len; i++)
+            gc_wb_slot(&nv->data[i], qq_elem(w, child(vec->data[i], s, s->src), d));
+        return keep;
     }
     if (!vis_pair(s->datum)) return strip(v);
     val_t tail, items = stx_list(v, &tail);
-    val_t h = vcar(items);
-    /* (unquote x ...) with one operand or more: at the outermost level each
-     * is expanded here (the compiler splices them, R6RS); above it each goes
-     * down a level, so that a ,@ among them splices (#1015). Only the first
-     * was expanded at the outermost level, and the rest went to the
-     * compiler as names, resolved at top level. */
-    if (vis_nil(tail) && list_len(items) >= 2 &&
-        (qq_kw(h, S_UNQUOTE) || qq_kw(h, S_UNQUOTE_SPLICING))) {
-        Out ao = { V_NIL };
-        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p))
-            out_stx(&ao, depth == 1 ? expand_expr(vcar(p)) : qq(vcar(p), depth - 1, memo), vcar(p));
-        return scm_cons_src(id_sym(h), out_done(&ao, V_NIL), s->src);
-    }
-    if (vis_nil(tail) && list_len(items) == 2) {
-        if (qq_kw(h, S_QUASIQUOTE))
-            return scm_cons_src(S_QUASIQUOTE, scm_cons(qq(nth(items, 1), depth + 1, memo), V_NIL), s->src);
-    }
-    Out o = { V_NIL };
-    val_t t = V_NIL;
-    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
-        /* (a . ,b) reads as (a unquote b) */
-        if (vis_nil(tail) && vis_pair(vcdr(p)) && vis_nil(vcdr(vcdr(p))) &&
-            (qq_kw(vcar(p), S_UNQUOTE) || qq_kw(vcar(p), S_UNQUOTE_SPLICING)) && p != items) {
-            val_t arg = vcar(vcdr(p));
-            val_t a = depth == 1 ? expand_expr(arg) : qq(arg, depth - 1, memo);
-            t = scm_cons(id_sym(vcar(p)), scm_cons(a, V_NIL));
-            break;
-        }
-        out_stx(&o, qq(vcar(p), depth, memo), vcar(p));
-    }
-    if (!vis_nil(tail)) t = qq(tail, depth, memo);
-    return out_done(&o, t);
+    return qq_list(w, items, tail, d);
+}
+
+static val_t qq_code(void *ctx, val_t x) { (void)ctx; return expand_expr(x); }
+
+/* (quasiquote template)'s template, expanded: depth 1 is the outermost. */
+static val_t qq(val_t v, int depth, val_t memo) {
+    QqWalk w = { qq_code, NULL, memo };
+    return qqw(&w, v, depth - 1);
 }
 
 /* ---- Bodies -------------------------------------------------------------- */
@@ -2929,14 +3004,38 @@ static val_t expand_core(val_t v, int core, val_t items) {
         return out != V_VOID ? out : strip_locals(v);
     }
 
-    case K_QUASIQUOTE:
-        if (n != 2) return strip(v);
+    case K_QUASIQUOTE:   /* (quasiquote t extra ...): the compiler takes t only */
+        if (n < 2) return strip(v);
         return form(v, core, scm_cons(qq(nth(items, 1), 1, hash_make(SET_CMP_EQ)), V_NIL));
 
     case K_EXPRS:
         return derived(v, core, expand_exprs(vcdr(items)));   /* when, unless, delay ... */
-    case K_BEGIN:
-        return form(v, core, expand_exprs(vcdr(items)));
+    case K_BEGIN: {
+        /* A define-syntax in a begin used as an expression (a curry
+         * extension) is seen by the forms after it: at the top level it is
+         * a top-level macro; in a body, in a scope of its own on them. */
+        Out o = { V_NIL };
+        for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
+            val_t f = vcar(p);
+            if (kind_of(f) == K_DEFINE_SYNTAX) {
+                val_t ft, fi = stx_list(f, &ft);
+                if (vis_nil(ft) && list_len(fi) == 3 && is_id(nth(fi, 1))) {
+                    val_t id = nth(fi, 1);
+                    if (!has_binder_scope(as_stx(id)->scopes)) {
+                        bind_top_macro(id, nth(fi, 2));
+                    } else {
+                        Scope *sc = binder_scope();
+                        p = scm_cons(stx_scope(f, sc, false), list_scope(vcdr(p), sc));
+                        f = vcar(p);
+                        fi = stx_list(f, &ft);
+                        bind_macro(nth(fi, 1), nth(fi, 2));
+                    }
+                }
+            }
+            out_stx(&o, expand_expr(f), f);
+        }
+        return form(v, core, out_done(&o, V_NIL));
+    }
 
     case K_COND_EXPAND: {
         val_t body = cond_expand_pick(v, items);
@@ -3086,7 +3185,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
         {
             val_t id = nth(items, 1);
-            bool local = prune_set(as_stx(id)->scopes) != as_stx(id)->scopes;   /* in a body */
+            bool local = has_binder_scope(as_stx(id)->scopes);   /* in a body (as transformer_out) */
             val_t name = local ? local_macro_name(id) : id_sym(id);
             return form(v, core, scm_cons(name, scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
         }
@@ -3159,6 +3258,22 @@ static val_t expand_core(val_t v, int core, val_t items) {
     return strip(v);
 }
 
+static bool is_rules_head(val_t sym) {
+    return sym == S_SYNTAX_RULES || lang_translate(sym) == S_SYNTAX_RULES;
+}
+
+/* (syntax-rules ...) as an expression, not a define-syntax's whole
+ * transformer: in (begin (side-effect) (syntax-rules ...)), say. Its value
+ * is the macro, parsed here with its scopes, as the whole transformer
+ * would be; define-syntax and the environment's macros take it. */
+static val_t expand_rules_expr(val_t v) {
+    SrMacro *m = sr_parse(v, S_SYNTAX_RULES);
+    if (!m) scm_raise(V_FALSE, "syntax-rules: malformed (expected (syntax-rules (literal ...) (pattern template) ...))");
+    MacroB *mb = new_macro(S_SYNTAX_RULES, as_stx(v)->scopes);
+    mb->m = m;
+    return quoted(cptr_of(mb, XCPTR_MACRO));
+}
+
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
@@ -3184,6 +3299,8 @@ static val_t expand_expr(val_t v) {
                 if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
                 return expand_core(v, (int)vunfix(b), items);
             }
+            if (b == id_sym(head) && sym_is_interned(b) && is_rules_head(b) && !compiler_name_is_value(b))
+                return expand_rules_expr(v);   /* not a program's own syntax-rules */
             /* a use of an old-expander macro: data to it, locals renamed */
             if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
                 return strip_locals(v);
@@ -3475,43 +3592,13 @@ static val_t md_bindings(Md *m, val_t bs, bool rec, bool seq, bool values, val_t
 
 static val_t md_qq(Md *m, val_t v, int depth);
 
-/* (unquote x) at this depth, x as an expression or a deeper template. */
-static val_t md_unq(Md *m, val_t s, val_t x, int depth, uint32_t src) {
-    val_t d = depth == 1 ? md_expr(m, x) : md_qq(m, x, depth - 1);
-    return scm_cons_src(s, scm_cons(d, V_NIL), src);
-}
+static val_t md_qq_code(void *ctx, val_t x) { return md_expr((Md *)ctx, x); }
 
+/* A quasiquote template as macroexpand shows it: the walk qq makes. */
 static val_t md_qq(Md *m, val_t v, int depth) {
-    check_c_stack_depth("macroexpand");
-    if (vis_stx(v) && vis_vector(as_stx(v)->datum)) {   /* `#(a ,b) */
-        Vector *vec = as_vec(as_stx(v)->datum);
-        Vector *nv = CURRY_NEW_FLEX(Vector, vec->len);
-        nv->hdr.type = T_VECTOR; nv->hdr.flags = 0; nv->len = vec->len;
-        for (uint32_t i = 0; i < vec->len; i++) nv->data[i] = V_FALSE;
-        val_t keep = vptr(nv);
-        for (uint32_t i = 0; i < vec->len; i++)
-            gc_wb_slot(&nv->data[i], md_qq(m, child(vec->data[i], as_stx(v), src_of(v)), depth));
-        return keep;
-    }
-    if (!is_list_stx(v)) return vis_stx(v) ? strip(v) : v;
-    val_t t, items = stx_list(v, &t);
-    val_t h = vcar(items);
-    if (is_id(h) && list_len(items) == 2 && vis_nil(t)) {
-        val_t s = id_sym(h);
-        if (s == S_UNQUOTE || s == S_UNQUOTE_SPLICING) return md_unq(m, s, nth(items, 1), depth, src_of(v));
-        if (s == S_QUASIQUOTE)
-            return scm_cons_src(s, scm_cons(md_qq(m, nth(items, 1), depth + 1), V_NIL), src_of(v));
-    }
-    Out o = { V_NIL };
-    for (val_t p = items; vis_pair(p); p = vcdr(p)) {
-        val_t x = vcar(p);
-        /* `(a . ,b) reads as (a unquote b): a dotted unquote */
-        if (p != items && is_id(x) && id_sym(x) == S_UNQUOTE && vis_pair(vcdr(p))
-            && vis_nil(vcdr(vcdr(p))) && vis_nil(t))
-            return out_done(&o, md_unq(m, S_UNQUOTE, vcar(vcdr(p)), depth, src_of(x)));
-        out_stx(&o, md_qq(m, x, depth), x);
-    }
-    return out_done(&o, vis_nil(t) ? V_NIL : md_qq(m, t, depth));
+    if (!vis_stx(v)) return v;
+    QqWalk w = { md_qq_code, m, V_FALSE };
+    return qqw(&w, v, depth - 1);
 }
 
 /* Notes in m->clash each name that appears with two scope sets anywhere
@@ -3577,7 +3664,7 @@ static val_t md_expr(Md *m, val_t v) {
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
         return strip(v);
     case K_QUASIQUOTE:
-        if (n != 2) return strip(v);
+        if (n < 2) return strip(v);
         return HEAD(scm_cons(md_qq(m, nth(items, 1), 1), V_NIL));
     case K_LAMBDA:
         if (n < 2) return strip(v);

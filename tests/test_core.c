@@ -21,6 +21,7 @@
 #include <assert.h>
 #include "nesting_depth.h"
 #include "expand/scope.h"
+#include "expand/expand.h"
 
 static int pass = 0, fail = 0;
 
@@ -50,6 +51,14 @@ static void init(void) {
     /* map, for-each and vector-map are Scheme definitions (src/core.scm). */
     fprintf(stderr, "core_library_load\n"); core_library_load();
     fprintf(stderr, "init done\n");
+}
+
+/* A case that gives the compiler a macro use in raw, unexpanded code:
+ * under the new expander (CURRY_EXPANDER=new) the compiler expands no
+ * macro itself, so such a case tests nothing that runs; the compiler's own
+ * macro handling goes with the old expander (piece 5). */
+static bool raw_macro_case(const char *src) {
+    return expand_enabled() && strstr(src, "define-syntax") != NULL;
 }
 
 static val_t run(const char *src) {
@@ -516,6 +525,7 @@ static void test_ir_self_check(void) {
          * calling it. */
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        if (raw_macro_case(cases[i])) continue;
         val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));
         val_t expr = scm_read(port);
         char msg[256];
@@ -532,8 +542,8 @@ static void test_ir_self_check(void) {
      * divergence invisible to a code-only bytecode comparison (only
      * chunk->lines[] differs), which is also why compiler_ir_self_check
      * itself now compares lines[] too, not just code. */
-    run("(define-syntax my-begin2 (syntax-rules () ((_ a b) (begin a b))))");
-    {
+    if (!raw_macro_case("define-syntax")) {
+        run("(define-syntax my-begin2 (syntax-rules () ((_ a b) (begin a b))))");
         const char *src = "(my-begin2 1 2)";
         val_t port = port_open_input_string(src, (uint32_t)strlen(src));
         val_t expr = scm_read(port);
@@ -866,6 +876,7 @@ static void test_ir_optimize_check(void) {
         "(guard (e (#t 'arity)) ((lambda (x) x) 1 2))",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        if (raw_macro_case(cases[i])) continue;
         val_t port = port_open_input_string(cases[i], (uint32_t)strlen(cases[i]));
         val_t expr = scm_read(port);
         char msg[256];
@@ -914,6 +925,7 @@ static void test_ir_inline_fires(void) {
         "(let* ((f (lambda (x) (+ x f)))) (guard (e (#t 'correctly-unbound)) (f 1)))",
     };
     for (size_t i = 0; i < sizeof(should_fire) / sizeof(should_fire[0]); i++) {
+        if (raw_macro_case(should_fire[i])) continue;
         val_t port = port_open_input_string(should_fire[i], (uint32_t)strlen(should_fire[i]));
         val_t expr = scm_read(port);
         char msg[256];
@@ -921,6 +933,7 @@ static void test_ir_inline_fires(void) {
         CHECK(compiler_ir_inline_fired_check(expr), msg);
     }
     for (size_t i = 0; i < sizeof(should_not_fire) / sizeof(should_not_fire[0]); i++) {
+        if (raw_macro_case(should_not_fire[i])) continue;
         val_t port = port_open_input_string(should_not_fire[i], (uint32_t)strlen(should_not_fire[i]));
         val_t expr = scm_read(port);
         char msg[256];
