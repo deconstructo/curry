@@ -101,7 +101,6 @@ typedef struct {
     bool      direct;    /* proc takes and gives syntax as it is (see direct_spec) */
     val_t     name;
     val_t     out;       /* proc's expression, expanded (for the compiler); V_FALSE if none */
-    val_t     outname;   /* a local one's name for the compiler (local_macro_name); V_FALSE until made */
 } MacroB;
 
 /* CPtr.hdr.flags of the expander's pointers: what each is, for the .scc

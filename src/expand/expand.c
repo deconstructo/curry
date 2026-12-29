@@ -556,16 +556,12 @@ static bool memq_(val_t l, val_t x) {
     return false;
 }
 
-static val_t local_macro_of(val_t b);
-
-/* The local the symbol names with these scopes, or V_FALSE: a renamed
- * variable, or a local macro this expander runs, under the name the
- * compiler gets for it (#1007). */
+/* The local the symbol names with these scopes (a renamed variable), or
+ * V_FALSE. */
 static val_t local_of(val_t sym, const ScopeSet *set) {
     val_t b;
     if (scope_resolve(sym, set, &b) != RESOLVE_OK || b == g_env_tag) return V_FALSE;
-    if (vis_symbol(b) && !sym_is_interned(b)) return b;
-    return local_macro_of(b);
+    return vis_symbol(b) && !sym_is_interned(b) ? b : V_FALSE;
 }
 
 static void used_raw(val_t x, const ScopeSet *set, val_t *found, val_t seen) {
@@ -849,7 +845,6 @@ static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     mb->def_set = def_set;
     mb->name = name;
     mb->out = V_FALSE;
-    mb->outname = V_FALSE;
     return mb;
 }
 
@@ -987,33 +982,6 @@ static val_t prim_xt(int ac, val_t *av, void *ud) {
 /* What the compiler gets for the transformer of the macro id names. */
 static val_t fresh_local(const char *name);
 
-/* The name the compiler gets for a local macro (let-syntax, letrec-syntax,
- * a body's define-syntax) bound as id. One this expander runs has every
- * use expanded here, so the compiler's own registration of it is only in
- * the way: under the plain name it would take a user's call of the same
- * name, which resolves elsewhere, for a use (#1007). So it gets a fresh
- * name. One the old expander runs (a transformer this one could not
- * evaluate) keeps the plain name, which its uses left in the output
- * carry. */
-static val_t macro_outname(MacroB *mb) {
-    if (mb->outname == V_FALSE) mb->outname = fresh_local(sym_cstr(mb->name));
-    return mb->outname;
-}
-
-static ScopeSet *prune_set(ScopeSet *set);
-
-/* b's name for the compiler if it is a local macro this expander runs
- * (bound in a body: its scopes hold a binder scope), else V_FALSE. */
-static val_t local_macro_of(val_t b) {
-    if (is_sr_raw(b) && prune_set(mb_of(b)->def_set) != mb_of(b)->def_set) return macro_outname(mb_of(b));
-    return V_FALSE;
-}
-
-static val_t local_macro_name(val_t id) {
-    val_t b = resolve(id);
-    return is_sr_raw(b) ? macro_outname(mb_of(b)) : id_sym(id);
-}
-
 /* The value of the transformer this expander evaluated for mb: the macro
  * itself for syntax-rules, else its procedure, tagged. */
 static val_t evaluated_transformer(MacroB *mb) {
@@ -1035,22 +1003,13 @@ static val_t transformer_out(val_t id, val_t spec) {
     }
     /* syntax-rules: the macro parsed here, which the compiler stores as it is */
     if (is_sr_raw(b) && mb_of(b)->m && !is_id(spec)) return quoted(cptr_of(mb_of(b), XCPTR_MACRO));
-    /* An alias. The compiler expands no macro under this expander, so for a
-     * local one (let-syntax, letrec-syntax, a body) it only stores what it
-     * gets: the parsed macro, or for a procedural one #f, as an alias's
-     * name may mean nothing to it (one alias of another shares its macro's
-     * binding, and so its output name; an import may rename the macro). A
-     * top-level one is defined in the environment, by the macro or, for a
-     * procedural one, by its name as written, which is bound there. */
+    /* An alias: the parsed macro, or for a procedural one the name as
+     * written, which is bound where the alias is defined (#1044). */
     if (is_id(spec)) {
         val_t ab = macro_alias(spec);
-        if (ab != V_FALSE) {
-            MacroB *amb = mb_of(ab);
-            if (amb->m) return quoted(cptr_of(amb, XCPTR_MACRO));
-            if (is_id(id) && has_binder_scope(as_stx(id)->scopes)) return V_FALSE;
-        }
+        if (ab != V_FALSE && mb_of(ab)->m) return quoted(cptr_of(mb_of(ab), XCPTR_MACRO));
     }
-    return strip_transformer(spec);   /* an alias, or an old-expander macro */
+    return strip_transformer(spec);
 }
 
 /* The transformer to put in the Syntax this expander defines at the top
@@ -3168,50 +3127,41 @@ static val_t expand_core(val_t v, int core, val_t items) {
 
     case K_DEFINE_SYNTAX:
         /* (define-syntax name transformer): bound already (a body's first
-         * pass, or expand_top). The name is plain, and the compiler still
-         * gets the form: the old expander has the macro too, for uses it
-         * gets as data (the operands of an old-expander macro use). */
+         * pass, or expand_top), and every use is expanded here. A local one
+         * (in a body) leaves nothing for the compiler; a top-level one is
+         * defined in the environment, for later units, eval and the .scc
+         * cache. */
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
-        {
-            val_t id = nth(items, 1);
-            bool local = has_binder_scope(as_stx(id)->scopes);   /* in a body (as transformer_out) */
-            val_t name = local ? local_macro_name(id) : id_sym(id);
-            return form(v, core, scm_cons(name, scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
-        }
+        if (has_binder_scope(as_stx(nth(items, 1))->scopes))
+            return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
+        return form(v, core, scm_cons(id_sym(nth(items, 1)),
+                                      scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
 
     case K_LET_SYNTAX: {
         /* (let-syntax ((name transformer) ...) body ...): the names are
          * bound in a scope on the body (and, for letrec-syntax, on the
-         * transformers too); each name is output as written, since the
-         * compiler registers the macro under it, and each transformer
-         * with its references to enclosing locals renamed. */
+         * transformers too), and every use is expanded here, so the
+         * compiler gets (let () body ...). */
         if (n < 3) return strip(v);
         bool rec = *core_forms[core].sym == S_LETREC_SYNTAX;
-        val_t bindings = nth(items, 1);
-        if (!is_list_stx(bindings)) return form(v, core, scm_cons(strip(bindings), expand_body(drop(items, 2))));
+        const char *who = rec ? "letrec-syntax" : "let-syntax";
+        val_t bindings = nth(items, 1), bt = V_NIL, bl = V_NIL;
+        if (is_list_stx(bindings)) bl = stx_list(bindings, &bt);
+        else if (!(vis_stx(bindings) && vis_nil(as_stx(bindings)->datum)))
+            scm_raise(V_FALSE, "%s: the bindings must be a list", who);
+        if (!vis_nil(bt)) scm_raise(V_FALSE, "%s: the bindings must be a list", who);
+        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+            val_t xt = V_NIL, xi = is_list_stx(vcar(p)) ? stx_list(vcar(p), &xt) : V_NIL;
+            if (!vis_nil(xt) || list_len(xi) != 2 || !is_id(vcar(xi)))
+                scm_raise(V_FALSE, "%s: each binding must be (keyword transformer)", who);
+        }
         Scope *sc = binder_scope();
-        val_t bt, bl = stx_list(bindings, &bt);
         for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
-            if (!is_list_stx(vcar(p))) continue;
             val_t xt, xi = stx_list(vcar(p), &xt);
-            if (is_id(vcar(xi)))
-                bind_macro(stx_scope(vcar(xi), sc, false),
-                           !vis_pair(vcdr(xi)) ? V_FALSE : rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
+            bind_macro(stx_scope(vcar(xi), sc, false), rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
         }
-        Out o = { V_NIL };
-        for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
-            val_t b = vcar(p);
-            if (!is_list_stx(b)) { out_stx(&o, strip(b), b); continue; }
-            val_t xt, xi = stx_list(b, &xt);
-            Out so = { V_NIL };
-            for (val_t q = vcdr(xi); vis_pair(q); q = vcdr(q))
-                out_stx(&so, transformer_out(is_id(vcar(xi)) ? stx_scope(vcar(xi), sc, false) : V_FALSE,
-                                             rec ? stx_scope(vcar(q), sc, false) : vcar(q)), vcar(q));
-            val_t name = is_id(vcar(xi)) ? local_macro_name(stx_scope(vcar(xi), sc, false)) : strip(vcar(xi));
-            out_stx(&o, scm_cons_src(name, out_done(&so, V_NIL), src_of(b)), b);
-        }
-        return form(v, core, scm_cons_src(out_done(&o, bt == V_NIL ? V_NIL : strip(bt)),
-                                          expand_body(list_scope(drop(items, 2), sc)), src_of(bindings)));
+        return scm_cons_src(S_LET, scm_cons_src(V_NIL, expand_body(list_scope(drop(items, 2), sc)),
+                                                src_of(bindings)), src_of(v));
     }
 
     case K_WITH_ASSUMPTIONS: {
