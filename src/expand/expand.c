@@ -692,7 +692,9 @@ static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
  * over (#557) is that name. Its Akkadian name is still the form (P1). */
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
-    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return id_sym(id);   /* #557 */
+    /* #557: what the environment holds under that name, a macro (an import
+     * of (scheme case-lambda), say) or a variable */
+    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return env_binding(id);
     return b;
 }
 
@@ -791,6 +793,12 @@ static CURRY_THREAD_LOCAL unsigned g_same_n;
 /* The macro expand_use is running the procedure of, directly. */
 static CURRY_THREAD_LOCAL MacroB *g_direct;
 
+/* The macro a (syntax-rules ...) expression's value is (expand_rules_expr), or
+ * NULL. */
+static MacroB *rules_of(val_t v) {
+    return vis_cptr(v) && as_cptr(v)->hdr.flags == XCPTR_MACRO ? (MacroB *)as_cptr(v)->ptr : NULL;
+}
+
 /* What spec, a transformer that is not syntax-rules, evaluates to, now
  * (implicit phasing, E3), into mb->proc; an error it raises is raised now,
  * as the compiler does. False if it is not a procedure: the old
@@ -809,6 +817,13 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     val_t val = compile_time_eval(out);
+    MacroB *rules = rules_of(val);
+    if (rules) {   /* (begin (side-effect) (syntax-rules ...)), say */
+        mb->m = rules->m;
+        mb->direct = false;
+        mb->out = out;
+        return true;
+    }
     if (!(vis_proc(val) || vis_bcclosure(val) || vis_param(val))) return false;
     mb->proc = val;
     mb->out = out;
@@ -822,27 +837,6 @@ static val_t macro_alias(val_t spec) {
     return is_sr_raw(b) ? b : V_FALSE;
 }
 
-/* A transformer with syntax-rules in it that sr_parse did not take, such
- * as (begin (side-effect) (syntax-rules ...)): the old expander's, which
- * evaluates it where its template can see the enclosing locals. */
-static bool mentions_rules(val_t x, val_t seen) {
-    check_c_stack_depth("expand");
-    for (;;) {
-        if (vis_symbol(x)) return x == S_SYNTAX_RULES || lang_translate(x) == S_SYNTAX_RULES;
-        if (vis_vector(x)) {
-            Vector *vec = as_vec(x);
-            for (uint32_t i = 0; i < vec->len; i++) if (mentions_rules(vec->data[i], seen)) return true;
-            return false;
-        }
-        if (!vis_pair(x) || hash_has(seen, x)) return false;
-        hash_set(seen, x, V_TRUE);
-        if (mentions_rules(vcar(x), seen)) return true;
-        x = vcdr(x);
-    }
-}
-static bool is_rules_form(val_t spec) {
-    return mentions_rules(strip(spec), hash_make(SET_CMP_EQ));
-}
 
 static MacroB *new_macro(val_t name, ScopeSet *def_set) {
     MacroB *mb = CURRY_NEW(MacroB);
@@ -869,7 +863,7 @@ static val_t macro_of_spec(val_t id, val_t spec) {
     if (b != V_FALSE) return b;
     MacroB *mb = new_macro(id_sym(id), as_stx(id)->scopes);
     mb->m = sr_parse(spec, id_sym(id));
-    if (mb->m || (!is_rules_form(spec) && eval_transformer(mb, spec))) return macro_binding(mb);
+    if (mb->m || eval_transformer(mb, spec)) return macro_binding(mb);
     return scm_cons(S_DEFINE_SYNTAX, id_sym(id));   /* an old-expander macro */
 }
 
@@ -981,6 +975,7 @@ static XProc *tagged_of(val_t t) {
  * file's environments, CTAG_ENV in scc.c.) */
 static val_t prim_xt(int ac, val_t *av, void *ud) {
     (void)ud;
+    if (rules_of(av[0])) return av[0];   /* (syntax-rules ...) */
     if (!(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0])))
         scm_raise(V_FALSE, "define-syntax: the transformer is not a procedure");
     val_t env = ac > 2 ? av[2] : GLOBAL_ENV;
@@ -1018,14 +1013,20 @@ static val_t local_macro_name(val_t id) {
     return is_sr_raw(b) ? macro_outname(mb_of(b)) : id_sym(id);
 }
 
+/* The value of the transformer this expander evaluated for mb: the macro
+ * itself for syntax-rules, else its procedure, tagged. */
+static val_t evaluated_transformer(MacroB *mb) {
+    return mb->m ? cptr_of(mb, XCPTR_MACRO) : tagged_proc(mb->proc, target_env(), mb->direct);
+}
+
 static val_t transformer_out(val_t id, val_t spec) {
     val_t b = is_id(id) ? resolve(id) : V_FALSE;
-    if (is_sr_raw(b) && !mb_of(b)->m && mb_of(b)->out != V_FALSE && !is_id(spec)) {
+    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !is_id(spec)) {   /* evaluated here */
         MacroB *mb = mb_of(b);
         val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
                         quoted(mb->direct ? V_TRUE : V_FALSE));
         if (target_env() != GLOBAL_ENV) d = scm_append(d, scm_cons(quoted(target_env()), V_NIL));
-        pre_record(d, tagged_proc(mb->proc, target_env(), mb->direct));   /* not evaluated twice */
+        pre_record(d, evaluated_transformer(mb));   /* not evaluated twice */
         return d;
     }
     return strip_transformer(spec);   /* syntax-rules, an alias, or an old-expander macro */
@@ -1037,7 +1038,7 @@ static val_t transformer_out(val_t id, val_t spec) {
 static val_t top_transformer(val_t b, val_t spec) {
     if (!is_sr_raw(b)) return V_FALSE;
     MacroB *mb = mb_of(b);
-    if (!mb->m) return tagged_proc(mb->proc, target_env(), mb->direct);
+    if (mb->out != V_FALSE) return evaluated_transformer(mb);
     val_t d = strip(spec), r = V_FALSE;
     ExnHandler h;
     bool raised = false;
@@ -1056,7 +1057,10 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
     val_t t = syn->transformer, b = V_FALSE;
     val_t lits, rules, ell;
     XProc *x = tagged_of(t);
-    if (x) {
+    MacroB *rmb = rules_of(t);
+    if (rmb) {
+        b = macro_binding(rmb);
+    } else if (x) {
         MacroB *mb = new_macro(sym, sset_add(g_top_set, env_scope(x->env)));
         mb->proc = x->proc;
         mb->direct = x->direct;
@@ -3159,6 +3163,22 @@ static val_t expand_core(val_t v, int core, val_t items) {
     return strip(v);
 }
 
+static bool is_rules_head(val_t sym) {
+    return sym == S_SYNTAX_RULES || lang_translate(sym) == S_SYNTAX_RULES;
+}
+
+/* (syntax-rules ...) as an expression, not a define-syntax's whole
+ * transformer: in (begin (side-effect) (syntax-rules ...)), say. Its value
+ * is the macro, parsed here with its scopes, as the whole transformer
+ * would be; define-syntax and the environment's macros take it. */
+static val_t expand_rules_expr(val_t v) {
+    SrMacro *m = sr_parse(v, S_SYNTAX_RULES);
+    if (!m) scm_raise(V_FALSE, "syntax-rules: malformed (expected (syntax-rules (literal ...) (pattern template) ...))");
+    MacroB *mb = new_macro(S_SYNTAX_RULES, as_stx(v)->scopes);
+    mb->m = m;
+    return quoted(cptr_of(mb, XCPTR_MACRO));
+}
+
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
@@ -3184,6 +3204,7 @@ static val_t expand_expr(val_t v) {
                 if (!vis_nil(tail)) return strip(v);   /* the compiler's "malformed form" */
                 return expand_core(v, (int)vunfix(b), items);
             }
+            if (b == id_sym(head) && sym_is_interned(b) && is_rules_head(b)) return expand_rules_expr(v);
             /* a use of an old-expander macro: data to it, locals renamed */
             if (is_old_macro(b) || (b == id_sym(head) && sym_is_interned(b) && compiler_global_macro_p(b)))
                 return strip_locals(v);
