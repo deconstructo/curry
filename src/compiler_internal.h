@@ -305,7 +305,6 @@ void emit_closure(Compiler *parent, const Compiler *child, Chunk *ch, int line);
 
 int  compile_params(Compiler *c, val_t params);
 void lambda_prescan(Compiler *c, val_t body, int line);
-val_t visible_local_names(Compiler *c);
 
 void require_min_args(val_t args, int min, const char *form_name);
 void require_arg_range(val_t args, int min, int max, const char *form_name);

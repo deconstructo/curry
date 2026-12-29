@@ -3072,7 +3072,23 @@ static val_t expand_core(val_t v, int core, val_t items) {
          * (in a body) leaves nothing for the compiler; a top-level one is
          * defined in the environment, for later units, eval and the .scc
          * cache. */
-        if (n != 3 || !is_id(nth(items, 1))) return strip(v);
+        if (n != 3 || !is_id(nth(items, 1))) {
+            /* in a body the compiler never sees it, so the error is here;
+             * an extra operand is one anywhere */
+            if (n >= 2 && is_id(nth(items, 1)) && (n > 3 || has_binder_scope(as_stx(nth(items, 1))->scopes)))
+                scm_raise(V_FALSE, "define-syntax: expected (define-syntax keyword transformer)");
+            if (n >= 2 && !is_id(nth(items, 1)))
+                scm_raise(V_FALSE, "define-syntax: the keyword must be an identifier");
+            return strip(v);   /* (define-syntax) or (define-syntax m): the compiler's error */
+        }
+        {   /* bound already (a body's first pass, expand_top, a begin), so
+             * a macro now, or a form's name a macro took over (#557: the form
+             * stays bound); anything else stands where no definition can,
+             * an operand of when, say */
+            val_t mb = resolve(nth(items, 1));
+            if (!is_sr_raw(mb) && !vis_fixnum(mb))
+                scm_raise(V_FALSE, "define-syntax: only at the top level or in a body, before its expressions");
+        }
         if (has_binder_scope(as_stx(nth(items, 1))->scopes))
             return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
         return form(v, core, scm_cons(id_sym(nth(items, 1)),

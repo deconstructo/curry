@@ -610,19 +610,6 @@ val_t compiler_deferred_raise(val_t exn_val) {
     return kw_cons(sym_intern_cstr("%raise"),   /* #526 */
                    scm_cons(kw_cons(S_QUOTE, scm_cons(exn_val, V_NIL)), V_NIL));
 }
-/* Names of the local variables visible where a macro is being defined: those
- * of this function and of every enclosing one (reachable from here as
- * upvalues). A macro template may refer to them, and sr_is_protected must
- * not take them for template-introduced binders (issue #361). */
-val_t visible_local_names(Compiler *c) {
-    val_t names = V_NIL;
-    for (Compiler *k = c; k; k = k->enclosing)
-        for (int i = 0; i < k->local_count; i++)
-            if (vis_symbol(k->locals[i].name))
-                names = scm_cons(k->locals[i].name, names);
-    return names;
-}
-
 /* (define-syntax name transformer) at the top level, as the expander gives
  * it: a body's define-syntax and let-syntax leave nothing for the
  * compiler, since the expander expands every use. The transformer is the
@@ -637,9 +624,12 @@ val_t visible_local_names(Compiler *c) {
  * the transformer expression again, except in the process that compiled
  * the code (#987: a token recorded now), so its side effects run once. */
 COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int line) {
+    /* Only a top-level define-syntax reaches here: the expander leaves
+     * nothing of a body's. It may still be inside a form the compiler
+     * makes a lambda of, (delay (begin (define-syntax m ...) (m))) say,
+     * so scope_depth is not 0: it is a top-level macro all the same, as
+     * the expander bound it. */
     require_min_args(args, 2, "define-syntax");
-    if (c->scope_depth != 0)
-        scm_raise(V_FALSE, "define-syntax: internal error: a local definition reached the compiler");
     val_t name     = vcar(args);
     val_t xfm_expr = vcar(vcdr(args));
     val_t transformer = transformer_value(c, xfm_expr);
@@ -772,10 +762,7 @@ COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int 
  * tradeoff is deliberate: only a hard NO is guaranteed to never regress
  * to a wrong answer as new macros get written.
  *
- * Mirrors sr_collect_free_symbols's own "don't descend into quote"
- * pattern (syntax_rules.c), and compile()'s own is-macro check (checked
- * local-syntax first, then target_env, then GLOBAL_ENV) for the macro
- * detection. lang_translate on the head catches an Akkadian-spelled
+ * It does not descend into quote. lang_translate on the head catches an Akkadian-spelled
  * set! too, matching how compile()'s own dispatch translates every head
  * before comparing against S_SET. */
 static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {

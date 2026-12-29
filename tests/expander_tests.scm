@@ -1165,6 +1165,39 @@
 (check "a macro reached through an Akkadian alias, frame of 250"
        (guard (e (#t 'error)) (in-frame 250 '((let () (inūma 1 5))))) 5)
 
+;; ---- define-syntax where the compiler makes a lambda, and malformed ones (piece 5 PR 3) ----
+;; A top-level define-syntax inside delay, case or receive is still a
+;; top-level macro, though the compiler compiles it inside a lambda.
+(define (ds-eval form) (eval form (interaction-environment)))
+(define (ds-error form)
+  (guard (e ((error-object? e) (error-object-message e))) (ds-eval form) 'no-error))
+(define (ds-says? form text)
+  (let ((m (ds-error form)))
+    (and (string? m) (let loop ((i 0))
+                       (cond ((> (+ i (string-length text)) (string-length m)) #f)
+                             ((string=? (substring m i (+ i (string-length text))) text) #t)
+                             (else (loop (+ i 1))))))))
+(check "define-syntax inside delay"
+       (ds-eval '(force (delay (begin (define-syntax ds-m1 (syntax-rules () ((_) 2))) (ds-m1))))) 2)
+(check "define-syntax inside a case clause"
+       (ds-eval '(case 1 ((1) (begin (define-syntax ds-m2 (syntax-rules () ((_) 3))) (ds-m2))))) 3)
+(check "define-syntax inside receive's expression"
+       (ds-eval '(receive (a) (begin (define-syntax ds-m3 (syntax-rules () ((_) 4))) (ds-m3)) a)) 4)
+(check "a body's define-syntax with an extra operand"
+       (ds-says? '(lambda () (define-syntax m (syntax-rules () ((_) 1)) extra) 1) "expected (define-syntax keyword transformer)") #t)
+(check "a top-level define-syntax with an extra operand"
+       (ds-says? '(define-syntax ds-m4 (syntax-rules () ((_) 1)) extra) "expected (define-syntax keyword transformer)") #t)
+(check "a define-syntax keyword that is a number"
+       (ds-says? '(lambda () (define-syntax 5 (syntax-rules () ((_) 1))) 1) "the keyword must be an identifier") #t)
+(check "a define-syntax keyword that is a list"
+       (ds-says? '(define-syntax (ds-a b) (syntax-rules () ((_) 1))) "the keyword must be an identifier") #t)
+(check "define-syntax as an operand in a body"
+       (ds-says? '(lambda () (list (define-syntax g (syntax-rules () ((_) 1)))) 2) "only at the top level or in a body") #t)
+(check "define-syntax as an operand of if, at the top level"
+       (ds-says? '(if #t (define-syntax ds-m5 (syntax-rules () ((_) 42)))) "only at the top level or in a body") #t)
+(check "a malformed define-syntax raises no internal error"
+       (ds-says? '(lambda () (define-syntax (m) 1) 1) "internal error") #f)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
