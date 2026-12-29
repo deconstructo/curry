@@ -1206,6 +1206,17 @@
 (define (ds-f2 x) (if x (ds-defh 11) 0))
 (check "a macro-written define-syntax in a procedure stays local"
        (list (ds-hid) (ds-f #t) (ds-f2 #t)) '(outer 10 11))
+;; A transformer that catches an error out of an expansion it started does
+;; not leave the expander thinking it is still in a body.
+(define-syntax ds-leak
+  (lambda (x)
+    (guard (e (#t #f))
+      ((%expander-transformer (lambda (y) y) #f) '(lambda () (define-syntax z 5) 1)))
+    ''leaked))
+(define-syntax ds-e (syntax-rules () ((_) 'old-e)))
+(check "a caught raise in a transformer leaves top-level define-syntax top-level"
+       (ds-eval '(begin (ds-leak) (if #t (begin (define-syntax ds-e (syntax-rules () ((_) 'new-e))) (ds-e)) 0) (ds-e)))
+       'new-e)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

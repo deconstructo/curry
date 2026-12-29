@@ -1441,6 +1441,9 @@ static val_t expand_use_in(val_t v, MacroB *mb, Scope *owner, Scope **usep, bool
     if (mb->m) SCM_PROTECT(h, out = sr_apply(mb->m, in), exn = h.exn);
     else {
         MacroB *d0 = g_direct;
+        /* the procedure may catch a raise out of an expansion it started
+         * (guard), which left g_body_depth raised: put back below */
+        int depth0 = g_body_depth;
         g_direct = mb->direct ? mb : NULL;
         val_t arg = mb->direct ? in : proc_input(in);
         SCM_PROTECT(h, {
@@ -1457,6 +1460,7 @@ static val_t expand_use_in(val_t v, MacroB *mb, Scope *owner, Scope **usep, bool
             }
             out = proc_output(mb, got, v);
         }, { exn = h.exn; g_same_mb = NULL; });
+        g_body_depth = depth0;
         g_direct = d0;
     }
     /* No rule matched (or the like): raised when the use runs, as the
@@ -3288,7 +3292,10 @@ static val_t xt_call(int ac, val_t *av, void *ud) {
     val_t out = V_VOID;
     ExnHandler h;
     bool raised = false;
+    int depth = g_body_depth;   /* no compile's mark here: the form is top level */
+    g_body_depth = 0;
     SCM_PROTECT(h, out = expand_expr(stx_make(f, top_set(), pair_src(f))), raised = true);
+    g_body_depth = depth;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     return out;
