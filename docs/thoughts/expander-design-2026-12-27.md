@@ -308,6 +308,8 @@ The second row is the one real break: intentional capture across a library bound
    - A `define-syntax` in a `begin` used as an expression is bound for the forms after it.
    - One quasiquote walk reads a template as `expand_qq` does (#1025).
 
+   PR 2 makes the new expander the default. Measured for it (macOS, Release with LLVM and FFI, `tools/bench-compare pre-2.0 . --gate --rounds 7`, the base running the old expander): the gate passed, 1 of 114 flagged and that one faster (`apply-many`, −6.6%); `alias-akkadian` 33.8 ms against `alias-english` 33.3 ms (pre-2.0: 33.7 and 33.4); start-up 20.3 ms against 19.8 ms; `curry -c tests/r7rs_tests.scm` 35.7 ms against 33.8 ms, whole process, within the noise of the rounds; expansion and compile of that file in-process about 7.9 ms, under the 11 ms limit. Three benchmarks that moved by more than 10% without being flagged (`hash-fixnum`, `bignum-factorial`, `bignum-fib`) were within ±4% at 15 rounds.
+
 Exit, as phase 2 item 1 of the rebuild note:
 - all tests pass on macOS and Linux, Debug and Release;
 - #863, #862, #866, #883 and #782 are closed, and #940 is closed for the open-coded names;

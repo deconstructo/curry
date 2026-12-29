@@ -2,8 +2,9 @@
 #define CURRY_EXPAND_EXPAND_H
 
 /*
- * The new expander (docs/thoughts/expander-design-2026-12-27.md), behind
- * CURRY_EXPANDER=new until piece 5 makes it the only one.
+ * The expander (docs/thoughts/expander-design-2026-12-27.md). It is the
+ * default; CURRY_EXPANDER=old selects the old one, kept only to compare
+ * until piece 5 deletes it.
  *
  * Piece 2a: core forms, bodies with internal definitions, and the renaming
  * of every local variable to a fresh uninterned symbol that prints as its
@@ -18,7 +19,7 @@
 #include "../object.h"
 #include <stdbool.h>
 
-/* True when CURRY_EXPANDER=new (read once). */
+/* True unless CURRY_EXPANDER=old (read once). */
 bool  expand_enabled(void);
 
 /* One top-level form (of a script, the REPL, eval or a library body) as the
