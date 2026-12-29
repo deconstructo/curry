@@ -372,6 +372,21 @@
        '(p 1))
 (define (alias-body-proc) (define-syntax a alias-gp) (define-syntax b a) (b 3))
 (check "body alias of an alias (procedural)" (alias-body-proc) '(gp 3))
+;; A procedural macro used by a library under its own name, then aliased
+;; by the program through a prefixed and a renamed import.
+(define-library (alias-pm)
+  (export apm)
+  (import (scheme base))
+  (begin (define-syntax apm (lambda (x) (syntax-case x () ((_ e) #'(list 'apm e)))))))
+(define-library (alias-user)
+  (export alias-user-f)
+  (import (scheme base) (alias-pm))
+  (begin (define (alias-user-f) (apm 'lib))))
+(import (alias-user) (prefix (alias-pm) p:) (rename (alias-pm) (apm zz)))
+(check "a library's use of the macro" (alias-user-f) '(apm lib))
+(check "let-syntax alias through a prefixed import" (let-syntax ((a p:apm)) (a 2)) '(apm 2))
+(define (alias-renamed) (define-syntax a zz) (define-syntax b a) (b 3))
+(check "body alias of an alias through a renamed import" (alias-renamed) '(apm 3))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

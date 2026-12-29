@@ -1046,14 +1046,19 @@ static val_t transformer_out(val_t id, val_t spec) {
     }
     /* syntax-rules: the macro parsed here, which the compiler stores as it is */
     if (is_sr_raw(b) && mb_of(b)->m && !is_id(spec)) return quoted(cptr_of(mb_of(b), XCPTR_MACRO));
-    if (is_id(spec)) {   /* an alias: the macro, as the compiler can find it */
+    /* An alias. The compiler expands no macro under this expander, so for a
+     * local one (let-syntax, letrec-syntax, a body) it only stores what it
+     * gets: the parsed macro, or for a procedural one #f, as an alias's
+     * name may mean nothing to it (one alias of another shares its macro's
+     * binding, and so its output name; an import may rename the macro). A
+     * top-level one is defined in the environment, by the macro or, for a
+     * procedural one, by its name as written, which is bound there. */
+    if (is_id(spec)) {
         val_t ab = macro_alias(spec);
         if (ab != V_FALSE) {
             MacroB *amb = mb_of(ab);
             if (amb->m) return quoted(cptr_of(amb, XCPTR_MACRO));
-            val_t ln = local_macro_of(ab);   /* a local procedural one: its name there */
-            if (ln != V_FALSE) return ln;
-            if (vis_symbol(amb->name)) return amb->name;   /* a top-level one: its own name */
+            if (is_id(id) && has_binder_scope(as_stx(id)->scopes)) return V_FALSE;
         }
     }
     return strip_transformer(spec);   /* an alias, or an old-expander macro */
