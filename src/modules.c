@@ -440,6 +440,29 @@ static bool plan_imports_ok(val_t plan) {
     return true;
 }
 
+/* Each library a cache depended on, directly or through another library
+ * (whose macros its code may hold), that is loaded already came from the
+ * file the cache was compiled against: a program can define a library
+ * under the name of a file library, and a file still loading has not
+ * finished defining its own. */
+static bool dep_lib_ok(const char *lib, const char *path, void *ud) {
+    (void)ud;
+    char base[256];
+    Module *m = NULL;
+    pthread_rwlock_rdlock(&module_registry_lock);
+    for (ModuleEntry *e = registry; e && !m; e = e->next) {
+        name_to_path(e->name, base, sizeof base);
+        if (strcmp(base, lib) == 0) m = e->module;
+    }
+    pthread_rwlock_unlock(&module_registry_lock);
+    if (!m) return true;   /* the replay loads it, from the file found unchanged */
+    switch (__atomic_load_n(&m->origin, __ATOMIC_ACQUIRE)) {
+    case MOD_ORIGIN_BUILTIN: return true;
+    case MOD_ORIGIN_FILE:    return path && m->file && strcmp(m->file, path) == 0;
+    default:                 return false;
+    }
+}
+
 typedef struct { int mark; LibRec *rec; const char *replay; } ReplayCleanup;
 static void replay_cleanup(void *arg) {
     ReplayCleanup *rc = arg;
@@ -534,8 +557,11 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
         val_t envs = V_NIL, plan = V_NIL;
         SccDepSet *deps = NULL;
         if (scc_lib_load(path, mod_env, &envs, &plan, &deps)) {
-            if (plan_ok(envs, plan) && plan_imports_ok(plan)) {
-                char *file = strdup(path);   /* kept by the modules for good */
+            if (plan_ok(envs, plan) && plan_imports_ok(plan)
+                && scc_deps_each_lib(deps, dep_lib_ok, NULL)) {
+                /* the real path, as the dependencies and modules_find_file
+                 * give it; kept by the modules for good */
+                char *file = realpath(path, NULL);
                 replay_plan(path, envs, plan, file ? deps : NULL, file);
                 Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
                 set_origin(fm, file ? deps : NULL, file);
@@ -595,7 +621,7 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
     /* the file's dependencies, for code compiled later that imports what it
      * defined */
     SccDepSet *deps = scc_deps_snapshot(fr);
-    char *file = deps ? strdup(path) : NULL;
+    char *file = deps ? realpath(path, NULL) : NULL;   /* as above */
     Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
     set_origin(fm, deps, file);
     for (val_t p = rec.mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps, file);

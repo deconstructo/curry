@@ -30,6 +30,10 @@ dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 dir="$(cd "$dir" && pwd -P)"   # the real path: the cache mirrors it
 mkdir -p "$dir/home" "$dir/lib/t" "$dir/s"
+# the module path goes through a symbolic link and "..", as the standard
+# one (<exe>/../lib/curry/modules) does: libraries are known by real path
+ln -s "$dir/lib" "$dir/ln"
+LIBPATH="$dir/ln/../lib"
 
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass + 1)); }
@@ -39,11 +43,11 @@ expect() {   # expect <what> <got> <wanted>
 }
 
 # run [env...] <script>: the script's output
-run() { env HOME="$dir/home" CURRY_MODULE_PATH="$dir/lib" "$@" 2>&1; }
+run() { env HOME="$dir/home" CURRY_MODULE_PATH="$LIBPATH" "$@" 2>&1; }
 # libs <script> [curry options]: "<cached> <compiled>" from --timings
 libs() {
     local s="$1"; shift
-    HOME="$dir/home" CURRY_MODULE_PATH="$dir/lib" "$CURRY" --timings "$@" "$s" 2>&1 \
+    HOME="$dir/home" CURRY_MODULE_PATH="$LIBPATH" "$CURRY" --timings "$@" "$s" 2>&1 \
         | awk '$1 == "libraries" { c = $2; m = $4 } END { print (c == "" ? 0 : c) " " (m == "" ? 0 : m) }'
 }
 
@@ -157,7 +161,7 @@ expect "--clear-cache compiles them"    "$(libs "$M" --clear-cache)" "0 6"
 expect "--clear-cache: same output"     "$(run "$CURRY" --clear-cache "$M")" '(15 12 3 #t 10 3 1 6 6 42 7)(2 1)'
 
 rm -rf "$dir/home2"; mkdir -p "$dir/home2"
-HOME="$dir/home2" CURRY_MODULE_PATH="$dir/lib" CURRY_LIB_CACHE=off "$CURRY" "$M" >/dev/null 2>&1
+HOME="$dir/home2" CURRY_MODULE_PATH="$LIBPATH" CURRY_LIB_CACHE=off "$CURRY" "$M" >/dev/null 2>&1
 expect "CURRY_LIB_CACHE=off: none written" "$(find "$dir/home2" -name '*.lscc' | wc -l | tr -d ' ')" 0
 
 # a damaged cache is refused, and the library compiled again
@@ -244,6 +248,39 @@ EOF
 expect "program's library: file's first" "$(run "$CURRY" "$A")" 42
 expect "program's library: file's again" "$(run "$CURRY" "$A")" 42
 expect "program's library: its own"      "$(run "$CURRY" "$B")" 63
+expect "program's library: file's after" "$(run "$CURRY" "$A")" 42
+
+# the same, a level down: (u x2) holds the expansion of (u z)'s macro,
+# reached through (u y2)'s
+cat > "$dir/lib/u/z.sld" <<'EOF'
+(define-library (u z) (export zm) (import (scheme base)) (begin (define-syntax zm (syntax-rules () ((_ x) (* 2 x))))))
+EOF
+cat > "$dir/lib/u/y2.sld" <<'EOF'
+(define-library (u y2) (export ym zm) (import (scheme base) (u z)) (begin (define-syntax ym (syntax-rules () ((_ x) (zm x))))))
+EOF
+cat > "$dir/lib/u/x2.sld" <<'EOF'
+(define-library (u x2) (export f2) (import (scheme base) (u y2)) (begin (define (f2) (ym 21))))
+EOF
+A2="$dir/s/za.scm"; B2="$dir/s/zb.scm"
+printf '(import (scheme base) (scheme write) (u x2))
+(display (f2))
+' > "$A2"
+cat > "$B2" <<'EOF'
+(define-library (u z) (export zm) (import (scheme base)) (begin (define-syntax zm (syntax-rules () ((_ x) (* 3 x))))))
+(import (scheme base) (scheme write) (u x2))
+(display (f2))
+EOF
+expect "program's library below: file's"  "$(run "$CURRY" "$A2")" 42
+expect "program's library below: cached"  "$(libs "$A2")" "3 0"
+expect "program's library below: its own" "$(run "$CURRY" "$B2")" 63
+
+# a library that imports one already loaded is cached
+L="$dir/s/loaded.scm"
+printf '(import (scheme base) (scheme write) (u y) (u x))
+(display (f))
+' > "$L"
+expect "already loaded: first run"      "$(run "$CURRY" "$L")" 42
+expect "already loaded: all cached"     "$(libs "$L")" "2 0"
 
 # two libraries in a file, the second importing the first: a library that
 # imports the second is cached

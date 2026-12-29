@@ -196,7 +196,7 @@ Items 1–4 above, with these differences and additions:
 - **Review fixes** (code and security reviews, 2026-12-29):
   - An `include` inside a body, or at a file's top level, is compiled into the code: the included file is now a dependency (`scm_with_included_forms` notes it), for program caches too.
   - A library body can use a macro that the program defined or imported into the global environment (an older bug: a body should see only its imports). The cache kept that expansion for every program; a compile that uses such a macro is now not cached (`modules_note_macro_use`).
-  - A cache is used only if each library it imports that is already loaded came from the file its name finds now (`plan_imports_ok`, `Module.file`); a program can define a library under a file library's name.
+  - A cache is used only if each library it depended on, directly or through another library, that is already loaded came from the file the cache was compiled against (`dep_lib_ok` over the cache's dependency list, `plan_imports_ok`, `Module.file`); a program can define a library under a file library's name. `Module.file` is the file's real path: the standard module path has `..` in it, and a path compared as given made every library that imports an already loaded one compile again on each run (found in the re-review).
   - Every unit in the plan must capture nothing; a forged step could carry one that read past its closure.
   - `cond-expand`'s `(library X)` loads X: the plan records it (`LSTEP_LOAD`) and the replay loads it at the same point.
   - A file with two libraries, the second importing the first, no longer stops the libraries that import it being cached.

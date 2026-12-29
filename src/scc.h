@@ -130,6 +130,10 @@ SccDepSet *scc_deps_snapshot(SccDepFrame *fr);   /* NULL if they are not all kno
 void scc_deps_renote(const SccDepSet *set);      /* into this thread's compiles */
 void scc_deps_break(void);   /* this thread's compiles depend on something unknown */
 bool scc_deps_active(void);  /* a library compile is in progress on this thread */
+/* fn(lib, real path or NULL if it was missing) for each library in set,
+ * until fn returns false; false if it did */
+bool scc_deps_each_lib(const SccDepSet *set,
+                       bool (*fn)(const char *lib, const char *path, void *ud), void *ud);
 void scc_deps_free(SccDepSet *set);
 
 /* The cache's path and the source's hash, taken before the source is read. */

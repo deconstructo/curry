@@ -1558,6 +1558,14 @@ void scc_deps_renote(const SccDepSet *set) {
 
 bool scc_deps_active(void) { return dep_frames != NULL; }
 
+bool scc_deps_each_lib(const SccDepSet *set,
+                       bool (*fn)(const char *lib, const char *path, void *ud), void *ud) {
+    if (!set) return true;
+    for (uint32_t i = 0; i < set->l.n; i++)
+        if (set->l.d[i].lib && !fn(set->l.d[i].lib, set->l.d[i].path, ud)) return false;
+    return true;
+}
+
 void scc_deps_free(SccDepSet *set) {
     if (!set) return;
     dep_list_free(&set->l);
