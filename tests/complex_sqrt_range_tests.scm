@@ -246,5 +246,44 @@
 (check-rel "#895: ordinary values: (atan 1+2i)" (real-part (atan (make-rectangular 1 2))) 1.3389725222944935)
 (check-rel "#895: ordinary values: (asinh 1+2i)" (imag-part (asinh (make-rectangular 1 2))) 1.0634400235777521)
 
+;; #1030: log of an exact number beyond a double gave an infinity: it is
+;; e ln 2 + ln|m| from x = m 2^e. Complex numbers with such a part too.
+(define L400 (* 400 (log 10)))
+(check-rel "#1030: (log 10^400)" (log (expt 10 400)) L400)
+(check-rel "#1030: (log 10^-400)" (log (/ 1 (expt 10 400))) (- L400))
+(check-rel "#1030: (log 3/10^400)" (log (/ 3 (expt 10 400))) (- (log 3) L400))
+(check-rel "#1030: (log 10^400 10)" (log (expt 10 400) 10) 400.0)
+(let ((r (log (- (expt 10 400)))))
+  (check-rel "#1030: (log -10^400), real" (real-part r) L400)
+  (check-rel "#1030: (log -10^400), imaginary" (imag-part r) 3.141592653589793))
+(let ((r (log (make-rectangular (expt 10 400) (expt 10 400)))))
+  (check-rel "#1030: (log 10^400+10^400i), real" (real-part r) (+ L400 (/ (log 2) 2)))
+  (check-rel "#1030: (log 10^400+10^400i), imaginary" (imag-part r) (/ 3.141592653589793 4)))
+(let ((r (log (make-rectangular (/ 1 (expt 10 400)) (/ 1 (expt 10 400))))))
+  (check-rel "#1030: (log tiny+tiny i), real" (real-part r) (- (/ (log 2) 2) L400)))
+(check-rel "#1030: (log -10^400-0.0i) is on the lower side"
+           (imag-part (log (make-rectangular (- (expt 10 400)) -0.0))) -3.141592653589793)
+(check "#1030: ordinary exact logs are unchanged" (list (log 1) (log 100)) (list 0.0 (log 100.0)))
+;; magnitude and angle: hypot, not the squares; exact parts beyond a double scaled
+(check-rel "#1030: (magnitude 1e200+1e200i)" (magnitude (make-rectangular 1e200 1e200)) 1.414213562373095e200)
+(check-rel "#1030: magnitude of 10^300+10^300i"
+           (magnitude (make-rectangular (expt 10 300) (expt 10 300))) 1.4142135623730952e300)
+(check-rel "#1030: quaternion-norm of large parts" (quaternion-norm (make-quaternion 1e200 1e200 0 0)) 1.414213562373095e200)
+(check-rel "#1030: (angle 10^400+inf.0i)" (angle (make-rectangular (expt 10 400) +inf.0)) (/ 3.141592653589793 2))
+(check-rel "#1030: (angle -10^400+10^-400 i)" (angle (make-rectangular (- (expt 10 400)) (/ 1 (expt 10 400))))
+           3.141592653589793)
+(check "#1030: magnitude of tiny exact parts"
+       (magnitude (make-rectangular (/ 1 (expt 10 400)) (/ 1 (expt 10 400)))) 0.0)
+(check-rel "#1030: log of a huge part and an infinite one, angle"
+           (imag-part (log (make-rectangular (expt 10 400) +inf.0))) (/ 3.141592653589793 2))
+(check "#1030: log of an infinite part and a huge one, angle"
+       (imag-part (log (make-rectangular +inf.0 (expt 10 400)))) 0.0)
+;; exact parts that round onto the pole of atan go through the exact formula
+(let ((r (atan (make-rectangular 0 (/ (+ (expt 10 400) 1) (expt 10 400))))))
+  (check-rel "#1030: atan near the pole, real" (real-part r) (/ 3.141592653589793 2))
+  (check-rel "#1030: atan near the pole, imaginary" (imag-part r) (/ (+ L400 (log 2)) 2)))
+(check "#1030: atan inside the pole, exact zero real part is +0.0"
+       (real-part (atan (make-rectangular 0 (/ (- (expt 10 400) 1) (expt 10 400))))) 0.0)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
