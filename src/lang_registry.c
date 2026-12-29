@@ -82,3 +82,32 @@ bool lang_pr_at(int index, val_t *english, val_t *out_forms, int *nforms) {
     }
     return false;
 }
+
+int lang_sf_count(void) {
+    int total = 0;
+    for (int p = 0; p < _pack_count; p++) total += _packs[p]->sf_count;
+    return total;
+}
+
+bool lang_sf_at(int index, val_t *foreign, val_t *english) {
+    if (index < 0) return false;
+    for (int p = 0; p < _pack_count; p++) {
+        const LangPack *pack = _packs[p];
+        if (index < pack->sf_count) {
+            *foreign = pack->sf[index].foreign;
+            *english = pack->sf[index].eng;
+            return true;
+        }
+        index -= pack->sf_count;
+    }
+    return false;
+}
+
+val_t lang_sf_foreign(val_t english) {
+    for (int p = 0; p < _pack_count; p++) {
+        const LangPack *pack = _packs[p];
+        for (int i = 0; i < pack->sf_count; i++)
+            if (pack->sf[i].eng == english) return pack->sf[i].foreign;
+    }
+    return V_FALSE;
+}

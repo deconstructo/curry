@@ -12,6 +12,7 @@
 #include "curry_features.h"
 #include "vm.h"
 #include "scc.h"
+#include "expand/expand.h"
 #include <dlfcn.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -761,6 +762,43 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
 
 static EnvFrame *module_source_frame(Module *mod);
 
+/* #1028 (piece 3, P2): a core form has no binding to copy, so an import
+ * that renames or prefixes one binds the new name to a form alias
+ * (expand_form_alias). Under its own name a form needs nothing: forms are
+ * seen everywhere, imported or not. A name the spec asks for (only, or the
+ * new name of a rename) replaces one the importer has; a prefixed one
+ * does not. */
+static void import_form_name(val_t name, val_t spec, val_t filter, val_t env) {
+    /* an export list may hold anything, (rename a b) among them: only a
+     * name can be a form's */
+    if (!vis_symbol(name)) return;
+    val_t local = import_local_name(name, spec, filter);
+    if (local == V_FALSE || local == name || !vis_symbol(local)) return;
+    val_t alias = expand_form_alias(name);
+    if (alias == V_FALSE) return;
+    bool asked_for = import_has_filter(spec, S_ONLY) || import_has_filter(spec, S_RENAME);
+    if (!define_import(env, local, alias, !asked_for)) return;
+    /* onto the name of a form a definition may take over, (rename (scheme
+     * base) (if when)): that name is the import's from here on, as
+     * hide_imported_form does for a binding. Another form's name keeps its
+     * form, as a definition of it would. */
+    if (compiler_form_overridable(local)) compiler_note_defined_name(env, local);
+}
+
+/* Every core form name and its Akkadian and cuneiform names, for an import
+ * from a library that has them all (the core). */
+static void import_form_names(val_t spec, val_t filter, val_t env) {
+    if (filter == V_FALSE) return;   /* no rename or prefix */
+    val_t name;
+    for (int i = 0; (name = expand_core_form_name(i)) != V_VOID; i++)
+        if (name != V_FALSE) import_form_name(name, spec, filter, env);
+    int n = lang_sf_count();
+    for (int j = 0; j < n; j++) {
+        val_t foreign, english;
+        if (lang_sf_at(j, &foreign, &english)) import_form_name(foreign, spec, filter, env);
+    }
+}
+
 /* Import a single spec into env.
  * Specs: (name) | (only name sym...) | (except name sym...) |
  *        (rename name (old new)...) | (prefix name pfx) */
@@ -810,7 +848,12 @@ val_t modules_import(val_t spec, val_t env) {
         for (int i = 0; i < export_n; i++) {
             val_t sym = export_syms[i];
             val_t *slot = env_lookup_slot(mod_env_val, sym);
-            if (!slot) continue; /* declared exported but never defined */
+            if (!slot) {
+                /* a core form the library re-exports (#1028); else
+                 * declared exported but never defined */
+                if (filter != V_FALSE) import_form_name(sym, spec, filter, env);
+                continue;
+            }
             /* issue #153: mod->env is a root frame (env_new_root()),
              * concurrently writable by another actor still loading/
              * defining into this module. */
@@ -863,6 +906,7 @@ val_t modules_import(val_t spec, val_t env) {
             for (uint32_t i = 0; i < n; i++)
                 import_binding(syms[i], vals[i], spec, filter, env, vptr(f), keep_existing, &kept_forms);
         }
+        if (keep_existing) import_form_names(spec, filter, env);
     }
     return mod_val;
 }

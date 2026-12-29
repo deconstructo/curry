@@ -83,4 +83,11 @@ int lang_pr_lookup(val_t english, val_t *out_forms, int max_forms);
 int  lang_pr_count(void);
 bool lang_pr_at(int index, val_t *english, val_t *out_forms, int *nforms);
 
+/* Flat iteration over every special-form synonym of every registered pack
+ * (the new expander binds them, piece 3), and the first foreign spelling
+ * of an English form name, or V_FALSE if it has none. */
+int  lang_sf_count(void);
+bool lang_sf_at(int index, val_t *foreign, val_t *english);
+val_t lang_sf_foreign(val_t english);
+
 #endif /* CURRY_LANG_REGISTRY_H */
