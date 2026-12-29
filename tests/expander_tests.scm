@@ -1195,8 +1195,17 @@
        (ds-says? '(lambda () (list (define-syntax g (syntax-rules () ((_) 1)))) 2) "only at the top level or in a body") #t)
 (check "define-syntax as an operand of if, at the top level"
        (ds-says? '(if #t (define-syntax ds-m5 (syntax-rules () ((_) 42)))) "only at the top level or in a body") #t)
-(check "a malformed define-syntax raises no internal error"
-       (ds-says? '(lambda () (define-syntax (m) 1) 1) "internal error") #f)
+(check "a malformed define-syntax in a body gives the define-syntax error"
+       (ds-says? '(lambda () (define-syntax (m) 1) 1) "the keyword must be an identifier") #t)
+;; A define-syntax a top-level macro writes, used as an expression in a
+;; procedure, is that procedure's: not a top-level macro (review of PR 3).
+(define-syntax ds-defh
+  (syntax-rules () ((_ v) (begin (define-syntax ds-hid (syntax-rules () ((_) v))) (ds-hid)))))
+(define (ds-f x) (if x (ds-defh 10) 0))
+(define-syntax ds-hid (syntax-rules () ((_) 'outer)))
+(define (ds-f2 x) (if x (ds-defh 11) 0))
+(check "a macro-written define-syntax in a procedure stays local"
+       (list (ds-hid) (ds-f #t) (ds-f2 #t)) '(outer 10 11))
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)

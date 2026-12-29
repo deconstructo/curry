@@ -52,7 +52,7 @@ val_t expand_core_form_name(int i);
 val_t expand_form_alias(val_t name);
 /* Around one compile: the transformers it did not take are dropped, and a
  * macro procedure the expander was running is not taken as run by it. */
-typedef struct { size_t n; void *direct, *prev_unit, *unit; } ExpandMark;
+typedef struct { size_t n; void *direct, *prev_unit, *unit; int depth; } ExpandMark;
 ExpandMark expand_mark(void);
 void       expand_done(ExpandMark mark);
 

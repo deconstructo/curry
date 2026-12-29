@@ -216,6 +216,13 @@ static val_t target_env(void) {
  * before the definitions run. NULL outside a compile. */
 static CURRY_THREAD_LOCAL Scope *g_unit;
 
+/* How many bodies (of a lambda, a let ...) the form being expanded is in:
+ * 0 at the top level. A define-syntax a macro wrote has none of a body's
+ * scopes, so this, not its scopes, tells that it is in one. A compile
+ * starts at 0 (expand_mark) and puts it back when it ends, raise or not
+ * (expand_done). */
+static CURRY_THREAD_LOCAL int g_body_depth;
+
 /* The scopes of a top-level form compiled now. */
 static ScopeSet *top_set(void) {
     ScopeSet *set = sset_add(g_top_set, env_scope(target_env()));
@@ -910,8 +917,9 @@ bool expand_take_transformer(val_t expr, val_t *out) {
 }
 
 ExpandMark expand_mark(void) {
-    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL };
+    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL, g_body_depth };
     g_direct = NULL;
+    g_body_depth = 0;
     pthread_once(&g_once, init_core);
     g_unit = scope_new();
     m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
@@ -919,6 +927,7 @@ ExpandMark expand_mark(void) {
 }
 
 void expand_done(ExpandMark mark) {
+    g_body_depth = mark.depth;
     g_direct = (MacroB *)mark.direct;
     g_unit = (Scope *)mark.prev_unit;
     if (g_pre_n <= mark.n) return;
@@ -2087,7 +2096,14 @@ static void bind_definition(val_t f, int core, Scope *owner) {
 /* A body: definitions are found first (splicing begin, include and
  * cond-expand), so every name a body defines is bound before any of its
  * expressions are expanded (R7RS 5.3.2, letrec* semantics). */
+static val_t expand_body_in(val_t forms);
 static val_t expand_body(val_t forms) {
+    g_body_depth++;
+    val_t r = expand_body_in(forms);
+    g_body_depth--;
+    return r;
+}
+static val_t expand_body_in(val_t forms) {
     Scope *b = binder_scope();
     val_t todo = list_scope(forms, b), flat = V_NIL;
     bool used = false;   /* a macro was used here: definitions drop use-site scopes */
@@ -2910,7 +2926,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
                 val_t ft, fi = stx_list(f, &ft);
                 if (vis_nil(ft) && list_len(fi) == 3 && is_id(nth(fi, 1))) {
                     val_t id = nth(fi, 1);
-                    if (!has_binder_scope(as_stx(id)->scopes)) {
+                    if (g_body_depth == 0 && !has_binder_scope(as_stx(id)->scopes)) {
                         bind_top_macro(id, nth(fi, 2));
                     } else {
                         Scope *sc = binder_scope();
@@ -3085,11 +3101,17 @@ static val_t expand_core(val_t v, int core, val_t items) {
              * a macro now, or a form's name a macro took over (#557: the form
              * stays bound); anything else stands where no definition can,
              * an operand of when, say */
-            val_t mb = resolve(nth(items, 1));
-            if (!is_sr_raw(mb) && !vis_fixnum(mb))
+            val_t id = nth(items, 1);
+            const Scope *home = as_stx(id)->scopes->env;
+            /* (a top-level one whose keyword another library's template
+             * wrote resolves there, not here: left to the compiler, as
+             * before) */
+            bool foreign = g_body_depth == 0 && home && home != env_scope(target_env());
+            val_t mb = resolve(id);
+            if (!foreign && !is_sr_raw(mb) && !vis_fixnum(mb))
                 scm_raise(V_FALSE, "define-syntax: only at the top level or in a body, before its expressions");
         }
-        if (has_binder_scope(as_stx(nth(items, 1))->scopes))
+        if (g_body_depth > 0 || has_binder_scope(as_stx(nth(items, 1))->scopes))
             return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
         return form(v, core, scm_cons(id_sym(nth(items, 1)),
                                       scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
