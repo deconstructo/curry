@@ -3185,7 +3185,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         if (n != 3 || !is_id(nth(items, 1))) return strip(v);
         {
             val_t id = nth(items, 1);
-            bool local = prune_set(as_stx(id)->scopes) != as_stx(id)->scopes;   /* in a body */
+            bool local = has_binder_scope(as_stx(id)->scopes);   /* in a body (as transformer_out) */
             val_t name = local ? local_macro_name(id) : id_sym(id);
             return form(v, core, scm_cons(name, scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
         }

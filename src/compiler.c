@@ -513,6 +513,7 @@ bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
  * at all. */
 val_t transformer_value(Compiler *c, val_t xfm) {
     val_t t;
+    if (xfm == V_FALSE) return V_FALSE;   /* the new expander's local alias: nothing to run */
     if (vis_symbol(xfm) && macro_named(c, xfm, &t)) return t;   /* an alias */
     t = compile_time_eval(xfm);
     /* A name resolve_macro did not take, whose global value is a macro: a
