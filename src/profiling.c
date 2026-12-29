@@ -1,4 +1,5 @@
 #include "profiling.h"
+#include "scc.h"
 #include "symbol.h"
 #include "object.h"
 #include "gc.h"
@@ -36,6 +37,12 @@ void curry_timings_report(void) {
     fprintf(stderr, "\n--timings (ms):\n");
     if (curry_timings_cache_checked)
         fprintf(stderr, "  cache    %12s\n", curry_timings_cache_hit ? "HIT" : "MISS");
+    {
+        unsigned hits, compiled;
+        scc_lib_counts(&hits, &compiled);
+        if (hits || compiled)
+            fprintf(stderr, "  libraries %4u cached %4u compiled\n", hits, compiled);
+    }
     fprintf(stderr, "  read     %12.3f\n", ns_to_ms(curry_timing_read_ns));
     fprintf(stderr, "  expand   %12.3f\n", ns_to_ms(curry_timing_expand_ns));
     fprintf(stderr, "  compile  %12.3f\n", ns_to_ms(compile_only_ns));

@@ -690,7 +690,20 @@ typedef struct {
                                     * exports every binding (C modules, plain
                                     * .scm files loaded without define-library) */
     void            *dl_handle; /* dlopen handle for C modules, NULL otherwise */
+    /* Library caches (modules.c, expander piece 4): where the module came
+     * from, for code that imports it while a library file is compiled.
+     * MOD_ORIGIN_FILE: a library file; scc_deps, the files its definition
+     * depended on (scc.h's SccDepSet). MOD_ORIGIN_PENDING: a library file
+     * still loading (owner, its modules.c record). MOD_ORIGIN_OTHER: defined
+     * by a program, eval or the REPL, or by a file whose dependencies are not
+     * known: an importer's cache cannot be checked against it. 0: built in,
+     * or a C module. */
+    uint8_t          origin;
+    void            *scc_deps;
+    void            *owner;
 } Module;
+
+enum { MOD_ORIGIN_BUILTIN = 0, MOD_ORIGIN_FILE, MOD_ORIGIN_PENDING, MOD_ORIGIN_OTHER };
 
 /* Environment frame — also the T_ENV heap object.
  * Small frames (< FRAME_HASH_THRESHOLD) use linear scan.

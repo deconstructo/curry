@@ -78,6 +78,7 @@ def code_start(buf):
     p = 8
     p += 1 + buf[p]
     p += 8 + 4                         # build ID, opcode count (format v17)
+    p += 1                             # kind (format v21)
     p += 8 + 4
     p += 12
     nlen = struct.unpack_from("<I", buf, p)[0]
@@ -100,6 +101,7 @@ open(d + "/vec.scc", "wb").write(data[:i + 1] + struct.pack("<I", 0xFFFFFFFF) + 
 p = 8                                  # magic and format version
 p += 1 + data[p]                       # version string
 p += 8 + 4                             # build ID, opcode count (format v17)
+p += 1                                 # kind (format v21)
 p += 8 + 4                             # source hash, chunk count
 p += 12                                # arity, local_count, upval_count
 nlen = struct.unpack_from("<I", data, p)[0]
@@ -166,7 +168,7 @@ import sys
 d = sys.argv[1]
 good = open(d + "/p.scc", "rb").read()
 evil = open(d + "/q.scc", "rb").read()
-h = 9 + good[8] + 12                 # magic, format, version string, build ID, opcode count
+h = 9 + good[8] + 13                 # magic, format, version string, build ID, opcode count, kind
 open(d + "/p.scc", "wb").write(evil[:h] + good[h:h + 8] + evil[h + 8:])
 PY
 # Control: the planted file is a working program when it is named.

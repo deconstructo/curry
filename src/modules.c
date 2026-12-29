@@ -217,14 +217,256 @@ static Module *load_c_module(val_t name, const char *so_path) {
     return make_module(name, mod_env, V_NIL, false, handle);
 }
 
+/* ---- Library caches (expander piece 4) ---- */
+
+/* A library file loaded from source records what its load does, so that the
+ * next load can replay it from the cache (scc.h) without reading, expanding
+ * or compiling: each library it defines, the library's export and import
+ * declarations, the names its body defines (#557), and each unit compiled
+ * for it, in order. One record per file load in progress on this thread,
+ * innermost first. A load that does something the plan cannot replay (an
+ * include, a define-library that is not one of the file's own forms) is
+ * not cached. */
+typedef struct LibRec {
+    struct LibRec *outer;
+    val_t steps;      /* in reverse */
+    val_t envs;       /* in reverse: the file's own frame last */
+    int   n_envs;
+    val_t mod_env;    /* the file's own frame */
+    val_t cur_env;    /* where units are compiled now: mod_env, or a library's */
+    bool  direct;     /* the next modules_define_library is a form of the file */
+    bool  broken;
+    val_t mods;       /* the modules the file defined (MOD_ORIGIN_PENDING) */
+} LibRec;
+static CURRY_THREAD_LOCAL LibRec *g_librec;   /* gc-ok: the record is in load_scheme_module's frame */
+
+/* The steps of a plan, besides units (pairs (chunk . form)): lists headed by
+ * one of these fixnums. */
+enum { LSTEP_LIB, LSTEP_EXPORT, LSTEP_IMPORT, LSTEP_NOTE, LSTEP_END };
+
+/* The record that units compiled for env, a library being recorded, go to. */
+static LibRec *rec_for(val_t env) {
+    LibRec *r = g_librec;
+    return r && !r->broken && r->cur_env == env ? r : NULL;
+}
+
+static void rec_step(val_t env, int tag, val_t rest) {
+    LibRec *r = rec_for(env);
+    if (r) r->steps = scm_cons(scm_cons(vfix(tag), rest), r->steps);
+}
+
+/* vm_eval, and the unit recorded if env is being recorded. */
+static val_t lib_eval(val_t form, val_t env) {
+    LibRec *r = rec_for(env);
+    if (!r) return vm_eval(form, env);
+    val_t cl = vm_compile_in(form, env);
+    r->steps = scm_cons(scm_cons(vptr(as_bcclosure(cl)->chunk), form), r->steps);
+    vm_push(cl);
+    return vm_run(as_bcclosure(cl), 0);
+}
+
+/* The start of a library's definition: the recording of the file in
+ * progress follows it if this is one of the file's own forms, else the file
+ * is not cached. Returns whether it is recorded. */
+static bool rec_library_start(val_t name, val_t lib_env) {
+    LibRec *r = g_librec;
+    if (!r) return false;
+    bool own = r->direct && !r->broken && r->cur_env == r->mod_env;
+    r->direct = false;
+    if (!own) { r->broken = true; return false; }
+    r->envs = scm_cons(lib_env, r->envs);
+    int k = r->n_envs++;
+    r->steps = scm_cons(scm_cons(vfix(LSTEP_LIB), scm_cons(vfix(k), name)), r->steps);
+    r->cur_env = lib_env;
+    return true;
+}
+
+static void rec_library_end(bool recorded, val_t lib_env) {
+    LibRec *r = g_librec;
+    if (!recorded || !r || r->cur_env != lib_env) return;
+    r->steps = scm_cons(scm_cons(vfix(LSTEP_END), V_NIL), r->steps);
+    r->cur_env = r->mod_env;
+}
+
+static Module *register_library(val_t name_list, val_t mod_env, val_t exports, bool has_exports);
+
+/* Where a module came from (object.h's Module.origin), set once its file's
+ * dependencies are known: an importer compiled later notes them. */
+static void set_origin(Module *m, SccDepSet *deps) {
+    if (deps) m->scc_deps = deps;
+    __atomic_store_n(&m->origin, deps ? MOD_ORIGIN_FILE : MOD_ORIGIN_OTHER, __ATOMIC_RELEASE);
+}
+
+/* A library just defined: one of the file's own, recorded, or else one
+ * whose dependencies are not known. */
+static void rec_library_module(bool recorded, Module *m) {
+    LibRec *r = g_librec;
+    if (recorded && r) {
+        m->owner = r;
+        __atomic_store_n(&m->origin, MOD_ORIGIN_PENDING, __ATOMIC_RELEASE);
+        r->mods = scm_cons(vptr(m), r->mods);
+    } else {
+        set_origin(m, NULL);
+    }
+}
+
+/* An import found m loaded: the code compiled now depends on what m's
+ * definition depended on. */
+static void note_import_origin(Module *m) {
+    switch (__atomic_load_n(&m->origin, __ATOMIC_ACQUIRE)) {
+    case MOD_ORIGIN_FILE:
+        scc_deps_renote(m->scc_deps);
+        break;
+    case MOD_ORIGIN_PENDING:
+        /* one of the file being loaded now: its file is in the list already */
+        if (g_librec && m->owner == (void *)g_librec) break;
+        scc_deps_break();
+        break;
+    case MOD_ORIGIN_OTHER:
+        scc_deps_break();
+        break;
+    default:   /* built in, or a C module */
+        break;
+    }
+}
+
+/* The plan a cache gave, checked before any of it runs: every step one
+ * that replay_plan knows, with arguments of the kinds it uses. */
+static bool plan_ok(val_t envs, val_t plan) {
+    long n_envs = scm_list_length(envs);
+    bool in_lib = false;
+    if (n_envs < 1 || scm_list_length(plan) < 0) return false;
+    for (val_t p = plan; vis_pair(p); p = vcdr(p)) {
+        val_t st = vcar(p);
+        if (vis_type(st, T_CHUNK)) continue;
+        if (!vis_pair(st)) return false;
+        if (vcar(st) == V_FALSE) continue;   /* a unit kept as source */
+        if (!vis_fixnum(vcar(st))) return false;
+        val_t a = vcdr(st);
+        switch (vunfix(vcar(st))) {
+        case LSTEP_LIB:
+            if (in_lib || !vis_pair(a) || !vis_fixnum(vcar(a))
+                || vunfix(vcar(a)) < 1 || vunfix(vcar(a)) >= n_envs) return false;
+            in_lib = true;
+            break;
+        case LSTEP_EXPORT:
+            if (!in_lib || scm_list_length(a) < 0) return false;
+            break;
+        case LSTEP_IMPORT:
+            if (!in_lib) return false;
+            break;
+        case LSTEP_NOTE:
+            if (!in_lib || scm_list_length(a) < 0) return false;
+            for (val_t q = a; vis_pair(q); q = vcdr(q))
+                if (!vis_symbol(vcar(q))) return false;
+            break;
+        case LSTEP_END:
+            if (!in_lib) return false;
+            in_lib = false;
+            break;
+        default:
+            return false;
+        }
+    }
+    return !in_lib;
+}
+
+typedef struct { int mark; } ReplayCleanup;
+static void replay_cleanup(void *arg) { load_dir_release(((ReplayCleanup *)arg)->mark); }
+
+/* Do again what loading the file did, from its cache. */
+static void replay_plan(const char *path, val_t envs, val_t plan, val_t *mods) {
+    val_t mod_env = vcar(envs);
+    val_t env = mod_env, name = V_FALSE, exports = V_NIL;
+    bool has_exports = false;
+    /* as a load from source: a relative path in code that runs now (a load)
+     * is the file's directory's */
+    ReplayCleanup rc = { load_dir_mark() };
+    load_push_dir(path);
+    WindFrame *wf = wind_push_cleanup(replay_cleanup, &rc);
+    for (val_t p = plan; vis_pair(p); p = vcdr(p)) {
+        val_t st = vcar(p);
+        if (vis_type(st, T_CHUNK)) {
+            Chunk *c = vunptr(Chunk, st);
+            chunk_set_source_name_recursive(c, path);
+            /* in the callee slot, as vm_eval does: a load runs inside running
+             * code, and the frame's return takes the slot off */
+            BcClosure *cl = vm_make_closure(c, 0);
+            vm_push(vptr(cl));
+            vm_run(cl, 0);
+            continue;
+        }
+        if (vcar(st) == V_FALSE) { vm_eval(vcdr(st), env); continue; }
+        val_t a = vcdr(st);
+        switch (vunfix(vcar(st))) {
+        case LSTEP_LIB:
+            env = scm_list_ref(envs, vunfix(vcar(a)));
+            name = vcdr(a);
+            exports = V_NIL;
+            has_exports = false;
+            break;
+        case LSTEP_EXPORT:   /* as define_library_clause */
+            has_exports = true;
+            for (; vis_pair(a); a = vcdr(a)) exports = scm_cons(vcar(a), exports);
+            break;
+        case LSTEP_IMPORT:
+            modules_import(a, env);
+            break;
+        case LSTEP_NOTE:
+            for (; vis_pair(a); a = vcdr(a)) compiler_note_defined_name(env, vcar(a));
+            break;
+        case LSTEP_END: {
+            Module *m = register_library(name, env, exports, has_exports);
+            set_origin(m, NULL);   /* until the replay is done */
+            *mods = scm_cons(vptr(m), *mods);
+            env = mod_env;
+            break;
+        }
+        }
+    }
+    wind_pop_cleanup(wf);
+}
+
 /* ---- Load a Scheme .sld / .scm library file ---- */
+
+typedef struct { LoadCleanup lc; LibRec *rec; SccDepFrame *fr; } ModLoadCleanup;
+static void mod_load_cleanup(void *arg) {
+    ModLoadCleanup *m = arg;
+    /* a load that raised: what it defined has no known dependencies */
+    for (val_t p = m->rec->mods; vis_pair(p); p = vcdr(p)) {
+        Module *mod = vunptr(Module, vcar(p));
+        if (__atomic_load_n(&mod->origin, __ATOMIC_ACQUIRE) == MOD_ORIGIN_PENDING) set_origin(mod, NULL);
+    }
+    g_librec = m->rec->outer;
+    scc_deps_pop(m->fr);
+    load_cleanup(&m->lc);
+}
 
 static Module *load_scheme_module(val_t name, const char *lib_path,
                                   const char *path) {
     val_t mod_env = env_extend(GLOBAL_ENV);
+    {
+        val_t envs = V_NIL, plan = V_NIL, mods = V_NIL;
+        SccDepSet *deps = NULL;
+        if (scc_lib_load(path, mod_env, &envs, &plan, &deps) && plan_ok(envs, plan)) {
+            replay_plan(path, envs, plan, &mods);
+            Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
+            set_origin(fm, deps);
+            for (val_t p = mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps);
+            return fm;
+        }
+    }
+    /* taken before the file is read (as a program's, #589) */
+    SccKey key = scc_lib_key(path);
     val_t port = port_open_file(path, PORT_INPUT);
-    if (vis_false(port)) return NULL;
+    if (vis_false(port)) { scc_key_free(&key); return NULL; }
+    SccDepFrame *fr = scc_deps_push();
     scc_note_dep(lib_path, path, fileno(as_port(port)->u.fp));   /* #859 */
+    scc_lib_count_compiled();
+
+    LibRec rec = { g_librec, V_NIL, scm_cons(mod_env, V_NIL), 1, mod_env, mod_env,
+                   false, !key.ok || !fr, V_NIL };
+    g_librec = &rec;
 
     /* A second, independent file-reading loop from scm_load's own (see
      * that function's header comment in runtime.c) -- (include ...)
@@ -235,21 +477,42 @@ static Module *load_scheme_module(val_t name, const char *lib_path,
      * exception-safe release-then-reraise on error (SCM_PROTECT) so a
      * module that fails to load partway through doesn't leave stale
      * directory-context entries behind to corrupt a later, unrelated
-     * load if the error is caught and execution continues. */
-    LoadCleanup lc = { load_dir_mark(), port };
+     * load if the error is caught and execution continues. The cleanup
+     * also ends the recording and pops the dependency frame. */
+    ModLoadCleanup mc = { { load_dir_mark(), port }, &rec, fr };
     load_push_dir(path);
-    val_t result = V_VOID;
-    WindFrame *wf = wind_push_cleanup(load_cleanup, &lc);
+    WindFrame *wf = wind_push_cleanup(mod_load_cleanup, &mc);
     {
         val_t v;
         while (!vis_eof((v = scm_read_source(port)))) {
-            result = vm_eval(v, mod_env);
+            if (vis_pair(v) && (vcar(v) == S_DEFINE_LIBRARY || vcar(v) == S_LIBRARY)) {
+                /* as the compiler would: OP_MODULE_FORM, the form as read */
+                rec.direct = true;
+                modules_eval_form(v, mod_env);
+                rec.direct = false;
+            } else {
+                lib_eval(v, mod_env);
+            }
         }
     }
+    /* Not cached if it used datum labels: .scc does not keep shared
+     * structure (as for a program, main.c). */
+    if (!rec.broken && !(as_port(port)->flags & PORT_HAS_LABELS)) {
+        val_t envs = V_NIL, plan = V_NIL;
+        for (val_t e = rec.envs; vis_pair(e); e = vcdr(e)) envs = scm_cons(vcar(e), envs);
+        for (val_t s = rec.steps; vis_pair(s); s = vcdr(s)) plan = scm_cons(vcar(s), plan);
+        scc_lib_write(&key, fr, envs, plan);
+    }
+    scc_key_free(&key);
+    /* the file's dependencies, for code compiled later that imports what it
+     * defined */
+    SccDepSet *deps = scc_deps_snapshot(fr);
+    Module *fm = make_module(name, mod_env, V_NIL, false, NULL);
+    set_origin(fm, deps);
+    for (val_t p = rec.mods; vis_pair(p); p = vcdr(p)) set_origin(vunptr(Module, vcar(p)), deps);
     wind_pop_cleanup(wf);
-    (void)result;
 
-    return make_module(name, mod_env, V_NIL, false, NULL);
+    return fm;
 }
 
 /* Strip R6RS (for lib phase ...) wrapper from an import spec. */
@@ -434,7 +697,7 @@ void modules_init(void) {
  * means "importable right now" in other R7RS implementations too). */
 static Module *modules_try_load(val_t name_list) {
     Module *mod = registry_lookup(name_list);
-    if (mod) return mod;
+    if (mod) { note_import_origin(mod); return mod; }
 
     char path_base[256];
     name_to_path(name_list, path_base, sizeof(path_base));
@@ -946,9 +1209,13 @@ static EnvFrame *module_source_frame(Module *mod) {
  * (export ...) clause in define-library / library. exports is a list of
  * exported symbol names (the library's own binding names — R7RS/R6RS export
  * renaming is not supported). */
-static void register_library(val_t name_list, val_t mod_env, val_t exports,
-                              bool has_exports) {
-    registry_insert(name_list, make_module(name_list, mod_env, exports, has_exports, NULL));
+static Module *register_library(val_t name_list, val_t mod_env, val_t exports,
+                                bool has_exports) {
+    Module *m = make_module(name_list, mod_env, exports, has_exports, NULL);
+    /* until its definition's dependencies are known (rec_library_module) */
+    m->origin = MOD_ORIGIN_OTHER;
+    registry_insert(name_list, m);
+    return m;
 }
 
 /* One define-library declaration: (export ...) | (import ...) | (begin ...)
@@ -959,12 +1226,12 @@ static void register_library(val_t name_list, val_t mod_env, val_t exports,
  * (import ...)/(include ...) pair), not expressions, so it can't just be
  * handed to eval() the way S_BEGIN's body is. */
 /* #557: see define_library_clause. */
-static void note_body_definitions(val_t forms, val_t lib_env, int depth) {
+static void note_body_definitions(val_t forms, val_t lib_env, int depth, val_t *names) {
     if (depth > 64) return;
     for (val_t f = forms; vis_pair(f); f = vcdr(f)) {
         val_t form = vcar(f);
         if (!vis_pair(form)) continue;
-        if (vcar(form) == S_BEGIN) { note_body_definitions(vcdr(form), lib_env, depth + 1); continue; }
+        if (vcar(form) == S_BEGIN) { note_body_definitions(vcdr(form), lib_env, depth + 1, names); continue; }
         /* not define-syntax: a macro is the library's from its definition
          * on (compile_define_syntax records it there), as in a program; a
          * use before it is the form */
@@ -972,6 +1239,7 @@ static void note_body_definitions(val_t forms, val_t lib_env, int depth) {
         val_t target = vcar(vcdr(form));
         if (vis_pair(target)) target = vcar(target);
         compiler_note_defined_name(lib_env, target);
+        if (names && vis_symbol(target)) *names = scm_cons(target, *names);   /* for the cache */
     }
 }
 
@@ -984,12 +1252,14 @@ static void define_library_clause(val_t clause, val_t *exports, bool *has_export
 
     if (clause_type == S_EXPORT) {
         *has_exports = true;
+        rec_step(lib_env, LSTEP_EXPORT, vcdr(clause));
         val_t es = vcdr(clause);
         while (vis_pair(es)) { *exports = scm_cons(vcar(es), *exports); es = vcdr(es); }
     } else if (clause_type == S_IMPORT) {
         /* (import spec ...) — one or more import specs */
         val_t specs = vcdr(clause);
         while (vis_pair(specs)) {
+            rec_step(lib_env, LSTEP_IMPORT, vcar(specs));
             modules_import(vcar(specs), lib_env);
             specs = vcdr(specs);
         }
@@ -1005,9 +1275,14 @@ static void define_library_clause(val_t clause, val_t *exports, bool *has_export
          * whole body, also for the forms before it, so note them all first
          * (also inside a nested begin; a define inside cond-expand is noted
          * only when it runs). */
-        note_body_definitions(body, lib_env, 0);
-        while (vis_pair(body)) { vm_eval(vcar(body), lib_env); body = vcdr(body); }
+        val_t names = V_NIL;
+        note_body_definitions(body, lib_env, 0, &names);
+        rec_step(lib_env, LSTEP_NOTE, names);
+        while (vis_pair(body)) { lib_eval(vcar(body), lib_env); body = vcdr(body); }
     } else if (clause_type == S_INCLUDE) {
+        /* not recorded: the file's cache is not written (a later piece) */
+        LibRec *r = rec_for(lib_env);
+        if (r) r->broken = true;
         val_t files = vcdr(clause);
         while (vis_pair(files)) {
             scm_load(str_data(as_str(vcar(files))), lib_env);
@@ -1037,13 +1312,15 @@ val_t modules_define_library(val_t form, val_t env) {
     val_t exports = V_NIL;
     val_t clause = V_NIL;
     bool  has_exports = false;
+    bool  recorded = rec_library_start(name, lib_env);
 
     while (vis_pair(rest)) {
         clause = vcar(rest); rest = vcdr(rest);
         define_library_clause(clause, &exports, &has_exports, lib_env);
     }
     (void)env;
-    register_library(name, lib_env, exports, has_exports);
+    rec_library_end(recorded, lib_env);
+    rec_library_module(recorded, register_library(name, lib_env, exports, has_exports));
     return V_VOID;
 }
 
@@ -1065,33 +1342,37 @@ val_t modules_define_r6rs_library(val_t form, val_t env) {
     val_t exports = V_NIL;
     val_t clause = V_NIL;
     bool  has_exports = false;
+    bool  recorded = rec_library_start(name, lib_env);
 
     while (vis_pair(rest)) {
         clause = vcar(rest); rest = vcdr(rest);
         if (!vis_pair(clause)) {
-            vm_eval(clause, lib_env);
+            lib_eval(clause, lib_env);
             continue;
         }
         val_t clause_type = vcar(clause);
 
         if (clause_type == S_EXPORT) {
             has_exports = true;
+            rec_step(lib_env, LSTEP_EXPORT, vcdr(clause));
             val_t es = vcdr(clause);
             while (vis_pair(es)) { exports = scm_cons(vcar(es), exports); es = vcdr(es); }
         } else if (clause_type == S_IMPORT) {
             /* R6RS: (import import-spec ...) — multiple specs per clause */
             val_t specs = vcdr(clause);
             while (vis_pair(specs)) {
+                rec_step(lib_env, LSTEP_IMPORT, strip_for(vcar(specs)));
                 modules_import(strip_for(vcar(specs)), lib_env);
                 specs = vcdr(specs);
             }
         } else {
             /* Inline body form */
-            vm_eval(clause, lib_env);
+            lib_eval(clause, lib_env);
         }
     }
     (void)env;
-    register_library(name, lib_env, exports, has_exports);
+    rec_library_end(recorded, lib_env);
+    rec_library_module(recorded, register_library(name, lib_env, exports, has_exports));
     return V_VOID;
 }
 
