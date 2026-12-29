@@ -61,6 +61,10 @@ uint64_t  scope_next_id(void);
  * (SYM_SCOPE_BOUND clear) resolves with one lookup in this scope's table,
  * at any depth of nesting. Must be older than every other scope in use. */
 void      scope_set_root(Scope *root);
+Scope    *scope_root(void);
+/* A copy of sc's binding table, taken under the lock: n entries of symbol,
+ * scope set and binding (the .scc cache writes it). */
+uint32_t  scope_entries(Scope *sc, val_t **syms, ScopeSet ***sets, val_t **bindings);
 
 /* The empty set (shared; it is immutable). */
 ScopeSet *sset_empty(void);

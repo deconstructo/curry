@@ -205,6 +205,30 @@ static void scope_rehash(Scope *sc, BindEntry **fresh, uint32_t cap) {
 static Scope *root_scope;   /* gc-ok: also expand.c's g_top, a static */
 
 void scope_set_root(Scope *root) { root_scope = root; }
+Scope *scope_root(void) { return root_scope; }
+
+uint32_t scope_entries(Scope *sc, val_t **syms, ScopeSet ***sets, val_t **bindings) {
+    for (;;) {
+        pthread_mutex_lock(&bind_lock);
+        uint32_t n = sc->n;
+        pthread_mutex_unlock(&bind_lock);
+        size_t k = n ? n : 1;
+        /* allocated outside the lock; the table may grow meanwhile: again */
+        val_t *sy = (val_t *)gc_alloc(k * sizeof(val_t));
+        ScopeSet **se = (ScopeSet **)gc_alloc(k * sizeof(ScopeSet *));
+        val_t *bi = (val_t *)gc_alloc(k * sizeof(val_t));
+        pthread_mutex_lock(&bind_lock);
+        if (sc->n != n) { pthread_mutex_unlock(&bind_lock); continue; }
+        uint32_t i = 0;
+        for (uint32_t b = 0; b < sc->cap; b++)
+            for (BindEntry *e = sc->buckets[b]; e; e = e->next) {
+                sy[i] = e->sym; se[i] = e->set; bi[i] = e->binding; i++;
+            }
+        pthread_mutex_unlock(&bind_lock);
+        *syms = sy; *sets = se; *bindings = bi;
+        return i;
+    }
+}
 
 void scope_bind(val_t sym, ScopeSet *set, val_t binding) {
     if (set->n == 0) return;   /* see scope.h: refused */

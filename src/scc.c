@@ -39,6 +39,7 @@
 #include "modules.h"
 #include "expand/expand.h"
 #include "builtins.h"   /* scm_cons */
+#include "scc_io.h"   /* the new expander's data (expand/persist.c) */
 
 #include <pthread.h>
 #include <stdio.h>
@@ -103,8 +104,12 @@
  * v21: library caches (expander piece 4). A kind byte after the opcode
  * count: 0 a program, 1 a library (scc_lib_load). CTAG_ENV, an environment
  * the file's code is compiled in, by its index in the file's list of them;
- * and each chunk's target_env, after uses_local_macro. */
-#define SCC_FMT_VER     '\x15'   /* v8: persist Chunk.uses_local_macro (issue
+ * and each chunk's target_env, after uses_local_macro.
+ * v22: CTAG_EXPAND, the new expander's data: syntax objects with their
+ * scopes and the scopes' bindings, compiled patterns, templates and
+ * macros, and the procedures syntax-case output calls (expand/persist.c,
+ * expander piece 4). */
+#define SCC_FMT_VER     '\x16'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -163,33 +168,39 @@
 #define CTAG_RECORD_TYPE 13
 #define CTAG_RENAMED    14   /* v20: a local the new expander renamed (SYM_RENAMED) */
 #define CTAG_ENV        15   /* v21: one of the file's environments, by index */
+#define CTAG_EXPAND     16   /* v22: the new expander's data, written by expand/persist.c */
 
 #define SCC_KIND_PROGRAM 0
 #define SCC_KIND_LIBRARY 1
 
 /* ── Write helpers ──────────────────────────────────────────────────────── */
 
-static bool wb(FILE *f, uint8_t v) { return fputc(v, f) != EOF; }
+/* Every stream written here is this write's own (the file it opened, or a
+ * memory stream for one unit) and no other thread uses it, so the bytes go
+ * out with putc_unlocked: fputc and fwrite lock the stream on each call,
+ * and with one call per field that locking took most of a write's time. */
+static bool wb(FILE *f, uint8_t v) { return putc_unlocked(v, f) != EOF; }
 
 static bool wu32(FILE *f, uint32_t v) {
-    uint8_t b[4] = { v, v>>8, v>>16, v>>24 };
-    return fwrite(b, 1, 4, f) == 4;
+    for (int i = 0; i < 4; i++, v >>= 8)
+        if (putc_unlocked((uint8_t)v, f) == EOF) return false;
+    return true;
 }
 
 static bool wi32(FILE *f, int32_t v)  { return wu32(f, (uint32_t)v); }
 
 static bool wu64(FILE *f, uint64_t v) {
-    uint8_t b[8] = {
-        (uint8_t)v,       (uint8_t)(v>>8),
-        (uint8_t)(v>>16), (uint8_t)(v>>24),
-        (uint8_t)(v>>32), (uint8_t)(v>>40),
-        (uint8_t)(v>>48), (uint8_t)(v>>56)
-    };
-    return fwrite(b, 1, 8, f) == 8;
+    for (int i = 0; i < 8; i++, v >>= 8)
+        if (putc_unlocked((uint8_t)v, f) == EOF) return false;
+    return true;
 }
 
 static bool wbytes(FILE *f, const void *p, uint32_t n) {
-    return n == 0 || fwrite(p, 1, n, f) == n;
+    if (n > 64) return fwrite(p, 1, n, f) == n;
+    const uint8_t *b = p;
+    for (uint32_t i = 0; i < n; i++)
+        if (putc_unlocked(b[i], f) == EOF) return false;
+    return true;
 }
 
 static bool wstr(FILE *f, const char *s, uint32_t len) {
@@ -201,7 +212,7 @@ static bool wstr(FILE *f, const char *s, uint32_t len) {
 /* A file being loaded, read into memory whole (scc_slurp): fields are read
  * from the buffer, not with a stdio call each, which cost 70-85 ns a call on
  * macOS and made reading a cache as slow as compiling its source. */
-typedef struct { const uint8_t *p, *end; } SccIn;
+struct SccIn { const uint8_t *p, *end; };
 
 /* The whole of a regular file. #518: a file whose size we cannot get (a
  * pipe) is not loaded. buf is malloc'd: free it after the load. */
@@ -306,6 +317,9 @@ static bool write_const_body(FILE *f, val_t v);
 /* Set when the last write was refused for an uninterned symbol, so that
  * --compile can say why (scc_refused_gensym). */
 static CURRY_THREAD_LOCAL bool scc_saw_uninterned;
+/* Likewise for the new expander's data that cannot be written (a scope of
+ * another library's environment, a local procedural macro). */
+static CURRY_THREAD_LOCAL bool scc_saw_syntax;
 /* The new expander's renamed locals (SYM_RENAMED) in the file being written
  * or read: symbol -> index when writing, index -> symbol when reading. Each
  * is written as its index in order of first appearance, and its name; the
@@ -350,6 +364,22 @@ static int env_index(val_t env) {
         if (scc_envs[i] == env) return (int)i;
     return -1;
 }
+
+/* ── For expand/persist.c (scc_io.h) ───────────────────────────────────── */
+
+static bool write_const(FILE *f, val_t v);
+static bool read_const(SccIn *f, val_t *out);
+
+bool scc_io_u8(FILE *f, uint8_t v)         { return wb(f, v); }
+bool scc_io_u32(FILE *f, uint32_t v)       { return wu32(f, v); }
+bool scc_io_const(FILE *f, val_t v)        { return write_const(f, v); }
+bool scc_in_u8(SccIn *f, uint8_t *v)       { return rb(f, v); }
+bool scc_in_u32(SccIn *f, uint32_t *v)     { return ru32(f, v); }
+bool scc_in_const(SccIn *f, val_t *out)    { return read_const(f, out); }
+bool scc_in_fits(SccIn *f, uint64_t n, size_t each) { return scc_fits(f, n, each); }
+int      scc_io_env_index(val_t env) { return env_index(env); }
+uint32_t scc_io_env_count(void)      { return scc_n_envs; }
+val_t    scc_io_env_at(uint32_t i)   { return i < scc_n_envs ? scc_envs[i] : V_FALSE; }
 
 /* The renamed locals a unit's write added to scc_renamed, so that a unit
  * that is then not written (kept as source instead) takes them out again:
@@ -399,11 +429,10 @@ static int const_kind(val_t v) {
         case T_STX:
         case T_CPTR:
         case T_PRIMITIVE:
-            /* The new expander's syntax-case output (2c) quotes syntax
-             * objects, its compiled patterns and templates, and the
-             * procedures that use them. Such a unit runs from source, as
-             * one with an uninterned symbol does (until 2d writes syntax). */
-            scc_saw_uninterned = true;
+            /* What the new expander owns is written before this is asked
+             * (expand_persist_owns); any other is not written, and the unit
+             * runs from source, as one with an uninterned symbol does. */
+            scc_saw_syntax = true;
             return -1;
         default:
             /* Every other heap type (Closure, Primitive, Continuation, ...)
@@ -428,6 +457,11 @@ static int const_kind(val_t v) {
 /* ── Write one constant ─────────────────────────────────────────────────── */
 
 static bool write_const_body(FILE *f, val_t v) {
+    if (expand_persist_owns(v)) {   /* v22 */
+        bool ok = wb(f, CTAG_EXPAND) && expand_persist_write(f, v);
+        if (!ok) scc_saw_syntax = true;
+        return ok;
+    }
     int kind = const_kind(v);
     if (kind < 0) return false;   /* not written: the script runs from source */
     if (!wb(f, (uint8_t)kind)) return false;
@@ -755,6 +789,8 @@ static bool read_const_body(SccIn *f, val_t *out) {
         gc_wb_slot(out, scc_envs[idx]);
         return true;
     }
+    case CTAG_EXPAND:
+        return expand_persist_read(f, out);
     case CTAG_PAIR: {
         Pair *p = CURRY_NEW_PAIR();
         p->car = V_NIL; p->cdr = V_NIL;
@@ -1833,7 +1869,8 @@ static int write_scc_file(FILE *f, uint64_t hash, const SccBody *b,
     volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
     scc_renamed = renamed;
     scc_renamed_n = 0;
-    scc_saw_uninterned = false;
+    void *volatile xp = expand_persist_begin();   /* kept in this frame */
+    scc_saw_uninterned = false; scc_saw_syntax = false;
     scc_depth = 0;   /* a raise out of an earlier write cannot leave it set */
     scc_envs = NULL;   /* a raise out of a library's write or load can leave it set */
     scc_n_envs = 0;
@@ -1849,7 +1886,9 @@ static int write_scc_file(FILE *f, uint64_t hash, const SccBody *b,
             ok = write_chunk(f, b->chunks[i]);
     }
     scc_renamed = V_FALSE;
+    expand_persist_end();
     (void)renamed;
+    (void)xp;
 
     ok = ok && wu32(f, SCC_SENTINEL);
     return ok ? 0 : -1;
@@ -1914,7 +1953,7 @@ static int write_scc_in_place(const char *scc_path, uint64_t hash, const SccBody
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, rc = write_scc_file(f, hash, b, executable, private_file),
-                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; });
+                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; expand_persist_end(); });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
     struct stat fst;
     bool regular = fstat(fileno(f), &fst) == 0 && S_ISREG(fst.st_mode);
@@ -1994,7 +2033,7 @@ static int write_scc(const char *scc_path, uint64_t hash,
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, rc = write_scc_file(f, hash, b, executable, private_file),
-                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; });
+                { raised = true; scc_renamed = V_FALSE; scc_envs = NULL; scc_n_envs = 0; scc_rlog_on = false; expand_persist_end(); });
     if (!raised && rc == 0 && executable && fchmod(fileno(f), 0755) != 0) rc = -1;
     if (fclose(f) != 0) rc = -1;
     if (raised || rc != 0 || rename(tmp, scc_path) != 0) {
@@ -2074,6 +2113,8 @@ static bool load_chunks_from_file(SccIn *f, const char *src_path,
     volatile val_t renamed = hash_make(SET_CMP_EQ);   /* kept in this frame */
     scc_renamed = renamed;
     scc_renamed_n = 0;
+    void *volatile xp = expand_persist_begin();   /* kept in this frame */
+    (void)xp;
     for (uint32_t i = 0; i < n_chunks; i++) {
         GC_WB_PTR_AT(chunks[i], chunk_new());
         scc_depth = 0;   /* a raise out of an earlier load cannot leave it set */
@@ -2092,6 +2133,7 @@ static bool load_chunks_from_file(SccIn *f, const char *src_path,
 
 done:
     scc_renamed = V_FALSE;   /* the table dies with this frame */
+    expand_persist_end();
     if (!ok) { chunks = NULL; n = 0; }
     *chunks_out = chunks;
     *n_out = n;
@@ -2134,7 +2176,8 @@ static bool read_scc(const char *scc_path, const char *src_path,
  *       0, a constant: a step modules.c replays (a list of data);
  *       1, a chunk: a unit, compiled;
  *       2, a constant: a unit kept as its source form, compiled at load (one
- *          the cache cannot hold: the new expander's syntax-case output).
+ *          the cache cannot hold: a gensym symbol, or new-expander data
+ *          persist.c does not write).
  * scc_lib_write is given the plan as a list whose units are pairs
  * (chunk . form); scc_lib_load gives back a list whose units are chunks, or
  * pairs (#f . form) for those kept as source. */
@@ -2154,6 +2197,7 @@ static bool write_unit(FILE *f, val_t step) {
     size_t size = 0;
     FILE *ms = open_memstream(&buf, &size);
     uint32_t renamed_n0 = scc_renamed_n;
+    uint64_t scopes0 = expand_persist_mark();
     scc_rlog_n = 0;
     scc_rlog_on = true;
     bool ok = ms && write_chunk(ms, vunptr(Chunk, vcar(step)));
@@ -2165,6 +2209,7 @@ static bool write_unit(FILE *f, val_t step) {
         /* the renamed locals it numbered are numbered again by the next unit */
         for (uint32_t i = 0; i < scc_rlog_n; i++) hash_delete(scc_renamed, scc_rlog[i]);
         scc_renamed_n = renamed_n0;
+        expand_persist_rollback(scopes0);   /* and the scopes */
         ok = wb(f, SCC_STEP_SOURCE) && write_const(f, vcdr(step));
     }
     scc_rlog_n = 0;
@@ -2249,6 +2294,8 @@ static bool load_lib_from_file(SccIn *f, const char *src_path, val_t mod_env,
     scc_renamed_n = 0;
     scc_envs = envs;
     scc_n_envs = n_envs;
+    void *volatile xp = expand_persist_begin();   /* kept in this frame; after scc_envs */
+    (void)xp;
     for (uint32_t i = 0; i < n_steps; i++) {
         uint8_t tag;
         val_t step = V_FALSE;
@@ -2281,6 +2328,7 @@ static bool load_lib_from_file(SccIn *f, const char *src_path, val_t mod_env,
     *envs_out = el;
     ok = true;
 done:
+    expand_persist_end();
     scc_renamed = V_FALSE;
     scc_envs = NULL;
     scc_n_envs = 0;
@@ -2341,9 +2389,10 @@ void scc_key_free(SccKey *key) {
 }
 
 bool scc_refused_gensym(void) { return scc_saw_uninterned; }
+bool scc_refused_syntax(void) { return scc_saw_syntax; }
 
 bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
-    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
+    scc_saw_uninterned = false; scc_saw_syntax = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     char *p = malloc(strlen(src_path) + 5);
@@ -2357,7 +2406,7 @@ bool scc_write_beside(const char *src_path, Chunk **chunks, int n_chunks) {
 
 bool scc_write_to(const char *out_path, const char *src_path,
                   Chunk **chunks, int n_chunks, bool executable) {
-    scc_saw_uninterned = false;   /* before any early return: see scc_refused_gensym */
+    scc_saw_uninterned = false; scc_saw_syntax = false;   /* before any early return: see scc_refused_gensym */
     uint64_t hash;
     if (!src_hash(src_path, &hash)) return false;
     SccBody b = { SCC_KIND_PROGRAM, chunks, n_chunks, &g_deps, NULL, 0, V_NIL };
