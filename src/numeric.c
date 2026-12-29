@@ -709,7 +709,8 @@ static inline bool num_basic_real(val_t v) {
 }
 __attribute__((noreturn, cold))
 static void arith_type_fail(const char *who, val_t a, val_t b) {
-    val_t bad = num_basic_real(a) ? b : a;
+    /* the operand that is no number at all, if one is: (+ (mpfr 1) "a") names the string */
+    val_t bad = !vis_number(a) ? a : !vis_number(b) ? b : num_basic_real(a) ? b : a;
     const char *hint = vis_mv(bad) ? " (mv+, mv- and mv* work on multivectors)"
                      : vis_ival(bad)    ? " (use interval-lo and interval-hi for the endpoints)"
                      : "";
