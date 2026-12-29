@@ -1322,6 +1322,57 @@ out:
  * what already happened in practice (an ephemeral pipe's content differs
  * across invocations, so a stat-based cache never usefully hit on one
  * anyway; the difference is doing so no longer has a content side effect). */
+/* The hashes this process has taken, by file: a library's cache, the caches
+ * of the libraries it imports and the program's cache list many of the same
+ * files, and each was hashed in full at each check. A file is known by its
+ * device, inode, size, and modification and change times; one written since
+ * changes the change time at least, and is hashed again. */
+#ifdef __APPLE__
+#define ST_MTIME_NS(st) ((int64_t)(st)->st_mtimespec.tv_sec * 1000000000 + (st)->st_mtimespec.tv_nsec)
+#define ST_CTIME_NS(st) ((int64_t)(st)->st_ctimespec.tv_sec * 1000000000 + (st)->st_ctimespec.tv_nsec)
+#else
+#define ST_MTIME_NS(st) ((int64_t)(st)->st_mtim.tv_sec * 1000000000 + (st)->st_mtim.tv_nsec)
+#define ST_CTIME_NS(st) ((int64_t)(st)->st_ctim.tv_sec * 1000000000 + (st)->st_ctim.tv_nsec)
+#endif
+typedef struct { dev_t dev; ino_t ino; off_t size; int64_t mtime, ctime; uint64_t hash; bool used; } HashMemo;
+#define HASH_MEMO_N 512   /* a power of two; when full, an entry is replaced */
+static HashMemo hash_memo[HASH_MEMO_N];
+static pthread_mutex_t hash_memo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t hash_memo_slot(const struct stat *st) {
+    uint64_t k = (uint64_t)st->st_ino * 0x9e3779b97f4a7c15ull ^ (uint64_t)st->st_dev;
+    return (uint32_t)(k >> 32) & (HASH_MEMO_N - 1);
+}
+
+static bool hash_memo_same(const HashMemo *m, const struct stat *st) {
+    return m->used && m->dev == st->st_dev && m->ino == st->st_ino && m->size == st->st_size
+        && m->mtime == ST_MTIME_NS(st) && m->ctime == ST_CTIME_NS(st);
+}
+
+static bool hash_memo_get(const struct stat *st, uint64_t *h) {
+    bool hit = false;
+    pthread_mutex_lock(&hash_memo_lock);
+    uint32_t i = hash_memo_slot(st);
+    for (int k = 0; k < 8; k++) {
+        const HashMemo *m = &hash_memo[(i + k) & (HASH_MEMO_N - 1)];
+        if (hash_memo_same(m, st)) { *h = m->hash; hit = true; break; }
+    }
+    pthread_mutex_unlock(&hash_memo_lock);
+    return hit;
+}
+
+static void hash_memo_put(const struct stat *st, uint64_t h) {
+    pthread_mutex_lock(&hash_memo_lock);
+    uint32_t i = hash_memo_slot(st), at = i;
+    for (int k = 0; k < 8; k++) {
+        HashMemo *m = &hash_memo[(i + k) & (HASH_MEMO_N - 1)];
+        if (!m->used || (m->dev == st->st_dev && m->ino == st->st_ino)) { at = (i + k) & (HASH_MEMO_N - 1); break; }
+    }
+    hash_memo[at] = (HashMemo){ st->st_dev, st->st_ino, st->st_size,
+                                ST_MTIME_NS(st), ST_CTIME_NS(st), h, true };
+    pthread_mutex_unlock(&hash_memo_lock);
+}
+
 static bool src_hash(const char *src_path, uint64_t *hash_out) {
     /* Open first, then fstat() the resulting descriptor rather than
      * stat()-then-fopen() on the path: the latter has a TOCTOU window in
@@ -1336,6 +1387,7 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
     if (fd < 0) return false;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return false; }
+    if (hash_memo_get(&st, hash_out)) { close(fd); return true; }
     int flags = fcntl(fd, F_GETFL);
     if (flags >= 0) fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
 
@@ -1351,8 +1403,14 @@ static bool src_hash(const char *src_path, uint64_t *hash_out) {
         }
     }
     bool ok = !ferror(f);
+    /* the file as it was hashed: one written meanwhile is not remembered */
+    struct stat after;
+    bool same = ok && fstat(fileno(f), &after) == 0
+                && after.st_size == st.st_size && ST_MTIME_NS(&after) == ST_MTIME_NS(&st)
+                && ST_CTIME_NS(&after) == ST_CTIME_NS(&st);
     fclose(f);
     if (ok) *hash_out = h;
+    if (same) hash_memo_put(&st, h);
     return ok;
 }
 
@@ -1406,6 +1464,9 @@ static bool fits_dep_str(const char *s) {
  * file position (and a FILE* opened on fd that has read nothing yet) is left
  * as it was. */
 static bool fd_hash(int fd, uint64_t *hash_out) {
+    struct stat st;
+    bool known = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (known && hash_memo_get(&st, hash_out)) return true;
     uint64_t h = 14695981039346656037ULL;
     unsigned char buf[8192];
     off_t off = 0;
@@ -1418,6 +1479,10 @@ static bool fd_hash(int fd, uint64_t *hash_out) {
         off += n;
     }
     *hash_out = h;
+    struct stat after;   /* the file as it was hashed (see src_hash) */
+    if (known && fstat(fd, &after) == 0 && after.st_size == st.st_size
+        && ST_MTIME_NS(&after) == ST_MTIME_NS(&st) && ST_CTIME_NS(&after) == ST_CTIME_NS(&st))
+        hash_memo_put(&st, h);
     return true;
 }
 
