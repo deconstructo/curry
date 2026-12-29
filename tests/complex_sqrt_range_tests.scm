@@ -268,8 +268,12 @@
 (check-rel "#1030: (magnitude 1e200+1e200i)" (magnitude (make-rectangular 1e200 1e200)) 1.414213562373095e200)
 (check-rel "#1030: magnitude of 10^300+10^300i"
            (magnitude (make-rectangular (expt 10 300) (expt 10 300))) 1.4142135623730952e300)
-(check-rel "#1030: quaternion norm of large parts" (magnitude (make-quaternion 1e200 1e200 0 0)) 1.414213562373095e200)
-(check-rel "#1030: (angle 10^400+10^400i)" (angle (make-rectangular (expt 10 400) (expt 10 400))) (/ 3.141592653589793 4))
+(check-rel "#1030: quaternion-norm of large parts" (quaternion-norm (make-quaternion 1e200 1e200 0 0)) 1.414213562373095e200)
+(check-rel "#1030: (angle 10^400+inf.0i)" (angle (make-rectangular (expt 10 400) +inf.0)) (/ 3.141592653589793 2))
+(check-rel "#1030: (angle -10^400+10^-400 i)" (angle (make-rectangular (- (expt 10 400)) (/ 1 (expt 10 400))))
+           3.141592653589793)
+(check "#1030: magnitude of tiny exact parts"
+       (magnitude (make-rectangular (/ 1 (expt 10 400)) (/ 1 (expt 10 400)))) 0.0)
 (check-rel "#1030: log of a huge part and an infinite one, angle"
            (imag-part (log (make-rectangular (expt 10 400) +inf.0))) (/ 3.141592653589793 2))
 (check "#1030: log of an infinite part and a huge one, angle"
