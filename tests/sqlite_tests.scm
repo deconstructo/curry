@@ -128,6 +128,20 @@
             bigs)
        bigs)
 (sqlite-close big-db)
+;;; #893: a bind that SQLite refuses raises; the parameter was left NULL
+;;; and the statement ran. A string over SQLITE_MAX_LENGTH (SQLITE_TOOBIG)
+;;; takes a gigabyte to show, so the refusal shown is an index the
+;;; statement does not have (SQLITE_RANGE), which goes through the same check.
+(define r-db (sqlite-open ":memory:"))
+(define r-stmt (sqlite-prepare r-db "SELECT ? AS x"))
+(check-error "#893: an index the statement does not have" (lambda () (sqlite-bind r-stmt 2 "x")))
+(check-error "#893: index 0" (lambda () (sqlite-bind r-stmt 0 1)))
+(check-error "#893: 2^32 + 1 is not index 1" (lambda () (sqlite-bind r-stmt 4294967297 1)))
+(check-error "#893: a NULL bind out of range" (lambda () (sqlite-bind r-stmt 5 #f)))
+(sqlite-bind r-stmt 1 7)
+(check "#893: a good bind still works" (cdar (sqlite-step r-stmt)) 7)
+(sqlite-finalize r-stmt)
+(sqlite-close r-db)
 
 (newline)
 (display pass) (display " passed, ")

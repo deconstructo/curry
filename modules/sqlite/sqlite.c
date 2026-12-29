@@ -17,6 +17,7 @@
 #include <curry.h>
 #include <curry_checked_args.h>
 #include <sqlite3.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -157,18 +158,23 @@ static curry_val fn_prepare(int ac, curry_val *av, void *ud) {
 static curry_val fn_bind(int ac, curry_val *av, void *ud) {
     (void)ud; (void)ac;
     ScmStmt *w = (ScmStmt *)get_opaque(av[0], "sqlite-stmt", "sqlite-bind");
-    int idx = (int)checked_fixnum(av[1], 2, "sqlite-bind");
+    int64_t idx64 = checked_fixnum(av[1], 2, "sqlite-bind");
+    /* not truncated to int: 2^32 + 1 would have bound parameter 1 */
+    if (idx64 < 1 || idx64 > INT_MAX)
+        curry_error("sqlite-bind: parameter index %lld is out of range", (long long)idx64);
+    int idx = (int)idx64;
     curry_val val = av[2];
     int64_t n64;
-    if (curry_is_bool(val) && !curry_bool(val)) sqlite3_bind_null(w->stmt, idx);
-    else if (curry_get_int64(val, &n64)) sqlite3_bind_int64(w->stmt, idx, n64);
-    else if (curry_is_float(val))  sqlite3_bind_double(w->stmt, idx, curry_float(val));
+    int rc;
+    if (curry_is_bool(val) && !curry_bool(val)) rc = sqlite3_bind_null(w->stmt, idx);
+    else if (curry_get_int64(val, &n64)) rc = sqlite3_bind_int64(w->stmt, idx, n64);
+    else if (curry_is_float(val))  rc = sqlite3_bind_double(w->stmt, idx, curry_float(val));
     else if (curry_is_string(val)) {
         /* Explicit length, not -1 (strlen): a bound string can itself
          * contain embedded NUL bytes, which -1 would silently truncate at. */
         uint32_t n;
         const char *s = curry_string_view(val, &n);
-        sqlite3_bind_text64(w->stmt, idx, s, n, SQLITE_TRANSIENT, SQLITE_UTF8);
+        rc = sqlite3_bind_text64(w->stmt, idx, s, n, SQLITE_TRANSIENT, SQLITE_UTF8);
     }
     /* No catch-all case existed here before: #t, a symbol, a pair, a
      * vector, a bytevector -- anything not matched by one of the
@@ -178,6 +184,10 @@ static curry_val fn_bind(int ac, curry_val *av, void *ud) {
      * meant, say) would then silently corrupt the bound row instead of
      * failing loudly. */
     else curry_error("sqlite-bind: unsupported value type (expected #f, an exact 64-bit integer, a flonum, or a string)");
+    /* #893: a failed bind (SQLITE_TOOBIG for a string over SQLITE_MAX_LENGTH,
+     * SQLITE_RANGE for an index the statement does not have, ...) left the
+     * parameter NULL and the statement ran without a word. */
+    if (rc != SQLITE_OK) curry_error("sqlite-bind: %s", sqlite3_errstr(rc));
     return curry_void();
 }
 
