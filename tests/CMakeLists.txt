@@ -829,6 +829,7 @@ add_test(NAME r7rs_missing_names COMMAND curry --clear-cache ${CMAKE_CURRENT_SOU
 add_test(NAME string_mutation_cache COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/string_mutation_cache_tests.scm)
 set_tests_properties(string_mutation_cache PROPERTIES TIMEOUT 120)
 add_test(NAME index_range COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/index_range_tests.scm)
+add_test(NAME numeric_messages COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/numeric_messages_tests.scm)
 if(BUILD_MODULE_TYPEDVEC AND TARGET curry_typedvec AND BUILD_MODULE_F64VECTOR AND TARGET curry_f64vector)
     # (srfi 4) imports both (curry typedvec) and (curry f64vector).
     add_test(NAME typedvec COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/typedvec_tests.scm)

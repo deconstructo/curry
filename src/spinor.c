@@ -59,10 +59,10 @@ void spinor_write(val_t v, val_t port) {
     int len = snprintf(buf, sizeof(buf), "#<spinor %s",
                        s->kind < 4 ? knames[s->kind] : "?");
     port_write_string(port, buf, (uint32_t)len);
+    /* each component as the number it is, in full (%g kept six digits) */
     for (int i = 0; i < s->ncomp; i++) {
-        double re = spinor_re(s, i), im = spinor_im(s, i);
-        len = snprintf(buf, sizeof(buf), " %g%+gi", re, im);
-        port_write_string(port, buf, (uint32_t)len);
+        port_write_char(port, ' ');
+        scm_write(make_cpx(spinor_re(s, i), spinor_im(s, i)), port);
     }
     port_write_char(port, '>');
 }

@@ -9,6 +9,14 @@
 #include "port.h"
 #include "multivec.h"
 #include "mpfr_num.h"
+#include "builtins.h"   /* type_of_val */
+
+/* The type name of a value that is not the number an operation needs, for its
+ * error message (#938). */
+static const char *num_type_name(val_t v) {
+    val_t tn = type_of_val(v);
+    return vis_symbol(tn) ? as_sym(tn)->data : "unknown";
+}
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -126,10 +134,12 @@ static void check_power(val_t base, long e) {
 static void to_mpz(mpz_t out, val_t v) {
     if (vis_fixnum(v)) { mpz_set_si(out, vunfix(v)); return; }
     if (vis_bignum(v)) { mpz_set(out, as_big(v)->z); return; }
-    scm_raise(V_FALSE, "exact integer required, got %s",
-              vis_rational(v) ? "rational" :
-              vis_flonum(v)    ? "inexact real" :
-              vis_complex(v)  ? "complex" : "non-numeric value");
+    if (vis_flonum(v) || vis_complex(v) || vis_rational(v))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact integer required, got %s",
+                       vis_rational(v) ? "a rational" :
+                       vis_flonum(v) ? "an inexact real" : "a complex number");
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact integer required, got a value of type %s",
+                   num_type_name(v));
 }
 
 /* ---- Exact integer arithmetic without temporaries ----
@@ -225,9 +235,11 @@ static void to_mpq(mpq_t out, val_t v) {
     if (vis_fixnum(v))   { mpq_set_si(out, vunfix(v), 1); return; }
     if (vis_bignum(v))   { mpq_set_z(out, as_big(v)->z);  return; }
     if (vis_rational(v)) { mpq_set(out, as_rat(v)->q);    return; }
-    scm_raise(V_FALSE, "exact rational required, got %s",
-              vis_flonum(v)   ? "inexact real" :
-              vis_complex(v) ? "complex" : "non-numeric value");
+    if (vis_flonum(v) || vis_complex(v))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact rational required, got %s",
+                       vis_flonum(v) ? "an inexact real" : "a complex number");
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact rational required, got a value of type %s",
+                   num_type_name(v));
 }
 
 /* ---- Constructors ---- */
@@ -434,11 +446,8 @@ double num_to_double(val_t v) {
     }
     if (vis_surreal(v))  return sur_to_double(v);
     if (vis_mpfr(v))     return mpfr_to_double(v);
-    scm_raise(V_FALSE, "not a number: %s",
-              vis_pair(v) ? "#<pair>" :
-              vis_nil(v)  ? "()"      :
-              (v == V_TRUE) ? "#t"    :
-              (v == V_FALSE) ? "#f"   : "#<non-numeric>");
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                   "a real number is required, got a value of type %s", num_type_name(v));
 }
 
 long num_to_long(val_t v) {
@@ -690,11 +699,31 @@ static val_t tuple_unop(val_t a, val_t (*op)(val_t)) {
 /* ---- Arithmetic helpers for exact/inexact promotion ---- */
 
 /* Promote both operands to the same type and apply fn */
-static val_t arith2(val_t a, val_t b,
+/* The last step of +, - and * (and the end of /): every other kind of number
+ * has been dealt with by then, so anything that is not a real number here is
+ * not a number this operation takes. Say so, naming the procedure and what it
+ * got (#938); the integer and rational coercions below assumed a number and
+ * said "exact integer required, got non-numeric value". */
+static inline bool num_basic_real(val_t v) {
+    return vis_fixnum(v) || vis_flonum(v) || vis_bignum(v) || vis_rational(v);
+}
+__attribute__((noreturn, cold))
+static void arith_type_fail(const char *who, val_t a, val_t b) {
+    val_t bad = num_basic_real(a) ? b : a;
+    const char *hint = vis_mv(bad) ? " (mv+, mv- and mv* work on multivectors)"
+                     : vis_ival(bad)    ? " (use interval-lo and interval-hi for the endpoints)"
+                     : "";
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: a number is required, got a value of type %s%s",
+                   who, num_type_name(bad), hint);
+}
+
+static val_t arith2(val_t a, val_t b, const char *who,
                     val_t (*fix_fix)(intptr_t, intptr_t),
                     val_t (*big_big)(val_t, val_t),
                     val_t (*rat_rat)(val_t, val_t),
                     val_t (*flo_flo)(double, double)) {
+    if (__builtin_expect(!num_basic_real(a) || !num_basic_real(b), 0))
+        arith_type_fail(who, a, b);
     /* If either is inexact, both become inexact */
     if (vis_flonum(a) || vis_flonum(b))
         return flo_flo(num_to_double(a), num_to_double(b));
@@ -817,7 +846,7 @@ val_t num_add(val_t a, val_t b) {
         UNPACK_QUAT(b, b0,b1,b2,b3);
         return num_make_quat(a0+b0, a1+b1, a2+b2, a3+b3);
     }
-    return arith2(a, b, add_fix, add_big, add_rat, add_flo);
+    return arith2(a, b, "+", add_fix, add_big, add_rat, add_flo);
 }
 
 /* ---- sub ---- */
@@ -907,7 +936,7 @@ val_t num_sub(val_t a, val_t b) {
         UNPACK_QUAT(b, b0,b1,b2,b3);
         return num_make_quat(a0-b0, a1-b1, a2-b2, a3-b3);
     }
-    return arith2(a, b, sub_fix, sub_big, sub_rat, sub_flo);
+    return arith2(a, b, "-", sub_fix, sub_big, sub_rat, sub_flo);
 }
 
 /* ---- mul ---- */
@@ -1048,7 +1077,7 @@ val_t num_mul(val_t a, val_t b) {
         }
         return num_make_oct(z);
     }
-    return arith2(a, b, mul_fix, mul_big, mul_rat, mul_flo);
+    return arith2(a, b, "*", mul_fix, mul_big, mul_rat, mul_flo);
 }
 
 /* ---- div ---- */
@@ -1116,6 +1145,8 @@ val_t num_div(val_t a, val_t b) {
             num_div(num_sub(num_mul(ai, br), num_mul(ar, bi)), denom)
         );
     }
+    if (__builtin_expect(!num_basic_real(a) || !num_basic_real(b), 0))
+        arith_type_fail("/", a, b);
     if (vis_flonum(a) || vis_flonum(b))
         return num_make_float(num_to_double(a) / num_to_double(b));
     /* Exact division -> rational. GMP's mpq_div on a zero divisor is

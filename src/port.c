@@ -8,6 +8,7 @@
 #include "eval.h"
 #include "vm.h"
 #include "reader.h"
+#include "spinor.h"
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -913,6 +914,10 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
             port_write_string(port, buf, (uint32_t)n);
         }
         port_write_char(port, ')');
+        return;
+    }
+    if (vis_spinor(v)) {   /* #939 */
+        spinor_write(v, port);
         return;
     }
     if (vis_condition(v)) {
