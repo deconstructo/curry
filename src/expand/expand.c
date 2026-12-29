@@ -985,8 +985,9 @@ static XProc *tagged_of(val_t t) {
 }
 /* (%expander-transformer proc direct [env]): env, if not given, the
  * global environment, so that a script's unit has nothing in it the .scc
- * cache cannot hold. (A library's units are not cached: they quote their
- * environment already, as %rebuild-syntax-rules does.) */
+ * cache cannot hold. (A library's units quote their environment, as
+ * %rebuild-syntax-rules does; the library's cache writes it as one of the
+ * file's environments, CTAG_ENV in scc.c.) */
 static val_t prim_xt(int ac, val_t *av, void *ud) {
     (void)ud;
     if (!(vis_proc(av[0]) || vis_bcclosure(av[0]) || vis_param(av[0])))

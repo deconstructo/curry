@@ -183,6 +183,17 @@ Scáth chose B on 2026-12-29: cache libraries as well as programs.
   - A (recommended): in each user's `~/.cache/curry`, as for programs.
   - B: also compile the installed libraries at install time and ship the caches beside them, as Chez does. This is a packaging decision; it can come later on top of A.
 
+#### Piece 4, first PR, as built (2026-12-29)
+
+Items 1–4 above, with these differences and additions:
+- **The plan** is a list of steps: a library's start (its index among the file's environments, and its name), `export`, `import`, the names the body defines (#557), the library's end, and the units. A `define-library` that is not one of the file's own forms (one that `eval` runs while the file loads) stops the file being cached, as does an `include` (for now).
+- **An import of a library that is already loaded** was the gap in item 3. The compile in progress noted nothing for it, so a library compiled after another one had loaded the same import kept a cache that did not see that import change. Each module now keeps the dependency list of the file that defined it (`Module.scc_deps`), and an import adds it to the compiles in progress. A library defined by a program, `eval` or the REPL has no list: a library file that imports one is not cached.
+- **Replay** pushes each unit's closure before running it, as `vm_eval` does: a load runs inside running code, and the frame's return takes the callee slot off. Without it a library loaded from its cache inside an argument list took one of the caller's values (the test has this case).
+- **The cache folder** is taken from `HOME` at start-up: a program that changes `HOME` (the `airports` test does) does not move where its libraries' caches are read and written.
+- **Speed.** The first version saved about 1 ms of the 13–14 ms that five libraries took to import. Reading the cache was as slow as compiling: each field was its own `fread`, at 70–85 ns a call on macOS, and every check hashed each file in full. The reader now reads a file whole and parses it in memory, and a file's hash is remembered within a process (by device, inode, size and times). Measured in Release on `bench/e2` (median of 15 runs, program cache warm), the import of five libraries (`srfi 1`, `41`, `133`, `158`, `curry matchable`) went from 12.6 ms to 6.9 ms under the old expander and from 14.2 ms to 6.9 ms under the new one. A single library takes 0.2–2.5 ms instead of 1.8–5.6 ms.
+- **What is left in an import** (measured before the hash change): imports into the library's environment about 2 ms for the five, running the units 0.4 ms, reading the caches the rest. Half of what is read is the source form each chunk keeps (`src_lambda`, for the JIT and `procedure-lambda`); a symbol table per file and reading those forms only when needed are the next steps if imports must get faster.
+- `--timings` shows how many libraries came from their caches and how many were compiled; `--clear-cache` compiles them again; `CURRY_LIB_CACHE=off` turns library caches off.
+
 ### 3.8 Akkadian and cuneiform names
 
 The core library binds each Akkadian and cuneiform name to the same binding as the English one, keyword or procedure. Then:

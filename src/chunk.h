@@ -132,12 +132,9 @@ typedef struct {
      * protection GLOBAL_ENV always has once it becomes possible to call
      * into it from two actor threads at once, but this has not yet been
      * verified end-to-end with an actual concurrent test (nothing
-     * currently compiles a chunk with target_env != V_VOID). Also not
-     * yet handled: src/scc.c's .scc cache serializer does not persist
-     * this field, so a chunk compiled against a non-default target_env
-     * would silently revert to GLOBAL_ENV after a cache round-trip --
-     * must be resolved before Track 2 relies on .scc caching for
-     * define-library bodies. */
+     * currently compiles a chunk with target_env != V_VOID). The .scc
+     * cache writes it (format v21): the default, the global environment,
+     * or one of the library file's environments by index. */
     val_t  target_env;
 
     /* Set by resolve_macro (compiler.c) whenever compiling this

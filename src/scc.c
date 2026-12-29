@@ -113,23 +113,10 @@
                                     chunk. Not persisting it would silently
                                     lose the #114 fix's protection on the
                                     very next run of the same script once its
-                                    .scc cache exists. Contrast the pre-
-                                    existing, still-unpersisted target_env
-                                    field a few lines below in Chunk
-                                    (chunk.h): that one IS reached by ordinary
-                                    define-library bodies today (modules.c
-                                    compiles them against a real non-GLOBAL_ENV
-                                    target_env), but harmlessly so for .scc
-                                    purposes specifically, since library-body
-                                    chunks are compiled at runtime via vm_eval
-                                    and never pass through this file's
-                                    read/write path at all (only main.c's
-                                    top-level-script and -c paths do) --
-                                    uses_local_macro has no equivalent escape:
-                                    an ordinary hot top-level function using
-                                    let-syntax goes straight through the
-                                    normal script-caching path this file
-                                    implements.
+                                    .scc cache exists. (Chunk's target_env,
+                                    a few lines above it in chunk.h, is
+                                    persisted too since v21, for library
+                                    caches.)
                                   v7: OP_TAIL_APPLY inserted into the opcode
                                     enum (issue #102 -- apply is now tail-
                                     callable), shifting every subsequent
