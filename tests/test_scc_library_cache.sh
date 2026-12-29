@@ -313,5 +313,22 @@ expect "cond-expand library: first run" "$(run "$CURRY" "$E")" "side #t"
 expect "cond-expand library: cached"    "$(run "$CURRY" "$E")" "side #t"
 expect "cond-expand library: counts"    "$(libs "$E")" "2 0"
 
+expect "program's library below: file's after" "$(run "$CURRY" "$A2")" 42
+
+# a program's library whose name has no path (an R6RS version, a string):
+# the checks of a cache pass it by, and raise nothing
+V="$dir/s/version.scm"
+cat > "$V" <<'EOF'
+(library (vv lib (1 0)) (export q) (import (rnrs)) (define q 1))
+(import (scheme base) (scheme write) (u x))
+(display (f))
+(guard (e (#t (display " caught")))
+  (display (eval '(f2) (environment '(u x2)))))
+(define-library (vv "s") (export r) (import (scheme base)) (begin (define r 2)))
+(display " done")
+EOF
+expect "odd library names: first run"   "$(run timeout 30 "$CURRY" "$V")" "4242 done"
+expect "odd library names: from caches" "$(run timeout 30 "$CURRY" "$V")" "4242 done"
+
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

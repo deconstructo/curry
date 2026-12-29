@@ -102,14 +102,13 @@ static void add_search_dir(const char *dir) {
         search_dirs[num_search_dirs++] = strdup(dir);
 }
 
-/* Convert (curry json) -> "curry/json" */
-static void name_to_path(val_t name, char *buf, size_t cap) {
+/* (curry json) -> "curry/json"; false, with buf empty, for a name with a
+ * component that is not an identifier or an exact integer. Never raises:
+ * dep_lib_ok calls it with the registry's lock held. */
+static bool name_to_path_try(val_t name, char *buf, size_t cap) {
     size_t pos = 0;
-    while (vis_pair(name)) {
-        /* R7RS library names may contain exact non-negative integers as
-         * well as identifiers (e.g. (srfi 1)) — sym_cstr() assumes a
-         * symbol object, so a bare fixnum component is rendered as its
-         * decimal digits instead. */
+    buf[0] = '\0';
+    for (; vis_pair(name); name = vcdr(name)) {
         char numbuf[24];
         const char *seg;
         val_t component = vcar(name);
@@ -119,12 +118,8 @@ static void name_to_path(val_t name, char *buf, size_t cap) {
         } else if (vis_symbol(component)) {
             seg = sym_cstr(component);
         } else {
-            /* Anything else (bignum, string, boolean, ...) is not a valid
-             * R7RS library-name component (identifier or exact
-             * non-negative integer) — sym_cstr()/as_sym() assume a symbol
-             * object and would misinterpret this value's header, so raise
-             * a clear error instead of reading garbage or crashing. */
-            scm_raise(V_FALSE, "invalid library name component (expected an identifier or exact integer)");
+            buf[0] = '\0';
+            return false;
         }
         size_t slen = strlen(seg);
         if (pos + slen + 2 < cap) {
@@ -132,9 +127,20 @@ static void name_to_path(val_t name, char *buf, size_t cap) {
             memcpy(buf + pos, seg, slen);
             pos += slen;
         }
-        name = vcdr(name);
     }
     buf[pos] = '\0';
+    return true;
+}
+
+/* Convert (curry json) -> "curry/json" */
+static void name_to_path(val_t name, char *buf, size_t cap) {
+    if (name_to_path_try(name, buf, cap)) return;
+    /* Anything else (bignum, string, boolean, ...) is not a valid
+     * R7RS library-name component (identifier or exact non-negative
+     * integer) — sym_cstr()/as_sym() assume a symbol object and would
+     * misinterpret this value's header, so raise a clear error instead of
+     * reading garbage or crashing. */
+    scm_raise(V_FALSE, "invalid library name component (expected an identifier or exact integer)");
 }
 
 /* ---- C extension API ---- */
@@ -297,15 +303,12 @@ static void set_origin(Module *m, SccDepSet *deps, const char *file) {
     __atomic_store_n(&m->origin, deps && file ? MOD_ORIGIN_FILE : MOD_ORIGIN_OTHER, __ATOMIC_RELEASE);
 }
 
-static void name_to_path(val_t name_list, char *out, size_t out_size);
-
 /* m came from the file its name finds now: an import of the name in a later
  * run loads that file. One that another file defined (a second library in
  * a file) is not found by its name. */
 static bool module_is_named_file(Module *m, val_t name) {
     char base[256], found[PATH_MAX];
-    if (!m->file) return false;
-    name_to_path(name, base, sizeof base);
+    if (!m->file || !name_to_path_try(name, base, sizeof base)) return false;
     return modules_find_file(base, found) && strcmp(found, m->file) == 0;
 }
 
@@ -450,10 +453,11 @@ static bool dep_lib_ok(const char *lib, const char *path, void *ud) {
     char base[256];
     Module *m = NULL;
     pthread_rwlock_rdlock(&module_registry_lock);
-    for (ModuleEntry *e = registry; e && !m; e = e->next) {
-        name_to_path(e->name, base, sizeof base);
-        if (strcmp(base, lib) == 0) m = e->module;
-    }
+    for (ModuleEntry *e = registry; e && !m; e = e->next)
+        /* a name with no path (an R6RS version, a string) has no file, and
+         * no dependency names it */
+        if (name_to_path_try(e->name, base, sizeof base) && strcmp(base, lib) == 0)
+            m = e->module;
     pthread_rwlock_unlock(&module_registry_lock);
     if (!m) return true;   /* the replay loads it, from the file found unchanged */
     switch (__atomic_load_n(&m->origin, __ATOMIC_ACQUIRE)) {
