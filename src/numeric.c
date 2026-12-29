@@ -9,6 +9,14 @@
 #include "port.h"
 #include "multivec.h"
 #include "mpfr_num.h"
+#include "builtins.h"   /* type_of_val */
+
+/* The type name of a value that is not the number an operation needs, for its
+ * error message (#938). */
+static const char *num_type_name(val_t v) {
+    val_t tn = type_of_val(v);
+    return vis_symbol(tn) ? as_sym(tn)->data : "unknown";
+}
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -126,10 +134,12 @@ static void check_power(val_t base, long e) {
 static void to_mpz(mpz_t out, val_t v) {
     if (vis_fixnum(v)) { mpz_set_si(out, vunfix(v)); return; }
     if (vis_bignum(v)) { mpz_set(out, as_big(v)->z); return; }
-    scm_raise(V_FALSE, "exact integer required, got %s",
-              vis_rational(v) ? "rational" :
-              vis_flonum(v)    ? "inexact real" :
-              vis_complex(v)  ? "complex" : "non-numeric value");
+    if (vis_flonum(v) || vis_complex(v) || vis_rational(v))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact integer required, got %s",
+                       vis_rational(v) ? "a rational" :
+                       vis_flonum(v) ? "an inexact real" : "a complex number");
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact integer required, got a value of type %s",
+                   num_type_name(v));
 }
 
 /* ---- Exact integer arithmetic without temporaries ----
@@ -225,9 +235,11 @@ static void to_mpq(mpq_t out, val_t v) {
     if (vis_fixnum(v))   { mpq_set_si(out, vunfix(v), 1); return; }
     if (vis_bignum(v))   { mpq_set_z(out, as_big(v)->z);  return; }
     if (vis_rational(v)) { mpq_set(out, as_rat(v)->q);    return; }
-    scm_raise(V_FALSE, "exact rational required, got %s",
-              vis_flonum(v)   ? "inexact real" :
-              vis_complex(v) ? "complex" : "non-numeric value");
+    if (vis_flonum(v) || vis_complex(v))
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact rational required, got %s",
+                       vis_flonum(v) ? "an inexact real" : "a complex number");
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "exact rational required, got a value of type %s",
+                   num_type_name(v));
 }
 
 /* ---- Constructors ---- */
@@ -434,11 +446,11 @@ double num_to_double(val_t v) {
     }
     if (vis_surreal(v))  return sur_to_double(v);
     if (vis_mpfr(v))     return mpfr_to_double(v);
-    scm_raise(V_FALSE, "not a number: %s",
-              vis_pair(v) ? "#<pair>" :
-              vis_nil(v)  ? "()"      :
-              (v == V_TRUE) ? "#t"    :
-              (v == V_FALSE) ? "#f"   : "#<non-numeric>");
+    if (vis_number(v))   /* a quaternion, an octonion: a number, but not a real one */
+        scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                       "a real number is required, got a value of type %s", num_type_name(v));
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT,
+                   "not a number: a value of type %s", num_type_name(v));
 }
 
 long num_to_long(val_t v) {
@@ -690,11 +702,32 @@ static val_t tuple_unop(val_t a, val_t (*op)(val_t)) {
 /* ---- Arithmetic helpers for exact/inexact promotion ---- */
 
 /* Promote both operands to the same type and apply fn */
-static val_t arith2(val_t a, val_t b,
+/* The last step of +, - and * (and the end of /): every other kind of number
+ * has been dealt with by then, so anything that is not a real number here is
+ * not a number this operation takes. Say so, naming the procedure and what it
+ * got (#938); the integer and rational coercions below assumed a number and
+ * said "exact integer required, got non-numeric value". */
+static inline bool num_basic_real(val_t v) {
+    return vis_fixnum(v) || vis_flonum(v) || vis_bignum(v) || vis_rational(v);
+}
+__attribute__((noreturn, cold))
+static void arith_type_fail(const char *who, val_t a, val_t b) {
+    /* the operand that is no number at all, if one is: (+ (mpfr 1) "a") names the string */
+    val_t bad = !vis_number(a) ? a : !vis_number(b) ? b : num_basic_real(a) ? b : a;
+    const char *hint = vis_mv(bad) ? " (mv+, mv- and mv* work on multivectors)"
+                     : vis_ival(bad)    ? " (use interval-lo and interval-hi for the endpoints)"
+                     : "";
+    scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%s: not a number: a value of type %s%s",
+                   who, num_type_name(bad), hint);
+}
+
+static val_t arith2(val_t a, val_t b, const char *who,
                     val_t (*fix_fix)(intptr_t, intptr_t),
                     val_t (*big_big)(val_t, val_t),
                     val_t (*rat_rat)(val_t, val_t),
                     val_t (*flo_flo)(double, double)) {
+    if (__builtin_expect(!num_basic_real(a) || !num_basic_real(b), 0))
+        arith_type_fail(who, a, b);
     /* If either is inexact, both become inexact */
     if (vis_flonum(a) || vis_flonum(b))
         return flo_flo(num_to_double(a), num_to_double(b));
@@ -817,7 +850,7 @@ val_t num_add(val_t a, val_t b) {
         UNPACK_QUAT(b, b0,b1,b2,b3);
         return num_make_quat(a0+b0, a1+b1, a2+b2, a3+b3);
     }
-    return arith2(a, b, add_fix, add_big, add_rat, add_flo);
+    return arith2(a, b, "+", add_fix, add_big, add_rat, add_flo);
 }
 
 /* ---- sub ---- */
@@ -907,7 +940,7 @@ val_t num_sub(val_t a, val_t b) {
         UNPACK_QUAT(b, b0,b1,b2,b3);
         return num_make_quat(a0-b0, a1-b1, a2-b2, a3-b3);
     }
-    return arith2(a, b, sub_fix, sub_big, sub_rat, sub_flo);
+    return arith2(a, b, "-", sub_fix, sub_big, sub_rat, sub_flo);
 }
 
 /* ---- mul ---- */
@@ -1048,7 +1081,7 @@ val_t num_mul(val_t a, val_t b) {
         }
         return num_make_oct(z);
     }
-    return arith2(a, b, mul_fix, mul_big, mul_rat, mul_flo);
+    return arith2(a, b, "*", mul_fix, mul_big, mul_rat, mul_flo);
 }
 
 /* ---- div ---- */
@@ -1116,6 +1149,8 @@ val_t num_div(val_t a, val_t b) {
             num_div(num_sub(num_mul(ai, br), num_mul(ar, bi)), denom)
         );
     }
+    if (__builtin_expect(!num_basic_real(a) || !num_basic_real(b), 0))
+        arith_type_fail("/", a, b);
     if (vis_flonum(a) || vis_flonum(b))
         return num_make_float(num_to_double(a) / num_to_double(b));
     /* Exact division -> rational. GMP's mpq_div on a zero divisor is
@@ -1857,6 +1892,69 @@ static val_t quat_assemble(const Quaternion *q, double scalar, double vscale) {
 #undef QA_PART
 }
 
+/* #895: atan and asinh of a complex with a double part go through the C
+ * library's catan and casinh, which do not overflow for large parts (the
+ * formulas through ln did, giving NaN for (atan 0+1e160i)), and which follow
+ * the sign of a zero real part on the cuts of the imaginary axis, as R7RS's
+ * definition of atan does with signed zeros. An exact zero real part is
+ * neither sign: it is given the sign of the imaginary part, which puts it on
+ * the side of the cut that R7RS's formula gives it with exact arithmetic, and
+ * its result's zero real part is +0. For every complex whose parts are real
+ * numbers that fit a double: the result is inexact anyway. */
+static bool complex_fits_double(val_t v) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (!(vis_fixnum(re) || vis_bignum(re) || vis_rational(re) || vis_flonum(re)) ||
+        !(vis_fixnum(im) || vis_bignum(im) || vis_rational(im) || vis_flonum(im)))
+        return false;
+    /* an inexact part may be infinite; an exact one must fit a double */
+    return (vis_flonum(re) || isfinite(num_to_double(re))) &&
+           (vis_flonum(im) || isfinite(num_to_double(im)));
+}
+/* catan z = -i catanh(iz), as C99 G.6 defines it: Annex G gives catanh's
+ * special values (the poles at +-i among them), and libm's own catan does
+ * not always follow them ((atan 0+1i) was pi/4 + inf i on macOS). */
+static _Complex double catan_via_catanh(_Complex double z) {
+    /* the poles at +-i: catanh(-+1 +- i0) is -+inf +- i0 (G.6.2.3), which
+     * macOS's catanh does not give either */
+    if (creal(z) == 0.0 && fabs(cimag(z)) == 1.0)
+        return CMPLX(creal(z), copysign(INFINITY, cimag(z)));
+    _Complex double w = catanh(CMPLX(-cimag(z), creal(z)));
+    return CMPLX(cimag(w), -creal(w));
+}
+/* Negative, or -0.0: the side a zero takes for the sign of a result's zero part. */
+static bool num_negative_or_minus_zero(val_t v) {
+    return vis_flonum(v) ? signbit(vfloat(v)) != 0 : num_is_negative(v);
+}
+/* complex_inverse gives an underflowed or zero part as +0.0: give it the sign
+ * of y, the sign C99 gives the imaginary part of atan and asinh. */
+static val_t zero_with_sign_of(val_t part, val_t y) {
+    if (vis_flonum(part) && vfloat(part) == 0.0)
+        return num_make_float(num_negative_or_minus_zero(y) ? -0.0 : 0.0);
+    return part;
+}
+static val_t complex_fn_libm(val_t v, _Complex double (*f)(_Complex double)) {
+    val_t re = as_cpx(v)->real;
+    double y = num_to_double(as_cpx(v)->imag);
+    bool exact_zero = re == vfix(0);
+    double x = exact_zero ? copysign(0.0, y) : num_to_double(re);
+    _Complex double w = f(CMPLX(x, y));
+    double wr = creal(w);
+    if (exact_zero && wr == 0.0) wr = 0.0;
+    return num_make_complex(num_make_float(wr), num_make_float(cimag(w)));
+}
+
+/* A function of a quaternion through its complex function: a + v lies in the
+ * plane of a + |v| i, so f(a + v) = Re f(a + |v| i) + (v/|v|) Im f(a + |v| i).
+ * The complex functions handle large and infinite parts (#877); the
+ * quaternion formulas squared the vector part (overflow above 1e154) and took
+ * tan as sin / cos (inf / inf) (#896). */
+static val_t quat_apply(val_t v, val_t (*cf)(val_t)) {
+    Quaternion *q = as_quat(v);
+    val_t z = num_make_complex(num_make_float(q->a), num_make_float(hypot(hypot(q->b, q->c), q->d)));
+    val_t w = cf(z);
+    return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+}
+
 /* A function of an octonion: a real part a and a vector part of length n
  * generate a copy of the complex numbers, since one octonion lies in an
  * associative subalgebra, so f(a + v) = Re f(a + n i) + (v/n) Im f(a + n i).
@@ -2291,16 +2389,7 @@ val_t num_asin(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "asin", num_asin, d_asin);
     if (vis_symbolic(v)) return sx_asin(v);
     if (vis_mpfr(v)) return mpfr_inverse(CI_ASIN, v);
-    if (vis_quat(v)) {
-        /* Project to complex plane of q, apply complex asin, reconstruct. */
-        Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_asin(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_asin);
     if (vis_complex(v)) return complex_inverse(v, CI_ASIN);
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ASIN, v, vfix(0));   /* beyond a double (#708) */
@@ -2315,15 +2404,7 @@ val_t num_acos(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "acos", num_acos, d_acos);
     if (vis_symbolic(v)) return sx_acos(v);
     if (vis_mpfr(v)) return mpfr_inverse(CI_ACOS, v);
-    if (vis_quat(v)) {
-        Quaternion *q = as_quat(v);
-        double b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_acos(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_acos);
     if (vis_complex(v)) return complex_inverse(v, CI_ACOS);
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOS, v, vfix(0));   /* beyond a double (#708) */
@@ -2382,22 +2463,38 @@ val_t num_atan(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
     if (vis_symbolic(v)) return sx_atan(v);
     if (vis_mpfr(v)) return mpfr_num_atan(v);
-    if (vis_quat(v)) {
-        Quaternion *q = as_quat(v);
-        /* hypot: the squares overflow above 1e154 (#877) */
-        double vnorm = hypot(hypot(q->b, q->c), q->d);
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(vnorm));
-        val_t w = num_atan(z);
-        return quat_assemble(q, num_to_double(as_cpx(w)->real),
-                                num_to_double(as_cpx(w)->imag));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_atan);
     if (vis_complex(v)) {
-        /* atan(z) = (i/2) · ln((1−iz)/(1+iz)) */
-        val_t i    = num_make_complex(vfix(0), vfix(1));
-        val_t iz   = num_mul(i, v);
-        val_t half = num_make_complex(vfix(0), num_make_float(0.5));
-        return num_mul(half, num_log(num_div(num_sub(vfix(1), iz),
-                                            num_add(vfix(1), iz))));
+        /* exact +-i: the poles, an error as before (and in Chez and Racket);
+         * an inexact one is +-inf i (C99 G.6) */
+        if (as_cpx(v)->real == vfix(0) && (as_cpx(v)->imag == vfix(1) || as_cpx(v)->imag == vfix(-1)))
+            scm_raise_code(EC_DIVISION_BY_ZERO, "atan: division by zero: +i and -i are its poles");
+        if (complex_fits_double(v)) return complex_fn_libm(v, catan_via_catanh);   /* #895 */
+        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+        if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
+            /* A part beyond a double, |z| > 1e308. On the cut (a zero real
+             * part, |y| > 1), atan(iy) = +-pi/2 + i/y to double precision: the
+             * side is the sign of an inexact zero (C99), and for an exact one
+             * the sign of y (R7RS's formula), as complex_fn_libm does; i/y
+             * underflows to a zero of the sign of y. complex_inverse would
+             * drop the sign of the zero. Elsewhere atan z = -i atanh(iz) (C99
+             * G.6), through the large-argument forms of atanh. */
+            if (num_is_zero(re) && (re == vfix(0) || vis_flonum(re))) {
+                double sy = num_is_negative(im) ? -1.0 : 1.0;
+                double x0 = re == vfix(0) ? copysign(0.0, sy) : vfloat(re);
+                return num_make_complex(num_make_float(copysign(M_PI / 2, x0)), num_make_float(copysign(0.0, sy)));
+            }
+            val_t w = complex_inverse(num_make_complex(num_neg(im), re), CI_ATANH);
+            /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
+            return num_make_complex(num_imag_part(w), zero_with_sign_of(num_neg(num_real_part(w)), im));
+        }
+        /* Other parts (MPFR within a double's range, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
+         * which puts an exact zero real part on the side of the cut that the sign
+         * of y gives: (atan 0+2i) is pi/2 + 0.549i. (i/2) ln((1-iz)/(1+iz)) gave
+         * -pi/2 there (#895). */
+        val_t iz = num_mul(num_make_complex(vfix(0), vfix(1)), v);
+        val_t d  = num_sub(num_log(num_add(vfix(1), iz)), num_log(num_sub(vfix(1), iz)));
+        return num_mul(num_make_complex(vfix(0), num_make_float(-0.5)), d);
     }
     return num_make_float(atan(num_to_double(v)));
 }
@@ -2476,13 +2573,7 @@ val_t num_sin(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "sin", num_sin, d_sin);
     if (vis_symbolic(v)) return sx_sin(v);
     if (vis_mpfr(v)) return mpfr_num_sin(v);
-    if (vis_quat(v)) {
-        /* sin(q) = sin(a)·cosh‖v‖ + v̂·cos(a)·sinh‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, sin(a) * cosh(vnorm), cos(a) * sinh(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_sin);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(sin(a), cosh(b))), num_make_float(trig_mul(cos(a), sinh(b))));
@@ -2494,13 +2585,7 @@ val_t num_cos(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "cos", num_cos, d_cos);
     if (vis_symbolic(v)) return sx_cos(v);
     if (vis_mpfr(v)) return mpfr_num_cos(v);
-    if (vis_quat(v)) {
-        /* cos(q) = cos(a)·cosh‖v‖ − v̂·sin(a)·sinh‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, cos(a) * cosh(vnorm), -sin(a) * sinh(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_cos);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         /* A zero imaginary part is +0.0. Written as "x + 0.0" this depended on
@@ -2516,8 +2601,7 @@ val_t num_tan(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "tan", num_tan, d_tan);
     if (vis_symbolic(v)) return sx_tan(v);
     if (vis_mpfr(v)) return mpfr_num_tan(v);
-    /* sin(q) and cos(q) share the same imaginary axis v̂, so they commute */
-    if (vis_quat(v)) return num_div(num_sin(v), num_cos(v));
+    if (vis_quat(v)) return quat_apply(v, num_tan);   /* not sin / cos (#896) */
     if (vis_complex(v)) {
         /* tan z = -i tanh(iz): sin / cos was inf / inf for a large imaginary
          * part, and lost digits to cancellation (#877) */
@@ -2579,13 +2663,7 @@ val_t num_sinh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "sinh", num_sinh, d_sinh);
     if (vis_symbolic(v)) return sx_sinh(v);
     if (vis_mpfr(v)) return mpfr_num_sinh(v);
-    if (vis_quat(v)) {
-        /* sinh(q) = sinh(a)·cos‖v‖ + v̂·cosh(a)·sin‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, sinh(a) * cos(vnorm), cosh(a) * sin(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_sinh);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(cos(b), sinh(a))), num_make_float(trig_mul(sin(b), cosh(a))));
@@ -2597,13 +2675,7 @@ val_t num_cosh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "cosh", num_cosh, d_cosh);
     if (vis_symbolic(v)) return sx_cosh(v);
     if (vis_mpfr(v)) return mpfr_num_cosh(v);
-    if (vis_quat(v)) {
-        /* cosh(q) = cosh(a)·cos‖v‖ + v̂·sinh(a)·sin‖v‖ */
-        Quaternion *q = as_quat(v);
-        double a = q->a, b = q->b, c = q->c, d = q->d;
-        double vnorm = sqrt(b*b + c*c + d*d);
-        return quat_assemble(q, cosh(a) * cos(vnorm), sinh(a) * sin(vnorm));
-    }
+    if (vis_quat(v)) return quat_apply(v, num_cosh);   /* #896 */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         return num_make_complex(num_make_float(trig_mul(cos(b), cosh(a))), num_make_float(trig_mul(sin(b), sinh(a))));
@@ -2615,8 +2687,7 @@ val_t num_tanh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "tanh", num_tanh, d_tanh);
     if (vis_symbolic(v)) return sx_tanh(v);
     if (vis_mpfr(v)) return mpfr_num_tanh(v);
-    /* sinh(q) and cosh(q) share the same imaginary axis v̂, so they commute */
-    if (vis_quat(v)) return num_div(num_sinh(v), num_cosh(v));
+    if (vis_quat(v)) return quat_apply(v, num_tanh);   /* not sinh / cosh (#896) */
     if (vis_complex(v)) {
         double a = num_to_double(as_cpx(v)->real), b = num_to_double(as_cpx(v)->imag);
         double re, im;
@@ -2630,9 +2701,30 @@ val_t num_asinh(val_t v) {
     if (vis_surreal(v)) return sur_lift(v, "asinh", num_asinh, d_asinh);
     if (vis_symbolic(v)) return sx_asinh(v);
     if (vis_mpfr(v)) return mpfr_num_asinh(v);
-    if (vis_quat(v) || vis_complex(v))
-        /* asinh(q) = ln(q + √(q²+1)) — works for quaternions via num_log/num_sqrt */
+    if (vis_quat(v)) return quat_apply(v, num_asinh);   /* #895 */
+    if (vis_complex(v) && complex_fits_double(v)) return complex_fn_libm(v, casinh);   /* #895 */
+    if (vis_complex(v)) {
+        val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+        if ((huge_part(re) || huge_part(im)) && !vis_surreal(re) && !vis_surreal(im)) {
+            /* A part beyond a double, |z| > 1e308 (#895). On the cut (a zero
+             * real part), asinh(iy) = +-ln 2|y| + sign(y) i pi/2 to double
+             * precision, the real part's sign that of an inexact zero, or of y
+             * for an exact one, as in atan above. Elsewhere asinh z =
+             * i asin(-iz) (C99 G.6), through the large-argument forms of asin. */
+            if (num_is_zero(re) && (re == vfix(0) || vis_flonum(re))) {
+                double m; long e;
+                huge_frexp(im, &m, &e);
+                double sy = m < 0 ? -1.0 : 1.0;
+                double x0 = re == vfix(0) ? copysign(0.0, sy) : vfloat(re);
+                double L = (double)e * M_LN2 + log(fabs(m)) + M_LN2;
+                return num_make_complex(num_make_float(copysign(L, x0)), num_make_float(sy * M_PI / 2));
+            }
+            val_t w = complex_inverse(num_make_complex(im, num_neg(re)), CI_ASIN);
+            return num_make_complex(num_neg(num_imag_part(w)), zero_with_sign_of(num_real_part(w), im));
+        }
+        /* asinh(z) = ln(z + sqrt(z^2 + 1)) */
         return num_log(num_add(v, num_sqrt(num_add(num_mul(v, v), vfix(1)))));
+    }
     return num_make_float(asinh(num_to_double(v)));
 }
 val_t num_acosh(val_t v) {
@@ -2644,11 +2736,7 @@ val_t num_acosh(val_t v) {
     if (vis_quat(v)) {
         /* Project to the complex plane of q, apply the complex acosh, rebuild:
          * ln(q + sqrt(q^2 - 1)) is the other root when Re q < 0 (#700). */
-        Quaternion *q = as_quat(v);
-        /* hypot: the squares overflow above 1e154 (#877) */
-        val_t z = num_make_complex(num_make_float(q->a), num_make_float(hypot(hypot(q->b, q->c), q->d)));
-        val_t w = num_acosh(z);
-        return quat_assemble(q, num_to_double(num_real_part(w)), num_to_double(num_imag_part(w)));
+        return quat_apply(v, num_acosh);
     }
     double d = num_to_double(v);
     if (!isfinite(d) && (vis_bignum(v) || vis_rational(v))) return huge_inverse(CI_ACOSH, v, vfix(0));   /* beyond a double (#708) */

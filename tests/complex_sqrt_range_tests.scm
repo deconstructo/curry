@@ -161,5 +161,90 @@
 (check "sin(2 + 0i): imaginary part -0" (eqv? (imag-part (sin (make-rectangular 2.0 0.0))) -0.0) #t)
 (check "cos(1 + 0i): imaginary part +0" (eqv? (imag-part (cos (make-rectangular 1.0 0.0))) 0.0) #t)
 
+;; #896: quaternion sin, cos, tan, sinh, cosh and tanh go through the complex
+;; function of a + |v| i, as asin, acos, atan and acosh do: they squared the
+;; vector part, and tan was sin / cos.
+(define (q-parts q) (list (quaternion-w q) (quaternion-x q) (quaternion-y q) (quaternion-z q)))
+(define (no-nan? q) (not (memv #t (map nan? (q-parts q)))))
+(let ((r (tan (make-quaternion 0.0 800.0 0 0))))
+  (check "#896: tan(800 i) has no NaN" (no-nan? r) #t)
+  (check "#896: tan(800 i), vector" (quaternion-x r) 1.0))
+(let ((r (tan (make-quaternion 1.0 10.0 0 0))) (c (tan (make-rectangular 1.0 10.0))))
+  (check-rel "#896: tan(1 + 10 i), scalar, as the complex one" (quaternion-w r) (real-part c))
+  (check-rel "#896: tan(1 + 10 i), vector" (quaternion-x r) (imag-part c)))
+(let ((r (sin (make-quaternion 0.0 +inf.0 0 0))))
+  (check "#896: sin(inf i), scalar" (quaternion-w r) 0.0)
+  (check "#896: sin(inf i), vector" (quaternion-x r) +inf.0))
+(check "#896: sin with a vector part of 1e200 has no NaN" (no-nan? (sin (make-quaternion 0.5 0 1e200 0))) #t)
+(check "#896: cos with a vector part of 1e200 has no NaN" (no-nan? (cos (make-quaternion 0.5 0 0 1e200))) #t)
+(check "#896: tanh with a vector part of 1e200 has no NaN" (no-nan? (tanh (make-quaternion 0.5 1e200 0 0))) #t)
+(let ((r (tanh (make-quaternion 800.0 1.0 0 0))))
+  (check "#896: tanh(800 + i), scalar" (quaternion-w r) 1.0))
+;; ordinary values are unchanged, and the direction of the vector part is kept
+(let ((r (sin (make-quaternion 1.0 2.0 3.0 4.0))) (n (sqrt 29)))
+  (let ((c (sin (make-rectangular 1.0 n))))
+    (check-rel "#896: sin(1+2i+3j+4k), scalar" (quaternion-w r) (real-part c))
+    (check-rel "#896: sin(1+2i+3j+4k), j" (quaternion-y r) (* 3 (/ (imag-part c) n)))))
+(let* ((q (make-quaternion 0.3 0.1 -0.2 0.4)) (t (tan q)) (sc (/ (sin q) (cos q))))
+  (check "#896: tan is sin / cos for small parts"
+         (< (magnitude (- (quaternion-w t) (quaternion-w sc))) 1e-15) #t))
+
+;; #895: complex atan and asinh of large parts. The formulas through ln
+;; overflowed (NaN), and atan of an exact zero real part took the cut's
+;; other side: R7RS defines atan z = (ln(1+iz) - ln(1-iz)) / 2i, which
+;; gives sign(y) pi/2 for an exact 0+yi, |y| > 1, and with signed zeros the
+;; side of the zero's sign, as C99 does.
+(define pi/2 (/ 3.141592653589793 2))
+(define (sgn x) (if (eqv? x -0.0) -1 (if (eqv? x 0.0) 1 (if (< x 0) -1 1))))
+(check-rel "#895: (atan 0+2i), real" (real-part (atan (make-rectangular 0 2))) pi/2)
+(check-rel "#895: (atan 0-2i), real" (real-part (atan (make-rectangular 0 -2))) (- pi/2))
+(check-rel "#895: (atan 0+2i), imaginary" (imag-part (atan (make-rectangular 0 2))) 0.5493061443340549)
+(check-rel "#895: (atan 0+10^400 i), real" (real-part (atan (make-rectangular 0 (expt 10 400)))) pi/2)
+(check-rel "#895: (atan 0-10^400 i), real" (real-part (atan (make-rectangular 0 (- (expt 10 400))))) (- pi/2))
+(check-rel "#895: (atan 0+2.0i), real" (real-part (atan (make-rectangular 0 2.0))) pi/2)
+(check-rel "#895: (atan 0-2.0i), real" (real-part (atan (make-rectangular 0 -2.0))) (- pi/2))
+(check-rel "#895: (atan 0.0+2.0i) follows +0.0" (real-part (atan (make-rectangular 0.0 2.0))) pi/2)
+(check-rel "#895: (atan -0.0+2.0i) follows -0.0" (real-part (atan (make-rectangular -0.0 2.0))) (- pi/2))
+(check-rel "#895: (atan 0.0-2.0i) follows +0.0" (real-part (atan (make-rectangular 0.0 -2.0))) pi/2)
+(check-rel "#895: (atan 0+1e160i)" (real-part (atan (make-rectangular 0 1e160))) pi/2)
+(check-rel "#895: (atan 0.0+1e160i)" (real-part (atan (make-rectangular 0.0 1e160))) pi/2)
+(check-rel "#895: (atan 0+inf.0i)" (real-part (atan (make-rectangular 0 +inf.0))) pi/2)
+(let ((r (atan (make-rectangular 1e200 1e200))))
+  (check-rel "#895: (atan 1e200+1e200i), real" (real-part r) pi/2)
+  (check-rel "#895: (atan 1e200+1e200i), imaginary" (imag-part r) 5e-201))
+(check "#895: (atan 10^400 - 1i): the imaginary zero has the sign of y"
+       (sgn (imag-part (atan (make-rectangular (expt 10 400) -1)))) -1)
+;; review: a signed zero real part with a part beyond a double keeps its side
+(define B (expt 10 400))
+(check-rel "#895: (atan -0.0+10^400 i) follows -0.0" (real-part (atan (make-rectangular -0.0 B))) (- pi/2))
+(check-rel "#895: (atan -0.0-10^400 i)" (real-part (atan (make-rectangular -0.0 (- B)))) (- pi/2))
+(check-rel "#895: (atan 0.0-10^400 i) follows +0.0" (real-part (atan (make-rectangular 0.0 (- B)))) pi/2)
+(check-rel "#895: (asinh -0.0+10^400 i)" (real-part (asinh (make-rectangular -0.0 B))) -921.7271843781781)
+(check-rel "#895: (asinh 0.0-10^400 i)" (real-part (asinh (make-rectangular 0.0 (- B)))) 921.7271843781781)
+(check-rel "#895: (asinh 0.0-10^400 i), imaginary" (imag-part (asinh (make-rectangular 0.0 (- B)))) (- pi/2))
+(check "#895: (atan 10^400-0.0i): a -0.0 imaginary part keeps its sign"
+       (sgn (imag-part (atan (make-rectangular B -0.0)))) -1)
+(check "#895: (asinh 10^400-0.0i)" (sgn (imag-part (asinh (make-rectangular B -0.0)))) -1)
+(check "#895: (asinh -10^400+0.0i)" (sgn (imag-part (asinh (make-rectangular (- B) 0.0)))) 1)
+(check "#895: exact +i is still an error"
+       (guard (e (#t (error-object-code e))) (atan (make-rectangular 0 1))) 'division-by-zero)
+(check "#895: inexact +i is the pole" (imag-part (atan (make-rectangular 0.0 1.0))) +inf.0)
+(let ((r (asinh (make-rectangular 1e160 1))))
+  (check-rel "#895: (asinh 1e160+1i), real" (real-part r) 369.10676205960726)
+  (check-rel "#895: (asinh 1e160+1i), imaginary" (imag-part r) 1e-160))
+(let ((r (asinh (make-rectangular +inf.0 1.0))))
+  (check "#895: (asinh +inf.0+1.0i)" (list (real-part r) (imag-part r)) '(+inf.0 0.0)))
+(let ((r (asinh (make-rectangular 0 (expt 10 400)))))
+  (check-rel "#895: (asinh 0+10^400 i), real" (real-part r) 921.7271843781781)
+  (check-rel "#895: (asinh 0+10^400 i), imaginary" (imag-part r) pi/2))
+(check-rel "#895: (asinh 0-2i): the cut, exact zero, y < 0" (real-part (asinh (make-rectangular 0 -2))) -1.3169578969248166)
+(check "#895: (asinh 0+1/2i) has a zero real part" (real-part (asinh (make-rectangular 0 1/2))) 0.0)
+(let ((q (atan (make-quaternion 0 1e200 0 0))))
+  (check-rel "#895: quaternion atan of a large vector part" (quaternion-w q) pi/2))
+(check "#895: quaternion asinh of a large part has no NaN"
+       (no-nan? (asinh (make-quaternion 1e160 1 0 0))) #t)
+(check-rel "#895: ordinary values: (atan 1+2i)" (real-part (atan (make-rectangular 1 2))) 1.3389725222944935)
+(check-rel "#895: ordinary values: (asinh 1+2i)" (imag-part (asinh (make-rectangular 1 2))) 1.0634400235777521)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
