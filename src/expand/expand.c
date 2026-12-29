@@ -157,18 +157,14 @@ val_t expand_core_form_name(int i) {
 }
 
 /* The old expander's side of a renamed form: (name . rest) as (english .
- * rest). Where a program hid the English name (#557), its Akkadian
- * spelling, which the compiler translates and never hides (P1). */
+ * rest), a generated pair, so that neither a local variable named english
+ * nor a program's definition of it (#557) takes the form over (P1). */
 static val_t prim_form_alias(int ac, val_t *av, void *ud) {
     (void)ac;
     val_t english = (val_t)(uintptr_t)ud;
     if (!vis_pair(av[0])) return av[0];
-    val_t head = english;
-    if (compiler_form_hidden(english)) {
-        val_t f = lang_sf_foreign(english);
-        if (f != V_FALSE) head = f;
-    }
-    return scm_cons(head, vcdr(av[0]));
+    return scm_cons_src(english, vcdr(av[0]),
+                        PAIR_GENERATED | (uint32_t)PAIR_LINE(pair_src(av[0])));
 }
 
 val_t expand_form_alias(val_t name) {
@@ -1589,21 +1585,15 @@ static val_t expand_exprs(val_t items) {   /* a list of syntax objects */
 
 static val_t head_out(int core) { return *core_forms[core].sym; }
 
-/* The head the output gives the core form: its English name, or, where a
- * program hid that name (#557) and the use reached the form all the same
- * (through an Akkadian name, or a renamed import), its Akkadian name,
- * which the compiler translates and never hides (P1). Piece 5 takes
- * lang_translate out of the compiler and needs another marker. */
-static val_t head_for_compiler(int core) {
-    val_t e = *core_forms[core].sym;
-    if (!compiler_form_hidden(e)) return e;
-    val_t f = lang_sf_foreign(e);
-    return f != V_FALSE ? f : e;
-}
-
-/* (head . rest-out), sourced as v. */
+/* (head . rest-out), sourced as v. Where a program hid the form's English
+ * name (#557) and the use reached the form all the same (through an
+ * Akkadian name, or a renamed import), a generated pair, which the
+ * compiler reads as the form whatever hides the name (P1). */
 static val_t form(val_t v, int core, val_t rest) {
-    return scm_cons_src(head_for_compiler(core), rest, src_of(v));
+    val_t e = head_out(core);
+    uint32_t src = src_of(v);
+    if (compiler_form_hidden(e)) src = PAIR_GENERATED | (uint32_t)PAIR_LINE(src);
+    return scm_cons_src(e, rest, src);
 }
 
 /* A derived form (head . rest-out) as the core forms it means (derived.c),

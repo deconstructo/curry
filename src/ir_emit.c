@@ -37,6 +37,41 @@
 #include "vm.h"
 #include "builtins.h"
 #include "lang_registry.h"
+#include <pthread.h>
+
+/* The primitives a call open-codes (see the comment where ir_emit uses
+ * them). Their names are interned once, not on every call node. #940
+ * (piece 3, P3): each name's Akkadian and cuneiform spellings are matched
+ * too. The opcode checks the variable the call names, the alias's own, so
+ * the call means what it meant as an ordinary call. */
+static const struct { const char *name; uint8_t op; uint8_t arity; } open_code_table[] = {
+    { "car",   OP_CAR,   1 },
+    { "cdr",   OP_CDR,   1 },
+    { "pair?", OP_PAIRP, 1 },
+    { "null?", OP_NULLP, 1 },
+    { "cons",  OP_CONS,  2 },
+    { "%cons", OP_CONS,  2 },   /* quasiquote's (#526) */
+    { "+",     OP_ADD,   2 },
+    { "-",     OP_SUB,   2 },
+    { "*",     OP_MUL,   2 },
+    { "=",     OP_NUMEQ, 2 },
+    { "<",     OP_LT,    2 },
+    { "<=",    OP_LE,    2 },
+    { ">",     OP_GT,    2 },
+    { ">=",    OP_GE,    2 },
+};
+enum { OPEN_CODE_N = sizeof(open_code_table) / sizeof(open_code_table[0]) };
+static val_t open_code_syms[OPEN_CODE_N];
+static val_t open_code_alias[OPEN_CODE_N][LANG_PR_MAX_FORMS];
+static int open_code_nalias[OPEN_CODE_N];
+static pthread_once_t open_code_once = PTHREAD_ONCE_INIT;
+
+static void open_code_init(void) {
+    for (size_t i = 0; i < OPEN_CODE_N; i++) {
+        open_code_syms[i] = sym_intern_cstr(open_code_table[i].name);
+        open_code_nalias[i] = lang_pr_lookup(open_code_syms[i], open_code_alias[i], LANG_PR_MAX_FORMS);
+    }
+}
 #include "profiling.h"
 #include "reader.h"
 #include "record_type.h"
@@ -602,50 +637,10 @@ void ir_emit(Compiler *c, IRNode *n) {
              * 2, emit_ab" shape, an accumulating-duplication smell flagged
              * on review. Adding a future open-coded primitive is now one
              * table row, not another ~15-line branch. */
-            static const struct { const char *name; uint8_t op; uint8_t arity; } open_code_table[] = {
-                { "car",   OP_CAR,   1 },
-                { "cdr",   OP_CDR,   1 },
-                { "pair?", OP_PAIRP, 1 },
-                { "null?", OP_NULLP, 1 },
-                { "cons",  OP_CONS,  2 },
-                { "%cons", OP_CONS,  2 },   /* quasiquote's (#526) */
-                { "+",     OP_ADD,   2 },
-                { "-",     OP_SUB,   2 },
-                { "*",     OP_MUL,   2 },
-                { "=",     OP_NUMEQ, 2 },
-                { "<",     OP_LT,    2 },
-                { "<=",    OP_LE,    2 },
-                { ">",     OP_GT,    2 },
-                { ">=",    OP_GE,    2 },
-            };
-            enum { OPEN_CODE_N = sizeof(open_code_table) / sizeof(open_code_table[0]) };
-            /* Interned once, lazily, rather than re-interning every table
-             * entry's name on every 2-arg call node ir_emit ever visits
-             * (flagged on review: an ordinary, non-open-coded 2-arg call
-             * like `(f 1 2)` used to pay for 9 wasted sym_intern_cstr
-             * calls -- cons plus all eight arithmetic/comparison entries
-             * -- before falling through). A benign race on first use
-             * across concurrent compiles (if that ever happens) just
-             * re-interns the same idempotent symbols into the same slots
-             * twice; sym_intern_cstr itself is the actual synchronization
-             * point, so no lock is needed here. */
-            static val_t open_code_syms[OPEN_CODE_N];
-            /* #940 (piece 3, P3): each name's Akkadian and cuneiform
-             * spellings too. The opcode checks the variable the call names,
-             * the alias's own, so it means what it meant as a call. */
-            static val_t open_code_alias[OPEN_CODE_N][LANG_PR_MAX_FORMS];
-            static int open_code_nalias[OPEN_CODE_N];
-            static bool open_code_syms_ready = false;
-            if (!__atomic_load_n(&open_code_syms_ready, __ATOMIC_ACQUIRE)) {
-                for (size_t i = 0; i < OPEN_CODE_N; i++) {
-                    open_code_syms[i] = sym_intern_cstr(open_code_table[i].name);
-                    open_code_nalias[i] = lang_pr_lookup(open_code_syms[i], open_code_alias[i],
-                                                         LANG_PR_MAX_FORMS);
-                }
-                /* release: a compile on another thread that sees the flag
-                 * sees the tables (both threads write the same values) */
-                __atomic_store_n(&open_code_syms_ready, true, __ATOMIC_RELEASE);
-            }
+            /* The table, its names interned once, and (#940, piece 3,
+             * P3) each name's Akkadian and cuneiform spellings: see
+             * open_code_init at the top of this file. */
+            pthread_once(&open_code_once, open_code_init);
             /* `!ctail` (found by independent code review, confirmed by
              * direct reproduction -- a real TCO regression, not just a
              * documented trade-off): none of these opcodes' own VM

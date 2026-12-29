@@ -169,6 +169,16 @@ How it is built:
 - An import that renames or prefixes a form, or a library that exports a form, binds the new name to a macro whose transformer puts the English name back (old expander), and whose new-expander binding is the form itself.
 - The open-code table in `ir_emit.c` matches each alias spelling of its names as well.
 
+How it was built, after review:
+- Where the English name of a form is hidden (#557) and a use reached the core form through an alias, the output is a generated pair (`PAIR_GENERATED`), which the compiler reads as the form whatever local or definition has the name. A renamed form's old-expander transformer builds the same. This replaces the first version's trick of writing the Akkadian spelling, and does not depend on `lang_translate`, so piece 5 keeps it.
+- A rename onto the name of a form a definition may take over, `(rename (scheme base) (if when))`, makes that name the import's. Onto another form's name (`let`), the form stays.
+
+Left as they are, with the reasons:
+- `(export (rename if lif))`: export renaming is not supported at all yet (`register_library`); a form is no exception.
+- In the new expander, a top-level `define-syntax` of an Akkadian form name (`lū`, `or`) no longer replaces the form; the form stays, as it does for its English name and as the old expander did. A `define-syntax` in a body still shadows it.
+- In the new expander, a `syntax-rules` literal `and` now matches `u` and `𒌋`, which are the same binding (free-identifier=?). The old expander compares spellings; piece 5 removes the difference.
+- A renamed form used as a value prints as an object, where the English name is "unbound variable".
+
 ### 3.9 `eval`, environments and the REPL
 
 - `(environment '(scheme base))` is a fresh top-level scope with those imports. The global macros of the REPL are not in it (#782).

@@ -16,6 +16,12 @@
   (export when if values šumma)
   (import (scheme base)))
 
+(define-library (akk export-list)
+  ;; an export list entry that is not a name, with a prefixed import of
+  ;; the library (it once reached the form-name code as a pair)
+  (export (rename car kar) if)
+  (import (scheme base)))
+
 (define-library (akk uses-alias)
   (export t)
   (import (only (scheme base) define quote))
@@ -25,7 +31,8 @@
         (rename (only (scheme base) if let values) (if si) (let lèt) (values vals))
         (prefix (only (scheme base) when unless) b:)
         (rename (akk re-export) (when w2) (if if2) (values v2) (šumma š2))
-        (akk uses-alias))
+        (akk uses-alias)
+        (prefix (akk export-list) x:))
 
 (define pass 0)
 (define fail 0)
@@ -49,6 +56,10 @@
 (check "#1028: a re-exported values, renamed" (call-with-values (lambda () (v2 5 6)) list) '(5 6))
 (check "#1028: a re-exported Akkadian form name, renamed" (š2 #f 'no 'ok) 'ok)
 (check "#1028: the form under its own name still works" (if #t 'a 'b) 'a)
+(check "#1028: a prefixed re-export beside an export entry that is not a name" (x:if #f 1 2) 2)
+(check "#1028: a local named if does not capture a renamed if" (let ((if list)) (si #f 2 3)) 3)
+(check "#1028: a local named when does not capture a prefixed when"
+       ((lambda (when) (b:when #t 'core-when)) list) 'core-when)
 (check "#1028: a renamed form is shadowed by a local of its name"
        (let ((si (lambda (a b c) 'local))) (si #t 1 2)) 'local)
 
@@ -90,6 +101,9 @@
 (check "#1029: nikkassū is the core values" (call-with-values (lambda () (nikkassū 1 2)) list) '(1 2))
 (check "#1029: a renamed values is the core values" (call-with-values (lambda () (vals 3 4)) list) '(3 4))
 (check "#1029: the program's values under its name" (values 1 2) '(my-values 1 2))
+(check "#1029: a local named nikkassū does not capture a renamed values"
+       (let ((nikkassū list)) (call-with-values (lambda () (vals 7 8)) list)) '(7 8))
+(check "#1029: a local named nikkassū is that local" (let ((nikkassū list)) (nikkassū 1 2)) '(1 2))
 ;; set! of an alias changes the alias, as before (P3 = A: its own variable)
 (set! matāḫum -)
 (check "set! of matāḫum is seen by the open-coded call" (uses-alias 5) 4)
