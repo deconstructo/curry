@@ -5,7 +5,7 @@
 # Usage: test_scc_library_cache.sh <curry-binary>
 #
 # A library file loaded from source writes a cache of what its load did; the
-# next load replays it. Checks, under whichever expander CURRY_EXPANDER picks:
+# next load replays it. Checks:
 #   - a second run loads every library from its cache, with the same output:
 #     procedures, an exported syntax-rules macro that uses another macro and
 #     a helper procedure, a record type, a parameter, state set
@@ -214,10 +214,8 @@ expect "body include: cached"           "$(libs "$I")" "1 0"
 printf '(define inc-v 2)\n' > "$dir/lib/u/inc-body.scm"
 expect "body include: file changed"     "$(run "$CURRY" "$I")" 2
 
-# a program's own macro, which a library uses without importing it: under
-# the old expander the library sees it, so the library is not kept in a
-# cache for other programs; under the new one it does not see it (#1038),
-# and the library is cached as any other
+# a program's own macro, which a library uses without importing it: the
+# library does not see it (#1038), and the library is cached as any other
 cat > "$dir/lib/u/dl.sld" <<'EOF'
 (define-library (u dl) (export fv) (import (scheme base)) (begin (define (fv) (pmac 21))))
 EOF
@@ -228,15 +226,10 @@ cat > "$P1" <<'EOF'
 (display (fv))
 EOF
 printf '(import (scheme base) (scheme write) (u dl))\n(display (guard (e (#t (quote unbound))) (fv)))\n' > "$P2"
-if [ "${CURRY_EXPANDER:-}" != old ]; then
-    expect "program macro: not seen by the library (#1038)" \
-           "$(run "$CURRY" "$P1" | grep -c 'unbound variable: pmac')" 1
-    expect "program macro: the library is cached" \
-           "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 1
-else
-    expect "program macro: first program"   "$(run "$CURRY" "$P1")" 42
-    expect "program macro: not cached"      "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 0
-fi
+expect "program macro: not seen by the library (#1038)" \
+       "$(run "$CURRY" "$P1" | grep -c 'unbound variable: pmac')" 1
+expect "program macro: the library is cached" \
+       "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 1
 expect "program macro: other program"   "$(run "$CURRY" "$P2")" unbound
 
 # a library the program defines under the name of a library file: a cache

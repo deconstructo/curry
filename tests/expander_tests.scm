@@ -1,7 +1,7 @@
 ;;; The new expander, pieces 2a and 2b (docs/thoughts/expander-design-2026-12-27.md):
 ;;; core forms, bodies, the renaming of locals, and syntax-rules. Registered twice in
-;;; tests/CMakeLists.txt: `expander` (the old expander, the reference) and
-;;; `expander_new` (CURRY_EXPANDER=new). Every check must hold under both.
+;;; tests/CMakeLists.txt as `expander`. (Piece 5 deleted the old expander, which
+;;; was the reference while both ran.)
 
 (import (scheme case-lambda))
 
@@ -59,9 +59,8 @@
 ;; ---- derived forms passed through --------------------------------------
 (check "cond =>" (cond ((assv 2 '((1 . a) (2 . b))) => cdr) (else 'no)) 'b)
 (check "case =>" (case 5 ((1) 'one) (else => (lambda (x) (* x 2)))) 10)
-;; Hygiene the old expander lacks: there a local else is still the keyword.
-(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
-(when new-expander?
+;; Hygiene: a local else is a variable, not the keyword.
+(let ()
   (check "an else bound locally is a variable"
          (let ((else #f)) (cond (else 'taken) (#t 'not-taken))) 'not-taken))
 (check "guard binds its variable"
@@ -293,7 +292,7 @@
 (define sc-circ (list 1 2))
 (set-cdr! (cdr sc-circ) sc-circ)
 (check "syntax->datum of a circular list returns it" (eq? (syntax->datum sc-circ) sc-circ) #t)
-(when new-expander?   ; the old expander keeps such data as it is
+(let ()
   (check "syntax-case: a circular list before a syntax object is refused"
          (guard (e (#t 'raised)) (syntax-case (list sc-circ #'a) () ((x y) #'(x y)))) 'raised)
   ;; datum->syntax and syntax->datum give copies: a list user code holds
@@ -323,7 +322,7 @@
 (check "a template defines a procedural macro in a body" (sc-mk-get) 7)
 (define-syntax sc-mk-let-get
   (lambda (x) (syntax-case x () ((_ e) #'(let ((v e)) (let-syntax ((get (lambda (y) (syntax-case y () ((_) #'(+ v 0)))))) (get)))))))
-(when new-expander?   ; the old expander renames v and finds it unbound
+(let ()
   (check "a template defines a procedural macro in a let-syntax" (sc-mk-let-get 5) 5))
 ;; shared and circular data at run time take time in proportion to their size
 (define (sc-dag n) (if (= n 0) '(x) (let ((s (sc-dag (- n 1)))) (list s s))))
@@ -333,7 +332,7 @@
 (check "syntax-case on a circular list with no syntax in it" (syntax-case (vector sc-circ2) () (#(a) (car #'a))) 1)
 (check "syntax->datum on shared structure"
        (pair? (syntax->datum (datum->syntax #'here (sc-dag 40)))) #t)
-(when new-expander?   ; the old expander unfolds the sharing (exponential)
+(let ()
   (check "syntax->datum on shared structure with identifiers"
          (let ((r (syntax->datum (let loop ((n 40)) (if (= n 0) (list #'foo) (let ((s (loop (- n 1)))) (list s s)))))))
            (eq? (car r) (cadr r)))
@@ -365,7 +364,7 @@
   (lambda (stx)
     (syntax-case stx ()
       ((_ v) #`(let ((f (lambda () v))) #,(if #t #'(f) #'0))))))
-(when new-expander?
+(let ()
   (check "a use-site binder does not capture a template name" (bind-it outer-x) 'outer)
   (check "syntax-case: swap! with a variable named tmp"
          (let ((tmp 1) (y 2)) (sc-swap! tmp y) (list tmp y)) '(2 1))
@@ -419,14 +418,14 @@
   (check "an imported macro's t is not the user's t" (lib-or #f t) 5))
 (check "an import with a prefix brings the macro" (pre:lib-or #f 7) 7)
 (check "(s ... . rest) with no s is rest" ((rest-only ()) 1 2) '(1 2))
-(when new-expander?   ; the old expander's syntax-rules is not hygienic across libraries
+(let ()
   (check "an imported macro's if is the core if" (let ((if list)) (lib-or #f 9)) 9)
   (check "an imported macro reaches its library's unexported macro" (lib-twice 3) '(helped (3 3)))
   (check "an imported procedural macro" (lib-pair 1 2) '(1 . 2)))
 ;;; Expander fixes after 2e-1: #992, #993, linear binding lists.
 (define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
 (define (ev form) (eval form (interaction-environment)))
-(when new-expander?   ; the old expander stops on its C stack instead
+(let ()
   (check "a transformer returning its input is an error, not a hang (#992)"
          (raises? (lambda () (ev '(let () (define-syntax w (lambda (x) x)) (w))))) #t)
   (check "a procedural macro that never ends is an error (#992)"
@@ -749,7 +748,7 @@
        7)
 (define acc-hyg (lambda (x) 'outer-acc))
 (define-syntax defrec-hyg (syntax-rules () ((_ n f) (define-record-type n (mk-hyg f) pr-hyg? (f acc-hyg)))))
-(when new-expander?   ; the old expander's records are not hygienic
+(let ()
   (check "a record type a macro defines in a body does not capture the body's names"
          (let () (defrec-hyg baz-hyg w) (acc-hyg 3))
          'outer-acc))
@@ -789,7 +788,7 @@
 
 ;; #1002: a template whose quoted data shares its parts compiles in time
 ;; linear in the data, not in its unfolding (40 levels: 2^40 paths).
-(when new-expander?
+(let ()
   (define (sh-shared n) (let loop ((i 0) (x '(leaf))) (if (= i n) x (loop (+ i 1) (cons x x)))))
   (eval `(define-syntax sh-m (syntax-rules () ((_) ',(sh-shared 40)))) (interaction-environment))
   (check "a template with shared quoted data, 40 levels"
@@ -844,7 +843,7 @@
 (define-syntax ls1007 (syntax-rules () ((_ e) (let-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
 (define-syntax lr1007 (syntax-rules () ((_ e) (letrec-syntax ((h1007 (syntax-rules () ((_) 'local)))) (list (h1007) e)))))
 (define-syntax ds1007 (syntax-rules () ((_ e) (let () (define-syntax h1007 (syntax-rules () ((_) 'local))) (list (h1007) e)))))
-(when new-expander?
+(let ()
   (check "a template's let-syntax does not capture the user's call" (ls1007 (h1007)) '(local global))
   (check "a template's letrec-syntax does not capture the user's call" (lr1007 (h1007)) '(local global))
   (check "a template's define-syntax does not capture the user's call" (ds1007 (h1007)) '(local global)))
@@ -895,7 +894,7 @@
 (define-syntax mx-loop (syntax-rules () ((_ x) (mx-loop x))))
 (define-syntax mx-dbl (lambda (s) (syntax-case s () ((_ x) #'(let ((t x)) (+ t t))))))
 (define (mx-eval form) (eval (macroexpand form) (interaction-environment)))
-(when new-expander?
+(let ()
   (check "macroexpand-1 writes introduced names as written"
          (written (macroexpand-1 '(mx-sw x y))) "(let ((tmp x)) (set! x y) (set! y tmp))")
   (check "macroexpand expands the head until it is no macro use"
@@ -953,7 +952,7 @@
 (define-syntax mx-lsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let-syntax ((mx-x (syntax-rules () ((_) 2)))) (list (mx-x) e))))))
 (define-syntax mx-dsn (syntax-rules () ((_ e) (let ((mx-x 1)) (let () (define-syntax mx-x (syntax-rules () ((_) 2))) (list (mx-x) e))))))
 (define (mx-nest n) (let loop ((i 0) (d 'x)) (if (= i n) d (loop (+ i 1) (list d)))))
-(when new-expander?
+(let ()
   (check "macroexpand: a binder the user wrote does not capture the template's name" (mx-same (mx-ub mx-t 5)) #t)
   (check "macroexpand: a user binder named if" (mx-same (mx-ubif if)) #t)
   (check "macroexpand: a let in a do body" (mx-same (mx-dobody mx-t)) #t)
@@ -1122,7 +1121,7 @@
   (let ((n (string-length s)) (k (string-length tail)))
     (and (>= n k) (string=? (substring s (- n k) n) tail))))
 (define-syntax issue1020-mk (syntax-rules () ((_ e) `(b ,e))))
-(when new-expander?
+(let ()
   (check "#782: a program's macro is not seen by eval in an environment"
          (guard (e (#t 'not-visible)) (eval '(issue782-mac) (environment '(scheme base))))
          'not-visible)
@@ -1157,7 +1156,7 @@
            (syntax-rules () ((_) 1))))
   (review5-foo))
 (check "a define-syntax inside a body's transformer" (review5-outer) 1)
-(when new-expander?
+(let ()
   (check "a transformer that is not a procedure is an error at the definition"
          review5-r 'raised)
   (check "a define-syntax inside a body's transformer stays local"

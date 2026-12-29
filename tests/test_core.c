@@ -53,12 +53,10 @@ static void init(void) {
     fprintf(stderr, "init done\n");
 }
 
-/* A case that gives the compiler a macro use in raw, unexpanded code:
- * under the new expander (the default) the compiler expands no
- * macro itself, so such a case tests nothing that runs; the compiler's own
- * macro handling goes with the old expander (piece 5). */
+/* A case that gives the compiler a macro use in raw, unexpanded code: the
+ * compiler expands no macro itself, so such a case tests nothing that runs. */
 static bool raw_macro_case(const char *src) {
-    return expand_enabled() && strstr(src, "define-syntax") != NULL;
+    return strstr(src, "define-syntax") != NULL;
 }
 
 static val_t run(const char *src) {

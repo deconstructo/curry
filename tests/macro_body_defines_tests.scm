@@ -158,12 +158,11 @@
                     (set! dup-out r) e))))
 (define dup-out #f)
 (define (h4) (dup r1 (shadowed)))
-;; The old expander lets the template's let-syntax capture the operand's
-;; shadowed (no rule then matches); the new one is hygienic: the operand's
-;; shadowed is the global macro, both times (Racket gives the same).
+;; Hygienic: the operand's shadowed is the global macro, both times (Racket
+;; gives the same; the old expander let the template's let-syntax capture it).
 (check "a cell reached again inside a let-syntax is expanded there"
        (guard (x (#t 'raised)) (list (h4) dup-out))
-       (if (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")) '(global global) 'raised))
+       '(global global))
 
 ;; #1018: a body's definitions see each other (letrec*), so a macro's
 ;; template may use a macro the body defines after it. The old syntax-rules

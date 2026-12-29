@@ -29,7 +29,6 @@ static val_t SC_M;       /* %sc\x01m   : the current clause's match frame */
 static val_t SC_MATCH, SC_EXTEND, SC_INSTANTIATE, SC_NO_MATCH, SC_CONS, SC_LIST;
 
 static _Atomic long sc_mark_counter = 0;
-static _Atomic long sc_temp_counter = 0;
 
 /* The mark of the expansion currently running on this thread; 0 outside
  * any expansion (e.g. #'x typed at the REPL). */
@@ -462,15 +461,7 @@ static val_t prim_generate_temporaries(int ac, val_t *av, void *ud) {
     int n = scm_list_length(expand_syntax_to_datum(av[0]));
     if (n < 0) scm_raise(V_FALSE, "generate-temporaries: expected a list");
     val_t r = V_NIL;
-    if (expand_enabled()) {   /* fresh identifiers of the new expander */
-        for (int i = 0; i < n; i++) r = scm_cons(expand_temporary(), r);
-        return r;
-    }
-    for (int i = 0; i < n; i++) {
-        char buf[64];
-        snprintf(buf, sizeof buf, "tmp\x01g%ld", (long)atomic_fetch_add(&sc_temp_counter, 1));
-        r = scm_cons(sym_intern_cstr(buf), r);
-    }
+    for (int i = 0; i < n; i++) r = scm_cons(expand_temporary(), r);
     return r;
 }
 

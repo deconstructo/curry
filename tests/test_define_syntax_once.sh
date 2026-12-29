@@ -13,8 +13,6 @@
 # The transformer returns plain data: under the new expander, a #' template
 # puts a syntax object in the code, which the .scc cache cannot hold yet, so
 # no cache would be written.
-#
-# Run under each expander by ctest's environment (CURRY_EXPANDER).
 
 set -uo pipefail
 CURRY="${1:?usage: test_define_syntax_once.sh <curry>}"

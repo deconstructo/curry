@@ -374,23 +374,21 @@
 ;;; The new expander parses it where it stands, with its scopes: a custom
 ;;; ellipsis works, and its template's free names mean what they mean
 ;;; where it was written, not at the use (piece 5: no transformer goes to
-;;; the old expander). The old expander gets that hygiene wrong (it takes
-;;; the use site's list and +), so those two checks run under the new one.
-(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
+;;; the old expander, which got this hygiene wrong).
 (define-syntax computed-ell
   (let ()
     (syntax-rules ::: ()
       ((_ x :::) (list 'x ::: '(... ...))))))
 (check "a computed syntax-rules with a custom ellipsis"
   (computed-ell a b) '(a b (... ...)))
-(when new-expander?
+(let ()
   (check "a computed syntax-rules keeps its template's list"
     (let ((list vector)) (computed-ell a b))
     '(a b (... ...))))
 (define (local-computed n)
   (define-syntax add-one (begin 'ignored (syntax-rules () ((_ e) (+ e 1)))))
   (let ((+ -)) (add-one n)))
-(when new-expander?
+(let ()
   (check "a body's computed syntax-rules keeps its template's +"
     (local-computed 4) 5))
 (check "a let-syntax binding a computed syntax-rules"

@@ -7,12 +7,12 @@
 # Before, a second pass that bound other locals kept unboxed code or boxed
 # the wrong locals without a word.
 #
-# Part 1 runs in every build: under the old expander, a macro used before
-# its define-syntax in the same top-level begin makes the second pass
-# compile a different program (#862). The boxes must still land on the
-# captured, assigned variable. Under the new expander (the default)
-# the forms are expanded in order, so such a use is a variable in both
-# passes: there m is defined before the begin, and (e) checks #862 itself.
+# Part 1 runs in every build. The old expander (deleted in piece 5) let a
+# macro used before its define-syntax in the same top-level begin make the
+# second pass compile a different program (#862). The forms are expanded in
+# order, so such a use is a variable in both passes: m is defined before
+# the begin, the boxes must land on the captured, assigned variable, and
+# (e) checks #862 itself.
 # Part 2 needs a hook that exists only in Debug builds,
 # CURRY_DEBUG_BOX_MISMATCH, which makes no pass agree, to reach the error;
 # it is skipped in other builds.
@@ -30,9 +30,9 @@ bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
 MSG="compile: internal error: the compiler could not decide which variables of this form need a box"
 
-# Under the new expander, m is defined first: the line is put before file $1.
+# m is defined first: the line is put before file $1 (the expander takes a
+# use before its define-syntax as a variable, #862).
 new_first() {
-    [ "${CURRY_EXPANDER:-}" != old ] || return 0
     { printf '%s\n' "$2"; cat "$1"; } > "$1.t" && mv "$1.t" "$1"
 }
 
@@ -113,11 +113,10 @@ out="$("$CURRY" --clear-cache "$dir/once.scm" 2>&1)"
 [ "$out" = "(1 1)" ] && ok "a source transformer runs once after a generated one" \
                      || bad "a source transformer runs once after a generated one (got: $out)"
 
-# (e) #862 under the new expander: a use before the define-syntax in the
+# (e) #862: a use before the define-syntax in the
 # same top-level begin is a variable, whether or not a second pass runs
 # (the issue's b.scm and c.scm agree).
-if [ "${CURRY_EXPANDER:-}" != old ]; then
-    cat > "$dir/b862.scm" <<'EOF'
+cat > "$dir/b862.scm" <<'EOF'
 (begin
   (define (f)
     (list (m (let ((z 0)) z))
@@ -126,18 +125,17 @@ if [ "${CURRY_EXPANDER:-}" != old ]; then
   (define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y)))))
 (display (guard (e (#t 'not-a-macro-here)) (car (f))))
 EOF
-    cat > "$dir/c862.scm" <<'EOF'
+cat > "$dir/c862.scm" <<'EOF'
 (begin
   (define (f) (list (m (let ((z 0)) z)) (m 5)))
   (define-syntax m (syntax-rules (let) ((_ (let . r)) 'dropped) ((_ x) (let ((y x)) y)))))
 (display (guard (e (#t 'not-a-macro-here)) (car (f))))
 EOF
-    b="$("$CURRY" --clear-cache "$dir/b862.scm" 2>&1)"
-    c="$("$CURRY" --clear-cache "$dir/c862.scm" 2>&1)"
-    [ "$b" = not-a-macro-here ] && [ "$c" = not-a-macro-here ] \
-        && ok "#862: a use before the define-syntax is a variable, with or without a second pass" \
-        || bad "#862: a use before the define-syntax is a variable (got: $b / $c)"
-fi
+b="$("$CURRY" --clear-cache "$dir/b862.scm" 2>&1)"
+c="$("$CURRY" --clear-cache "$dir/c862.scm" 2>&1)"
+[ "$b" = not-a-macro-here ] && [ "$c" = not-a-macro-here ] \
+    && ok "#862: a use before the define-syntax is a variable, with or without a second pass" \
+    || bad "#862: a use before the define-syntax is a variable (got: $b / $c)"
 
 # -- Part 2: the Debug hook ------------------------------------------------
 if [ "$2" != "Debug" ]; then

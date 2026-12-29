@@ -223,15 +223,6 @@ static ScopeSet *top_set(void) {
     return g_unit ? sset_add(set, g_unit) : set;
 }
 
-bool expand_enabled(void) {
-    static int on = -1;
-    if (on < 0) {
-        const char *e = getenv("CURRY_EXPANDER");
-        on = !(e && strcmp(e, "old") == 0);   /* the default; old only to compare */
-    }
-    return on != 0;
-}
-
 /* ---- Syntax objects: lazy scopes ------------------------------------- */
 
 static StxOps *ops_append(StxOps *a, StxOps *b) {   /* a, then b */
@@ -933,11 +924,9 @@ bool expand_take_transformer(val_t expr, val_t *out) {
 ExpandMark expand_mark(void) {
     ExpandMark m = { g_pre_n, g_direct, g_unit, NULL };
     g_direct = NULL;
-    if (expand_enabled()) {
-        pthread_once(&g_once, init_core);
-        g_unit = scope_new();
-        m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
-    }
+    pthread_once(&g_once, init_core);
+    g_unit = scope_new();
+    m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
     return m;
 }
 

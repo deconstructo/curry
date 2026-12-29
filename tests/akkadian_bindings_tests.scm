@@ -10,7 +10,6 @@
 ;;; - #940 (P3): (matāḫum a b) and the other aliases of the open-coded
 ;;;   procedures compile to the same opcode as (+ a b), which checks the
 ;;;   alias's own variable when it runs.
-;;; Runs under both expanders (CURRY_EXPANDER=old and new).
 
 (define-library (akk re-export)
   (export when if values šumma)

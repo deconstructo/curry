@@ -495,14 +495,14 @@ static bool macro_named(Compiler *c, val_t name, val_t *out_transformer) {
     return true;
 }
 
-/* Under the new expander every macro use is expanded before the compiler
- * sees the form, so a head is never a macro here: a name the expander left
+/* Every macro use is expanded before the compiler sees the form, so a head
+ * is never a macro here: a name the expander left
  * as it is (a macro defined later in a top-level begin, #862; a program's
  * macro a library or an (environment ...) does not import, #782, #1038)
  * is a variable. */
 bool resolve_macro(Compiler *c, val_t name, val_t *out_transformer) {
-    if (expand_enabled()) return false;
-    return macro_named(c, name, out_transformer);
+    (void)c; (void)name; (void)out_transformer;
+    return false;
 }
 
 /* What a define-syntax, let-syntax or letrec-syntax transformer expression
@@ -2462,7 +2462,7 @@ static val_t compile_entry(val_t expr, bool expand) {
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, {
-        if (expand_enabled()) expr = expand_toplevel(expr);   /* the new expander (piece 2) */
+        expr = expand_toplevel(expr);
         CompileOne a = { expr };
         r = compile_boxed(compile_one_pass, &a, expr);
     }, raised = true);
@@ -2515,7 +2515,7 @@ val_t compiler_compile_script(val_t expr_list) {
     ExnHandler h;
     bool raised = false;
     SCM_PROTECT(h, {
-        if (expand_enabled()) {   /* the new expander, form by form (C2) */
+        {   /* expanded form by form (C2) */
             val_t e = V_NIL;
             for (val_t p = expr_list; vis_pair(p); p = vcdr(p))
                 e = scm_cons_src(expand_toplevel(vcar(p)), e, pair_src(p));
