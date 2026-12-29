@@ -169,7 +169,7 @@ Scáth chose B on 2026-12-29: cache libraries as well as programs.
    - the expander's primitives (`syntax-case-match`, `syntax`, ...) by name, from a fixed table.
    This makes programs and libraries that use `syntax-case` cacheable.
 
-**Decisions to take:**
+**Decisions** (Scáth, 2026-12-29: A for all four):
 - **Q1: two PRs or one?**
   - A (recommended): first library caching with items 1–4, then syntax objects (item 5). The first is mostly `modules.c` and `scc.c`; the second is mostly the expander. Each can be reviewed alone.
   - B: one PR for all of it.
