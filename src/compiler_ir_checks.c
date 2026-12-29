@@ -40,7 +40,6 @@
 #include "profiling.h"
 #include "reader.h"
 #include "record_type.h"
-#include "syntax_rules.h"
 #include "sx_algebra.h"
 #include "sx_pattern.h"
 #include "curry_features.h"

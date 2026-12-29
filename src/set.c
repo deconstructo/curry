@@ -168,11 +168,7 @@ static __attribute__((noinline)) int equal_leaf(val_t a, val_t b) {
         Bytevector *ba = as_bytes(a), *bb = as_bytes(b);
         return ba->len == bb->len && memcmp(ba->data, bb->data, ba->len) == 0;
     }
-    if (vis_synobj(a) && vis_synobj(b))
-        return as_synobj(a)->name == as_synobj(b)->name &&
-               as_synobj(a)->mark == as_synobj(b)->mark;
-    /* identifiers of the new expander: bound-identifier=?, as the old
-     * syntax objects compare by name and mark */
+    /* identifiers (syntax objects): bound-identifier=? */
     if (stx_is_identifier(a) && stx_is_identifier(b))
         return as_stx(a)->datum == as_stx(b)->datum && sset_equal(as_stx(a)->scopes, as_stx(b)->scopes);
     if (vis_symbolic(a) && vis_symbolic(b))
@@ -420,9 +416,6 @@ static uint32_t hash_walk(val_t v, int cmp_type, long *budget, int depth) {
         { uint32_t n; const char *d = str_view(s, &n); return hash_bytes(d, n); }
     }
     if (vis_symbol(v)) return as_sym(v)->hash;
-    if (vis_synobj(v))
-        return hash_combine(as_sym(as_synobj(v)->name)->hash,
-                            hash_u64((uint64_t)as_synobj(v)->mark));
     if (stx_is_identifier(v))   /* equal sets have equal hashes (scope.h) */
         return hash_combine(as_sym(as_stx(v)->datum)->hash, as_stx(v)->scopes->hash);
     /* scm_eqv/scm_equal both compare bignums/rationals/complex/quaternions

@@ -205,7 +205,7 @@ check "--list-globals exits 0" "$rc" "0"
 # a global macro and a constant, each with its kind.
 for line in "car	procedure" "map	procedure" "dynamic-wind	procedure" \
             "current-output-port	procedure" "bitwise-length	procedure" \
-            "syntax-case	syntax" "pi	value"; do
+            "with-precision	syntax" "pi	value"; do
     check_contains "--list-globals has '$line'" "$out" "$line"
 done
 bad=$(grep -cv '^[^	]*	\(procedure\|syntax\|value\)$' <<<"$out" || true)

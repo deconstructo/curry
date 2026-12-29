@@ -42,7 +42,6 @@
 #include "profiling.h"
 #include "reader.h"
 #include "record_type.h"
-#include "syntax_rules.h"
 #include "syntax_case.h"
 #include "expand/expand.h"
 #include "sx_algebra.h"
@@ -2776,15 +2775,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     case SF_DEFINE_ALGEBRA:
         compile_define_algebra(c, args, tail, line);
         return;
-
-    /* Note: syntax-rules itself is deliberately NOT special-cased here.
-     * syntax_rules_register() binds the symbol `syntax-rules` to a T_SYNTAX
-     * in GLOBAL_ENV whose transformer (sr_compile_fn) takes the raw
-     * (syntax-rules literals rule...) form and returns a self-evaluating
-     * T_PRIMITIVE transformer — so a (syntax-rules ...) expression, e.g. as
-     * define-syntax's transformer-expr, already gets handled by the
-     * ordinary "macro expansion" case below like any other macro use,
-     * with no eval()/tree-eval dependency at all. */
 
     /* Forms the compiler delegates to the tree-walker at runtime:
        import, define-library, library.

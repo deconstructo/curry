@@ -47,7 +47,6 @@
 #include "../builtins.h"
 #include "../compiler.h"
 #include "../compiler_internal.h"
-#include "../syntax_rules.h"
 #include "../curry_features.h"
 #include "../lang_registry.h"
 #include "../set.h"
@@ -966,9 +965,9 @@ static XProc *tagged_of(val_t t) {
 }
 /* (%expander-transformer proc direct [env]): env, if not given, the
  * global environment, so that a script's unit has nothing in it the .scc
- * cache cannot hold. (A library's units quote their environment, as
- * %rebuild-syntax-rules does; the library's cache writes it as one of the
- * file's environments, CTAG_ENV in scc.c.) */
+ * cache cannot hold. (A library's units quote their environment; the
+ * library's cache writes it as one of the file's environments, CTAG_ENV in
+ * scc.c.) */
 static val_t prim_xt(int ac, val_t *av, void *ud) {
     (void)ud;
     if (rules_of(av[0])) return av[0];   /* (syntax-rules ...) */
@@ -1032,7 +1031,6 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
     val_t had = __atomic_load_n(&syn->xb, __ATOMIC_ACQUIRE);
     if (had) return had;
     val_t t = syn->transformer, b = V_FALSE;
-    val_t lits, rules, ell;
     XProc *x = tagged_of(t);
     MacroB *rmb = rules_of(t);
     if (rmb) {
@@ -1042,28 +1040,6 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
         mb->proc = x->proc;
         mb->direct = x->direct;
         b = macro_binding(mb);
-    } else if (sr_transformer_data(t, &lits, &rules, &ell)
-               /* proper lists: they are the caller's, who can change them
-                * after %rebuild-syntax-rules checked them */
-               && scm_list_length(rules) >= 0 && scm_list_length(lits) >= 0) {
-        val_t env = sr_transformer_env(t);
-        if (!vis_env(env)) env = GLOBAL_ENV;
-        ScopeSet *ds = sset_add(g_top_set, env_scope(env));
-        val_t rs = V_NIL;
-        for (val_t p = rules; vis_pair(p); p = vcdr(p))
-            if (vis_pair(vcar(p))) rs = scm_cons(list2(vcar(vcar(p)), vcdr(vcar(p))), rs);
-        rs = rev(rs);
-        val_t spec = scm_cons(S_SYNTAX_RULES, ell != sr_default_ellipsis() && ell != V_FALSE
-                                              ? scm_cons(ell, scm_cons(lits, rs)) : scm_cons(lits, rs));
-        SrMacro *m = NULL;
-        ExnHandler h;
-        bool raised = false;
-        SCM_PROTECT(h, m = sr_parse(stx_make(spec, ds, 0), sym), raised = true);
-        if (!raised && m) {
-            MacroB *mb = new_macro(sym, ds);
-            mb->m = m;
-            b = macro_binding(mb);
-        }
     }
     /* any other macro (a keyword the compiler makes a macro, syntax-rules
      * itself, an er-macro-transformer ...): its name, as before 2d, so the

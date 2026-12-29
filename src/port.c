@@ -711,13 +711,6 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
     }
     if (vis_string(v))   { { uint32_t n_; const char *d_ = str_view(as_str(v), &n_); write_string_escaped(port, d_, n_); } return; }
     if (vis_symbol(v))   { write_symbol(port, as_sym(v)->data, as_sym(v)->len); return; }
-    if (vis_synobj(v))   {
-        val_t nm = as_synobj(v)->name;
-        port_write_string(port, "#<syntax ", 9);
-        port_write_string(port, as_sym(nm)->data, as_sym(nm)->len);
-        port_write_string(port, ">", 1);
-        return;
-    }
     if (vis_type(v, T_STX)) {   /* the new expander's syntax object (src/expand/scope.h) */
         port_write_string(port, "#<syntax ", 9);
         scm_write_ctx(as_stx(v)->datum, port, true);

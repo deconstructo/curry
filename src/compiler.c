@@ -81,7 +81,6 @@
 #include "profiling.h"
 #include "reader.h"
 #include "record_type.h"
-#include "syntax_rules.h"
 #include "syntax_case.h"
 #include "sx_algebra.h"
 #include "sx_pattern.h"
@@ -1863,7 +1862,7 @@ typedef struct {
 } AcycWalk;
 
 static bool acyc_is(val_t h, val_t sym) {
-    return h == sym || (vis_synobj(h) && as_synobj(h)->name == sym);
+    return h == sym;
 }
 
 static void acyc_raise(AcycWalk *w) {

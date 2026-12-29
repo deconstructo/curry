@@ -2104,14 +2104,6 @@
        (jit132-malformed-raises?
         (lambda () (eval '(begin (define-syntax m (syntax-rules () (5 1))) (m)) (interaction-environment))))
        #t)
-(check "%rebuild-syntax-rules: non-pair pattern raises instead of crashing"
-       (jit132-malformed-raises?
-        (lambda ()
-          (eval '(begin
-                   (define-syntax m (%rebuild-syntax-rules '() '((x . y)) '...))
-                   (m))
-                (interaction-environment))))
-       #t)
 (check "define-record-type R6RS/syntax-rules with valid patterns still work correctly"
        (eval '(begin
                 (define-record-type point2 (fields (mutable x) (immutable y) z))

@@ -434,14 +434,6 @@
          (ev `(let () (define-syntax cnt (syntax-rules () ((_ () k) 'k) ((_ (x . r) k) (cnt r k))))
                 (cnt ,(make-list 30000 'a) done)))
          'done))
-(define circ-lits (list 'a))
-(define-syntax circ-m (%rebuild-syntax-rules circ-lits '(((_ x) . (x))) '...))
-(set-cdr! circ-lits circ-lits)
-(check "literals made circular after the definition do not reach the macro (#993)"
-       (circ-m list) '())
-(define shared-d (let loop ((i 0) (d '(x))) (if (= i 40) d (loop (+ i 1) (list d d)))))
-(check "rules with shared structure are copied once, not once per path (2^40)"
-       (procedure? (%rebuild-syntax-rules '() (list (cons '(_) (list (list 'quote shared-d)))) '...)) #t)
 (define-syntax once-same (let ((n 0)) (lambda (x) (set! n (+ n 1)) (if (= n 1) x 42))))
 (check "a transformer may return its input once" (once-same) 42)
 (define-syntax same-twice (let ((k 0)) (lambda (x) (set! k (+ k 1)) (if (<= k 4) x 42))))

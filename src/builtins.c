@@ -4,7 +4,6 @@
 #include "eval.h"
 #include "vm.h"
 #include "debug.h"
-#include "syntax_rules.h"
 #include "syntax_case.h"
 #include "expand/expand.h"
 #include "env.h"
@@ -2931,8 +2930,8 @@ static val_t prim_make_parameter(int ac, val_t *av, void *ud) {
  * These are ordinary discoverable globals — nothing stops user code from
  * calling them directly, bypassing the generated constructor/predicate/
  * accessor/mutator closures define-record-type normally hands out (same
- * class of hazard already found and fixed for %make-record-type and
- * %rebuild-syntax-rules). Validate types and field-index bounds so direct
+ * class of hazard already found and fixed for %make-record-type).
+ * Validate types and field-index bounds so direct
  * misuse raises an ordinary Scheme error instead of type-confusing a
  * non-RTD/non-Record value or indexing past the field array.
  *
@@ -3145,8 +3144,7 @@ static val_t prim_make_record_type(int ac, val_t *av, void *ud) {
     if (!vis_symbol(name)) scm_raise_code(EC_WRONG_TYPE_ARGUMENT, "%%make-record-type: name must be a symbol");
     int len = scm_list_length(av[1]);
     /* An ordinary, addressable global primitive — nothing stops user code
-     * from calling it directly (matching a real bug already found and
-     * fixed for %rebuild-syntax-rules): scm_list_length returns -1 for a
+     * from calling it directly: scm_list_length returns -1 for a
      * non-list/improper-list argument, and casting that to uint32_t before
      * using it as an allocation size and a vcar/vcdr loop bound would walk
      * off the end of an arbitrary value (or attempt a ~4-billion-entry
@@ -3613,7 +3611,6 @@ void builtins_register(val_t env) {
     spinor_register_builtins(env);
 
     /* syntax-rules keyword */
-    syntax_rules_register(env);
     syntax_case_register(env);
     expand_register(env);
 
@@ -3634,7 +3631,7 @@ void builtins_register(val_t env) {
      * value. This must run LAST in builtins_register() — every other
      * registration call above (condition_register_builtins,
      * builtins_numtheory_register, mv/ffi/mat/spinor_register_builtins,
-     * syntax_rules_register, builtins_curry_register, the MPFR block)
+     * builtins_curry_register, the MPFR block)
      * defines names this loop looks up; running the loop any earlier
      * silently drops aliases for whatever hasn't been registered yet
      * (env_lookup_or_false just returns false and the alias is skipped,
