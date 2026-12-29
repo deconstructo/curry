@@ -567,8 +567,10 @@ static bool rule_comp(Rule *r, val_t rs, val_t ell, val_t lits) {
     if (vis_pair(as_stx(pat)->datum)) {
         val_t pt, pi = ex_stx_list(pat, &pt);   /* the keyword is ignored */
         r->pat = pseq(&pc, P_LIST, vcdr(pi), pt, 0);
+    } else if (vis_vector(as_stx(pat)->datum)) {
+        r->pat = NULL;   /* a vector never matches a use, which is a list */
     } else {
-        r->pat = NULL;   /* a pattern that is not a list never matches */
+        scm_raise(V_FALSE, "syntax-rules: pattern must be a list or vector");
     }
     if (pc.bad) return false;
     r->nvars = pc.nvars;

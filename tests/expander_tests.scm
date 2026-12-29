@@ -1085,6 +1085,55 @@
        (syntax->datum (let ((e #'5)) #`#(a unsyntax e))) '#(a unsyntax e))
 (check "#`(a . #,x) still unsyntaxes the tail"
        (syntax->datum (let ((x #'9)) #`(a . #,x))) '(a . 9))
+;; #1025: the expander reads a quasiquote template as the compiler does,
+;; so a local named in an unusual shape is the local (it was the global).
+(define qq-tmp 'global-tmp)
+(define qq-q 'global-q)
+(let ((qq-tmp 'local-tmp) (qq-q 'local-q) (l '(1 2)))
+  (check "#1025: operands above level 1, one by one"
+         `(x `(y (unquote qq-q unquote qq-tmp)))
+         '(x (quasiquote (y (unquote qq-q . local-tmp)))))
+  (check "#1025: an improper operand list above level 1"
+         `(x `(y (unquote ,qq-tmp . z)))
+         '(x (quasiquote (y (unquote local-tmp . z)))))
+  (check "#1025: a spliced improper operand list above level 1"
+         `(x `(y (unquote ,@l . z)))
+         '(x (quasiquote (y (unquote 1 2 . z)))))
+  (check "#1025: a dotted unquote tail with two operands above level 1"
+         `(x `(y . (unquote ,qq-tmp ,qq-q)))
+         '(x (quasiquote (y unquote local-tmp local-q))))
+  (check "#1025: a quasiquote tail, one level up"
+         `(a . `(b ,qq-tmp ,,qq-q))
+         '(a quasiquote (b (unquote qq-tmp) (unquote local-q))))
+  (check "#1025: quasiquote's extra operands are dropped"
+         `(a (quasiquote ,,qq-tmp ,,qq-q))
+         '(a (quasiquote (unquote local-tmp))))
+  (check "#1025: a top-level ,@ is data"
+         `,@qq-tmp '(unquote-splicing qq-tmp)))
+
+;; Issues the new expander fixes and the old one has (piece 5).
+(define-syntax issue782-mac (syntax-rules () ((_) 'leaked)))
+(define-library (issue883 lib)
+  (export issue883-m)
+  (import (scheme base))
+  (begin (define-syntax issue883-m (syntax-rules () ((_ x) (issue883-no-such-name x))))))
+(import (issue883 lib))
+(define (ends-with? s tail)
+  (let ((n (string-length s)) (k (string-length tail)))
+    (and (>= n k) (string=? (substring s (- n k) n) tail))))
+(define-syntax issue1020-mk (syntax-rules () ((_ e) `(b ,e))))
+(when new-expander?
+  (check "#782: a program's macro is not seen by eval in an environment"
+         (guard (e (#t 'not-visible)) (eval '(issue782-mac) (environment '(scheme base))))
+         'not-visible)
+  (check "#883: an unbound name from a template is named as written"
+         (guard (e (#t (ends-with? (error-object-message e) "unbound variable: issue883-no-such-name")))
+           (issue883-m 1))
+         #t)
+  (check "#1020: a name in a template's quasiquote data is not renamed"
+         (let ((r (issue1020-mk 1))) (list r (eq? (car r) 'b)))
+         '((b 1) #t)))
+
 ;; Re-review of b2342370: a program's own `when` used through its
 ;; Akkadian alias inūma is a macro use too, and counted. Last in the file,
 ;; since it redefines `when`, and a program's own macro of a form's name

@@ -214,8 +214,10 @@ expect "body include: cached"           "$(libs "$I")" "1 0"
 printf '(define inc-v 2)\n' > "$dir/lib/u/inc-body.scm"
 expect "body include: file changed"     "$(run "$CURRY" "$I")" 2
 
-# a program's own macro, which a library uses without importing it, is not
-# kept in the library's cache for other programs
+# a program's own macro, which a library uses without importing it: under
+# the old expander the library sees it, so the library is not kept in a
+# cache for other programs; under the new one it does not see it (#1038),
+# and the library is cached as any other
 cat > "$dir/lib/u/dl.sld" <<'EOF'
 (define-library (u dl) (export fv) (import (scheme base)) (begin (define (fv) (pmac 21))))
 EOF
@@ -226,8 +228,15 @@ cat > "$P1" <<'EOF'
 (display (fv))
 EOF
 printf '(import (scheme base) (scheme write) (u dl))\n(display (guard (e (#t (quote unbound))) (fv)))\n' > "$P2"
-expect "program macro: first program"   "$(run "$CURRY" "$P1")" 42
-expect "program macro: not cached"      "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 0
+if [ "$CURRY_EXPANDER" = new ]; then
+    expect "program macro: not seen by the library (#1038)" \
+           "$(run "$CURRY" "$P1" | grep -c 'unbound variable: pmac')" 1
+    expect "program macro: the library is cached" \
+           "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 1
+else
+    expect "program macro: first program"   "$(run "$CURRY" "$P1")" 42
+    expect "program macro: not cached"      "$(find "$dir/home" -name 'dl.sld.lscc' | wc -l | tr -d ' ')" 0
+fi
 expect "program macro: other program"   "$(run "$CURRY" "$P2")" unbound
 
 # a library the program defines under the name of a library file: a cache
