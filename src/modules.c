@@ -702,8 +702,28 @@ static SymMap kept_alias_forms(val_t spec, val_t filter, val_t env) {
     return set;
 }
 
+/* #557, #1024: an imported binding hides a form of its local name (when,
+ * values, ...; see form_name_overridable in compiler.c) in the importing
+ * environment as a definition of that name there would: if the library
+ * itself defined the name, or if a rename or prefix put another binding
+ * under the form's name. A binding that is the core one of that very name
+ * (values re-exported as it is, or under an alias) leaves the form, which
+ * compiles to the same thing faster. */
+static void hide_imported_form(val_t env, val_t src_env, val_t orig_sym, val_t local,
+                               val_t val) {
+    if (!compiler_form_overridable(local)) return;
+    if (compiler_name_defined_in(src_env, orig_sym)) {
+        compiler_note_defined_name(env, local);
+        return;
+    }
+    if (orig_sym == local) return;
+    val_t *core = core_frame ? env_lookup_slot(vptr(core_frame), local) : NULL;
+    if (core && env_slot_load(core) == val) return;
+    compiler_note_defined_name(env, local);
+}
+
 static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env,
-                           bool keep_existing, const SymMap *kept_forms) {
+                           val_t src_env, bool keep_existing, const SymMap *kept_forms) {
     val_t sym = import_local_name(orig_sym, spec, filter);
     if (sym == V_FALSE) return;
     if (keep_existing) {
@@ -717,6 +737,7 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     bool asked_for = import_has_filter(spec, S_ONLY) ||
                      (import_has_filter(spec, S_RENAME) && sym != orig_sym);
     if (!define_import(env, sym, val, keep_existing && !asked_for)) return;
+    hide_imported_form(env, src_env, orig_sym, sym, val);
     /* The core frame holds the foreign-language forms as names of their own
      * (imported, filtered and kept like any other name above), so the alias
      * step below is only for other modules. */
@@ -793,13 +814,7 @@ val_t modules_import(val_t spec, val_t env) {
             /* issue #153: mod->env is a root frame (env_new_root()),
              * concurrently writable by another actor still loading/
              * defining into this module. */
-            import_binding(sym, env_slot_load(slot), spec, filter, env, false, NULL);
-            /* #557: importing a variable the library defined under the name of
-             * a form hides the form in the importing environment as well. */
-            if (compiler_name_defined_in(mod_env_val, sym)) {
-                val_t local = import_local_name(sym, spec, filter);
-                if (local != V_FALSE) compiler_note_defined_name(env, local);
-            }
+            import_binding(sym, env_slot_load(slot), spec, filter, env, mod_env_val, false, NULL);
         }
     } else {
         /* No export list: every binding in the module's own environment is
@@ -846,7 +861,7 @@ val_t modules_import(val_t spec, val_t env) {
             val_t *syms, *vals;
             uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
             for (uint32_t i = 0; i < n; i++)
-                import_binding(syms[i], vals[i], spec, filter, env, keep_existing, &kept_forms);
+                import_binding(syms[i], vals[i], spec, filter, env, vptr(f), keep_existing, &kept_forms);
         }
     }
     return mod_val;

@@ -39,6 +39,31 @@
 (check "a library's own case-lambda macro" (f 1) '(lib (1)))
 (check "the library's macro is its own" ((case-lambda ((a) a)) 1) 1)
 
+;; #1024: an import renamed or prefixed onto a form's name hides the form
+;; too, as a definition of that name would (the check used the library's
+;; own name, so only a library's own `when` imported as `when` did).
+(define-library (form-override renamed)
+  (export my-unless alues my-when when)
+  (import (scheme base))
+  (begin
+    (define-syntax my-unless (syntax-rules () ((_ . x) 'lib-unless)))
+    (define (alues . x) (cons 'lib-values x))
+    (define-syntax my-when (syntax-rules () ((_ . x) 'lib-when)))
+    (define-syntax when (syntax-rules () ((_ . x) 'lib-own-when)))))
+(import (rename (form-override renamed) (my-unless unless) (when w3))
+        (prefix (only (form-override renamed) alues) v)
+        (rename (only (scheme base) apply) (apply receive)))
+(check "#1024: a macro renamed onto unless" (unless #t 1) 'lib-unless)
+(check "#1024: a procedure prefixed onto values" (values 1 2) '(lib-values 1 2))
+(check "#1024: a core procedure renamed onto receive" (receive + '(1 2)) 3)
+(check "#1024: a library's own when, renamed away" (w3 #t 1) 'lib-own-when)
+(define-library (form-override user)
+  (export g)
+  (import (scheme base) (rename (only (form-override renamed) my-when alues) (my-when when) (alues values)))
+  (begin (define (g) (list (when #t 1) (values 1 2)))))
+(import (form-override user))
+(check "#1024: renames onto when and values in a library body" (g) '(lib-when (lib-values 1 2)))
+
 (define-syntax case-lambda
   (syntax-rules () ((_ . c) (lambda args (list 'mine args)))))
 (check "a program's own case-lambda macro" ((case-lambda ((a) a)) 1) '(mine (1)))
