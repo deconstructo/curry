@@ -108,8 +108,11 @@
  * v22: CTAG_EXPAND, the new expander's data: syntax objects with their
  * scopes and the scopes' bindings, compiled patterns, templates and
  * macros, and the procedures syntax-case output calls (expand/persist.c,
- * expander piece 4). */
-#define SCC_FMT_VER     '\x16'   /* v8: persist Chunk.uses_local_macro (issue
+ * expander piece 4).
+ * v23: expander piece 5. Chunk.uses_local_macro is gone (no local macro
+ * reaches the compiler), and a parsed syntax-rules macro no longer writes
+ * its local output name. */
+#define SCC_FMT_VER     '\x17'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -636,9 +639,6 @@ static bool write_chunk(FILE *f, const Chunk *c) {
      * that up. */
     if (!write_const(f, c->src_lambda)) return false;
 
-    /* uses_local_macro (v8+): see SCC_FMT_VER's comment. */
-    if (!wb(f, (uint8_t)c->uses_local_macro)) return false;
-
     /* target_env (v21): the default, the global environment, or one of the
      * file's environments by index. */
     uint32_t te;
@@ -1002,11 +1002,6 @@ static bool read_chunk(SccIn *f, Chunk *c) {
 
     /* Source lambda form (v6+) */
     if (!read_const(f, &c->src_lambda)) return false;
-
-    /* uses_local_macro (v8+): see SCC_FMT_VER's comment. */
-    uint8_t local_macro;
-    if (!rb(f, &local_macro)) return false;
-    c->uses_local_macro = (bool)local_macro;
 
     /* target_env (v21) */
     uint32_t te;

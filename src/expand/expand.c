@@ -3141,10 +3141,10 @@ static val_t expand_core(val_t v, int core, val_t items) {
         /* (let-syntax ((name transformer) ...) body ...): the names are
          * bound in a scope on the body (and, for letrec-syntax, on the
          * transformers too), and every use is expanded here, so the
-         * compiler gets (let () body ...). */
-        if (n < 3) return strip(v);
+         * compiler gets (let () body ...), or for no body (begin). */
         bool rec = *core_forms[core].sym == S_LETREC_SYNTAX;
         const char *who = rec ? "letrec-syntax" : "let-syntax";
+        if (n < 2) scm_raise(V_FALSE, "%s: the bindings are missing", who);
         val_t bindings = nth(items, 1), bt = V_NIL, bl = V_NIL;
         if (is_list_stx(bindings)) bl = stx_list(bindings, &bt);
         else if (!(vis_stx(bindings) && vis_nil(as_stx(bindings)->datum)))
@@ -3160,6 +3160,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t xt, xi = stx_list(vcar(p), &xt);
             bind_macro(stx_scope(vcar(xi), sc, false), rec ? stx_scope(nth(xi, 1), sc, false) : nth(xi, 1));
         }
+        if (n < 3) return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
         return scm_cons_src(S_LET, scm_cons_src(V_NIL, expand_body(list_scope(drop(items, 2), sc)),
                                                 src_of(bindings)), src_of(v));
     }

@@ -195,16 +195,6 @@ static val_t collect_param_names(val_t params) {
     return result;
 }
 
-/* Same three-tier lookup expr_mentions_set_target already uses (local
- * syntax -> target_env -> GLOBAL_ENV) to decide "is this head a macro
- * use" -- kept as its own helper here since lambda_is_closed needs the
- * same check from more than one call site below. */
-static bool head_is_macro(Compiler *c, val_t raw_head) {
-    if (!vis_symbol(raw_head)) return false;
-    val_t transformer;
-    return resolve_macro(c, raw_head, &transformer);
-}
-
 /* Collects every name a body's own front-of-body internal-definition-like
  * forms bind, mirroring lambda_prescan's dispatch table (compiler.c) --
  * reusing only the recognized-form list, never lambda_prescan's own
@@ -353,14 +343,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
 
     if (head == S_QUOTE) return true;   /* quoted data, not a reference */
 
-    /* Macro bail-out -- see this function's own header comment. Checked
-     * before any of the special-form dispatch below, since a locally
-     * shadowed macro name could otherwise be misread as one of these
-     * keywords (the same risk classify_head's own dispatch is built to
-     * avoid, mirrored here). */
-    if (vis_symbol(raw_head) && head_is_macro(c, raw_head)) return false;
-    if (head == S_DEFINE_SYNTAX || head == S_LET_SYNTAX || head == S_LETREC_SYNTAX)
-        return false;
+    if (head == S_DEFINE_SYNTAX) return false;
 
     if (head == S_LAMBDA) {
         val_t params2 = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
@@ -1149,15 +1132,8 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
     }
 
     /* #557: a local binding hides the special form of that name: an
-     * ordinary call, or a use of the local macro. */
-    if (shadowed) {
-        val_t transformer = V_FALSE;
-        if (classify_head(c, head, args, true, &transformer) == SF_NONE)
-            return ir_lower_call(c, head, args, tail, line);
-        IRNode *n = ir_node_new(c->ir_arena, IR_FALLBACK, tail, line);
-        n->as.fallback.expr = expr;
-        return n;
-    }
+     * ordinary call. */
+    if (shadowed) return ir_lower_call(c, head, args, tail, line);
 
     /* The forms lowered natively below never reach compile(), so the check
      * there (operands of a special form are a proper list) is repeated here
@@ -1253,15 +1229,12 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
         if (lam != V_FALSE) return ir_lower_let(c, lam, tail, line);
     }
 
-    /* Anything else compile() would treat as a special form or macro use
+    /* Anything else compile() would treat as a special form
      * (classify_head -- the same function compile() itself switches on,
      * see its own comment) still falls back whole; only a genuine
      * ordinary call (SF_NONE) gets natively lowered here. */
-    {
-        val_t transformer = V_FALSE;
-        if (classify_head(c, head, args, false, &transformer) == SF_NONE)
-            return ir_lower_call(c, head, args, tail, line);
-    }
+    if (classify_head(c, head, args, false) == SF_NONE)
+        return ir_lower_call(c, head, args, tail, line);
 
     /* Not (yet) natively lowered -- delegate the whole subform. */
     IRNode *n = ir_node_new(c->ir_arena, IR_FALLBACK, tail, line);
