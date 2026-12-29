@@ -323,7 +323,7 @@
 (define hid-seen #f)
 (define (r22) (def-hid) (list hid hid-seen))
 (check "a name a template defines in a body is the template's own" (r22)
-       (if (equal? (get-environment-variable "CURRY_EXPANDER") "new")
+       (if (not (equal? (get-environment-variable "CURRY_EXPANDER") "old"))
            '(global template)
            '(template template)))
 ;; #1017: (define-syntax g h), h a macro, makes g the same macro: at the

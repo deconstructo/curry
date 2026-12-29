@@ -1823,7 +1823,7 @@ static char *cache_path(const char *src_path) { return cache_path_kind(src_path,
  * It holds the source's constants and lambda forms, and whoever can write it
  * decides what runs. */
 /* The build ID a file records: the compiler's sources, and which expander
- * compiled it (CURRY_EXPANDER=new), so neither loads the other's code. The
+ * compiled it (CURRY_EXPANDER=old selects the old one), so neither loads the other's code. The
  * two share a file name, so switching expanders recompiles. */
 static uint64_t scc_build_id(void) {
     return (uint64_t)CURRY_SCC_BUILD_ID ^ (expand_enabled() ? 0x9e3779b97f4a7c15ull : 0);

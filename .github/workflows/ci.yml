@@ -75,13 +75,13 @@ jobs:
         if: env.MACOS_SKIPPED != 'true'
         working-directory: build
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
-      # Every test again under the new macro expander (src/expand/), until it
-      # is the only one (docs/thoughts/expander-design-2026-12-27.md, piece 5).
-      - name: Test with the new expander
+      # Every test again under the old macro expander, until piece 5 deletes
+      # it (docs/thoughts/expander-design-2026-12-27.md).
+      - name: Test with the old expander
         if: env.MACOS_SKIPPED != 'true'
         working-directory: build
         env:
-          CURRY_EXPANDER: new
+          CURRY_EXPANDER: old
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
 
   build-and-test-llvm:
@@ -167,11 +167,11 @@ jobs:
           CURRY_JIT: force
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)
 
-      # Every test again under the new macro expander (src/expand/), until it
-      # is the only one (docs/thoughts/expander-design-2026-12-27.md, piece 5).
-      - name: Test with the new expander
+      # Every test again under the old macro expander, until piece 5 deletes
+      # it (docs/thoughts/expander-design-2026-12-27.md).
+      - name: Test with the old expander
         if: env.MACOS_SKIPPED != 'true'
         working-directory: build
         env:
-          CURRY_EXPANDER: new
+          CURRY_EXPANDER: old
         run: ctest --output-on-failure -j$(getconf _NPROCESSORS_ONLN)

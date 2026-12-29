@@ -54,7 +54,7 @@ static void init(void) {
 }
 
 /* A case that gives the compiler a macro use in raw, unexpanded code:
- * under the new expander (CURRY_EXPANDER=new) the compiler expands no
+ * under the new expander (the default) the compiler expands no
  * macro itself, so such a case tests nothing that runs; the compiler's own
  * macro handling goes with the old expander (piece 5). */
 static bool raw_macro_case(const char *src) {

@@ -44,7 +44,7 @@ static CURRY_THREAD_LOCAL val_t sc_cur_def_env = V_FALSE;  /* gc-ok: also held b
 
 /* ---- Syntax objects ---- */
 
-/* The new expander's syntax objects (T_STX, CURRY_EXPANDER=new) are
+/* The new expander's syntax objects (T_STX; the default expander) are
  * handled by expand.c; the procedures below take either kind. */
 static bool sc_is_ident(val_t v) { return vis_symbol(v) || vis_synobj(v) || stx_is_identifier(v); }
 

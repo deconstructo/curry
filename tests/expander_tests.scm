@@ -60,7 +60,7 @@
 (check "cond =>" (cond ((assv 2 '((1 . a) (2 . b))) => cdr) (else 'no)) 'b)
 (check "case =>" (case 5 ((1) 'one) (else => (lambda (x) (* x 2)))) 10)
 ;; Hygiene the old expander lacks: there a local else is still the keyword.
-(define new-expander? (equal? (get-environment-variable "CURRY_EXPANDER") "new"))
+(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
 (when new-expander?
   (check "an else bound locally is a variable"
          (let ((else #f)) (cond (else 'taken) (#t 'not-taken))) 'not-taken))

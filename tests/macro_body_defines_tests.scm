@@ -163,7 +163,7 @@
 ;; shadowed is the global macro, both times (Racket gives the same).
 (check "a cell reached again inside a let-syntax is expanded there"
        (guard (x (#t 'raised)) (list (h4) dup-out))
-       (if (equal? (get-environment-variable "CURRY_EXPANDER") "new") '(global global) 'raised))
+       (if (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")) '(global global) 'raised))
 
 ;; #1018: a body's definitions see each other (letrec*), so a macro's
 ;; template may use a macro the body defines after it. The old syntax-rules

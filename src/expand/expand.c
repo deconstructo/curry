@@ -227,7 +227,7 @@ bool expand_enabled(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("CURRY_EXPANDER");
-        on = e && strcmp(e, "new") == 0;
+        on = !(e && strcmp(e, "old") == 0);   /* the default; old only to compare */
     }
     return on != 0;
 }

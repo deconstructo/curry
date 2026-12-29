@@ -183,7 +183,7 @@ want2="$(fresh "$P2")"
 expect "define-getter in a program: from source" "$want2" "(7 7)"
 expect "define-getter in a program: first run"   "$(run "$CURRY" "$P2")" "$want2"
 expect "define-getter in a program: second run"  "$(run "$CURRY" "$P2")" "$want2"
-if [ "${CURRY_EXPANDER:-}" = new ]; then
+if [ "${CURRY_EXPANDER:-}" != old ]; then
     expect "define-getter in a program: not cached" "$(timing "$P2")" "MISS 1 0"
 fi
 
@@ -212,7 +212,7 @@ EOF
     done
 fi
 
-if [ "${CURRY_EXPANDER:-}" = new ] && command -v python3 >/dev/null 2>&1; then
+if [ "${CURRY_EXPANDER:-}" != old ] && command -v python3 >/dev/null 2>&1; then
     F="$dir/forge"; mkdir -p "$F"
     printf "%s\n" "(define (f x) (syntax-case x () ((a b zqz) (syntax b))))" \
         "(display (f '(1 2 3)))" > "$F/p.scm"

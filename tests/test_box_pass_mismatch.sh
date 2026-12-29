@@ -10,7 +10,7 @@
 # Part 1 runs in every build: under the old expander, a macro used before
 # its define-syntax in the same top-level begin makes the second pass
 # compile a different program (#862). The boxes must still land on the
-# captured, assigned variable. Under the new expander (CURRY_EXPANDER=new)
+# captured, assigned variable. Under the new expander (the default)
 # the forms are expanded in order, so such a use is a variable in both
 # passes: there m is defined before the begin, and (e) checks #862 itself.
 # Part 2 needs a hook that exists only in Debug builds,
@@ -32,7 +32,7 @@ MSG="compile: internal error: the compiler could not decide which variables of t
 
 # Under the new expander, m is defined first: the line is put before file $1.
 new_first() {
-    [ "$CURRY_EXPANDER" = new ] || return 0
+    [ "${CURRY_EXPANDER:-}" != old ] || return 0
     { printf '%s\n' "$2"; cat "$1"; } > "$1.t" && mv "$1.t" "$1"
 }
 
@@ -116,7 +116,7 @@ out="$("$CURRY" --clear-cache "$dir/once.scm" 2>&1)"
 # (e) #862 under the new expander: a use before the define-syntax in the
 # same top-level begin is a variable, whether or not a second pass runs
 # (the issue's b.scm and c.scm agree).
-if [ "$CURRY_EXPANDER" = new ]; then
+if [ "${CURRY_EXPANDER:-}" != old ]; then
     cat > "$dir/b862.scm" <<'EOF'
 (begin
   (define (f)

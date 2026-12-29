@@ -84,10 +84,10 @@
 (define (h14) (define (f) (gg)) (let ((other 1)) (f)))
 (check "an unrelated local does not stop inlining"
        (contains? (disassemble h14) "; gg") #t)
-;; Under the new expander (CURRY_EXPANDER=new) the shadowing local is a
+;; Under the new expander (the default) the shadowing local is a
 ;; renamed (uninterned) symbol, so the inlined gg cannot be captured and
 ;; inlining is safe: only the old expander must refuse it.
-(define new-expander? (equal? (get-environment-variable "CURRY_EXPANDER") "new"))
+(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
 (check "a shadowing local stops inlining"
        (or new-expander? (not (contains? (disassemble h1) "; gg"))) #t)
 (check "an unrelated local: value" (h14) 'global-proc)

@@ -376,7 +376,7 @@
 ;;; where it was written, not at the use (piece 5: no transformer goes to
 ;;; the old expander). The old expander gets that hygiene wrong (it takes
 ;;; the use site's list and +), so those two checks run under the new one.
-(define new-expander? (equal? (get-environment-variable "CURRY_EXPANDER") "new"))
+(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
 (define-syntax computed-ell
   (let ()
     (syntax-rules ::: ()
