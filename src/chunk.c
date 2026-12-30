@@ -148,6 +148,7 @@ Chunk *chunk_new(void) {
     c->jit_calls = 0;
     c->module_form_cache = NULL;
     c->local_debug = NULL;
+    c->const_ix = 0; c->const_ix_str = 0; c->const_ixn = 0;
     c->local_debug_len = 0;
     c->local_debug_cap = 0;
     c->src_lambda  = V_VOID;
@@ -233,16 +234,42 @@ void chunk_local_debug_finalize(Chunk *c) {
 
 /* ── Constants ───────────────────────────────────────────────────────── */
 
+/* Below this many constants a chunk is searched in order; from it on,
+ * through an index (#1052). */
+#define CHUNK_CONST_IX_MIN 32
+
+static void const_ix_add(Chunk *c, val_t v, int i) {
+    val_t h = vis_string(v) ? c->const_ix_str : c->const_ix;
+    if (!hash_has(h, v)) hash_set(h, v, vfix(i));   /* the first index, as the search gives */
+}
+
+/* The index of a constant equal to v (the same object, an eqv? number, or
+ * a string of the same characters), or -1. */
+static int const_find(Chunk *c, val_t v) {
+    if (c->const_len < CHUNK_CONST_IX_MIN) {
+        for (int i = 0; i < c->const_len; i++) {
+            val_t e = c->constants[i];
+            if (e == v) return i;                       /* same pointer / immediate */
+            if (vis_number(e) && vis_number(v) && scm_eqv(e, v)) return i;
+            if (vis_string(e) && vis_string(v) &&
+                str_equal(as_str(e), as_str(v))) return i;
+        }
+        return -1;
+    }
+    if (!c->const_ix || c->const_ixn != c->const_len) {   /* none yet, or constants[] read from .scc */
+        GC_WB(c, const_ix, hash_make(SET_CMP_EQV));
+        GC_WB(c, const_ix_str, hash_make(SET_CMP_EQUAL));
+        for (int i = 0; i < c->const_len; i++) const_ix_add(c, c->constants[i], i);
+        c->const_ixn = c->const_len;
+    }
+    val_t r = hash_ref(vis_string(v) ? c->const_ix_str : c->const_ix, v, V_FALSE);
+    return vis_fixnum(r) ? (int)vunfix(r) : -1;
+}
+
 int chunk_add_const(Chunk *c, val_t v) {
     /* Reuse existing constant if possible */
-    for (int i = 0; i < c->const_len; i++) {
-        val_t e = c->constants[i];
-        if (e == v) return i;                       /* same pointer / immediate */
-        if (vis_number(e) && vis_number(v) && scm_eqv(e, v)) return i;
-        if (vis_symbol(e) && vis_symbol(v) && e == v)  return i; /* interned */
-        if (vis_string(e) && vis_string(v) &&
-            str_equal(as_str(e), as_str(v))) return i;
-    }
+    int found = const_find(c, v);
+    if (found >= 0) return found;
     /* An operand indexes constants[] with at most 2 bytes; a larger index would
      * wrap and load or call the wrong constant. */
     if (c->const_len >= CHUNK_MAX_CONSTS)
@@ -269,6 +296,10 @@ int chunk_add_const(Chunk *c, val_t v) {
     }
     int idx = c->const_len++;
     gc_wb_slot(&c->constants[idx], v);
+    if (c->const_ix && c->const_ixn == idx) {   /* keep the index up to date */
+        const_ix_add(c, v, idx);
+        c->const_ixn = c->const_len;
+    }
     return idx;
 }
 
