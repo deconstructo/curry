@@ -583,7 +583,7 @@ void dv_malformed(val_t head, val_t ops) {
         if (n < 1) ill(head);
         check_clauses(head, vcdr(ops), true);
     } else if (head == S_LET || head == S_LET_STAR) {
-        if (n < 1 || (n < 2 && !vis_pair(vcar(ops)) && !vis_nil(vcar(ops)))) ill(head);
+        if (n < 1 || (n < 2 && vis_symbol(vcar(ops)))) ill(head);   /* (let x), as the compiler had it */
         check_let_bindings(head, vcar(ops));
     } else if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) {
         if (n < 1) ill(head);

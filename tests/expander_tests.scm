@@ -1258,6 +1258,7 @@
 (check "guard: (test => f . x)" (ds-says? '(guard (e (1 => cdr . 1)) (raise 1)) "guard: a => clause takes one receiver") #t)
 (check "guard: (else . x)" (ds-says? '(guard (e (else . 1)) 1) "guard: malformed else clause") #t)
 (check "let: no bindings, a name" (ds-says? '(let x) "let: ill-formed special form") #t)
+(check "let: a number for the bindings" (ds-says? '(let 5) "let: the bindings are not a proper list") #t)
 (check "do: an improper binding" (ds-says? '(do ((x 1 . 2)) (#t)) "do: a binding must be (variable init) or (variable init step)") #t)
 (check "receive with formals and a producer, no body" (ds-eval '(receive x (values 1))) (if #f #f))
 ;; (receive) with fewer than three operands is the actors' procedure, a call
