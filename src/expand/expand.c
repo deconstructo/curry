@@ -3061,7 +3061,7 @@ static val_t expand_core(val_t v, int core, val_t items) {
         return derived(v, core, scm_cons(expand_expr(nth(items, 1)), expand_clauses(drop(items, 2), true)));
 
     case K_RECEIVE: {
-        if (n < 4) return form(v, core, expand_exprs(vcdr(items)));   /* (receive): the actors' procedure */
+        if (n < 3) return form(v, core, expand_exprs(vcdr(items)));   /* (receive [t]): the actors' procedure */
         val_t e = expand_expr(nth(items, 2));
         Scope *sc = binder_scope();
         val_t seen = V_NIL;

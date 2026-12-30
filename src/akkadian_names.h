@@ -90,7 +90,6 @@ AKK_SF("guard",           "naṣārum",           "𒆠𒂗")   /* KI.EN = groun
 AKK_SF("parameterize",    "šīmtum",            "𒁹𒆠")
 AKK_SF("include",         "qebûm",             "𒁀𒌝")
 AKK_SF("delay",           "naṭālum-arkûm",     "𒌑𒀸")   /* UD.AŠ2 = time-first */
-AKK_PR("send!",           "šapārum",           "𒌝")     /* UM = tablet = letter! */
 AKK_SF("receive",         "maḫārum",           "𒈠𒄭")   /* MA.ḪI = to receive */
 
 /* ---- Procedures: pairs and lists ---- */
@@ -419,6 +418,7 @@ AKK_PR("raise",           "našûm",             "𒃲𒁹𒌋")
 
 AKK_PR("spawn",           "wālādum",           "𒅁𒀀")
 AKK_PR("send!",           "šapārum",           "𒌝𒂗")   /* UM.EN = send tablet */
+AKK_PR("send!",           "šapārum",           "𒌝")     /* UM = tablet = letter! (was a form alias) */
 AKK_PR("receive",         "maḫārum",           "𒌝𒈠")   /* UM.MA = receive tablet */
 AKK_PR("self",            "ramānī",            "𒍪")     /* ZA = self/stone */
 AKK_PR("actor-alive?",    "balāṭum?",          "𒅁𒃲?")

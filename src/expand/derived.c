@@ -54,7 +54,18 @@ static val_t temp(const char *name) {
 }
 
 static bool proper(val_t l) { return scm_list_length(l) >= 0; }
-static int len(val_t l) { int n = 0; for (; vis_pair(l); l = vcdr(l)) n++; return n; }
+/* The number of pairs in l; on a cyclic list, some count at which the
+ * cycle was seen (callers check proper() for the shape). */
+static int len(val_t l) {
+    int n = 0;
+    val_t slow = l;
+    while (vis_pair(l)) {
+        l = vcdr(l);
+        n++;
+        if ((n & 1) == 0) { slow = vcdr(slow); if (slow == l) return n; }
+    }
+    return n;
+}
 static val_t rev(val_t l) { val_t r = V_NIL; for (; vis_pair(l); l = vcdr(l)) r = scm_cons(vcar(l), r); return r; }
 
 static val_t quote(val_t x) { return gen(S_QUOTE, l1(x)); }
@@ -325,8 +336,8 @@ static val_t guard(val_t ops) {
         val_t c = vcar(p);
         if (!vis_pair(c)) return V_FALSE;
         val_t test = vcar(c), cbody = vcdr(c);
-        if (!proper(c)) {   /* (test . x): as (test), as the compiler had it */
-            if (test == S_ELSE) return V_FALSE;
+        if (!proper(c)) {   /* (test . x), x not a pair: (test), as the compiler had it */
+            if (test == S_ELSE || vis_pair(cbody)) return V_FALSE;
             cbody = V_NIL;
         }
         if (test == S_ELSE) has_else = true;
@@ -489,8 +500,15 @@ static void check_arrow(val_t head, val_t test, val_t body) {
 static void check_clauses(val_t head, val_t clauses, bool datums) {
     for (val_t p = clauses; vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
-        if (head == S_GUARD && vis_pair(c) && !proper(c) && vcar(c) != S_ELSE)
+        if (head == S_GUARD && vis_pair(c) && !vis_pair(vcdr(c)) && !vis_nil(vcdr(c))) {
+            if (vcar(c) == S_ELSE) scm_raise(V_FALSE, "guard: malformed else clause");
             continue;   /* (test . x) is (test) */
+        }
+        if (head == S_GUARD && vis_pair(c) && !proper(c)) {   /* (test e ... . x) */
+            for (val_t q = vcdr(c); vis_pair(q); q = vcdr(q))
+                if (vcar(q) == S_ARROW) one_receiver(head);
+            scm_raise(V_FALSE, "guard: malformed clause");
+        }
         if (!vis_pair(c) || !proper(c)) {
             if (head == S_GUARD) scm_raise(V_FALSE, "guard: malformed clause");
             scm_raise(V_FALSE, "%s: malformed clause (not a proper list)", nm(head));
@@ -545,8 +563,8 @@ static void check_do(val_t ops) {
     val_t vars = V_NIL;
     for (val_t p = specs; vis_pair(p); p = vcdr(p)) {
         val_t s = vcar(p);
-        if (!vis_pair(s) || !proper(s) || len(s) < 2) ill(S_DO);
-        if (len(s) > 3 || !vis_symbol(vcar(s)))
+        if (!vis_pair(s) || len(s) < 2) ill(S_DO);
+        if (!proper(s) || len(s) > 3 || !vis_symbol(vcar(s)))
             scm_raise(V_FALSE, "do: a binding must be (variable init) or (variable init step)");
         vars = scm_cons(vcar(s), vars);
     }
@@ -565,7 +583,7 @@ void dv_malformed(val_t head, val_t ops) {
         if (n < 1) ill(head);
         check_clauses(head, vcdr(ops), true);
     } else if (head == S_LET || head == S_LET_STAR) {
-        if (n < 1) ill(head);
+        if (n < 1 || (n < 2 && !vis_pair(vcar(ops)) && !vis_nil(vcar(ops)))) ill(head);
         check_let_bindings(head, vcar(ops));
     } else if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) {
         if (n < 1) ill(head);
