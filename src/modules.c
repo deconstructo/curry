@@ -1126,8 +1126,20 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     hide_imported_form(env, src_env, orig_sym, sym, val);
     /* The core frame holds the foreign-language forms as names of their own
      * (imported, filtered and kept like any other name above), so the alias
-     * step below is only for other modules. */
-    if (from_core) return;
+     * step below is only for other modules. But an (only ...) list names the
+     * English names alone: a name it keeps brings its aliases with it, under
+     * their own names, as for another module (#1053). They do not replace
+     * a binding the importer has. */
+    if (from_core) {
+        if (!import_has_filter(spec, S_ONLY)) return;
+        val_t forms[LANG_PR_MAX_FORMS];
+        int nforms = lang_pr_lookup(orig_sym, forms, LANG_PR_MAX_FORMS);
+        for (int f = 0; f < nforms; f++) {
+            val_t *core = env_lookup_slot(vptr(core_frame), forms[f]);
+            if (core && env_slot_load(core) == val) define_import(env, forms[f], val, true);
+        }
+        return;
+    }
 
     /* Foreign-language aliases (Akkadian and any other registered
      * language pack — see lang_registry.h): builtins.c's own startup
