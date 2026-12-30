@@ -114,5 +114,104 @@
 (check "doubles unchanged: not MPFR" (mpfr? (real-part (asin (make-rectangular 1.5 0.25)))) #f)
 (check "doubles unchanged: value" (< (magnitude (- (asin (make-rectangular 1.5 0.25)) 1.3546256105463585+0.9937304660372428i)) 1e-14) #t)
 
+;;; #1033: atan and asinh of a complex number with an MPFR part, at the parts'
+;;; precision: through doubles the sign of a zero real part was lost, the
+;;; result was a double, and an infinite part gave NaN. The expected values
+;;; come from bc -l at 130 digits, with the textbook formulas
+;;;   atan(x+iy)  = (1/2) atan2(2x, 1-x^2-y^2) + (i/4) ln((x^2+(y+1)^2) / (x^2+(y-1)^2))
+;;;   asinh(x+iy) = sign(x) acosh A + i asin(y/A),  A = (|z+i| + |z-i|) / 2
+(define (cpx-ok? label f x y want-re want-im)
+  (let ((r (f (make-rectangular (m x) (m y)))))
+    (check (string-append label ": real part") (close? (real-part r) want-re) #t)
+    (check (string-append label ": imaginary part") (close? (imag-part r) want-im) #t)
+    (check (string-append label ": MPFR parts at the precision")
+           (list (mpfr? (real-part r)) (mpfr? (imag-part r))
+                 (mpfr-precision (real-part r)) (mpfr-precision (imag-part r)))
+           (list #t #t prec prec))))
+(cpx-ok? "#1033 atan 1+2i" atan 1 2
+         #e1.3389725222944935611241935759091442410843161725444927785820057517938093
+         #e0.4023594781085250936501898333065469098814003385671294304781619728685447)
+(cpx-ok? "#1033 atan -3/10+i/4" atan -3/10 1/4
+         #e-0.3080256789166141138692815201220968301298455021628352813606331176679203
+         #e0.2323083581322482189667317705679360654069433302878293205631747377693000)
+(cpx-ok? "#1033 atan 1/1000+3i, near the cut" atan 1/1000 3
+         #e1.5706713268131257828706451619823700816277594074783362433109745086028239
+         #e0.3465735434049799789260843226910251859409127030407752345997139225257535)
+(cpx-ok? "#1033 atan -1/2-5i" atan -1/2 -5
+         #e-1.5501894454657365166709784243832065780775652741166605786472289697940458
+         #e-0.2005866181312343227824461476991482501723112422906342406256562102448290)
+(cpx-ok? "#1033 atan 7-1e-30i" atan 7 -1/1000000000000000000000000000000
+         #e1.4288992721907326964184700745371983590908029409590888381093422695904666
+         #e-0.000000000000000000000000000000019999999999999999999999999999999999999999999999999999999999999610666666)
+(cpx-ok? "#1033 asinh 1+2i" asinh 1 2
+         #e1.4693517443681852732558443173616476167878033573347881728779138366024782
+         #e1.0634400235777520561894919970895510028518424086279048181663498260318280)
+(cpx-ok? "#1033 asinh -3+i/4" asinh -3 1/4
+         #e-1.8214041607957312261791233139717833230323079828793966324940901156392985
+         #e0.0789172801987032698462134020308979421763343907638664797197767978456057)
+(cpx-ok? "#1033 asinh 1/1000-3i, near the cut" asinh 1/1000 -3
+         #e1.7627472403303413487497566524561500058801325451577337641346534597813848
+         #e-1.5704427734217968707369357639989363908902295604185921415796027373635886)
+(cpx-ok? "#1033 asinh 2+1e-30i" asinh 2 1/1000000000000000000000000000000
+         #e1.4436354751788103424932767402731052694055530031569815589830545959632106
+         #e0.00000000000000000000000000000044721359549995793928183473374625524708812367192230514485417942821213639)
+
+;; on the cut: a zero real part's sign picks the side, as with doubles
+(define half-pi #e1.5707963267948966192313216916397514420985846996875529104874722961539082)
+(define atanh-1/2 #e0.5493061443340548456976226184612628523237452789113747258673471668187471)
+(define (sgn-close? z want-re want-im)   ; the signs of both parts, and close values
+  (and (close? (real-part z) want-re) (close? (imag-part z) want-im)))
+(check "#1033 atan -0+2i: -pi/2 (the sign of the zero)"
+       (sgn-close? (atan (make-rectangular (m -0.0) (m 2))) (- half-pi) atanh-1/2) #t)
+(check "#1033 atan +0+2i: +pi/2"
+       (sgn-close? (atan (make-rectangular (m 0.0) (m 2))) half-pi atanh-1/2) #t)
+(check "#1033 atan exact 0-2i: the sign of y, -pi/2"
+       (sgn-close? (atan (make-rectangular 0 (m -2))) (- half-pi) (- atanh-1/2)) #t)
+(check "#1033 atan exact 0+i/2: a real part of +0, as with doubles"
+       (let ((r (atan (make-rectangular 0 (m 1/2)))))
+         (list (zero? (real-part r)) (eqv? (real-part r) (mpfr -0.0 prec)) (close? (imag-part r) atanh-1/2)))
+       '(#t #f #t))
+(check "#1033 atan of a part beyond a double: an MPFR result"
+       (let ((r (atan (make-rectangular 0 (m (expt 10 400))))))
+         (list (close? (real-part r) half-pi) (mpfr? (imag-part r))
+               (close? (imag-part r) (/ 1 (expt 10 400)))))
+       '(#t #t #t))
+(check "#1033 atan 1+inf.0 i: pi/2+0i, not NaN"
+       (let ((r (atan (make-rectangular (m 1) (m +inf.0)))))
+         (list (close? (real-part r) half-pi) (zero? (imag-part r)) (mpfr? (real-part r))))
+       '(#t #t #t))
+(check "#1033 atan of an inexact pole, 0+i: +inf.0 i"
+       (imag-part (atan (make-rectangular (m 0) (m 1)))) (mpfr +inf.0 prec))
+(check "#1033 asinh -0+2i: the real part's sign is the zero's"
+       (sgn-close? (asinh (make-rectangular (m -0.0) (m 2)))
+                   #e-1.3169578969248167086250463473079684440269819714675164797684722569204601 half-pi) #t)
+(check "#1033 asinh 0+i/2: i asin 1/2"
+       (sgn-close? (asinh (make-rectangular (m 0) (m 1/2))) 0
+                   #e0.5235987755982988730771072305465838140328615665625176368291574320513027) #t)
+(check "#1033 asinh 0 + (1 + 1e-60) i, an exact y just above 1: acosh y"
+       (close? (real-part (asinh (make-rectangular (m 0) (+ 1 (/ 1 (expt 10 60))))))
+               #e1.414213562373095048801688724209698078569671875376948073176679737990732478462107e-30)
+       #t)
+(check "#1033 asinh 1+inf.0 i: +inf.0 + i pi/2"
+       (let ((r (asinh (make-rectangular (m 1) (m +inf.0)))))
+         (list (real-part r) (close? (imag-part r) half-pi)))
+       (list (mpfr +inf.0 prec) #t))
+
+;; a complex number's MPFR imaginary part writes its own sign (it was
+;; 1.0...++nan.0i and ++inf.0i)
+(define (written z) (let ((p (open-output-string))) (write z p) (get-output-string p)))
+;; whether t occurs in s
+(define (has? s t)
+  (let ((n (string-length s)) (k (string-length t)))
+    (let loop ((i 0))
+      (and (<= (+ i k) n) (or (string=? (substring s i (+ i k)) t) (loop (+ i 1)))))))
+(define (one-sign? z) (let ((w (written z))) (and (not (has? w "++")) (not (has? w "+-")))))
+(check "write: an MPFR +nan.0 imaginary part" (one-sign? (make-rectangular (m 1) (m +nan.0))) #t)
+(check "write: an MPFR +inf.0 imaginary part" (one-sign? (make-rectangular (m 1) (m +inf.0))) #t)
+(check "write: an MPFR -inf.0 imaginary part" (one-sign? (make-rectangular (m 1) (m -inf.0))) #t)
+(check "write: an MPFR -0 imaginary part" (one-sign? (make-rectangular (m 1) (m -0.0))) #t)
+(check "write: an MPFR +inf.0 imaginary part ends in +inf.0i"
+       (has? (written (make-rectangular (m 1) (m +inf.0))) "+inf.0i") #t)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
