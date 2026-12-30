@@ -38,7 +38,7 @@
 /* For the special-form compilers compile() dispatches to: compile()
  * recurses once per nesting level and per macro-expansion step, so its own
  * frame sets how deep a program can go on the C stack. GCC otherwise
- * inlines whichever of them fit its budget (compile_cond, 2 KB of frame,
+ * inlines whichever of them fit its budget (compile_cond, now gone, 2 KB of frame,
  * once tripled compile()'s frame in a Linux Release build). */
 #if defined(__GNUC__) || defined(__clang__)
 #define COMPILE_NOINLINE __attribute__((noinline))
@@ -198,12 +198,11 @@ struct Compiler {
 typedef enum {
     SF_NONE = 0,    /* none of the below matched -- an ordinary call */
     SF_QUOTE, SF_QUASIQUOTE, SF_IF, SF_BEGIN, SF_COND_EXPAND, SF_INCLUDE, SF_SYNTAX_ERROR, SF_DEFINE,
-    SF_DEFINE_VALUES, SF_DEFINED_P, SF_SET, SF_LAMBDA, SF_LET, SF_LET_STAR,
-    SF_LETREC, SF_LET_VALUES, SF_LET_STAR_VALUES, SF_AND, SF_OR, SF_COND,
-    SF_CASE, SF_WHEN, SF_UNLESS, SF_DELAY, SF_DELAY_FORCE, SF_DO,
-    SF_VALUES, SF_APPLY, SF_CALL_WITH_VALUES, SF_PARAMETERIZE, SF_GUARD,
-    SF_WITH_EXCEPTION_HANDLER, SF_GUARD_WEH, SF_GUARD_RERAISE, SF_GUARD_EQ, SF_GUARD_CALL_CC, SF_RECEIVE, SF_CASE_LAMBDA, SF_DEFINE_RECORD_TYPE,
-    SF_DEFINE_SYNTAX, SF_SYMBOLIC, SF_WITH_ASSUMPTIONS,
+    SF_DEFINE_VALUES, SF_DEFINED_P, SF_SET, SF_LAMBDA, SF_LET,
+    SF_LETREC, SF_AND, SF_OR,
+    SF_VALUES, SF_APPLY, SF_CALL_WITH_VALUES,
+    SF_WITH_EXCEPTION_HANDLER, SF_GUARD_WEH, SF_GUARD_RERAISE, SF_GUARD_EQ, SF_GUARD_CALL_CC, SF_DEFINE_RECORD_TYPE,
+    SF_DEFINE_SYNTAX, SF_SYMBOLIC,
     SF_DEFINE_RULE, SF_DEFINE_RULESET, SF_DEFINE_ALGEBRA, SF_MODULE_FORM,
 } SpecialForm;
 

@@ -2645,8 +2645,8 @@ static val_t prim_make_promise(int ac, val_t *av, void *ud) {
     Promise *p = CURRY_NEW(Promise); p->hdr.type=T_PROMISE; p->hdr.flags=0;
     p->state=PROMISE_FORCED; p->val=av[0]; return vptr(p);
 }
-/* %delay-promise/%delay-force-promise: what compile_delay (compiler.c)
- * calls to build a lazy promise around an already-compiled zero-arg
+/* %delay-promise/%delay-force-promise: what the expander lowers delay
+ * and delay-force to (expand/derived.c), called to build a lazy promise around an already-compiled zero-arg
  * thunk, mirroring eval.c's S_DELAY/S_DELAY_FORCE tree-walker special
  * forms exactly (same Promise fields, same lazy-force flag convention)
  * but taking the thunk as an ordinary already-evaluated argument

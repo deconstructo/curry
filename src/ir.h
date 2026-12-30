@@ -77,7 +77,7 @@ typedef enum {
                      * four need no new node kind at all: they're pure
                      * ir_lower-time desugaring into
                      * IR_CALL{callee=IR_LAMBDA{...}}
-                     * (see ir_lower_let/ir_lower_let_star/
+                     * (see ir_lower_let/
                      * ir_lower_letrec, compiler.c), reusing IR_LAMBDA's
                      * already-verified machinery unchanged. Named let is
                      * the one exception: it needs the self-tail-call
@@ -92,7 +92,7 @@ typedef enum {
 /* Tier 2.4 (let/let*-bound local inlining, docs/thoughts/performance-chez-
  * kaappi.md sec5 item 2.3's own deferred note): one entry per parameter of
  * a let/let*-desugared wrapper IR_LAMBDA (see IRNode::as.lambda's own
- * `known_params` field below), populated by ir_lower_let/ir_lower_let_star
+ * `known_params` field below), populated by ir_lower_let
  * (compiler.c) via a new, side-effect-free lambda_is_closed check run at
  * ir_lower time -- BEFORE either the wrapper or the candidate exist as
  * real Compilers. This can't be determined the way IR_DEFINE's own known-
@@ -258,7 +258,7 @@ struct IRNode {
          * anonymous (lambda ...), the bound symbol's C string for
          * `(define (f ...) ...)` sugar. */
         /* `known_params` (Tier 2.4): NULL for every IR_LAMBDA except a
-         * let/let*-desugared wrapper (ir_lower_let/ir_lower_let_star,
+         * let-desugared wrapper (ir_lower_let,
          * compiler.c) -- a real (lambda ...) literal, letrec's own
          * `<letrec>` zero-arg wrapper, and named-let's loop lambda never
          * set it (ir_node_new's zero-init already makes this the default,

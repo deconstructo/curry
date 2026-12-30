@@ -2798,7 +2798,7 @@ retry_tailg:
             NEXT;
         }
         CASE(OP_RAISE) {
-            /* The re-raise of a guard with no matching clause (compile_guard):
+            /* The re-raise of a guard with no matching clause (guard in expand/derived.c):
              * [exn unwound]. unwound is () when the guard's handler was
              * called in place by raise-continuable: the exception goes on to
              * the outer handlers continuably, and what they return is the

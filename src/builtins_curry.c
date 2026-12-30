@@ -251,8 +251,8 @@ static val_t prim_drop_assumption(int ac, val_t *av, void *ud) {
     return V_VOID;
 }
 /* ---- with-assumptions support (native compiler codegen, compiler.c) ----
- * The three primitives below back compile_with_assumptions's dynamic-wind
- * desugaring: capture current flags, OR in the new ones, overwrite back to
+ * The three primitives below back with-assumptions, which the expander
+ * lowers to a call of %with-assumptions (expand/derived.c): capture current flags, OR in the new ones, overwrite back to
  * the captured value on the way out. All three silently no-op on a
  * non-SymVar argument, matching the tree-walker's S_WITH_ASSUMPTIONS case
  * (eval.c) which skips non-SymVar clause targets rather than erroring. */
@@ -3844,7 +3844,7 @@ void builtins_curry_register(val_t env) {
     DEF("can-assume?",      prim_can_assume,       2, 2);
     DEF("drop-assumption!", prim_drop_assumption,  2, 2);
 
-    /* with-assumptions support — see compile_with_assumptions (compiler.c) */
+    /* with-assumptions support — see with_assumptions in expand/derived.c */
     DEF("%assumption-flags",   prim_assumption_flags,   1, 1);
     DEF("%assumption-set!",    prim_assumption_set,     2, 2);
     DEF("%assumption-restore!",prim_assumption_restore, 2, 2);

@@ -231,7 +231,7 @@ typedef enum {
      * change: a cached .scc file is keyed on its source text only. */
     OP_CALL_CC,     /* pop a procedure, call it with the current
                        continuation, push the result (guard's own
-                       call/cc: see compile_guard)                      */
+                       call/cc: see expand/derived.c)                   */
 
     /* Boxes for a variable that is captured by a closure and assigned
      * (#448, docs/archive/assignment-conversion-448-2026-11-29.md). A box is

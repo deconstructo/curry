@@ -11,8 +11,9 @@
  *   #include "akkadian_names.h"
  *   #undef AKK
  *
- * AKK_SF marks special forms (need eval.c translation).
- * AKK_PR marks procedures (registered as env aliases in builtins.c).
+ * AKK_SF marks syntactic forms: the expander reads the name as the form
+ *   (src/expand/), and only for a form it knows.
+ * AKK_PR marks procedures (registered as env aliases, builtins_realias).
  * Both macros fall through to AKK if only AKK is defined.
  *
  * Cuneiform signs (UTF-8):
@@ -80,8 +81,8 @@ AKK_SF("syntax-rules",    "ṭupšarrūtum",       "𒌝𒌋")   /* UM.U */
 AKK_SF("define-values",   "šakānum-nikkassī",  "𒁹𒈷")   /* DIŠ.ME */
 AKK_SF("define-record-type","šakānum-ṣimtim",  "𒁹𒋻")   /* DIŠ.TAR */
 AKK_SF("values",          "nikkassū",          "𒈷")     /* ME = essence/values */
-AKK_SF("call/cc",         "riksum",            "𒇲𒁹")   /* LAL.DIŠ = binding */
-AKK_SF("call-with-current-continuation", "riksum-dannum", "𒇲𒁹𒃲")
+AKK_PR("call/cc",         "riksum",            "𒇲𒁹")   /* LAL.DIŠ = binding */
+AKK_PR("call-with-current-continuation", "riksum-dannum", "𒇲𒁹𒃲")
 AKK_SF("import",          "erēbum",            "𒂗")     /* EN = lord/enter */
 AKK_SF("export",          "waṣûm",             "𒂗𒉡")   /* EN.NU = exit */
 AKK_SF("define-library",  "bīt-ṭuppi",         "𒂍𒌝")   /* E2.UM = house of tablets! */
@@ -89,8 +90,6 @@ AKK_SF("guard",           "naṣārum",           "𒆠𒂗")   /* KI.EN = groun
 AKK_SF("parameterize",    "šīmtum",            "𒁹𒆠")
 AKK_SF("include",         "qebûm",             "𒁀𒌝")
 AKK_SF("delay",           "naṭālum-arkûm",     "𒌑𒀸")   /* UD.AŠ2 = time-first */
-AKK_SF("spawn",           "wālādum",           "𒅁𒀀")   /* IB.A = to beget */
-AKK_SF("send!",           "šapārum",           "𒌝")     /* UM = tablet = letter! */
 AKK_SF("receive",         "maḫārum",           "𒈠𒄭")   /* MA.ḪI = to receive */
 
 /* ---- Procedures: pairs and lists ---- */
@@ -419,6 +418,7 @@ AKK_PR("raise",           "našûm",             "𒃲𒁹𒌋")
 
 AKK_PR("spawn",           "wālādum",           "𒅁𒀀")
 AKK_PR("send!",           "šapārum",           "𒌝𒂗")   /* UM.EN = send tablet */
+AKK_PR("send!",           "šapārum",           "𒌝")     /* UM = tablet = letter! (was a form alias) */
 AKK_PR("receive",         "maḫārum",           "𒌝𒈠")   /* UM.MA = receive tablet */
 AKK_PR("self",            "ramānī",            "𒍪")     /* ZA = self/stone */
 AKK_PR("actor-alive?",    "balāṭum?",          "𒅁𒃲?")

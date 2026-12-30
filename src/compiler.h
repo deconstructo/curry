@@ -195,7 +195,7 @@ IRNode *compiler_ir_lower_for_jit(val_t expr, IRArena **out_arena);
  * already documents for that similar case -- the string must outlive the
  * session, since a named-let form lowered through it embeds this same
  * pointer into a persisted IR_LAMBDA node kept alive in the session's
- * arena (ir_lower_let/ir_lower_let_star -> ir_lower_lambda). Pass a
+ * arena (ir_lower_let -> ir_lower_lambda). Pass a
  * literal or a buffer with process lifetime, never a transient stack
  * buffer or a temporary std::string's c_str() that won't outlive the
  * call that created it.
@@ -208,7 +208,6 @@ IRNode   *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int
  * environment) hides the form of that name, if it is one that may be hidden.
  * modules.c calls this for a library body before running it. */
 void compiler_note_defined_name(val_t target_env, val_t name);
-bool compiler_global_hides_form(val_t name);   /* global environment only */
 bool compiler_name_defined_in(val_t env, val_t name);
 
 #endif /* CURRY_COMPILER_H */

@@ -39,9 +39,10 @@
  *
  * SPECIAL FORMS
  *   quote, if, begin, define, set!, lambda, let (including named let),
- *   let*, letrec, letrec*, and, or, cond (with => support), when, unless,
- *   do, values, apply.  Akkadian/cuneiform synonyms are translated by
- *   lang_translate() before dispatch, so Akkadian source compiles identically.
+ *   letrec, letrec*, and, or, values, apply. The compiler gets expanded
+ *   code only (src/expand/): the derived forms (cond, case, let*, do, guard
+ *   ...) are lowered there, and a form's Akkadian or cuneiform name comes
+ *   out as its English one.
  *
  * TAIL CALLS
  *   The `tail` flag propagates through the compile tree.  Calls in tail
@@ -499,15 +500,6 @@ bool compiler_name_defined_in(val_t env, val_t name) {
     return env_hides(shadow_env_key(env), name);
 }
 
-/* For the source-backend JIT (llvm/codegen.cpp), which classifies forms itself:
- * true if a top-level definition in the global environment hides the form. */
-bool compiler_global_hides_form(val_t name) {
-    if (!vis_symbol(name)) return false;
-    if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
-        return false;
-    return env_hides(GLOBAL_ENV, name);
-}
-
 /* For the new expander (expand.c), which classifies heads before the
  * compiler sees them: does a top-level definition where the current form is
  * compiled hide the form name? And: record one, met while expanding a
@@ -548,7 +540,7 @@ bool keyword_shadowed(Compiler *c, val_t form) {
 }
 
 val_t form_keyword(Compiler *c, val_t form) {
-    return keyword_shadowed(c, form) ? V_FALSE : lang_translate(vcar(form));
+    return keyword_shadowed(c, form) ? V_FALSE : vcar(form);
 }
 
 void check_call_argc(int argc) {
@@ -1277,7 +1269,7 @@ static void lb_count_all(LocalsBound *lb, val_t x, int depth) {
             return;
         }
         if (!vis_pair(x)) return;
-        if (vis_symbol(vcar(x)) && lang_translate(vcar(x)) == S_DEFINE_RECORD_TYPE) {
+        if (vcar(x) == S_DEFINE_RECORD_TYPE) {
             int before = lb->n;
             lb_count_all(lb, vcdr(x), depth + 1);
             if (lb->n >= MAX_LOCALS) { lb->n = MAX_LOCALS; return; }   /* saturate: */
@@ -1294,7 +1286,7 @@ static void lb_body(LocalsBound *lb, val_t body, int depth) {
         if (!lb_spend(lb, depth)) return;
         val_t f = vcar(body);
         if (!vis_pair(f) || !vis_symbol(vcar(f))) continue;
-        val_t h = lang_translate(vcar(f));   /* counted as the keyword: a bound */
+        val_t h = vcar(f);   /* counted as the keyword: a bound */
         bool  def_kw = h == S_DEFINE || h == S_DEFINE_VALUES || h == S_DEFINE_RECORD_TYPE ||
                        h == S_SYMBOLIC || h == S_DEFINE_RULE || h == S_DEFINE_RULESET ||
                        h == S_DEFINE_ALGEBRA;
