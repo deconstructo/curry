@@ -1268,6 +1268,51 @@
 (check "riksum (call/cc) is a procedure alias" (ds-eval '(+ 1 (riksum (lambda (k) (+ 2 (k 10)))))) 11)
 (check "riksum as an argument" (ds-eval '(procedure? riksum)) #t)
 
+;; #1049: a transformer named by an identifier that is not a macro, a
+;; procedure such as car, made a macro here but a variable for the compiler,
+;; so each use was a call of the transformer object ("apply: not a
+;; procedure"). And a macro's keyword used as a variable gave that object.
+(define-syntax tf-cadr cadr)
+(check "#1049: a primitive as transformer" (tf-cadr 7 8) 7)
+(check "#1049: a primitive as transformer, through eval"
+       (eval '(tf-cadr 9 10) (interaction-environment)) 9)
+;; the message after the Akkadian preamble
+(define (keyword-error thunk)
+  (guard (e ((error-object? e)
+             (let* ((m (error-object-message e)) (k (string-length m)))
+               (let loop ((i 0))
+                 (cond ((>= i k) m)
+                       ((char=? (string-ref m i) #\newline) (substring m (+ i 3) k))
+                       (else (loop (+ i 1))))))))
+    (thunk) 'no-error))
+(define-syntax tf-car car)   ; (tf-car x) expands to tf-car itself
+(check "#1049: (define-syntax m car): its use names the macro"
+       (keyword-error (lambda () (tf-car '(1 2)))) "tf-car: a macro keyword cannot be used as a variable")
+(define-syntax tf-sr (syntax-rules () ((_ a) a)))
+(check "#1049: a global macro's keyword as a variable"
+       (keyword-error (lambda () tf-sr)) "tf-sr: a macro keyword cannot be used as a variable")
+(check "#1049: a local macro's keyword as a variable"
+       (keyword-error (lambda () (let-syntax ((tf-l (syntax-rules () ((_) 1)))) tf-l)))
+       "tf-l: a macro keyword cannot be used as a variable")
+(check "#1049: the error comes when the reference runs, not before"
+       (let ((f (lambda () tf-sr))) 'defined) 'defined)
+(check "#1049: a variable defined over a macro is a variable"
+       (eval '(begin (define-syntax tf-over (syntax-rules () ((_) 1))) (define tf-over 5) tf-over)
+             (interaction-environment)) 5)
+(check "#1049: macro? still answers for a macro" (macro? 'tf-sr) #t)
+;; macroexpand's output: a local macro named like a free variable of the use
+;; gets a name of its own, so eval of the output does not read the variable
+;; as the macro
+(define tf-x 'global-tf-x)
+(define-syntax tf-ls (syntax-rules () ((_ e) (let-syntax ((tf-x (syntax-rules () ((_) 2)))) (list (tf-x) e)))))
+(define-syntax tf-lrs (syntax-rules () ((_ e) (letrec-syntax ((tf-x (syntax-rules () ((_) 3)))) (list (tf-x) e)))))
+(define-syntax tf-ds (syntax-rules () ((_ e) (let () (define-syntax tf-x (syntax-rules () ((_) 4))) (list (tf-x) e)))))
+(check "#1049: macroexpand, let-syntax" (eval (macroexpand '(tf-ls tf-x)) (interaction-environment)) '(2 global-tf-x))
+(check "#1049: macroexpand, letrec-syntax" (eval (macroexpand '(tf-lrs tf-x)) (interaction-environment)) '(3 global-tf-x))
+(check "#1049: macroexpand, define-syntax in a body" (eval (macroexpand '(tf-ds tf-x)) (interaction-environment)) '(4 global-tf-x))
+(check "#1049: the uses themselves" (list (tf-ls tf-x) (tf-lrs tf-x) (tf-ds tf-x))
+       '((2 global-tf-x) (3 global-tf-x) (4 global-tf-x)))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

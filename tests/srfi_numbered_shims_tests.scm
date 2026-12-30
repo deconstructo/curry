@@ -38,7 +38,8 @@
 (check "(srfi 19): make-date/date?" (date? (make-date 0 0 0 0 1 1 2000 0)) #t)
 (check "(srfi 27): random-real returns a real" (real? (random-real)) #t)
 (check "(srfi 59): pathname->vicinity" (pathname->vicinity "/a/b/c.scm") "/a/b/")
-(check "(srfi 64): test-assert is bound" (if test-assert #t #f) #t)
+;; a macro's keyword is not a value (#1049): macro? asks whether it is bound as one
+(check "(srfi 64): test-assert is bound" (macro? 'test-assert) #t)
 (check "(srfi 98): get-environment-variables returns a list" (list? (get-environment-variables)) #t)
 (check "(srfi 112): implementation-name returns a string" (string? (implementation-name)) #t)
 (check "(srfi 113): set-size" (set-size (set equal-comparator 1 2 3)) 3)

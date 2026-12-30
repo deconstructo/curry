@@ -992,7 +992,12 @@ static val_t transformer_out(val_t id, val_t spec) {
     /* a keyword that a definition cannot take over (the keyword wins, so
      * nothing bound the macro): the compiler still defines it */
     if (vis_fixnum(b) && !is_id(spec)) b = macro_of_spec(id, spec);
-    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !is_id(spec)) {   /* evaluated here */
+    /* a spec that names a macro is an alias of it (below); one that names
+     * anything else, (define-syntax m car), is an expression like any
+     * other: it was passed on as a name, and the compiler took m for a
+     * variable (#1049) */
+    bool alias = is_id(spec) && macro_alias(spec) != V_FALSE;
+    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !alias) {   /* evaluated here */
         MacroB *mb = mb_of(b);
         val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
                         quoted(mb->direct ? V_TRUE : V_FALSE));
@@ -3224,13 +3229,25 @@ static val_t expand_rules_expr(val_t v) {
     return quoted(cptr_of(mb, XCPTR_MACRO));
 }
 
+/* A macro's keyword where an expression is: an error when it runs, as
+ * "unbound variable" is for a name no one defined. (It was compiled as the
+ * global variable of that name, and a global macro's transformer object
+ * was its value, #1049; there are no identifier macros.) */
+static val_t keyword_as_variable(val_t id) {
+    val_t exn = V_FALSE;
+    ExnHandler h;
+    SCM_PROTECT(h, scm_raise(V_FALSE, "%s: a macro keyword cannot be used as a variable",
+                             sym_cstr(id_sym(id))), exn = h.exn);
+    return compiler_deferred_raise(exn);
+}
+
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
     for (;;) {
         Stx *s = as_stx(v);
         val_t d = s->datum;
-        if (vis_symbol(d)) return var_of(v);
+        if (vis_symbol(d)) return is_sr_raw(resolve(v)) ? keyword_as_variable(v) : var_of(v);
         if (!vis_pair(d)) return strip(v);
         /* the head first: a macro use is not taken apart (that would cost
          * the length of its operands at every step of a macro walking them) */
@@ -3398,9 +3415,15 @@ static val_t md_bind(Md *m, val_t id) {
 
 /* The names of local macros: bound to themselves, so a use of one in the
  * walked body is not taken for a renamed variable of the same name (the
- * transformer is left as written, and defines it under its plain name). */
+ * transformer is left as written). A name the output also holds with
+ * another scope set gets a fresh symbol printing as the name, written at
+ * the definition and at the uses in the walked body, as md_bind does: a
+ * plain mx-x there captured the program's own mx-x as data (a recursive
+ * use inside the transformer itself still names it as written). */
 static void md_bind_plain(Md *m, val_t id) {
-    val_t e = scm_cons(id, id_sym(id));
+    val_t sym = id_sym(id);
+    if (hash_has(m->clash, sym)) sym = fresh_local(sym_cstr(sym));
+    val_t e = scm_cons(id, sym);
     m->env = scm_cons(e, m->env);
     hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
 }
@@ -3416,6 +3439,27 @@ static __attribute__((noinline)) void md_bind_syntax_names(Md *m, val_t bindings
             val_t ct, ci = stx_list(vcar(p), &ct);
             if (is_id(vcar(ci))) md_bind_plain(m, vcar(ci));
         }
+}
+
+/* A let-syntax's bindings as data, each name as md_bind_syntax_names
+ * bound it, the transformers as written. */
+static val_t md_id(Md *m, val_t id);
+static __attribute__((noinline)) val_t md_syntax_bindings(Md *m, val_t bindings) {
+    if (!is_list_stx(bindings)) return strip(bindings);
+    val_t bt, bi = stx_list(bindings, &bt);
+    if (!vis_nil(bt)) return strip(bindings);
+    val_t head = V_NIL, last = V_NIL;
+    for (val_t p = bi; vis_pair(p); p = vcdr(p)) {
+        val_t b = strip(vcar(p));
+        if (is_list_stx(vcar(p))) {
+            val_t ct, ci = stx_list(vcar(p), &ct);
+            if (is_id(vcar(ci)) && vis_pair(b)) b = scm_cons_src(md_id(m, vcar(ci)), vcdr(b), src_of(vcar(p)));
+        }
+        val_t cell = scm_cons(b, V_NIL);
+        if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
+        last = cell;
+    }
+    return head;
 }
 
 /* Back to the bindings of saved (a tail of m->env). */
@@ -3608,11 +3652,14 @@ static val_t md_expr(Md *m, val_t v) {
     case K_LET_SYNTAX:   /* (let-syntax ((name spec) ...) body ...): the specs as written */
         if (n < 2) return strip(v);
         md_bind_syntax_names(m, nth(items, 1));
-        r = HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
+        r = HEAD(scm_cons(md_syntax_bindings(m, nth(items, 1)), md_body(m, drop(items, 2))));
         md_restore(m, env);
         return r;
+    case K_DEFINE_SYNTAX:   /* the name as the body bound it (md_body_defs), the transformer as written */
+        if (n != 3 || !is_id(nth(items, 1))) return strip(v);
+        return HEAD(scm_cons(md_id(m, nth(items, 1)), scm_cons(strip(nth(items, 2)), V_NIL)));
     case K_QUOTE: case K_RAW: case K_INCLUDE: case K_DEFINE_RECORD_TYPE:
-    case K_SYMBOLIC: case K_DEFINE_ALGEBRA: case K_DEFINE_SYNTAX:
+    case K_SYMBOLIC: case K_DEFINE_ALGEBRA:
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
         return strip(v);
     case K_QUASIQUOTE:
