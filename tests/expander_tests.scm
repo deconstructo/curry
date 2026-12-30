@@ -1313,6 +1313,27 @@
 (check "#1049: the uses themselves" (list (tf-ls tf-x) (tf-lrs tf-x) (tf-ds tf-x))
        '((2 global-tf-x) (3 global-tf-x) (4 global-tf-x)))
 
+;; #1042: a define-syntax inside a define-syntax's own transformer
+;; expression at the top level took over the name being defined. It is
+;; local to its begin now, as in a body (review5 above): the name gets the
+;; expression's value.
+(define-syntax tf-inner (syntax-rules () ((_) 'inner)))
+(define-syntax tf-k (begin (define-syntax tf-k tf-inner) (syntax-rules () ((_) 'outer))))
+(check "#1042: the outer definition wins" (tf-k) 'outer)
+(define-syntax tf-mk (syntax-rules () ((_ n) (define-syntax n (begin (define-syntax n tf-inner) (syntax-rules () ((_) 'outer2)))))))
+(tf-mk tf-k2)
+(check "#1042: also from a macro's template" (tf-k2) 'outer2)
+(define-syntax tf-k3 (begin (define-syntax tf-helper3 tf-inner) (syntax-rules () ((_) (list (tf-helper3))))))
+(check "#1042: the inner macro is seen by the rest of its begin" (tf-k3) '(inner))
+(check "#1042: and stays local to it"
+       (guard (e (#t 'not-leaked)) (eval '(tf-helper3) (interaction-environment))) 'not-leaked)
+(check "#1042: an outer macro keyword as the value is an error at the definition"
+       (keyword-error (lambda ()
+         (eval '(define-syntax tf-k4 (begin (define-syntax tf-k4 tf-inner) tf-inner)) (interaction-environment))))
+       "tf-inner: a macro keyword cannot be used as a variable")
+(define-syntax tf-body (let () (define-syntax z tf-inner) (syntax-rules () ((_) (list 'body (z))))))
+(check "#1042: a define-syntax in a body inside the expression" (tf-body) '(body inner))
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

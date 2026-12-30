@@ -222,6 +222,10 @@ static CURRY_THREAD_LOCAL Scope *g_unit;
  * starts at 0 (expand_mark) and puts it back when it ends, raise or not
  * (expand_done). */
 static CURRY_THREAD_LOCAL int g_body_depth;
+/* The body depth of the transformer expression being expanded, or -1: a
+ * define-syntax in a begin at that depth is local to the begin, as in a
+ * body (#1042). A compile within it (expand_mark) starts afresh. */
+static CURRY_THREAD_LOCAL int g_xform_depth = -1;
 
 /* The scopes of a top-level form compiled now. */
 static ScopeSet *top_set(void) {
@@ -809,7 +813,10 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     mb->direct = direct_spec(spec);
     MacroB *tail0 = g_tail_for;
     g_tail_for = mb->direct ? mb : NULL;
+    int xform0 = g_xform_depth;
+    g_xform_depth = g_body_depth;
     SCM_PROTECT(h, out = expand_expr(spec), raised = true);
+    g_xform_depth = xform0;
     g_tail_for = tail0;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
@@ -917,9 +924,10 @@ bool expand_take_transformer(val_t expr, val_t *out) {
 }
 
 ExpandMark expand_mark(void) {
-    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL, g_body_depth };
+    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL, g_body_depth, g_xform_depth };
     g_direct = NULL;
     g_body_depth = 0;
+    g_xform_depth = -1;
     pthread_once(&g_once, init_core);
     g_unit = scope_new();
     m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
@@ -928,6 +936,7 @@ ExpandMark expand_mark(void) {
 
 void expand_done(ExpandMark mark) {
     g_body_depth = mark.depth;
+    g_xform_depth = mark.xform;
     g_direct = (MacroB *)mark.direct;
     g_unit = (Scope *)mark.prev_unit;
     if (g_pre_n <= mark.n) return;
@@ -2954,7 +2963,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_BEGIN: {
         /* A define-syntax in a begin used as an expression (a curry
          * extension) is seen by the forms after it: at the top level it is
-         * a top-level macro; in a body, in a scope of its own on them. */
+         * a top-level macro; in a body or a transformer expression, in a
+         * scope of its own on them. */
         Out o = { V_NIL };
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
             val_t f = vcar(p);
@@ -2962,7 +2972,10 @@ static val_t expand_core(val_t v, int core, val_t items) {
                 val_t ft, fi = stx_list(f, &ft);
                 if (vis_nil(ft) && list_len(fi) == 3 && is_id(nth(fi, 1))) {
                     val_t id = nth(fi, 1);
-                    if (g_body_depth == 0 && !has_binder_scope(as_stx(id)->scopes)) {
+                    /* in a transformer expression, (define-syntax k (begin
+                     * (define-syntax k inner) outer)), local as in a body: a
+                     * top-level one took over the name being defined (#1042) */
+                    if (g_body_depth == 0 && g_xform_depth != 0 && !has_binder_scope(as_stx(id)->scopes)) {
                         bind_top_macro(id, nth(fi, 2));
                     } else {
                         Scope *sc = binder_scope();
@@ -3338,10 +3351,12 @@ static val_t xt_call(int ac, val_t *av, void *ud) {
     val_t out = V_VOID;
     ExnHandler h;
     bool raised = false;
-    int depth = g_body_depth;   /* no compile's mark here: the form is top level */
+    int depth = g_body_depth, xform = g_xform_depth;   /* no compile's mark here: the form is top level */
     g_body_depth = 0;
+    g_xform_depth = -1;
     SCM_PROTECT(h, out = expand_expr(stx_make(f, top_set(), pair_src(f))), raised = true);
     g_body_depth = depth;
+    g_xform_depth = xform;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     return out;
