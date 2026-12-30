@@ -697,8 +697,17 @@ static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
     /* #557: what the environment holds under that name, a macro (an import
-     * of (scheme case-lambda), say) or a variable */
-    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return env_binding(id);
+     * of (scheme case-lambda), say) or a variable. Whether a definition
+     * hid the form is asked of the identifier's own environment, as
+     * env_binding looks there: a library's template that names its import
+     * of case-lambda was read with the program's (#1043). */
+    if (vis_fixnum(b)) {
+        const Scope *home = as_stx(id)->scopes->env;
+        bool hidden = home && home->env != V_FALSE && home != env_scope(target_env())
+                    ? compiler_form_hidden_in(home->env, id_sym(id))
+                    : compiler_form_hidden(id_sym(id));
+        if (hidden) return env_binding(id);
+    }
     return b;
 }
 
@@ -1021,6 +1030,17 @@ static val_t transformer_out(val_t id, val_t spec) {
     if (is_id(spec)) {
         val_t ab = macro_alias(spec);
         if (ab != V_FALSE && mb_of(ab)->m) return quoted(cptr_of(mb_of(ab), XCPTR_MACRO));
+        /* a procedural macro of another environment, a library's that its
+         * template names: its procedure, tagged with that environment. The
+         * name would be looked up here, where it means the program's own
+         * macro of that name, or nothing (#1044). A unit that quotes it is
+         * not cached (scc.c), and runs from source. */
+        const Scope *home = as_stx(spec)->scopes->env;
+        if (ab != V_FALSE && mb_of(ab)->proc != V_FALSE && home && home != env_scope(target_env())) {
+            MacroB *amb = mb_of(ab);
+            const Scope *mh = amb->def_set ? amb->def_set->env : NULL;
+            return quoted(tagged_proc(amb->proc, mh ? mh->env : GLOBAL_ENV, amb->direct));
+        }
     }
     return strip_transformer(spec);
 }
@@ -1074,7 +1094,20 @@ static val_t env_binding(val_t id) {
     const Scope *home = s->scopes->env;   /* the newest environment scope */
     if (!home) return sym;
     val_t *slot = env_lookup_slot(home->env, sym);
-    if (!slot) return sym;
+    if (!slot) {
+        /* Not bound there at all, in another environment than the one
+         * compiled in: a library's template, naming a top-level macro it
+         * defined in the program, (begin (define-syntax h ...) (define (f)
+         * (h)))  (#1050). A variable it names is the program's global of
+         * that name when the code runs; a macro is found the same way. A
+         * library's own body and an (environment ...) are compiled in
+         * their own environment, so they still see none of the program's
+         * macros (#1038, #782). */
+        val_t te = target_env();
+        if (home == env_scope(te)) return sym;
+        slot = env_lookup_slot(te, sym);
+        if (!slot) return sym;
+    }
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return sym;
     modules_note_macro_use(sym, slot);   /* a program's macro: see modules.c */
@@ -3153,8 +3186,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t id = nth(items, 1);
             const Scope *home = as_stx(id)->scopes->env;
             /* (a top-level one whose keyword another library's template
-             * wrote resolves there, not here: left to the compiler, as
-             * before) */
+             * wrote resolves there, not here: bind_top_macro bound it by
+             * its name, as below) */
             bool foreign = g_body_depth == 0 && home && home != env_scope(target_env());
             val_t mb = resolve(id);
             if (!foreign && !is_sr_raw(mb) && !vis_fixnum(mb))
@@ -3162,8 +3195,18 @@ static val_t expand_core(val_t v, int core, val_t items) {
         }
         if (g_body_depth > 0 || has_binder_scope(as_stx(nth(items, 1))->scopes))
             return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
-        return form(v, core, scm_cons(id_sym(nth(items, 1)),
-                                      scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
+        {
+            /* A top-level name is one name (bind_top_macro): a keyword a
+             * library's template wrote is looked up as the program's own
+             * name, where bind_top_macro put the macro. Looked up in the
+             * library's environment, it was not found, and the transformer
+             * went to the compiler as an expression ("unbound variable: _",
+             * #1050). */
+            val_t id = nth(items, 1);
+            const Scope *home = as_stx(id)->scopes->env;
+            if (home && home != env_scope(target_env())) id = top_id(id_sym(id), as_stx(id)->src);
+            return form(v, core, scm_cons(id_sym(id), scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
+        }
 
     case K_LET_SYNTAX: {
         /* (let-syntax ((name transformer) ...) body ...): the names are

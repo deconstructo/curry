@@ -508,6 +508,11 @@ bool compiler_form_hidden(val_t name) {
     return vis_symbol(name) && form_name_overridable(name) &&
            compiler_name_defined_in(g_compile_target_env, name);
 }
+/* The same, for a definition in env: an identifier a library's template
+ * wrote is the library's, whose imports and definitions decide (#1043). */
+bool compiler_form_hidden_in(val_t env, val_t name) {
+    return vis_symbol(name) && form_name_overridable(name) && compiler_name_defined_in(env, name);
+}
 void compiler_note_form_defined(val_t name) {
     compiler_note_defined_name(g_compile_target_env, name);
 }

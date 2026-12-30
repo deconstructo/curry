@@ -121,6 +121,7 @@ add_test(NAME full_continuations_handlers
 add_test(NAME macro_body_defines COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/macro_body_defines_tests.scm)
 add_test(NAME case_lambda_core COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/case_lambda_core_tests.scm)
 add_test(NAME akkadian_bindings COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/akkadian_bindings_tests.scm)
+add_test(NAME library_template COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/library_template_tests.scm)
 add_test(NAME akkadian_rename_onto_form COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/akkadian_rename_onto_form_tests.scm)
 add_test(NAME form_macro_override COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/form_macro_override_tests.scm)
 add_test(NAME keyword_shadowing COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/keyword_shadowing_tests.scm)
