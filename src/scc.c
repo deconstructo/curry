@@ -108,8 +108,11 @@
  * v22: CTAG_EXPAND, the new expander's data: syntax objects with their
  * scopes and the scopes' bindings, compiled patterns, templates and
  * macros, and the procedures syntax-case output calls (expand/persist.c,
- * expander piece 4). */
-#define SCC_FMT_VER     '\x16'   /* v8: persist Chunk.uses_local_macro (issue
+ * expander piece 4).
+ * v23: expander piece 5. Chunk.uses_local_macro is gone (no local macro
+ * reaches the compiler), and a parsed syntax-rules macro no longer writes
+ * its local output name. */
+#define SCC_FMT_VER     '\x17'   /* v8: persist Chunk.uses_local_macro (issue
                                     #114 -- a let-syntax/letrec-syntax-local
                                     macro use has no GLOBAL_ENV binding and
                                     isn't textually present in src_lambda, so
@@ -328,8 +331,7 @@ static CURRY_THREAD_LOCAL bool scc_saw_syntax;
  * (refused, #975), which running code makes and may compare with a cached
  * constant, a renamed local comes only from expanding this file, so nothing
  * outside the file can make it, and a fresh symbol per load cannot be told
- * apart. (Until piece 2b one can become a value: an old-expander macro that
- * quotes an operand naming a local. It is still made by this file alone.) V_FALSE outside a write or a load. */
+ * apart. V_FALSE outside a write or a load. */
 static CURRY_THREAD_LOCAL val_t    scc_renamed = V_FALSE;   /* gc-ok: also in the frame of the write or load that set it */
 /* A raise out of a write can leave it set; every use sets it first. */
 static CURRY_THREAD_LOCAL uint32_t scc_renamed_n;
@@ -635,9 +637,6 @@ static bool write_chunk(FILE *f, const Chunk *c) {
      * change doesn't otherwise touch); flagged here for whoever picks
      * that up. */
     if (!write_const(f, c->src_lambda)) return false;
-
-    /* uses_local_macro (v8+): see SCC_FMT_VER's comment. */
-    if (!wb(f, (uint8_t)c->uses_local_macro)) return false;
 
     /* target_env (v21): the default, the global environment, or one of the
      * file's environments by index. */
@@ -1002,11 +1001,6 @@ static bool read_chunk(SccIn *f, Chunk *c) {
 
     /* Source lambda form (v6+) */
     if (!read_const(f, &c->src_lambda)) return false;
-
-    /* uses_local_macro (v8+): see SCC_FMT_VER's comment. */
-    uint8_t local_macro;
-    if (!rb(f, &local_macro)) return false;
-    c->uses_local_macro = (bool)local_macro;
 
     /* target_env (v21) */
     uint32_t te;
@@ -1822,11 +1816,11 @@ static char *cache_path(const char *src_path) { return cache_path_kind(src_path,
 /* private_file: an automatic cache, readable and writable by its owner only.
  * It holds the source's constants and lambda forms, and whoever can write it
  * decides what runs. */
-/* The build ID a file records: the compiler's sources, and which expander
- * compiled it (CURRY_EXPANDER=old selects the old one), so neither loads the other's code. The
- * two share a file name, so switching expanders recompiles. */
+/* The build ID a file records: the compiler's sources. (The constant was
+ * mixed in while two expanders shared the file names; it is kept so that
+ * no cache from before piece 5's switch is read.) */
 static uint64_t scc_build_id(void) {
-    return (uint64_t)CURRY_SCC_BUILD_ID ^ (expand_enabled() ? 0x9e3779b97f4a7c15ull : 0);
+    return (uint64_t)CURRY_SCC_BUILD_ID ^ 0x9e3779b97f4a7c15ull;
 }
 
 /* The file is written beside scc_path under a temporary name and renamed

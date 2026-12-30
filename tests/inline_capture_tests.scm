@@ -84,12 +84,8 @@
 (define (h14) (define (f) (gg)) (let ((other 1)) (f)))
 (check "an unrelated local does not stop inlining"
        (contains? (disassemble h14) "; gg") #t)
-;; Under the new expander (the default) the shadowing local is a
-;; renamed (uninterned) symbol, so the inlined gg cannot be captured and
-;; inlining is safe: only the old expander must refuse it.
-(define new-expander? (not (equal? (get-environment-variable "CURRY_EXPANDER") "old")))
-(check "a shadowing local stops inlining"
-       (or new-expander? (not (contains? (disassemble h1) "; gg"))) #t)
+;; The shadowing local is a renamed (uninterned) symbol, so the inlined gg
+;; cannot be captured, and inlining is safe.
 (check "an unrelated local: value" (h14) 'global-proc)
 ;; 7. Review: a local macro at the call site named like a global procedure
 ;;    the body calls; a global macro in the body whose expansion uses a
@@ -106,8 +102,6 @@
 ;; A local named like a special form at the call site stops inlining.
 (define (h17) (define (f) (let ((a 1)) (gg))) (let ((let 0)) (f)))
 (check "local named like a special form at the call site" (h17) 'global-proc)
-(check "local named like a special form: not inlined"
-       (or new-expander? (not (contains? (disassemble h17) "; gg"))) #t)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

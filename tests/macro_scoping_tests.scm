@@ -316,16 +316,14 @@
 
 ;; 22. Hygiene of definitions in a body (decided 2026-12-27): a name the
 ;;     template itself writes in a define is seen only by the template's
-;;     code. The body's own hid is the global one. The old expander lets the
-;;     template's define capture it.
+;;     code. The body's own hid is the global one. (The old expander let the
+;;     template's define capture it.)
 (define hid 'global)
 (define-syntax def-hid (syntax-rules () ((_) (begin (define hid 'template) (set! hid-seen hid)))))
 (define hid-seen #f)
 (define (r22) (def-hid) (list hid hid-seen))
 (check "a name a template defines in a body is the template's own" (r22)
-       (if (not (equal? (get-environment-variable "CURRY_EXPANDER") "old"))
-           '(global template)
-           '(template template)))
+       '(global template))
 ;; #1017: (define-syntax g h), h a macro, makes g the same macro: at the
 ;; top level, in a body, in let-syntax, for syntax-rules and procedural
 ;; transformers. h's name evaluated as an expression is not its transformer

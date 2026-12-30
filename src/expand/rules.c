@@ -102,8 +102,12 @@ static val_t vec_items(val_t v) {
 
 bool ex_same_binding(val_t a, val_t b) {
     if (a == b) return true;
-    /* an old-expander macro: (define-syntax . name), made anew per binding */
-    return vis_pair(a) && vis_pair(b) && vcar(a) == vcar(b) && vcdr(a) == vcdr(b);
+    if (!vis_pair(a) || !vis_pair(b) || vcar(a) != vcar(b)) return false;
+    if (vcdr(a) == vcdr(b)) return true;
+    /* one macro: macro_binding makes a new (syntax-rules . #<cptr>) each
+     * time it is called for the same MacroB */
+    return vcar(a) == S_SYNTAX_RULES && vis_cptr(vcdr(a)) && vis_cptr(vcdr(b)) &&
+           as_cptr(vcdr(a))->ptr == as_cptr(vcdr(b))->ptr;
 }
 
 /* ---- Patterns ------------------------------------------------------------ */

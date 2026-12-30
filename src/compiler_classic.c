@@ -42,7 +42,6 @@
 #include "profiling.h"
 #include "reader.h"
 #include "record_type.h"
-#include "syntax_rules.h"
 #include "syntax_case.h"
 #include "expand/expand.h"
 #include "sx_algebra.h"
@@ -611,319 +610,55 @@ val_t compiler_deferred_raise(val_t exn_val) {
     return kw_cons(sym_intern_cstr("%raise"),   /* #526 */
                    scm_cons(kw_cons(S_QUOTE, scm_cons(exn_val, V_NIL)), V_NIL));
 }
-/* Names of the local variables visible where a macro is being defined: those
- * of this function and of every enclosing one (reachable from here as
- * upvalues). A macro template may refer to them, and sr_is_protected must
- * not take them for template-introduced binders (issue #361). */
-val_t visible_local_names(Compiler *c) {
-    val_t names = V_NIL;
-    for (Compiler *k = c; k; k = k->enclosing)
-        for (int i = 0; i < k->local_count; i++)
-            if (vis_symbol(k->locals[i].name))
-                names = scm_cons(k->locals[i].name, names);
-    return names;
-}
-
-/* `names` with the names of the local macros visible here added: those of
- * this function and of every enclosing one (let-syntax, letrec-syntax, a
- * body's define-syntax). A macro's template may refer to them, so they go
- * with the local variable names (sr_current_local_vars), which
- * sr_is_protected does not rename as references (#508). Not with
- * sr_current_local_macros: a name there is also never renamed as a binder
- * the template introduces, and a template's (let ((helper 5)) ...) must
- * still not capture the user's helper. */
-val_t with_visible_local_macros(Compiler *c, val_t names) {
-    for (Compiler *k = c; k; k = k->enclosing)
-        for (int i = 0; i < k->syntax_local_count; i++)
-            if (vis_symbol(k->syntax_locals[i].name))
-                names = scm_cons(k->syntax_locals[i].name, names);
-    return names;
-}
-
-/* (define-syntax name transformer-expr). At top level (scope_depth == 0)
- * this registers into GLOBAL_ENV immediately — eagerly, at compile time,
- * rather than ONLY deferring to a runtime tree-eval call — so a macro
- * defined and used within the very same compiled unit (e.g. the same
- * top-level begin block or script) is visible to its own later forms,
- * which the old tree-eval-punt behavior could not do (it only ever took
- * effect once the *next separately compiled* top-level form ran).
+/* (define-syntax name transformer) at the top level, as the expander gives
+ * it: a body's define-syntax and let-syntax leave nothing for the
+ * compiler, since the expander expands every use. The transformer is the
+ * parsed syntax-rules macro (a quoted XCPTR_MACRO), an expression the
+ * expander evaluated already (expand_take_transformer, through
+ * compile_time_eval), or a macro's name for an alias (transformer_value).
  *
- * The eager registration alone doesn't survive a .scc cache-hit replay,
- * though: on a cache hit the compiler never runs again, so if that were
- * the ONLY effect, the macro would silently vanish from GLOBAL_ENV on
- * every run except the one that originally produced the cache (e.g.
- * breaking `-i` dropping into a REPL after a cached script run). So this
- * ALSO emits runtime bytecode that re-registers the same macro when the
- * bytecode executes (fresh or replayed from cache) — deliberately NOT by
- * embedding the compile-time-evaluated `transformer` procedure value
- * directly as a constant: a syntax-rules transformer is a Primitive
- * closing over a C function pointer, which cannot be serialized into a
- * .scc file (confirmed by testing: doing so segfaults on the next
- * process's cache-hit load).
- *
- * Two cases, both wired through emitting (tree-eval '(define-syntax name
- * runtime-xfm-expr)) — i.e. always going through define-syntax's own
- * single Syntax-wrapping step (in the tree-walker's S_DEFINE_SYNTAX case),
- * never building or embedding a Syntax struct here directly. An earlier
- * version of this code called %rebuild-syntax-rules via a plain (define
- * ...) and wrapped its result in a second, redundant Syntax struct; since
- * %rebuild-syntax-rules is an ordinary, discoverable global primitive, a
- * user writing (define-syntax bogus (%rebuild-syntax-rules ...)) directly
- * produced a Syntax-wrapping-a-Syntax value nothing else expected,
- * corrupting VM state when used (found by review). Routing everything
- * through one (define-syntax ...) form, and having %rebuild-syntax-rules
- * return a bare transformer (the same shape (syntax-rules ...) itself
- * evaluates to — see sr_rebuild_syntax's doc comment), fixes that: direct
- * misuse now just produces an ordinary, correctly-single-wrapped macro (or
- * a normal Scheme error, if the literals/rules/ellipsis are malformed).
- *
- *   - transformer-expr produced an ordinary syntax-rules transformer (by
- *     far the common case): sr_transformer_data extracts its underlying
- *     literals/rules/ellipsis — always plain, serializable pattern/
- *     template data, never evaluated Scheme code — and runtime-xfm-expr
- *     becomes (%rebuild-syntax-rules 'literals 'rules 'ellipsis). This
- *     never re-runs transformer-expr itself, so a transformer-expr with
- *     side-effecting code around the (syntax-rules ...) form (e.g.
- *     `(begin (side-effect!) (syntax-rules ...))`) only actually executes
- *     once, at compile time.
- *   - Anything else (a procedural transformer): there's no way to
- *     decompose an arbitrary closure into serializable pure data, so
- *     runtime-xfm-expr is just the ORIGINAL transformer-expr, re-evaluated
- *     at runtime — exactly what the pre-existing tree-eval punt already
- *     did. This DOES mean transformer-expr's side effects (if any) run
- *     twice on a fresh run: once via compile_time_eval, once via the
- *     runtime tree-eval call. Accepted for this rare case: define-syntax
- *     is a one-shot, load-time form, never a hot path, and a procedural
- *     transformer genuinely cannot survive a .scc cache reload any other
- *     way.
- *
- * Inside a lambda/let-syntax body, the macro is scoped to this
- * compilation's syntax_locals instead of leaking into GLOBAL_ENV (fixing
- * the same local-scope leak that define-record-type had), and needs no
- * runtime reconstruction at all: an internal macro is fully consumed by
- * the compiler expanding its use sites within the same lambda body, which
- * are already baked into that body's bytecode by the time compilation
- * ends — nothing outside that (lexically-scoped, one-shot) compilation
- * could ever need it to exist again later. */
+ * The macro is defined now, in the environment the code is compiled for (a
+ * library's own when its body is compiled, #257), so a later form compiled
+ * in the same run sees it; and the code defines it again when it runs, so
+ * a run from the .scc cache has it too. That second definition evaluates
+ * the transformer expression again, except in the process that compiled
+ * the code (#987: a token recorded now), so its side effects run once. */
 COMPILE_NOINLINE static void compile_define_syntax(Compiler *c, val_t args, int line) {
+    /* Only a top-level define-syntax reaches here: the expander leaves
+     * nothing of a body's. It may still be inside a form the compiler
+     * makes a lambda of, (delay (begin (define-syntax m ...) (m))) say,
+     * so scope_depth is not 0: it is a top-level macro all the same, as
+     * the expander bound it. */
     require_min_args(args, 2, "define-syntax");
-    val_t name        = vcar(args);
-    val_t xfm_expr    = vcar(vcdr(args));
-    /* Make `name` itself visible to sr_is_protected (syntax_rules.c)
-     * while its OWN (syntax-rules ...) is being compiled, so a self-
-     * recursive locally-scoped macro's own name in its template doesn't
-     * get incorrectly renamed (it lives only in this Compiler's
-     * syntax_locals, never in any runtime env sr_current_env's def_env
-     * could see) -- harmless to also do this for a top-level
-     * (scope_depth == 0) define-syntax, where GLOBAL_ENV already covers
-     * it via add_syntax_local below being unreachable for that branch. */
-    val_t saved_locals = sr_get_current_local_macros();
-    val_t saved_vars   = sr_get_current_local_vars();
-    sr_set_current_local_macros(scm_cons(name, saved_locals));
-    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
-    /* A body-local macro the body prescan already built is used as it is,
-     * so the expansions the prescan made with it are the real compile's
-     * expansions too (#501). */
-    bool failed;
-    val_t transformer = take_prescan_syntax(c, args, &failed);
-    bool from_prescan = transformer != V_VOID;
-    if (failed) {
-        /* The prescan's evaluation raised: raise that, without evaluating
-         * the expression a second time (#509). */
-        sr_set_current_local_macros(saved_locals);
-        sr_set_current_local_vars(saved_vars);
-        scm_raise_val(transformer);
-    }
-    ExnHandler ds_h;
-    if (transformer == V_VOID) SCM_PROTECT(ds_h,
-        transformer = transformer_value(c, xfm_expr),
-        { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
-          scm_raise_val(ds_h.exn); });
-    sr_set_current_local_macros(saved_locals);
-    sr_set_current_local_vars(saved_vars);
+    val_t name     = vcar(args);
+    val_t xfm_expr = vcar(vcdr(args));
+    val_t transformer = transformer_value(c, xfm_expr);
 
-    if (c->scope_depth == 0) {
-        /* #557: a program's or library's own macro named like a form that a
-         * definition may take over (when, receive, case-lambda, ...) is
-         * that macro from here on, as a define of the name is a variable */
-        compiler_note_defined_name(c->chunk->target_env, name);
-        /* Issue #257: this immediate definition exists only so a LATER
-         * top-level form compiled in this same run (before this chunk's
-         * own bytecode ever executes) can already see `name` as a macro
-         * via classify_head's target_env-then-GLOBAL_ENV lookup order
-         * (above). It must therefore go into the SAME place classify_head
-         * will actually look -- this chunk's own target_env when set (a
-         * define-library body), GLOBAL_ENV otherwise -- exactly like
-         * OP_DEF_GLOBAL already does for ordinary `define` at this same
-         * scope depth. Previously this always hardcoded GLOBAL_ENV
-         * regardless of target_env, so a macro defined at the top level of
-         * a define-library's own (begin ...) clause was actually bound
-         * into GLOBAL_ENV, not the library's own environment -- silently
-         * bypassing the module system's export/import machinery entirely
-         * (any import filter, not just rename, involving that macro was a
-         * no-op, since env_lookup_slot on the library's OWN env never
-         * found it there; the macro still appeared to "work" under its
-         * original name purely because it had leaked directly into
-         * GLOBAL_ENV, visible everywhere with no import at all -- even an
-         * unexported, nominally-private macro). Same bug class
-         * compile_define_algebra's own header comment already documents
-         * fixing once before for that unrelated special form. */
-        val_t def_env = c->chunk->target_env != V_VOID ? c->chunk->target_env : GLOBAL_ENV;
-        Syntax *syn = CURRY_NEW(Syntax);
-        syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-        syn->transformer = transformer;
-        env_define(def_env, name, vptr(syn));
+    /* #557: a program's or library's own macro named like a form that a
+     * definition may take over (when, receive, case-lambda, ...) is that
+     * macro from here on, as a define of the name is a variable */
+    compiler_note_defined_name(c->chunk->target_env, name);
+    val_t def_env = c->chunk->target_env != V_VOID ? c->chunk->target_env : GLOBAL_ENV;
+    Syntax *syn = CURRY_NEW(Syntax);
+    syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
+    syn->transformer = transformer;
+    env_define(def_env, name, vptr(syn));
 
-        val_t literals, rules, ellipsis;
-        val_t runtime_xfm_expr;
-        val_t token = V_FALSE;
-        if (sr_transformer_data(transformer, &literals, &rules, &ellipsis)) {
-            /* Pass this chunk's own target_env (chunk.h) through as a 4th,
-             * quoted argument so the runtime-rebuilt transformer's def_env
-             * matches the compile-time one (sr_rebuild_syntax_env,
-             * syntax_rules.c) instead of always defaulting to GLOBAL_ENV --
-             * without this, a target_env-scoped macro's runtime transformer
-             * couldn't see its own library's local helpers as "protected"
-             * from hygienic renaming (see sr_is_protected). Embedding a
-             * live env value here is fine for this same-process run (quote
-             * just returns it verbatim, same as literals/rules/ellipsis
-             * above); it shares the same not-yet-.scc-safe gap as
-             * Chunk::target_env itself (both deferred together). */
-            val_t rebuild_args = scm_cons(kw_cons(S_QUOTE, scm_cons(literals, V_NIL)),
-                 scm_cons(kw_cons(S_QUOTE, scm_cons(rules, V_NIL)),
-                  scm_cons(kw_cons(S_QUOTE, scm_cons(ellipsis, V_NIL)), V_NIL)));
-            if (c->chunk->target_env != V_VOID)
-                rebuild_args = scm_append(rebuild_args,
-                    scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL));
-            runtime_xfm_expr = kw_cons(sym_intern_cstr("%rebuild-syntax-rules"), rebuild_args);
-        } else {
-            runtime_xfm_expr = xfm_expr;
-            /* #987: the run-time definition is skipped when this process
-             * compiled the code, which defined the macro already: the
-             * expression, side effects and all, runs once. The token is a
-             * fresh pair, recorded now; code read back from the .scc cache
-             * holds a new pair, which was never recorded, and so defines. */
-            token = scm_cons(name, V_NIL);
-            syntax_token_record(token);
-        }
-
-        /* Issue #257 (continued): this SECOND definition is the one that
-         * actually sticks once this chunk's bytecode runs (it executes after
-         * the immediate compile-time env_define above, and both write the
-         * same name), so it goes into the same environment: the chunk's
-         * target_env (a define-library body), or GLOBAL_ENV when it is
-         * unset (V_VOID, which also keeps the chunk serializable). */
-        /* #526: in a library (or another non-global frame) %define-syntax-in!,
-         * which a library with no imports reaches through the core fallback
-         * and which refuses GLOBAL_ENV; %define-syntax! is not on that list. */
-        bool in_global = c->chunk->target_env == V_VOID || c->chunk->target_env == GLOBAL_ENV;
-        val_t call = scm_cons(sym_intern_cstr(in_global ? "%define-syntax!" : "%define-syntax-in!"),
-                      scm_cons(kw_cons(S_QUOTE, scm_cons(name, V_NIL)),
-                       scm_cons(runtime_xfm_expr,
-                        scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
-        if (token != V_FALSE)   /* (if (%syntax-not-compiled-here? 'token) call) */
-            call = kw_cons(S_IF, scm_cons(scm_cons(sym_intern_cstr("%syntax-not-compiled-here?"),
-                                                   scm_cons(kw_cons(S_QUOTE, scm_cons(token, V_NIL)), V_NIL)),
-                                          scm_cons(call, V_NIL)));
-        compile_seq(c, scm_cons(call, V_NIL), false, line);
-    } else {
-        /* The prescan registered a macro it built already; registering it
-         * again would use two of the scope's MAX_SYNTAX_LOCALS entries. */
-        bool registered = false;
-        if (from_prescan)
-            for (int i = c->syntax_local_count - 1; i >= 0; i--)
-                if (c->syntax_locals[i].name == name &&
-                    c->syntax_locals[i].transformer == transformer) { registered = true; break; }
-        if (!registered) add_syntax_local(c, name, transformer);
-        emit(c, OP_VOID, line); /* define-syntax returns void */
-    }
-}
-
-/* (let-syntax ((name xfm-expr)...) body...)
- * (letrec-syntax ((name xfm-expr)...) body...)
- * Uses the SAME Compiler `c` (no nested lambda/closure, unlike let/letrec):
- * macros carry no runtime stack footprint, so there is no slot-layout
- * hazard to isolate — begin_scope/end_scope's local-macro trimming (see
- * end_scope) is all the isolation this needs, exactly as it already is for
- * a plain nested block. R7RS distinguishes let-syntax (transformer
- * expressions see only the OUTER scope) from letrec-syntax (transformer
- * expressions see each other too, for mutually-recursive macros); in
- * practice that distinction is moot here, since compile_time_eval compiles
- * each transformer expression as an independent parent-less unit that
- * cannot observe this Compiler's syntax_locals either way — a transformer
- * that itself needs to PROCEDURALLY INVOKE a sibling local macro during
- * its own construction is an exotic case this implementation doesn't
- * support, no differently for let-syntax vs. letrec-syntax.
- *
- * A narrower, much more common case IS supported, though: a sibling
- * macro's own NAME appearing in another sibling's (or its own) template,
- * for sr_is_protected's (syntax_rules.c) hygiene decision at LATER
- * macro-use time -- e.g. two mutually-recursive local macros, or one
- * self-recursive local macro. All these binding names are pushed onto
- * sr_current_local_macros (syntax_rules.c) up front, before any of
- * their transformer expressions are compiled, treating let-syntax and
- * letrec-syntax identically (matching this function's own existing
- * behavior elsewhere) — this is a static namelist for a rename
- * decision, not construction-time visibility, so it doesn't need the
- * unsupported procedural-invocation case above. */
-COMPILE_NOINLINE static void compile_let_syntax(Compiler *c, val_t args, bool tail, int line, bool rec) {
-    require_min_args(args, 1, "let-syntax");  /* shared with letrec-syntax */
-    val_t bindings = vcar(args);
-    val_t body     = vcdr(args);
-
-    /* Validates every (name transformer-expr) binding before either loop
-     * below destructures it -- see ir_lower_let's identical comment
-     * (issue #124, found incidentally while fixing the let/do family):
-     * (let-syntax ((m)) 1) previously SIGSEGV'd here on a binding with
-     * no transformer expression. */
-    for (val_t b = bindings; vis_pair(b); b = vcdr(b))
-        require_min_args(vcar(b), 2, "let-syntax");
-
-    begin_scope(c);
-
-    val_t saved_locals = sr_get_current_local_macros();
-    val_t names = saved_locals;
-    for (val_t b = bindings; vis_pair(b); b = vcdr(b))
-        names = scm_cons(vcar(vcar(b)), names);
-    sr_set_current_local_macros(names);
-    val_t saved_vars = sr_get_current_local_vars();
-    sr_set_current_local_vars(with_visible_local_macros(c, visible_local_names(c)));
-
-    /* letrec-syntax adds each macro before the next transformer is made,
-     * so an alias may name an earlier sibling. let-syntax makes them all
-     * first: an alias (z m) names the m outside, not a sibling m. */
-    val_t b = bindings;
-    val_t made = V_NIL;
-    ExnHandler ls_h;
-    SCM_PROTECT(ls_h, {
-        while (vis_pair(b)) {
-            val_t bind = vcar(b);
-            val_t name = vcar(bind);
-            val_t xfm  = transformer_value(c, vcar(vcdr(bind)));
-            if (rec) add_syntax_local(c, name, xfm);
-            else made = scm_cons(scm_cons(name, xfm), made);
-            b = vcdr(b);
-        }
-        for (made = scm_reverse(made); vis_pair(made); made = vcdr(made))
-            add_syntax_local(c, vcar(vcar(made)), vcdr(vcar(made)));
-    }, { sr_set_current_local_macros(saved_locals); sr_set_current_local_vars(saved_vars);
-         scm_raise_val(ls_h.exn); });
-    sr_set_current_local_macros(saved_locals);
-    sr_set_current_local_vars(saved_vars);
-
-    /* The body is a real body (R7RS), so its defines get slots (#500):
-     * here, if they fit (body_locals_bound; c->local_count counts pending
-     * argument slots too), else in a frame of its own, as a procedure of
-     * no arguments called at once. Its definitions are local to it, so
-     * both mean the same. */
-    if (c->local_count + body_locals_bound(c, body) < MAX_LOCALS) {
-        lambda_prescan(c, body, line);
-        compile_seq(c, body, tail, line);
-    } else {
-        compile_lambda(c, V_NIL, body, NULL, line);
-        emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
-    }
-    end_scope(c, line);
+    val_t token = scm_cons(name, V_NIL);
+    syntax_token_record(token);
+    /* #526: in a library (or another non-global frame) %define-syntax-in!,
+     * which a library with no imports reaches through the core fallback
+     * and which refuses GLOBAL_ENV; %define-syntax! is not on that list. */
+    bool in_global = c->chunk->target_env == V_VOID || c->chunk->target_env == GLOBAL_ENV;
+    val_t call = scm_cons(sym_intern_cstr(in_global ? "%define-syntax!" : "%define-syntax-in!"),
+                  scm_cons(kw_cons(S_QUOTE, scm_cons(name, V_NIL)),
+                   scm_cons(xfm_expr,
+                    scm_cons(kw_cons(S_QUOTE, scm_cons(c->chunk->target_env, V_NIL)), V_NIL))));
+    /* (if (%syntax-not-compiled-here? 'token) call) */
+    call = kw_cons(S_IF, scm_cons(scm_cons(sym_intern_cstr("%syntax-not-compiled-here?"),
+                                           scm_cons(kw_cons(S_QUOTE, scm_cons(token, V_NIL)), V_NIL)),
+                                  scm_cons(call, V_NIL)));
+    compile_seq(c, scm_cons(call, V_NIL), false, line);
 }
 
 COMPILE_NOINLINE static void compile_set(Compiler *c, val_t args, int line) {
@@ -1002,13 +737,13 @@ COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int 
 }
 
 /* Conservative textual scan: does `expr` (or anything nested inside it,
- * except inside a (quote ...) subform) contain (set! name ...) anywhere,
- * OR any macro use at all (local syntax-local, or a global/target_env
- * T_SYNTAX binding)? Deliberately ignores lexical shadowing for the
- * set!-target check -- a false positive there (an inner binding that
- * happens to share `name` but isn't really the same variable) only costs
- * a missed optimization. The macro-use check is a SEPARATE, unconditional
- * bail-out (found by code review, confirmed via repro): a plain textual
+ * except inside a (quote ...) subform) contain (set! name ...) anywhere?
+ * Deliberately ignores lexical shadowing -- a false positive (an inner
+ * binding that happens to share `name` but isn't really the same
+ * variable) only costs a missed optimization. The expander has expanded
+ * every macro use before the compiler sees the body, so a set! a macro
+ * produced is written out here. (Before it, a macro use was a separate,
+ * unconditional bail-out: a plain textual
  * scan of the RAW body can only ever see set! forms written literally in
  * source -- it is blind to a macro that itself EXPANDS to (set! name
  * ...), since expansion happens later, during compile(). A named-let
@@ -1027,10 +762,7 @@ COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int 
  * tradeoff is deliberate: only a hard NO is guaranteed to never regress
  * to a wrong answer as new macros get written.
  *
- * Mirrors sr_collect_free_symbols's own "don't descend into quote"
- * pattern (syntax_rules.c), and compile()'s own is-macro check (checked
- * local-syntax first, then target_env, then GLOBAL_ENV) for the macro
- * detection. lang_translate on the head catches an Akkadian-spelled
+ * It does not descend into quote. lang_translate on the head catches an Akkadian-spelled
  * set! too, matching how compile()'s own dispatch translates every head
  * before comparing against S_SET. */
 static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
@@ -1041,10 +773,6 @@ static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
     if (head == S_QUOTE) return false;
     if (head == S_SET && vis_pair(vcdr(expr)) && vcar(vcdr(expr)) == name)
         return true;
-    if (vis_symbol(raw_head)) {
-        val_t transformer;
-        if (resolve_macro(c, raw_head, &transformer)) return true;  /* unconditional bail-out, see comment above */
-    }
     for (val_t p = expr; vis_pair(p); p = vcdr(p))
         if (expr_mentions_set_target(c, vcar(p), name)) return true;
     return false;
@@ -2583,17 +2311,14 @@ COMPILE_NOINLINE static void compile_call(Compiler *c, val_t head, val_t args, b
  * IR_VAR_REF postmortems (see ir.h) warn about. `SpecialForm` itself is
  * declared in compiler_internal.h, shared with ir_lower.c's dispatch. */
 
-/* Classification only -- never executes a handler, never mutates `c`
- * except via the macro-lookup path's own resolve_macro/env_lookup
- * calls, which are read-only queries (unlike resolve_local/
- * resolve_upvalue, they register nothing). Sets *transformer_out only
- * when returning SF_MACRO. Conditions and their order are copied
+/* Classification only -- never executes a handler, never mutates `c`.
+ * Conditions and their order are copied
  * verbatim from compile()'s own dispatch chain below -- keep the two in
  * sync by construction: compile() switches on this function's result
  * rather than re-testing `head` itself. */
-SpecialForm classify_head(Compiler *c, val_t head, val_t args,
-                           bool shadowed, val_t *transformer_out) {
-    if (shadowed) goto not_a_keyword;   /* #557: a local binding of that name */
+SpecialForm classify_head(Compiler *c, val_t head, val_t args, bool shadowed) {
+    (void)c;
+    if (shadowed) return SF_NONE;   /* #557: a local binding of that name */
     if (head == S_QUOTE) return SF_QUOTE;
     if (head == S_QUASIQUOTE) return SF_QUASIQUOTE;
     if (head == S_IF) return SF_IF;
@@ -2637,7 +2362,6 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_CASE_LAMBDA) return SF_CASE_LAMBDA;
     if (head == S_DEFINE_RECORD_TYPE) return SF_DEFINE_RECORD_TYPE;
     if (head == S_DEFINE_SYNTAX) return SF_DEFINE_SYNTAX;
-    if (head == S_LET_SYNTAX || head == S_LETREC_SYNTAX) return SF_LET_SYNTAX;
     if (head == S_SYMBOLIC) return SF_SYMBOLIC;
     if (head == S_WITH_ASSUMPTIONS) return SF_WITH_ASSUMPTIONS;
     if (head == S_DEFINE_RULE) return SF_DEFINE_RULE;
@@ -2645,21 +2369,6 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args,
     if (head == S_DEFINE_ALGEBRA) return SF_DEFINE_ALGEBRA;
     if (head == S_IMPORT || head == S_DEFINE_LIBRARY || head == S_LIBRARY)
         return SF_MODULE_FORM;
-not_a_keyword:
-    if (vis_symbol(head)) {
-        val_t transformer;
-        /* A match here means Chunk::uses_local_macro (chunk.h) is now set
-         * on every chunk from c up to the one whose syntax_locals table
-         * owns the macro -- resolve_macro (compiler.c) does the
-         * marking itself, since the LLVM JIT tier inlines nested lambdas
-         * into their enclosing closure's native code and every one of
-         * those enclosing chunks needs the flag, not just c->chunk. See
-         * maybe_jit_bcc (runtime.c) for why -- closes issue #114. */
-        if (resolve_macro(c, head, &transformer)) {
-            *transformer_out = transformer;
-            return SF_MACRO;
-        }
-    }
     return SF_NONE;
 }
 
@@ -2742,13 +2451,11 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
     val_t args = vcdr(expr);
 
-    val_t transformer = V_FALSE;
-    SpecialForm sf = classify_head(c, head, args, shadowed, &transformer);
+    SpecialForm sf = classify_head(c, head, args, shadowed);
     /* A special form's operands are a proper list: (when . 1) or
      * (let ((x 1)) . 2) is a syntax error, raised here like the tree-walker
-     * did, not skipped over. A macro use may have a dotted tail by its own
-     * pattern, so SF_MACRO is left alone. */
-    if (sf != SF_NONE && sf != SF_MACRO && scm_list_length(args) < 0)
+     * did, not skipped over. */
+    if (sf != SF_NONE && scm_list_length(args) < 0)
         scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)",
                   vis_symbol(head) ? sym_cstr(head) : "special form");
     switch (sf) {
@@ -3018,8 +2725,8 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
 
     /* (case-lambda (formals body ...) ...): the lambda that picks a clause
-     * by the number of arguments, as the new expander lowers it
-     * (derived.c), from the form as written (the old expander's). */
+     * by the number of arguments, as the expander lowers it (derived.c),
+     * for a form the expander passed through as written. */
     case SF_CASE_LAMBDA: {
         val_t low = dv_lower(S_CASE_LAMBDA, args, (uint32_t)line);
         if (low == V_FALSE)
@@ -3034,10 +2741,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     case SF_DEFINE_SYNTAX:
         compile_define_syntax(c, args, line);
-        return;
-
-    case SF_LET_SYNTAX:
-        compile_let_syntax(c, args, tail, line, head == S_LETREC_SYNTAX);
         return;
 
     case SF_SYMBOLIC:
@@ -3060,15 +2763,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         compile_define_algebra(c, args, tail, line);
         return;
 
-    /* Note: syntax-rules itself is deliberately NOT special-cased here.
-     * syntax_rules_register() binds the symbol `syntax-rules` to a T_SYNTAX
-     * in GLOBAL_ENV whose transformer (sr_compile_fn) takes the raw
-     * (syntax-rules literals rule...) form and returns a self-evaluating
-     * T_PRIMITIVE transformer — so a (syntax-rules ...) expression, e.g. as
-     * define-syntax's transformer-expr, already gets handled by the
-     * ordinary "macro expansion" case below like any other macro use,
-     * with no eval()/tree-eval dependency at all. */
-
     /* Forms the compiler delegates to the tree-walker at runtime:
        import, define-library, library.
        Emitted as OP_MODULE_FORM, not a (tree-eval '<form>) call --
@@ -3082,57 +2776,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
     case SF_MODULE_FORM: {
         int ci = chunk_add_const(c->chunk, expr);
         emit_constop(c, OP_MODULE_FORM, ci, line);
-        return;
-    }
-
-    /* Macro expansion: head is a symbol bound to a macro (classify_head
-       already resolved which one -- local macro via c->syntax_locals,
-       this chunk's own target_env, or GLOBAL_ENV, in that shadowing
-       order, with `transformer` set accordingly); expand and recompile.
-       Expansion errors are deferred to runtime via (raise ...) so that
-       guard forms inside lambdas can catch zero-clause or no-match errors. */
-    case SF_MACRO: {
-        /* The body prescan already expanded this use: compile that
-         * expansion, so the names it defines are the ones that got
-         * slots (#501). */
-        val_t pre = take_prescan_expansion(c, expr, transformer);
-        if (pre != V_VOID) { compile(c, pre, tail, line); return; }
-        ExnHandler h;
-        val_t expanded = V_FALSE;
-        val_t exn_val  = V_FALSE;
-        uint64_t _expand_t0 = curry_timings_enabled ? profiling_now_ns() : 0;
-        /* sr_current_env (syntax_rules.c) is how sr_compile_fn learns
-         * a (syntax-rules ...) expression's defining environment, to
-         * capture as the resulting transformer's def_env -- eval.c's
-         * tree-walker save/set/restores this around every macro
-         * apply() (see its own comment at the analogous site), but
-         * this compiler.c macro-expansion call had no equivalent,
-         * leaving sr_current_env at its V_FALSE default (mapped to
-         * GLOBAL_ENV by sr_compile_fn) for every macro compiled here
-         * -- including a library's own (define-syntax ... (syntax-
-         * rules ...)) compiled against its target_env (chunk.h). That
-         * made sr_is_protected's def_env check miss any library-local
-         * helper procedure/macro a template referenced (only visible
-         * via target_env, never GLOBAL_ENV), incorrectly renaming it
-         * to a fresh gensym and breaking self-recursive macros that
-         * call a sibling from their own library body (found via
-         * (curry schematic extract)'s %match-case calling %match).
-         * Save/restore, not a bare set, so a nested macro expansion
-         * triggered from within this apply() doesn't leak this env
-         * into an unrelated later expansion. */
-        val_t saved_sr_env = sr_get_current_env();
-        sr_set_current_env(c->chunk->target_env != V_VOID ? c->chunk->target_env : GLOBAL_ENV);
-        SCM_PROTECT(h,
-            expanded = sc_apply_transformer(transformer, expr),
-            exn_val  = h.exn);
-        sr_set_current_env(saved_sr_env);
-        if (curry_timings_enabled)
-            curry_timing_expand_ns += profiling_now_ns() - _expand_t0;
-        if (exn_val != V_FALSE) {
-            compile(c, compiler_deferred_raise(exn_val), tail, line);
-        } else {
-            compile(c, expanded, tail, line);
-        }
         return;
     }
 

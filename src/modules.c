@@ -674,17 +674,15 @@ static EnvFrame *core_frame = NULL;
 static const char *desugar_names[] = {
     "%memv", "%cons", "%list", "%append", "%list->vector", "%unsyntax-splicing-list", "%sym-expr", "%sym-expr-list", "%sym-var",
     "%parameterize", "%with-assumptions",
-    "%define-syntax-in!", "%rebuild-syntax-rules",   /* not %define-syntax!: it writes GLOBAL_ENV */
+    "%define-syntax-in!",   /* not %define-syntax!: it writes GLOBAL_ENV */
     "%syntax-not-compiled-here?",   /* #987: compile_define_syntax */
     "%case-lambda-pick",            /* expand/derived.c: case-lambda */
     "%expander-transformer",   /* expand.c: a procedural macro's definition */
     "%delay-promise", "%delay-force-promise", "%raise",
-    "%sc\x01" "env",   /* syntax_case.c's SC_ENV, read by every syntax-case expansion */
     "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",
     "%rtd-set-accessor!", "%rtd-set-mutator!",
     "%record-ctor", "%record-ctor-apply", "%record-pred?", "%record-ref", "%record-set!",   /* record_type.c */
     "%define-algebra!", "%define-rule!", "%raise-deferred-error",
-    "%sc-match", "%sc-extend", "%sc-instantiate", "%sc-no-match", "%sc-cons", "%sc-list",
     NULL
 };
 #define DESUGAR_NAMES_MAX (sizeof(desugar_names) / sizeof(desugar_names[0]))

@@ -282,7 +282,7 @@ static bool write_x(FILE *f, val_t v) {
             val_t name, spec = sr_macro_spec(mb->m, &name);
             return scc_io_u8(f, X_MACRO) && scc_io_u8(f, mb->direct ? 1 : 0)
                 && scc_io_const(f, mb->name) && w_set(f, mb->def_set)
-                && scc_io_const(f, spec) && scc_io_const(f, name) && scc_io_const(f, mb->outname);
+                && scc_io_const(f, spec) && scc_io_const(f, name);
         }
         case XCPTR_DIRECT:
             return scc_io_u8(f, X_DIRECT) && scc_io_const(f, ((const MacroB *)c->ptr)->name);
@@ -511,13 +511,12 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
     }
     case X_MACRO: {
         uint8_t direct;
-        val_t name = V_FALSE, spec = V_FALSE, sname = V_FALSE, outname = V_FALSE;
+        val_t name = V_FALSE, spec = V_FALSE, sname = V_FALSE;
         ScopeSet *def_set;
         if (!scc_in_u8(f, &direct) || direct > 1) return false;
         if (!scc_in_const(f, &name) || !vis_symbol(name) || !r_set(f, &def_set)) return false;
         if (!scc_in_const(f, &spec) || !vis_stx(spec)) return false;
         if (!scc_in_const(f, &sname)) return false;
-        if (!scc_in_const(f, &outname) || (outname != V_FALSE && !is_renamed(outname))) return false;
         SrMacro *volatile m = NULL;
         ExnHandler h;
         SCM_PROTECT(h, m = sr_parse(spec, sname), m = NULL);
@@ -525,7 +524,6 @@ static bool read_x(SccIn *f, val_t *out, uint8_t *kind) {
         MacroB *mb = ex_new_macro(name, def_set);
         mb->m = m;
         mb->direct = direct != 0;
-        mb->outname = outname;
         gc_wb_slot(out, ex_cptr(mb, XCPTR_MACRO));
         return true;
     }

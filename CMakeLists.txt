@@ -180,7 +180,6 @@ set(CORE_SOURCES
   src/multivec.c
   src/matrix.c
   src/spinor.c
-  src/syntax_rules.c
   src/syntax_case.c
   src/profiling.c
   src/sampler.c

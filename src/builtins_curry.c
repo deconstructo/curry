@@ -34,7 +34,6 @@
 #include "version_info.h"
 #include "runtime_init.h"
 #include "debug.h"
-#include "syntax_rules.h"
 #include "syntax_case.h"
 #include "reader.h"
 #include "set.h"
@@ -1437,8 +1436,8 @@ static val_t prim_ifourier(int ac, val_t *av, void *ud)
 
 /* (%unsyntax-splicing-list v): v, if it is a list as #,@ splices it (a list
  * whose spine may be wrapped in syntax objects at any pair); else an error
- * that names #,@ (#1021). The old expander dropped such a value, and the
- * new one raised "with-syntax: a pattern does not match its value". */
+ * that names #,@ (#1021), not "with-syntax: a pattern does not match its
+ * value". */
 static val_t qs_next(val_t v) {
     while (vis_stx(v)) v = as_stx(v)->datum;
     return vis_pair(v) ? vcdr(v) : V_VOID;
@@ -2085,14 +2084,9 @@ static val_t prim_macro_p(int ac, val_t *av, void *ud) {
  * directly by main.c's `,expand` REPL command. */
 val_t macroexpand_1(val_t expr) {
     if (!vis_pair(expr) || !vis_symbol(vcar(expr))) return expr;
-    if (expand_enabled()) {   /* the new expander's own step (2f) */
-        bool expanded;
-        val_t r = expand_macroexpand_1(expr, &expanded);
-        if (expanded) return r;
-    }
-    val_t xfm;
-    if (!lookup_global_syntax(vcar(expr), &xfm)) return expr;
-    return sc_apply_transformer(xfm, expr);
+    bool expanded;   /* the expander's own step (2f) */
+    val_t r = expand_macroexpand_1(expr, &expanded);
+    return expanded ? r : expr;
 }
 
 static val_t prim_macroexpand_1(int ac, val_t *av, void *ud) {
@@ -2172,7 +2166,7 @@ val_t type_of_val(val_t v) {
         [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
         [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
         [T_TYPEDVEC] = "typed-vector",
-        [T_SYNTAX_OBJ] = "syntax-object", [T_STX] = "syntax-object",
+        [T_STX] = "syntax-object",
     };
     uint32_t t = vtype(v);
     const char *nm = (t < sizeof(names)/sizeof(names[0]) && names[t]) ? names[t] : "unknown";
@@ -3634,23 +3628,6 @@ void builtins_curry_register(val_t env) {
     DEF("interval-midpoint",    prim_interval_mid,     1, 1);
     DEF("interval-width",       prim_interval_width,   1, 1);
     DEF("interval-contains?",   prim_interval_contains, 2, 2);
-
-    /* Install `(with-precision N body ...)` as syntax-rules sugar. The
-     * transformer is built straight from the rules (a fixed literal), without
-     * evaluating anything: the VM does not exist yet while builtins are
-     * registered. */
-    {
-        val_t rules = scm_read_cstr(
-            /* each rule is (pattern . template) */
-            "(((_ bits body ...)"
-            "  call-with-precision bits (lambda () body ...)))");
-        if (!vis_eof(rules)) {
-            Syntax *syn = CURRY_NEW(Syntax);
-            syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-            GC_WB(syn, transformer, sr_rebuild_syntax_env(V_NIL, rules, sr_default_ellipsis(), V_VOID));
-            env_define(env, sym_intern_cstr("with-precision"), vptr(syn));
-        }
-    }
 
     /* Inexact transcendental constants ((exact? pi) => #f) */
     {

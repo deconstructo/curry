@@ -418,8 +418,6 @@ void vm_init(void) {
     vm->frame_count = 0;
     vm->cap_low = 0; vm->last_cap = NULL;
     vm->handler_count = 0;
-    vm->sr_local_macros = V_NIL;   /* #600 */
-    vm->sr_local_vars   = V_NIL;
     vm->param_bindings  = V_NIL;   /* #504 */
     gc_with_alloc_lock(vm_list_add, vm);
     sampler_register_vm(vm);

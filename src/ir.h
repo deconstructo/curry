@@ -175,7 +175,9 @@ struct IRNode {
          * Consequence: ir_optimize can no longer reach INSIDE a `begin`
          * the way it once could (there's no pre-lowered IRNode tree to
          * walk until ir_emit builds one, item by item) -- the same
-         * accepted tradeoff IR_LAMBDA's own body already has. */
+         * accepted tradeoff IR_LAMBDA's own body already has.
+         * (Since expander piece 5 the compiler has no local macros, so
+         * the order no longer matters for them; the interleaving stays.) */
         struct { val_t body; } seq;  /* IR_SEQ */
         /* Deliberately just the raw symbol, same reasoning as
          * IR_VAR_REF's own `name` field above: emit_store (the store-
@@ -241,7 +243,8 @@ struct IRNode {
          * same body to see via classify_head's macro lookup -- if the
          * whole body were pre-lowered in one pass against some
          * proxy/placeholder Compiler, a later form using an earlier
-         * form's local macro would classify wrong (misread as an
+         * form's local macro would classify wrong (before expander piece
+         * 5, which took local macros out of the compiler) (misread as an
          * ordinary call instead of expanding it), since the proxy would
          * never see that registration in the right order. ir_emit's
          * IR_LAMBDA case creates the real child Compiler, runs the same

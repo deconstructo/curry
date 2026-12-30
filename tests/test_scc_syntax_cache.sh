@@ -6,8 +6,8 @@
 #
 # Under the new expander, a program or library that uses syntax-case keeps
 # syntax objects, their scopes and the scopes' bindings, compiled patterns
-# and templates in its compiled code (src/expand/persist.c). Checks, under
-# whichever expander CURRY_EXPANDER picks, that runs from the caches give
+# and templates in its compiled code (src/expand/persist.c). Checks that
+# runs from the caches give
 # what a run from source gives:
 #   - hygiene (a template's tmp beside the user's tmp), a recursive macro,
 #     a fender, a literal (matched by binding: a local => does not match),
@@ -183,9 +183,7 @@ want2="$(fresh "$P2")"
 expect "define-getter in a program: from source" "$want2" "(7 7)"
 expect "define-getter in a program: first run"   "$(run "$CURRY" "$P2")" "$want2"
 expect "define-getter in a program: second run"  "$(run "$CURRY" "$P2")" "$want2"
-if [ "${CURRY_EXPANDER:-}" != old ]; then
-    expect "define-getter in a program: not cached" "$(timing "$P2")" "MISS 1 0"
-fi
+expect "define-getter in a program: not cached" "$(timing "$P2")" "MISS 1 0"
 
 # a damaged cache: refused, or run; never a crash
 if command -v python3 >/dev/null 2>&1; then
@@ -212,7 +210,7 @@ EOF
     done
 fi
 
-if [ "${CURRY_EXPANDER:-}" != old ] && command -v python3 >/dev/null 2>&1; then
+if command -v python3 >/dev/null 2>&1; then
     F="$dir/forge"; mkdir -p "$F"
     printf "%s\n" "(define (f x) (syntax-case x () ((a b zqz) (syntax b))))" \
         "(display (f '(1 2 3)))" > "$F/p.scm"

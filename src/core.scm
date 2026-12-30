@@ -233,3 +233,9 @@
       (%wind-pop w)
       (after)
       v)))
+
+;; ---- with-precision ----
+;; (with-precision bits body ...): body run with MPFR precision bits.
+(define-syntax with-precision
+  (syntax-rules ()
+    ((_ bits body ...) (call-with-precision bits (lambda () body ...)))))

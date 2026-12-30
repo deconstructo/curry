@@ -28,8 +28,7 @@ typedef struct Compiler Compiler;
 
 /* Compile a single top-level expression; returns a Closure (val_t). */
 val_t compiler_compile(val_t expr);
-val_t compiler_compile_unexpanded(val_t expr);   /* without the new expander */
-bool  compiler_global_macro_p(val_t name);       /* an old-expander macro (expand.c) */
+val_t compiler_compile_unexpanded(val_t expr);   /* already expanded */
 /* The form that raises exn, a failed macro expansion, at run time. */
 val_t compiler_deferred_raise(val_t exn);
 bool  compiler_name_is_value(val_t name);       /* expand.c, rules.c */

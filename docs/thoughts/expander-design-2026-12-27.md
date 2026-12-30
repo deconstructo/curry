@@ -299,7 +299,7 @@ The second row is the one real break: intentional capture across a library bound
    - `desugar_names`;
    - the "export every helper" rule in CLAUDE.md and `writing-a-module.md`.
 
-   Done as three PRs, each merged before the next (decided 2026-12-29): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
+   Done as three PRs, each merged before the next (decided 2026-12-29; a fourth added 2026-12-30, below): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
 
    PR 1, what changed under the new expander:
    - Every macro use is expanded by the expander; the compiler expands none itself (`resolve_macro` finds nothing). A name the expander leaves alone is a variable: a macro defined later in the same top-level `begin` (#862), and a program's macro in a library or an `(environment ...)` that does not import it (#782, #1038).
@@ -309,6 +309,18 @@ The second row is the one real break: intentional capture across a library bound
    - One quasiquote walk reads a template as `expand_qq` does (#1025).
 
    PR 2 makes the new expander the default. Measured for it (macOS, Release with LLVM and FFI, `tools/bench-compare pre-2.0 . --gate --rounds 7`, the base running the old expander): the gate passed, 1 of 114 flagged and that one faster (`apply-many`, −6.6%); `alias-akkadian` 33.8 ms against `alias-english` 33.3 ms (pre-2.0: 33.7 and 33.4); start-up 20.3 ms against 19.8 ms; `curry -c tests/r7rs_tests.scm` 35.7 ms against 33.8 ms, whole process, within the noise of the rounds; expansion and compile of that file in-process about 7.9 ms, under the 11 ms limit. Three benchmarks that moved by more than 10% without being flagged (`hash-fixnum`, `bignum-factorial`, `bignum-fib`) were within ±4% at 15 rounds.
+
+   PR 3 deletes the old expander:
+   - `src/syntax_rules.c` (the renaming, the old `syntax-rules` and `%rebuild-syntax-rules`), and in `src/syntax_case.c` the marks, the `%sc-*` primitives, the old `syntax-case`/`syntax`/`quasisyntax`/`with-syntax` macros and the old syntax-object type (`T_SYNTAX_OBJ`, whose number stays free). `syntax_case.c` keeps the procedures on syntax objects.
+   - The switch (`CURRY_EXPANDER`), the compiler's macro tables (`resolve_macro`, the syntax locals, the prescan's expansions, `uses_local_macro`, so `.scc` is v23), its `let-syntax` and local `define-syntax`; the compiler gets only top-level `define-syntax`, with the transformer the expander made.
+   - The expander's own path for old-expander macros (`(define-syntax . name)` bindings, `compiler_global_macro_p`).
+   - `with-precision` is a `syntax-rules` macro in `src/core.scm`; `macroexpand-1` asks the expander only.
+   - The CLAUDE.md and `writing-a-module.md` rule now covers variables only: an exported macro reaches the library's unexported macros, not yet its variables (3.7, L2).
+
+   Not in PR 3, because each is new work, not deletion. They are a fourth PR (decided 2026-12-30):
+   - The derived-form cases in `classify_head`: the compiler still raises the errors for a malformed `cond`, `case`, `do` and the rest, which `derived.c` passes to it (38 places), and still compiles them inside forms the expander passes through as written (`define-rule`, `define-ruleset`).
+   - `lang_translate` in the compiler, for the same forms passed through as written.
+   - `desugar_names`: the expander's output calls those `%`-procedures by name, in libraries that imported nothing.
 
 Exit, as phase 2 item 1 of the rebuild note:
 - all tests pass on macOS and Linux, Debug and Release;

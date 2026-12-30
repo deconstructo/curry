@@ -528,7 +528,9 @@
 ;;; classify_head now marks Chunk::uses_local_macro whenever compiling a
 ;;; chunk resolves a name via resolve_syntax_local, and maybe_jit_bcc
 ;;; refuses JIT promotion for such a chunk, the same way it already does
-;;; for target_env.
+;;; for target_env. Since expander piece 5 the expander expands every use
+;;; of a local macro, so the compiler (and the JIT) never sees one; the
+;;; case stays as a check of the result.
 (define jit-ls-user
   (let-syntax ((m (syntax-rules () ((_ x) (+ x 1)))))
     (lambda (n) (m n))))
