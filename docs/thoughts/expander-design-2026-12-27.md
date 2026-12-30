@@ -295,8 +295,8 @@ The second row is the one real break: intentional capture across a library bound
 5. **The switch:** the new expander becomes the only one. Deleted:
    - the renaming in `syntax_rules.c` and the marks in `syntax_case.c`;
    - the compiler's macro tables (`resolve_macro`, `syntax_locals`, `local_vars`, `local_macros`, `uses_local_macro`);
-   - the derived-form cases and `lang_translate` in `classify_head`;
-   - `desugar_names`;
+   - the derived-form cases and `lang_translate` in `classify_head` (PR 4);
+   - `desugar_names` (kept until step 1 of the rebuild, decided 2026-12-30);
    - the "export every helper" rule in CLAUDE.md and `writing-a-module.md`.
 
    Done as three PRs, each merged before the next (decided 2026-12-29; a fourth added 2026-12-30, below): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
@@ -317,10 +317,14 @@ The second row is the one real break: intentional capture across a library bound
    - `with-precision` is a `syntax-rules` macro in `src/core.scm`; `macroexpand-1` asks the expander only.
    - The CLAUDE.md and `writing-a-module.md` rule now covers variables only: an exported macro reaches the library's unexported macros, not yet its variables (3.7, L2).
 
-   Not in PR 3, because each is new work, not deletion. They are a fourth PR (decided 2026-12-30):
-   - The derived-form cases in `classify_head`: the compiler still raises the errors for a malformed `cond`, `case`, `do` and the rest, which `derived.c` passes to it (38 places), and still compiles them inside forms the expander passes through as written (`define-rule`, `define-ruleset`).
-   - `lang_translate` in the compiler, for the same forms passed through as written.
-   - `desugar_names`: the expander's output calls those `%`-procedures by name, in libraries that imported nothing.
+   Not in PR 3, because each is new work, not deletion. They are a fourth PR (decided 2026-12-30).
+
+   PR 4 takes the derived forms and `lang_translate` out of the compiler:
+   - The expander raises the errors for a malformed derived form (`dv_malformed`, `derived.c`), with the messages the compiler gave. Where the compiler failed only by accident (`unbound variable: =>`), there is a message of its own. A binding whose variable is not an identifier, `(let ((1 2)) 3)`, is now an error; a form with no body is still void. A core form written as a dotted list is raised by the expander too.
+   - The compiler's cases for `cond`, `case`, `let*`, `let-values`, `let*-values`, `receive`, `case-lambda`, `do`, `when`, `unless`, `delay`, `delay-force`, `parameterize`, `guard` and `with-assumptions` are deleted, and the IR's (`ir_lower_let_star`, the closedness walk's branches). The guard internals (`%guard-with-exception-handler` and the others) stay: the expander's `guard` is built of them.
+   - The compiler no longer translates a name. Each pass-through of a core form in the expander writes the English head. `call/cc` and `call-with-current-continuation` had their Akkadian names only as form aliases, which worked in head position only; they are procedure aliases now.
+   - `define-rule` and `define-ruleset` were no concern: `sx_pattern_vars` always gives a list of symbols, so the expander expands them fully, and the compiler gets one only to raise its error.
+   - `desugar_names` stays until step 1 of the rebuild (cells), decided 2026-12-30: the expander's output calls those `%`-procedures by name, in libraries that imported nothing.
 
 Exit, as phase 2 item 1 of the rebuild note:
 - all tests pass on macOS and Linux, Debug and Release;
