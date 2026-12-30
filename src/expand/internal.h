@@ -40,6 +40,10 @@ val_t ex_resolve(val_t id);
  * expanded operands; V_FALSE if head is not a derived form this file
  * rewrites, or ops are malformed. src: the form's source word. */
 val_t dv_lower(val_t head, val_t ops, uint32_t src);
+/* Raises the error for the derived form (head . ops), ops as written,
+ * that dv_lower or the expander could not take. */
+__attribute__((noreturn)) void dv_malformed(val_t head, val_t ops);
+bool dv_is_derived(val_t head);   /* a form derived.c lowers (named let aside) */
 
 /* ---- syntax-rules (rules.c) ---- */
 

@@ -33,6 +33,8 @@
 #include "../set.h"
 #include "../sx_algebra.h"
 #include "../gc.h"
+#include "../eval.h"
+#include "../vm.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -56,18 +58,23 @@ static int len(val_t l) { int n = 0; for (; vis_pair(l); l = vcdr(l)) n++; retur
 static val_t rev(val_t l) { val_t r = V_NIL; for (; vis_pair(l); l = vcdr(l)) r = scm_cons(vcar(l), r); return r; }
 
 static val_t quote(val_t x) { return gen(S_QUOTE, l1(x)); }
-static val_t lambda(val_t formals, val_t body) { return gen(S_LAMBDA, scm_cons(formals, body)); }
+static val_t lambda(val_t formals, val_t body) { return gen(S_LAMBDA, scm_cons(formals, vis_nil(body) ? l1(V_VOID) : body)); }
 static val_t thunk(val_t body) { return lambda(V_NIL, body); }
 static val_t iff(val_t t, val_t a, val_t b) { return gen(S_IF, l3(t, a, b)); }
 
-/* A sequence of expressions as one. */
+/* A sequence of expressions as one; none is void (curry accepts a form
+ * with no body: (when 1), (let ()), as the compiler did). */
 static val_t seq(val_t body) {
+    if (vis_nil(body)) return V_VOID;
     if (vis_pair(body) && vis_nil(vcdr(body))) return vcar(body);
     return gen(S_BEGIN, body);
 }
 
+static val_t body_or_void(val_t body) { return vis_nil(body) ? l1(V_VOID) : body; }
+
 /* (let ((v e) ...) body ...) as the call the compiler lowers as a let. */
 static val_t let(val_t vars, val_t inits, val_t body) {
+    body = body_or_void(body);
     return scm_cons_src(lambda(vars, body), inits, PAIR_GENERATED | (uint32_t)PAIR_LINE(g_src));
 }
 static val_t let1(val_t var, val_t init, val_t body) { return let(l1(var), l1(init), body); }
@@ -84,8 +91,7 @@ static val_t cond_chain(val_t clauses) {
         val_t c = vcar(p);
         if (!vis_pair(c) || !proper(c)) return V_FALSE;
         if (vcar(c) == S_ELSE) {
-            if (!vis_pair(vcdr(c))) return V_FALSE;   /* (else) */
-            acc = seq(vcdr(c));
+            acc = seq(vcdr(c));   /* (else): void */
             break;
         }
         upto = scm_cons(c, upto);
@@ -120,8 +126,8 @@ static val_t case_form(val_t ops) {
     val_t clauses = V_NIL;   /* as cond clauses, reversed */
     for (val_t p = vcdr(ops); vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
-        if (!vis_pair(c) || !proper(c) || !vis_pair(vcdr(c))) return V_FALSE;
-        val_t datums = vcar(c), body = vcdr(c);
+        if (!vis_pair(c) || !proper(c)) return V_FALSE;
+        val_t datums = vcar(c), body = vis_pair(vcdr(c)) ? vcdr(c) : l1(V_VOID);
         val_t test = datums == S_ELSE ? S_ELSE
                    : gen(sym_intern_cstr("%memv"), l2(k, quote(datums)));
         if (vcar(body) == S_ARROW) {                    /* (datums => f) */
@@ -170,7 +176,7 @@ static bool has_duplicate(val_t vars) {
 
 /* (let ((v e) ...) body ...), not a named let. */
 static val_t let_form(val_t ops) {
-    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops)) return V_FALSE;
+    if (!vis_pair(ops) || !proper(ops)) return V_FALSE;
     val_t vars, inits;
     if (!split_bindings(vcar(ops), &vars, &inits)) return V_FALSE;
     if (has_duplicate(vars)) return V_FALSE;   /* let's error (#995) */
@@ -179,11 +185,11 @@ static val_t let_form(val_t ops) {
 
 /* let*: one let per binding, each inside the one before. */
 static val_t let_star(val_t ops) {
-    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops)) return V_FALSE;
+    if (!vis_pair(ops) || !proper(ops)) return V_FALSE;
     val_t vars, inits;
     if (!split_bindings(vcar(ops), &vars, &inits)) return V_FALSE;
     if (vis_nil(vars)) return let(V_NIL, V_NIL, vcdr(ops));
-    val_t body = vcdr(ops);
+    val_t body = body_or_void(vcdr(ops));
     for (val_t v = rev(vars), e = rev(inits); vis_pair(v); v = vcdr(v), e = vcdr(e))
         body = l1(let1(vcar(v), vcar(e), body));
     return vcar(body);
@@ -191,16 +197,16 @@ static val_t let_star(val_t ops) {
 
 /* (call-with-values (lambda () e) (lambda formals body ...)) */
 static val_t cwv(val_t e, val_t formals, val_t body) {
-    return gen(S_CALL_WITH_VALUES, l2(thunk(l1(e)), lambda(formals, body)));
+    return gen(S_CALL_WITH_VALUES, l2(thunk(l1(e)), lambda(formals, body_or_void(body))));
 }
 
 /* let-values and let*-values alike: the variables are distinct uninterned
  * symbols, so an init cannot see a variable of the same form by name, and
  * nesting the calls gives let-values's scoping too. */
 static val_t let_values(val_t ops, bool parallel) {
-    if (!vis_pair(ops) || !vis_pair(vcdr(ops)) || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
+    if (!vis_pair(ops) || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
     val_t bl = rev(vcar(ops));
-    val_t body = vcdr(ops);
+    val_t body = body_or_void(vcdr(ops));
     if (vis_nil(bl)) return let(V_NIL, V_NIL, body);
     val_t vars = V_NIL;
     for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
@@ -219,7 +225,7 @@ static val_t let_values(val_t ops, bool parallel) {
 
 /* (receive formals e body ...) */
 static val_t receive(val_t ops) {
-    if (len(ops) < 3 || !proper(ops)) return V_FALSE;
+    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
     return cwv(vcar(vcdr(ops)), vcar(ops), vcdr(vcdr(ops)));
 }
 
@@ -254,7 +260,7 @@ static val_t do_form(val_t ops) {
 /* ---- when, unless, delay, delay-force, parameterize --------------------- */
 
 static val_t when_form(val_t ops, bool unless) {
-    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
+    if (len(ops) < 1 || !proper(ops)) return V_FALSE;
     val_t body = seq(vcdr(ops));
     return unless ? iff(vcar(ops), V_VOID, body) : iff(vcar(ops), body, V_VOID);
 }
@@ -268,8 +274,8 @@ static val_t delay_form(val_t ops, bool force) {
 /* (%parameterize (lambda () body ...) p1 v1 p2 v2 ...), see
  * builtins_curry.c */
 static val_t parameterize(val_t ops) {
-    if (len(ops) < 2 || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
-    val_t body = vcdr(ops);
+    if (len(ops) < 1 || !proper(ops) || !proper(vcar(ops))) return V_FALSE;
+    val_t body = body_or_void(vcdr(ops));
     if (vis_nil(vcar(ops))) return let(V_NIL, V_NIL, body);
     val_t r = V_NIL;
     for (val_t p = vcar(ops); vis_pair(p); p = vcdr(p)) {
@@ -301,8 +307,8 @@ static val_t parameterize(val_t ops) {
  * cond: a clause body such as (pred => recv) would read as a cond clause
  * of its own (#994). */
 static val_t guard(val_t ops) {
-    if (len(ops) < 2 || !proper(ops)) return V_FALSE;
-    val_t spec = vcar(ops), body = vcdr(ops);
+    if (len(ops) < 1 || !proper(ops)) return V_FALSE;
+    val_t spec = vcar(ops), body = body_or_void(vcdr(ops));
     if (!vis_pair(spec) || !proper(spec) || !vis_symbol(vcar(spec))) return V_FALSE;
     val_t var = vcar(spec);
     val_t sel = temp("guard-sel"), exn = temp("guard-exn"), tv = temp("guard-tv");
@@ -315,8 +321,12 @@ static val_t guard(val_t ops) {
     int ni = 0;
     for (val_t p = vcdr(spec); vis_pair(p); p = vcdr(p)) {
         val_t c = vcar(p);
-        if (!vis_pair(c) || !proper(c)) return V_FALSE;
+        if (!vis_pair(c)) return V_FALSE;
         val_t test = vcar(c), cbody = vcdr(c);
+        if (!proper(c)) {   /* (test . x): as (test), as the compiler had it */
+            if (test == S_ELSE) return V_FALSE;
+            cbody = V_NIL;
+        }
         if (test == S_ELSE) has_else = true;
         val_t pick = l3(gen(S_SET, l2(exn, var)), gen(S_SET, l2(sel, vfix(ni))), l2(k, tok));
         val_t is_ni = gen(S_GUARD_EQ, l2(sel, vfix(ni)));
@@ -431,6 +441,179 @@ static val_t with_assumptions(val_t ops) {
     }
     if (!vis_pair(args)) return gen(thunk(body), V_NIL);
     return gen(sym_intern_cstr("%with-assumptions"), scm_cons(thunk(body), args));
+}
+
+/* ---- Malformed forms --------------------------------------------------- */
+
+/* The errors for a derived form that dv_lower cannot lower, or that
+ * expand.c cannot expand: raised here, since the compiler no longer knows
+ * these forms (piece 5, PR 4). The messages are the ones the compiler gave;
+ * where it failed only by accident ("unbound variable: =>"), or accepted a
+ * binder that is not an identifier, there is a message of its own. ops is
+ * the form's operands as written (no syntax objects). */
+
+static const char *nm(val_t head) { return sym_cstr(head); }
+
+__attribute__((noreturn)) static void ill(val_t head) {
+    scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "%s: ill-formed special form", nm(head));
+}
+__attribute__((noreturn)) static void one_receiver(val_t head) {
+    scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "%s: a => clause takes one receiver", nm(head));
+}
+
+/* a list of symbols, or a symbol, or a list of symbols ending in one */
+static bool formals_ok(val_t f) {
+    for (; vis_pair(f); f = vcdr(f)) if (!vis_symbol(vcar(f))) return false;
+    return vis_nil(f) || vis_symbol(f);
+}
+static void formal_names(val_t f, val_t *acc) {
+    for (; vis_pair(f); f = vcdr(f)) *acc = scm_cons(vcar(f), *acc);
+    if (vis_symbol(f)) *acc = scm_cons(f, *acc);
+}
+static val_t duplicate_of(val_t vars) {
+    for (val_t p = vars; vis_pair(p); p = vcdr(p))
+        for (val_t q = vcdr(p); vis_pair(q); q = vcdr(q))
+            if (vcar(q) == vcar(p)) return vcar(p);
+    return V_FALSE;
+}
+
+/* (test => f) and the like: a => clause of cond, case or guard. */
+static void check_arrow(val_t head, val_t test, val_t body) {
+    if (!vis_pair(body)) return;
+    if (vcar(body) == S_ARROW && (len(body) != 2 || (head == S_GUARD && test == S_ELSE)))
+        one_receiver(head);
+    if (len(body) == 3 && vcar(vcdr(body)) == S_ARROW && test == S_ELSE)
+        one_receiver(head);
+    if (head != S_GUARD && head != S_CASE && len(body) != 3) {
+        for (val_t p = vcdr(body); vis_pair(p); p = vcdr(p))
+            if (vcar(p) == S_ARROW) one_receiver(head);
+    }
+}
+
+static void check_clauses(val_t head, val_t clauses, bool datums) {
+    for (val_t p = clauses; vis_pair(p); p = vcdr(p)) {
+        val_t c = vcar(p);
+        if (head == S_GUARD && vis_pair(c) && !proper(c) && vcar(c) != S_ELSE)
+            continue;   /* (test . x) is (test) */
+        if (!vis_pair(c) || !proper(c)) {
+            if (head == S_GUARD) scm_raise(V_FALSE, "guard: malformed clause");
+            scm_raise(V_FALSE, "%s: malformed clause (not a proper list)", nm(head));
+        }
+        (void)datums;
+        check_arrow(head, vcar(c), vcdr(c));
+    }
+}
+
+/* ((v e) ...) of let and let*; a missing init or a list of bindings that
+ * is not one is ill-formed, as the compiler had it. */
+static void check_let_bindings(val_t head, val_t bl) {
+    if (!vis_pair(bl) && !vis_nil(bl)) {
+        if (head == S_LET) scm_raise(V_FALSE, "let: the bindings are not a proper list");
+        ill(head);
+    }
+    if (!proper(bl)) {
+        if (head == S_LET) scm_raise(V_FALSE, "let: the bindings are not a proper list");
+        ill(head);
+    }
+    val_t vars = V_NIL;
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t b = vcar(p);
+        if (!vis_pair(b) || !proper(b) || len(b) < 2) ill(head);
+        if (len(b) > 2 || !vis_symbol(vcar(b)))
+            scm_raise(V_FALSE, "%s: a binding must be (variable init)", nm(head));
+        vars = scm_cons(vcar(b), vars);
+    }
+    val_t d = head == S_LET ? duplicate_of(vars) : V_FALSE;
+    if (d != V_FALSE) scm_raise(V_FALSE, "let: duplicate variable %s", sym_cstr(d));
+}
+
+static void check_values_bindings(val_t head, val_t bl) {
+    if (!proper(bl)) ill(head);
+    val_t vars = V_NIL;
+    for (val_t p = bl; vis_pair(p); p = vcdr(p)) {
+        val_t b = vcar(p);
+        if (!vis_pair(b) || !proper(b) || len(b) != 2) ill(head);
+        if (!formals_ok(vcar(b))) scm_raise(V_FALSE, "%s: a formal must be a symbol", nm(head));
+        formal_names(vcar(b), &vars);
+    }
+    val_t d = head == S_LET_VALUES ? duplicate_of(vars) : V_FALSE;
+    if (d != V_FALSE) scm_raise(V_FALSE, "let-values: duplicate variable %s", sym_cstr(d));
+}
+
+static void check_do(val_t ops) {
+    if (len(ops) < 2) ill(S_DO);
+    val_t specs = vcar(ops), term = vcar(vcdr(ops));
+    if (!vis_pair(specs) && !vis_nil(specs)) scm_raise(V_FALSE, "do: the bindings are not a proper list");
+    if (!proper(specs)) scm_raise(V_FALSE, "do: the bindings are not a proper list");
+    if (!vis_pair(term)) ill(S_DO);
+    val_t vars = V_NIL;
+    for (val_t p = specs; vis_pair(p); p = vcdr(p)) {
+        val_t s = vcar(p);
+        if (!vis_pair(s) || !proper(s) || len(s) < 2) ill(S_DO);
+        if (len(s) > 3 || !vis_symbol(vcar(s)))
+            scm_raise(V_FALSE, "do: a binding must be (variable init) or (variable init step)");
+        vars = scm_cons(vcar(s), vars);
+    }
+    val_t d = duplicate_of(vars);
+    if (d != V_FALSE) scm_raise(V_FALSE, "do: duplicate variable %s", sym_cstr(d));
+    if (!proper(term)) scm_raise(V_FALSE, "do: malformed result clause (not a proper list)");
+}
+
+void dv_malformed(val_t head, val_t ops) {
+    if (!proper(ops))
+        scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)", nm(head));
+    int n = len(ops);
+    if (head == S_COND) {
+        check_clauses(head, ops, false);
+    } else if (head == S_CASE) {
+        if (n < 1) ill(head);
+        check_clauses(head, vcdr(ops), true);
+    } else if (head == S_LET || head == S_LET_STAR) {
+        if (n < 1) ill(head);
+        check_let_bindings(head, vcar(ops));
+    } else if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) {
+        if (n < 1) ill(head);
+        check_values_bindings(head, vcar(ops));
+    } else if (head == S_RECEIVE) {
+        if (n < 2) ill(head);
+        if (!formals_ok(vcar(ops))) scm_raise(V_FALSE, "receive: a formal must be a symbol");
+    } else if (head == S_CASE_LAMBDA) {
+        scm_raise(V_FALSE, "case-lambda: each clause must be (formals body ...)");
+    } else if (head == S_DO) {
+        check_do(ops);
+    } else if (head == S_WHEN || head == S_UNLESS || head == S_DELAY || head == S_DELAY_FORCE) {
+        if (n < 1) ill(head);
+    } else if (head == S_PARAMETERIZE) {
+        if (n < 1) ill(head);
+        val_t bl = vcar(ops);
+        if ((!vis_pair(bl) && !vis_nil(bl)) || !proper(bl))
+            scm_raise(V_FALSE, "parameterize: the bindings are not a proper list");
+        for (val_t p = bl; vis_pair(p); p = vcdr(p))
+            if (!vis_pair(vcar(p)) || !proper(vcar(p)) || len(vcar(p)) != 2) ill(head);
+    } else if (head == S_GUARD) {
+        if (n < 1 || !vis_pair(vcar(ops))) ill(head);
+        val_t spec = vcar(ops);
+        if (!vis_symbol(vcar(spec))) scm_raise(V_FALSE, "guard: the variable must be an identifier");
+        if (!proper(spec)) scm_raise(V_FALSE, "guard: malformed clause");
+        check_clauses(head, vcdr(spec), false);
+    } else if (head == S_WITH_ASSUMPTIONS) {
+        if (n < 1) scm_raise(V_FALSE, "with-assumptions: missing binding list");
+        val_t cl = vcar(ops);
+        if ((!vis_pair(cl) && !vis_nil(cl)) || !proper(cl))
+            scm_raise(V_FALSE, "with-assumptions: the clauses are not a proper list");
+        for (val_t p = cl; vis_pair(p); p = vcdr(p))
+            if (vis_pair(vcar(p)) && (!proper(vcar(p)) || !vis_symbol(vcar(vcar(p)))))
+                scm_raise(V_FALSE, "with-assumptions: a clause must be (variable flag ...)");
+    }
+    ill(head);   /* nothing more particular to say */
+}
+
+bool dv_is_derived(val_t head) {
+    return head == S_COND || head == S_CASE || head == S_LET || head == S_LET_STAR ||
+           head == S_LET_VALUES || head == S_LET_STAR_VALUES || head == S_RECEIVE ||
+           head == S_CASE_LAMBDA || head == S_DO || head == S_WHEN || head == S_UNLESS ||
+           head == S_DELAY || head == S_DELAY_FORCE || head == S_PARAMETERIZE ||
+           head == S_GUARD || head == S_WITH_ASSUMPTIONS;
 }
 
 val_t dv_lower(val_t head, val_t ops, uint32_t src) {
