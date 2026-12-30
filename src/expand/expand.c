@@ -3193,8 +3193,19 @@ static val_t expand_core(val_t v, int core, val_t items) {
             if (!foreign && !is_sr_raw(mb) && !vis_fixnum(mb))
                 scm_raise(V_FALSE, "define-syntax: only at the top level or in a body, before its expressions");
         }
-        if (g_body_depth > 0 || has_binder_scope(as_stx(nth(items, 1))->scopes))
+        if (g_body_depth > 0)
             return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
+        if (has_binder_scope(as_stx(nth(items, 1))->scopes)) {
+            /* A keyword with a binder scope at the top level is local (a
+             * begin's, bound by bind_macro), unless expand_top bound it as a
+             * top-level macro (bind_top_macro), as when a macro defined in a
+             * let writes it: then the compiled code defines it too, or a run
+             * from the .scc cache, which does not expand, did not have it
+             * (#1045) */
+            val_t id = nth(items, 1), b = resolve(id);
+            if (!is_sr_raw(b) || b != resolve(top_id(id_sym(id), as_stx(id)->src)))
+                return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
+        }
         {
             /* A top-level name is one name (bind_top_macro): a keyword a
              * library's template wrote is looked up as the program's own
