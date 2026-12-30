@@ -64,14 +64,6 @@
  * need this now that compile() itself routes through the IR. */
 static CURRY_THREAD_LOCAL bool g_force_classic_compile = false;
 
-/* Every clause of a cond/case/guard is a proper list: (cond (1 . 2)) is a
- * syntax error, as it was for the tree-walker. */
-static void require_proper_clauses(val_t clauses, const char *form) {
-    for (val_t p = clauses; vis_pair(p); p = vcdr(p))
-        if (!vis_pair(vcar(p)) || scm_list_length(vcar(p)) < 0)
-            scm_raise(V_FALSE, "%s: malformed clause (not a proper list)", form);
-}
-
 COMPILE_NOINLINE static void compile_lambda(Compiler *parent, val_t params, val_t body,
                             const char *name, int line) {
     if (scm_list_length(body) < 0) {
@@ -189,8 +181,8 @@ COMPILE_NOINLINE static void compile_define(Compiler *c, val_t args, int line) {
     emit_define_store(c, name, line);
 }
 
-/* (define-values (var...) expr) — R7RS. Unlike `receive` (compile_receive,
- * below), this can't desugar to a call-with-values + consumer lambda: its
+/* (define-values (var...) expr) — R7RS. Unlike `receive` (lowered by the
+ * expander, expand/derived.c), this can't desugar to a call-with-values + consumer lambda: its
  * targets are bindings in the ENCLOSING scope, and a consumer lambda's
  * formals are a different, inner scope with no way to reach back out and
  * populate the outer scope's locals/globals via ordinary recompiled
@@ -762,9 +754,7 @@ COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int 
  * tradeoff is deliberate: only a hard NO is guaranteed to never regress
  * to a wrong answer as new macros get written.
  *
- * It does not descend into quote. lang_translate on the head catches an Akkadian-spelled
- * set! too, matching how compile()'s own dispatch translates every head
- * before comparing against S_SET. */
+ * It does not descend into quote. */
 static bool expr_mentions_set_target(Compiler *c, val_t expr, val_t name) {
     check_c_stack_depth("compile");
     if (!vis_pair(expr)) return false;
@@ -940,45 +930,6 @@ COMPILE_NOINLINE static void compile_let(Compiler *c, val_t args, bool tail, int
     }
 }
 
-COMPILE_NOINLINE static void compile_let_star(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 1, "let*");
-    val_t bindings = vcar(args);
-    val_t body     = vcdr(args);
-
-    /* Compile as nested single-binding lambdas:
-       (let* ((x v) rest...) body) → ((lambda (x) (let* rest... body)) v)
-       This avoids slot-index mismatches when let* appears as a call argument. */
-    if (vis_nil(bindings)) {
-        compile_seq(c, body, tail, line);
-        return;
-    }
-    val_t binding  = vcar(bindings);
-    /* See compile_let's identical comment (issue #124); same
-     * non-reachability caveat. Only the first binding needs checking
-     * here -- each further one gets checked the next time this
-     * function recurses on the desugared inner let* form below. */
-    require_min_args(binding, 2, "let*");
-    val_t name     = vcar(binding);
-    val_t init     = vcar(vcdr(binding));
-    val_t rest     = vcdr(bindings);
-    /* Build inner let*: (let* rest... body) as the lambda body.
-       We nest it by constructing a synthetic list form. */
-    val_t inner_body;
-    if (vis_nil(rest)) {
-        inner_body = body;
-    } else {
-        /* Construct (let* rest body) as a list to pass to compile_seq */
-        val_t let_star_sym = sym_intern_cstr("let*");
-        val_t inner_form   = kw_cons(let_star_sym,
-                                      scm_cons(rest, body));
-        inner_body = scm_cons(inner_form, V_NIL);
-    }
-    val_t params = scm_cons(name, V_NIL);
-    compile_lambda(c, params, inner_body, c->name, line);
-    compile(c, init, false, line);
-    emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
-}
-
 COMPILE_NOINLINE static void compile_letrec(Compiler *c, val_t args, bool tail, int line) {
     require_min_args(args, 1, "letrec");
     val_t bindings = vcar(args);
@@ -1035,563 +986,14 @@ COMPILE_NOINLINE static void compile_letrec(Compiler *c, val_t args, bool tail, 
     emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 0, line);
 }
 
-/* Walks a lambda-formals shape (proper list, dotted list, or a bare
- * rest-symbol) and returns a same-shaped structure with every identifier
- * replaced by a fresh "%%lvB_P" temp symbol (B = binding index within the
- * enclosing let-values form, P = position within this binding's formals).
- * Prepends each (original . temp) pair onto *pairs (order doesn't matter --
- * it only ever becomes an unordered `let` binding list). */
-static val_t let_values_temp_formals(val_t formals, int bi, int *pi, val_t *pairs) {
-    check_c_stack_depth("compile");
-    if (vis_nil(formals)) return V_NIL;
-    /* Anything else (a number, a string, a vector) was taken as a pair,
-     * and vcar of it crashed the process. */
-    if (!vis_symbol(formals) && !vis_pair(formals))
-        scm_raise(V_FALSE, "let-values: formals must be a symbol or a list of symbols");
-    if (vis_pair(formals) && !vis_symbol(vcar(formals)))
-        scm_raise(V_FALSE, "let-values: a formal must be a symbol");
-    char namebuf[40];
-    if (vis_symbol(formals)) {
-        snprintf(namebuf, sizeof(namebuf), "%%lv%d_%d", bi, (*pi)++);
-        val_t tmp = sym_intern_cstr(namebuf);
-        *pairs = scm_cons(scm_cons(formals, scm_cons(tmp, V_NIL)), *pairs);
-        return tmp;
-    }
-    val_t orig_name = vcar(formals);
-    snprintf(namebuf, sizeof(namebuf), "%%lv%d_%d", bi, (*pi)++);
-    val_t tmp = sym_intern_cstr(namebuf);
-    *pairs = scm_cons(scm_cons(orig_name, scm_cons(tmp, V_NIL)), *pairs);
-    return scm_cons(tmp, let_values_temp_formals(vcdr(formals), bi, pi, pairs));
-}
-
-/* (let-values (((a b) e1) ((c) e2) ...) body ...)
- * Desugars to nested call-with-values, one per binding, each consumer
- * lambda using FRESH temp names rather than the source-level formal
- * names -- so a later producer expression (e.g. e2) can never observe an
- * earlier binding (e.g. a/b), matching let-values' parallel-binding
- * semantics (as opposed to let*-values' sequential visibility). The
- * outermost consumer, once every producer has run, closes with a single
- * `let` that binds the real names to their temps:
- *   (call-with-values (lambda () e1)
- *     (lambda (%%lv0_0 %%lv0_1)
- *       (call-with-values (lambda () e2)
- *         (lambda (%%lv1_0)
- *           (let ((a %%lv0_0) (b %%lv0_1) (c %%lv1_0)) body ...)))))
- *
- * Each nested call-with-values is the sole/last expression of its
- * enclosing consumer lambda's body, so it's always compiled tail=true
- * (compile_lambda already treats a lambda's own body as tail position
- * regardless of the lambda's own calling context) -- meaning the whole
- * chain, and this desugaring's use above it, gets genuine TCO via
- * OP_TAIL_CALL_WITH_VALUES (see the dispatch for S_CALL_WITH_VALUES in
- * the main compile() switch) when the overall let-values form itself
- * sits in tail position. */
-static val_t let_values_expand(val_t bindings, val_t body, int bi, val_t pairs) {
-    check_c_stack_depth("compile");
-    if (vis_nil(bindings)) {
-        val_t let_bindings = V_NIL;
-        val_t p = pairs;
-        while (vis_pair(p)) { let_bindings = scm_cons(vcar(p), let_bindings); p = vcdr(p); }
-        return kw_cons(S_LET, scm_cons(let_bindings, body));
-    }
-    require_min_args(bindings, 1, "let-values");
-    val_t binding  = vcar(bindings);
-    require_min_args(binding, 2, "let-values");  /* one (formals producer) pair */
-    val_t formals  = vcar(binding);
-    val_t producer = vcar(vcdr(binding));
-    int pi = 0;
-    val_t temp_formals = let_values_temp_formals(formals, bi, &pi, &pairs);
-    val_t inner = let_values_expand(vcdr(bindings), body, bi + 1, pairs);
-    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(temp_formals, scm_cons(inner, V_NIL)));
-    val_t cwv = sym_intern_cstr("call-with-values");
-    return kw_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
-}
-
-COMPILE_NOINLINE static void compile_let_values(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 1, "let-values");
-    val_t bindings = vcar(args);
-    val_t body     = vcdr(args);
-    if (vis_nil(bindings)) { compile_seq(c, body, tail, line); return; }
-    compile(c, let_values_expand(bindings, body, 0, V_NIL), tail, line);
-}
-
-/* (let*-values (((a b) e1) rest...) body ...)
- * Desugars to nested call-with-values using the REAL formal names directly
- * (no temp-name indirection needed): each subsequent producer expression
- * is compiled as part of the previous binding's consumer-lambda body, so
- * it correctly sees earlier bindings -- exactly let*-values' sequential
- * semantics. Mirrors compile_let_star's existing self-embedding recursion
- * (reusing S_LET_STAR_VALUES for the inner form) rather than the
- * expand-then-compile-once style of compile_let_values above. */
-COMPILE_NOINLINE static void compile_let_star_values(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 1, "let*-values");
-    val_t bindings = vcar(args);
-    val_t body     = vcdr(args);
-    if (vis_nil(bindings)) { compile_seq(c, body, tail, line); return; }
-
-    require_min_args(bindings, 1, "let*-values");
-    val_t binding  = vcar(bindings);
-    require_min_args(binding, 2, "let*-values");  /* one (formals producer) pair */
-    val_t formals  = vcar(binding);
-    val_t producer = vcar(vcdr(binding));
-    val_t rest     = vcdr(bindings);
-
-    val_t inner_body;
-    if (vis_nil(rest)) {
-        inner_body = body;
-    } else {
-        val_t inner_form = kw_cons(S_LET_STAR_VALUES, scm_cons(rest, body));
-        inner_body = scm_cons(inner_form, V_NIL);
-    }
-
-    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(formals, inner_body));
-    val_t cwv = sym_intern_cstr("call-with-values");
-    val_t expanded = kw_cons(cwv, scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
-    compile(c, expanded, tail, line);
-}
-
-COMPILE_NOINLINE static void compile_cond(Compiler *c, val_t clauses, bool tail, int line) {
-    /* SF_COND is dispatched straight to this function (never through
-     * IR_OR_CLASSIC/ir_emit -- see compile()'s own switch), so it never
-     * picks up ir_emit's own check_c_stack_depth("compile") call (issue
-     * #125) despite consuming the SAME physical C stack via the SAME
-     * kind of unbounded recursion: a nested `(cond ... (else (cond ...
-     * (else (cond ...)))))` recurses this function once per nesting
-     * level with no trampoline. The SRFI-61 desugaring just below (see
-     * its own comment) makes this recursion far cheaper to trigger --
-     * one level of C recursion PER CLAUSE in a single flat clause list,
-     * no nested parens required -- so a `cond` with thousands of SRFI-61
-     * clauses in a row could otherwise SIGSEGV the compiler itself
-     * (confirmed via independent security review) instead of raising a
-     * catchable error, the same failure class issue #127's nearby
-     * defensive checks in this same function already exist to prevent.
-     * Guard shared with eval()'s/ir_emit's own identical call, not
-     * duplicated -- same physical stack, same thread. */
-    check_c_stack_depth("compile");
-    require_proper_clauses(clauses, "cond");
-    /* (cond (test expr...) ... (else expr...)) */
-    /* Every non-else clause now pushes exactly one end_patches entry
-     * (the "jump past the trailing OP_VOID fallback" fix applies
-     * uniformly to every clause, not just non-last ones anymore -- see
-     * this function's own clause-by-clause comments), so a cond with N
-     * non-else clauses needs N slots here, not N-1 as before. 512 is a
-     * generous ceiling (previously 64, unchecked, so a >64-clause plain
-     * cond already silently overran this array before this diff --
-     * confirmed by review); the explicit check below turns any case
-     * that still exceeds it into a clean compile-time error instead of
-     * stack corruption. */
-    int end_patches[512]; int np = 0;
-#define COND_PUSH_PATCH(off) do { \
-        if (np >= (int)(sizeof(end_patches) / sizeof(end_patches[0]))) \
-            scm_raise(V_FALSE, "cond: too many clauses (compiler limit)"); \
-        end_patches[np++] = (off); \
-    } while (0)
-
-    while (vis_pair(clauses)) {
-        val_t clause = vcar(clauses);
-        /* Issue #127: a clause that isn't itself a pair (e.g. `(cond ())`,
-         * `(cond 1)`) previously fell straight into vcar/vcdr below and
-         * SIGSEGVed instead of raising. require_min_args(clause, 1, ...)
-         * accepts the valid bare `(test)` shape (see the vis_nil(exprs)
-         * branch just below) while rejecting a non-pair clause. */
-        require_min_args(clause, 1, "cond");
-        val_t test   = vcar(clause);
-        val_t exprs  = vcdr(clause);
-        clauses      = vcdr(clauses);
-        /* No `last`-gating left anywhere below: every non-else clause
-         * (value-only, => arrow, and plain-body alike) now always jumps
-         * past the trailing "no clause matched" OP_VOID fallback and
-         * always compiles its body with the cond's own `tail` flag,
-         * regardless of clause position -- see this loop's own
-         * per-clause comments for why. */
-
-        val_t S_ELSE = sym_intern_cstr("else");
-        if (test == S_ELSE) {
-            compile_seq(c, exprs, tail, line);
-            goto cond_done;
-        }
-
-        /* SRFI-61: (cond (generator guard => receiver) ...) — a more
-         * general arrow clause where the test is a *generator* that may
-         * return multiple values (via call-with-values), and an explicit
-         * `guard` procedure (rather than truthiness of a single value)
-         * decides whether `receiver` fires. Distinguished from the
-         * standard 2-element arrow clause below by shape: exprs here is
-         * (guard => receiver) -- three elements with `=>` as the SECOND
-         * one, vs. the standard clause's exprs = (=> proc) -- two
-         * elements with `=>` FIRST. See issue #81: `cond` is a hardcoded
-         * special form (not resolvable via a library `define-syntax`
-         * shim), so this can only be added here, in the compiler itself.
-         *
-         * Must be checked and handled BEFORE the unconditional
-         * `compile(c, test, false, line)` a few lines below: that call
-         * compiles `test` as an ordinary single-value expression and
-         * leaves its result sitting on the stack for the other clause
-         * shapes (test-only/arrow/plain-body) to DUP/consume. SRFI-61's
-         * `test` is a *generator* that needs call-with-values semantics
-         * instead, compiled fresh inside its own desugared producer
-         * thunk below -- reaching the generic compile(c, test, ...) call
-         * first would both mis-compile the generator (as a single value)
-         * AND leave that leftover value permanently stuck on the stack
-         * (confirmed by a real run: a later `(check label (cond ...))`
-         * silently received the leftover value instead of `label`).
-         *
-         * Desugared to call-with-values + apply + a nested cond carrying
-         * the remaining clauses, then compiled recursively — mirrors
-         * compile_case's own desugar-to-existing-forms approach just
-         * below in this file, rather than hand-emitting new bytecode. */
-        val_t S_ARROW61 = sym_intern_cstr("=>");
-        if (vis_pair(exprs) && vis_pair(vcdr(exprs)) &&
-            vcar(vcdr(exprs)) == S_ARROW61 &&
-            vis_pair(vcdr(vcdr(exprs))) &&
-            vis_nil(vcdr(vcdr(vcdr(exprs))))) {
-            val_t guard_expr    = vcar(exprs);
-            val_t receiver_expr = vcar(vcdr(vcdr(exprs)));
-            val_t vals_sym  = sym_intern_cstr("%%srfi61-vals%%");
-            val_t apply_sym = sym_intern_cstr("apply");
-
-            val_t apply_guard = kw_cons(apply_sym,
-                scm_cons(guard_expr, scm_cons(vals_sym, V_NIL)));
-            val_t apply_recv = kw_cons(apply_sym,
-                scm_cons(receiver_expr, scm_cons(vals_sym, V_NIL)));
-            val_t rest_cond = kw_cons(S_COND, clauses);
-            val_t if_expr = kw_cons(S_IF,
-                scm_cons(apply_guard,
-                    scm_cons(apply_recv, scm_cons(rest_cond, V_NIL))));
-            val_t consumer_lam = kw_cons(S_LAMBDA,
-                scm_cons(vals_sym, scm_cons(if_expr, V_NIL)));
-            val_t producer_lam = kw_cons(S_LAMBDA,
-                scm_cons(V_NIL, scm_cons(test, V_NIL)));
-            val_t cwv = sym_intern_cstr("call-with-values");
-            val_t expanded = kw_cons(cwv,
-                scm_cons(producer_lam, scm_cons(consumer_lam, V_NIL)));
-            compile(c, expanded, tail, line);
-            goto cond_done;
-        }
-
-        compile(c, test, false, line);
-
-        /* (cond (test) ...) — test is the value. Always DUP/jump, even
-         * as the last clause -- gating this on `!last` (as this code
-         * used to) left a matched last clause's single test value on
-         * the stack with nothing to jump past the trailing "no clause
-         * matched" OP_VOID fallback below, which then unconditionally
-         * pushed a second value on top of it, corrupting the stack for
-         * the caller (confirmed: `(cond (5))` raised a spurious "not a
-         * procedure" error). Same bug class, and same fix, as the
-         * plain-body clause below and the => arrow clause just below
-         * that. */
-        if (vis_nil(exprs)) {
-            emit(c, OP_DUP, line);
-            int skip = emit_jump(c, OP_JUMP_TRUE, line);
-            emit(c, OP_POP, line);
-            COND_PUSH_PATCH(skip);
-            continue;
-        }
-
-        /* (cond (test => proc)) */
-        val_t S_ARROW = sym_intern_cstr("=>");
-        if (vis_pair(exprs) && vcar(exprs) == S_ARROW && vis_pair(vcdr(exprs))) {
-            val_t proc = vcar(vcdr(exprs));
-            /* DUP so test value survives the JUMP_FALSE pop */
-            emit(c, OP_DUP, line);
-            int skip = emit_jump(c, OP_JUMP_FALSE, line);
-            /* truthy: original test is on stack; push proc and swap */
-            compile(c, proc, false, line);
-            emit(c, OP_SWAP, line);   /* (proc test) */
-            emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
-            /* Always jump past the trailing OP_VOID fallback, even as
-             * the last clause -- same bug class as the plain-body and
-             * test-only clauses above/below (confirmed: a matched,
-             * textually-last `=> ` clause silently discarded its
-             * result, falling through into the OP_POP meant only for
-             * the #f path and then the fallback OP_VOID). */
-            COND_PUSH_PATCH(emit_jump(c, OP_JUMP, line));
-            patch_jump(c, skip);
-            /* #f path: JUMP_FALSE already popped dup; original #f is on stack */
-            emit(c, OP_POP, line);
-            continue;
-        }
-
-        int skip = emit_jump(c, OP_JUMP_FALSE, line);
-        /* JUMP_FALSE already popped the test — no OP_POP needed.
-         * Compile with the cond's own `tail` flag, not `tail && last`:
-         * exactly one clause's body ever executes per evaluation of the
-         * whole cond, so EVERY clause's body is in the same tail
-         * position the whole cond expression is, not just the textually
-         * last one. Gating on `last` here meant a call in any non-last
-         * clause's body never got OP_TAIL_CALL, silently growing the
-         * stack on every iteration of a tail-recursive loop written as
-         * `(let loop (...) (cond (test1 (loop ...)) (test2 (loop ...))
-         * (else result)))` -- exactly the shape of a state-machine-style
-         * loop with an early-exit clause, and exactly what (srfi s252
-         * property-testing)'s %run-property-trials does (its recursive
-         * call sits in a cond's *middle* clause), which is how this was
-         * found: `(test-property ... 150000)` overflowed the VM's
-         * 256-frame guard despite the recursive call already being
-         * outside `guard`, single-call-site, and documented as tail-
-         * position. The matching `=> ` clause branch just above already
-         * gets this right (uses plain `tail`, not `tail && last`) --
-         * this brings the plain-body clause in line with it. */
-        compile_seq(c, exprs, tail, line);
-        /* Always jump past the "no clause matched" OP_VOID fallback
-         * below, even for the last clause — omitting it here (as this
-         * code previously did for `last`) let a matched last clause's
-         * value fall straight through into that OP_VOID, silently
-         * discarding it and corrupting the stack for the caller (e.g.
-         * `(cond (#f 1) (#t 2))` returned void instead of 2, and in a
-         * call-argument position desynced the stack enough to raise a
-         * spurious "not a procedure" error). Dead code when the clause
-         * body ends in a tail call (control never reaches it), harmless
-         * either way. */
-        COND_PUSH_PATCH(emit_jump(c, OP_JUMP, line));
-        patch_jump(c, skip);
-    }
-    emit(c, OP_VOID, line);   /* no clause matched */
-
-cond_done:
-    for (int i = 0; i < np; i++) patch_jump(c, end_patches[i]);
-}
-#undef COND_PUSH_PATCH
-
-COMPILE_NOINLINE static void compile_case(Compiler *c, val_t args, bool tail, int line) {
-    /* Desugar: (case key clause...) →
-     *   (let ((%%k key)) (cond (clause') ...))
-     * where non-else clause ((d...) body...) → ((memv %%k '(d...)) body...)
-     * and   arrow clause ((d...) => proc)    → ((memv %%k '(d...)) (proc %%k)) */
-    require_min_args(args, 1, "case");
-    val_t key     = vcar(args);
-    val_t clauses = vcdr(args);
-    require_proper_clauses(clauses, "case");
-    val_t ksym    = sym_intern_cstr("%%case-key%%");
-    val_t memv    = sym_intern_cstr("%memv");   /* #526: core, not the importer's */
-
-    /* Build cond clauses */
-    val_t cond_head = V_NIL, *cond_tail = &cond_head;
-    while (vis_pair(clauses)) {
-        val_t clause = vcar(clauses);  clauses = vcdr(clauses);
-        /* Issue #127: same unchecked-destructure shape as compile_cond
-         * above -- a non-pair clause (e.g. `(case 1 1)`, `(case 1 ())`)
-         * previously SIGSEGVed here instead of raising. */
-        require_min_args(clause, 1, "case");
-        val_t datums = vcar(clause);
-        val_t body   = vcdr(clause);
-
-        val_t test;
-        if (datums == S_ELSE) {
-            test = S_ELSE;
-        } else {
-            val_t quoted = kw_cons(S_QUOTE, scm_cons(datums, V_NIL));
-            test = kw_cons(memv, scm_cons(ksym, scm_cons(quoted, V_NIL)));
-        }
-
-        val_t cond_body;
-        if (vis_pair(body) && vcar(body) == S_ARROW && vis_pair(vcdr(body))) {
-            /* (case key ((d) => proc)) → call (proc %%k) */
-            val_t proc = vcar(vcdr(body));
-            cond_body = scm_cons(scm_cons(proc, scm_cons(ksym, V_NIL)), V_NIL);
-        } else {
-            cond_body = body;
-        }
-
-        val_t cc = scm_cons(test, cond_body);
-        gc_wb_slot(cond_tail, scm_cons(cc, V_NIL));
-        cond_tail  = &as_pair(*cond_tail)->cdr;
-    }
-
-    val_t cond_expr = kw_cons(S_COND, cond_head);
-    val_t binding   = scm_cons(scm_cons(ksym, scm_cons(key, V_NIL)), V_NIL);
-    val_t let_expr  = kw_cons(S_LET, scm_cons(binding, scm_cons(cond_expr, V_NIL)));
-    compile(c, let_expr, tail, line);
-}
-
-COMPILE_NOINLINE static void compile_when(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 1, "when");
-    val_t test = vcar(args);
-    val_t body = vcdr(args);
-    compile(c, test, false, line);
-    int skip = emit_jump(c, OP_JUMP_FALSE, line);
-    /* JUMP_FALSE already popped test; compile body for truthy path */
-    compile_seq(c, body, tail, line);
-    int end = emit_jump(c, OP_JUMP, line);
-    patch_jump(c, skip);
-    /* #f path: test already popped, push void */
-    emit(c, OP_VOID, line);
-    patch_jump(c, end);
-}
-
-/* (delay expr...) / (delay-force expr...): compile the body as an
- * ordinary zero-arg thunk (reusing compile_lambda -- no new closure-
- * construction codegen needed), then call %delay-promise/
- * %delay-force-promise (builtins.c) to wrap it into a lazy Promise.
- * Was previously handled only by eval.c's tree-walker (S_DELAY/
- * S_DELAY_FORCE) with no compiler equivalent at all -- (delay ...) at
- * top level or anywhere else compiled raised unbound-variable, since
- * the compiler had never heard of it. Found while checking compiler/
- * tree-walker parity before switching define-library bodies to
- * compiled execution (they'd previously only worked because that one
- * path happened to still be tree-walked). */
-COMPILE_NOINLINE static void compile_delay(Compiler *c, val_t body, bool is_force, bool tail, int line) {
-    require_min_args(body, 1, is_force ? "delay-force" : "delay");   /* (delay) is an error (#996) */
-    val_t prim_sym = sym_intern_cstr(is_force ? "%delay-force-promise" : "%delay-promise");
-    emit_constop(c, OP_LOAD_GLOBAL, chunk_add_const(c->chunk, prim_sym), line);
-    compile_lambda(c, V_NIL, body, NULL, line);
-    emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, 1, line);
-}
-
-COMPILE_NOINLINE static void compile_unless(Compiler *c, val_t args, bool tail, int line) {
-    require_min_args(args, 1, "unless");
-    val_t test = vcar(args);
-    val_t body = vcdr(args);
-    compile(c, test, false, line);
-    int skip = emit_jump(c, OP_JUMP_TRUE, line);
-    /* JUMP_TRUE already popped test; compile body for #f path */
-    compile_seq(c, body, tail, line);
-    int end = emit_jump(c, OP_JUMP, line);
-    patch_jump(c, skip);
-    /* truthy path: test already popped, push void */
-    emit(c, OP_VOID, line);
-    patch_jump(c, end);
-}
-
-COMPILE_NOINLINE static void compile_do(Compiler *c, val_t args, bool tail, int line) {
-    /* (do ((var init step) ...) (test expr...) body...)
-       Compiled as a closure called with the inits, so the do vars start at
-       slot 0 and cannot conflict with slots when do appears as a call
-       argument. */
-    require_min_args(args, 2, "do");
-    val_t var_specs = vcar(args);
-    val_t term      = vcar(vcdr(args));
-    val_t body      = vcdr(vcdr(args));
-    require_min_args(term, 1, "do");  /* do's own (test expr...) clause */
-    if (scm_list_length(term) < 0)
-        scm_raise(V_FALSE, "do: malformed result clause (not a proper list)");
-    val_t test_expr = vcar(term);
-    val_t result    = vcdr(term);
-
-    /* Validates every (var init [step]) spec before either loop below
-     * destructures it -- see ir_lower_let's identical comment (issue
-     * #124): `do` has no IR lowering at all (SF_DO routes straight
-     * here), so this is the one live compilation path for it, unlike
-     * let / let* / letrec's own analogous fix in ir_lower.c. (let ((f
-     * (lambda () (do (1) (#t) 1)))) 1) previously SIGSEGV'd at the
-     * first loop below on a spec with no init. */
-    if (scm_list_length(var_specs) < 0)
-        scm_raise(V_FALSE, "do: the bindings are not a proper list");
-    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) {
-        require_min_args(vcar(vs2), 2, "do");
-        /* (var init) or (var init step); a dotted spec lost its step and
-         * the loop never ended */
-        long sl = scm_list_length(vcar(vs2));
-        if (sl < 0 || sl > 3)
-            scm_raise(V_FALSE, "do: a binding must be (variable init) or (variable init step)");
-    }
-    /* A variable bound twice is an error (R7RS 4.2.4); it made the loop
-     * below never end. */
-    for (val_t a = var_specs; vis_pair(a); a = vcdr(a))
-        for (val_t b = vcdr(a); vis_pair(b); b = vcdr(b))
-            if (vcar(vcar(a)) == vcar(vcar(b)) && vis_symbol(vcar(vcar(a))))
-                scm_raise(V_FALSE, "do: duplicate variable %s", sym_cstr(vcar(vcar(a))));
-
-    /* The loop is a closure over its variables that tail-calls itself, as a
-     * named let does (#644). A back jump inside a closure called once never
-     * reaches the tier-up threshold (it counts calls); one OP_SELF_TAIL_CALL
-     * per iteration does, and the JIT's compiled code takes over from the
-     * next iteration. Each iteration is a fresh call, so it binds fresh
-     * variables (R7RS) and a boxed one gets a new box in the prologue. The
-     * inits are arguments, evaluated in the scope outside the loop (an init
-     * does not see the variables before it, #495). */
-    int nv = 0;
-    for (val_t vs2 = var_specs; vis_pair(vs2); vs2 = vcdr(vs2)) nv++;
-    check_call_argc(nv);
-
-    Compiler *lc = CURRY_NEW_SCRATCH(Compiler);  /* heap, see compile_lambda / #304 */
-    init_compiler(lc, c, "<do>");
-    lc->chunk->arity = nv;
-    Compiler *d = lc;       /* alias so the rest of the function is readable */
-    val_t vs = var_specs;
-    while (vis_pair(vs)) {
-        add_local(d, vcar(vcar(vs)));
-        mark_initialised(d);
-        box_bind(d, d->local_count - 1);   /* #448 */
-        vs = vcdr(vs);
-    }
-    begin_scope(d);
-
-    /* Test: OP_JUMP_TRUE pops its condition in both branches */
-    compile(d, test_expr, false, line);
-    int exit_jmp = emit_jump(d, OP_JUMP_TRUE, line);
-
-    /* Body (loop-continues path) */
-    vs = body;
-    while (vis_pair(vs)) {
-        val_t next = vcdr(vs);
-        compile(d, vcar(vs), false, line);
-        emit(d, OP_POP, line);   /* discard body expression results */
-        vs = next;
-    }
-
-    /* Compute all step values first (so they don't see their own update),
-     * then tail-call the loop with them. OP_SELF_TAIL_CALL closes the
-     * frame's upvalues, so a closure that captured a variable keeps that
-     * iteration's value.
-     *
-     * Tier 2.4 fix (found by independent code review; same bug class, same
-     * fix, as SF_VALUES/SF_APPLY/SF_CALL_WITH_VALUES's own "Tier 2.4 fix"
-     * comments above): a step expression that is itself a let / let* /
-     * letrec / letrec* / named-let splices real locals directly into `d`,
-     * so each step's pushed value must be a pending slot or a later step's
-     * splice aliases the stack position an earlier step still uses. Confirmed
-     * as a real, silent wrong-value bug: `(do ((i 0 (+ i 1)) (acc 0 (+ acc
-     * (let ((x 1)) x)))) ((= i 3) acc))` returned 0 instead of 3. */
-    int saved = d->local_count;
-    vs = var_specs;
-    while (vis_pair(vs)) {
-        val_t spec = vcar(vs);
-        val_t step = vis_pair(vcdr(vcdr(spec))) ? vcar(vcdr(vcdr(spec))) : vcar(spec);
-        compile(d, step, false, line);
-        reserve_pending_slot(d);
-        vs = vcdr(vs);
-    }
-    release_pending_slots(d, saved);
-    emit_ab(d, OP_SELF_TAIL_CALL, (uint8_t)nv, line);
-
-    /* Exit (condition already popped by JUMP_TRUE) */
-    patch_jump(d, exit_jmp);
-
-    if (vis_nil(result))
-        emit(d, OP_VOID, line);
-    else
-        compile_seq(d, result, true, line);
-
-    end_scope(d, line);
-
-    Chunk *dch = end_compiler(d);
-    emit_closure(c, lc, dch, line);
-
-    /* The closure and the inits wait on the stack as pending values while
-     * each init compiles (see compile_call), then OP_CALL consumes them. */
-    int outer_saved = c->local_count;
-    reserve_pending_slot(c);
-    vs = var_specs;
-    while (vis_pair(vs)) {
-        compile(c, vcar(vcdr(vcar(vs))), false, line);
-        reserve_pending_slot(c);
-        vs = vcdr(vs);
-    }
-    release_pending_slots(c, outer_saved);
-    emit_ab(c, tail ? OP_TAIL_CALL : OP_CALL, (uint8_t)nv, line);
-}
-
 /* ── with-exception-handler native compilation ───────────────────────── */
 
-/* for_guard: the handler is the one compile_guard builds. When it is called
+/* for_guard: the handler is the one the expander builds for
+ * a guard (expand/derived.c). When it is called
  * here, after the raise has unwound to this frame, it gets a second argument
  * (#t); raise-continuable calls a handler in place with the exception alone.
  * That is how a guard with no matching clause knows whether its re-raise can
- * be continuable (see compile_guard). */
+ * be continuable (see guard in expand/derived.c). */
 COMPILE_NOINLINE static void compile_with_exception_handler(Compiler *c, val_t args,
                                            bool tail, int line, bool for_guard) {
     /* (with-exception-handler handler thunk)
@@ -1617,7 +1019,7 @@ COMPILE_NOINLINE static void compile_with_exception_handler(Compiler *c, val_t a
     val_t thunk_expr   = vcar(vcdr(args));
 
     /* Tier 2.4 fix (same bug class, same fix, as SF_VALUES/SF_APPLY/
-     * SF_CALL_WITH_VALUES/compile_do's own "Tier 2.4 fix" comments
+     * SF_CALL_WITH_VALUES's own "Tier 2.4 fix" comments
      * elsewhere in this file): handler_expr's own fresh result is a
      * still-pending value on the physical stack while thunk_expr
      * compiles below -- if thunk_expr is itself (or evaluates via) a
@@ -1663,275 +1065,15 @@ COMPILE_NOINLINE static void compile_with_exception_handler(Compiler *c, val_t a
     patch_jump(c, end_jmp);
 }
 
-/* ── parameterize desugaring ─────────────────────────────────────────── */
-
-COMPILE_NOINLINE static void compile_guard(Compiler *c, val_t args, bool tail, int line) {
-    /* (guard (var clause...) body...)
-     * Expands to:
-     *   (let ((%sel #f) (%exn #f) (%tv #f))
-     *     (let ((%v (%guard-call/cc (lambda (%guard-k)
-     *                 (%guard-with-exception-handler
-     *                   (lambda (var . %guard-unwound)
-     *                     (cond (test0 (set! %exn var) (set! %sel 0) (%guard-k '%guard-tok)) ...
-     *                           (else (%guard-reraise var %guard-unwound))))
-     *                   (lambda () body...))))))
-     *       (if (%guard-eq %v '%guard-tok)
-     *           (let ((var %exn))
-     *             (case %sel ((0) expr0 ...) ((1) (receiver1 %tv)) ...))
-     *           %v)))
-     * The handler only picks the clause (its test runs where the guard sees the
-     * raise: at the raise point for raise-continuable) and escapes. The clause's
-     * body runs after the escape, so the after thunks of the dynamic-wind frames
-     * in between run first, as R7RS 6.11 has it (#431). A body that raised or an
-     * after thunk that raises during the escape reaches this same handler again
-     * and picks again; the last pick is the one that runs, once.
-     * The pick is looked at only when the escape came through the handler, which
-     * the token says: an after thunk can jump to a continuation inside the body
-     * after a pick, and the body then returns normally with the pick left behind.
-     *
-     * With no matching clause the exception is raised again, and R7RS 4.2.7
-     * says with raise-continuable: an outer handler may return a value to
-     * the point of the original raise-continuable. That is only possible
-     * when this handler was called in place by raise-continuable, with the
-     * raise point still there. It can tell: called in place it gets the
-     * exception alone, called after the raise unwound to the guard it gets
-     * a second argument (compile_with_exception_handler, for_guard).
-     * %guard-reraise compiles to OP_RAISE, which re-raises continuably in
-     * the first case and with a plain raise in the second (#406). Both are
-     * special forms, not procedure calls: a library that imports only part
-     * of (scheme base) need not have raise or raise-continuable bound.
-     * %guard-call/cc (OP_CALL_CC) is one for the same reason: guard used
-     * the variable call/cc, and failed with "unbound variable: call/cc" in
-     * a library that did not import it (#423). */
-    require_min_args(args, 1, "guard");
-    val_t var_and_clauses = vcar(args);
-    val_t body            = vcdr(args);
-    require_min_args(var_and_clauses, 1, "guard");  /* guard's own (var clause...) */
-    val_t var             = vcar(var_and_clauses);
-    val_t clauses         = vcdr(var_and_clauses);
-    /* a clause is a pair; a dotted tail is tolerated (the test value is the result) */
-    for (val_t p = clauses; vis_pair(p); p = vcdr(p))
-        if (!vis_pair(vcar(p)))
-            scm_raise(V_FALSE, "guard: malformed clause");
-
-    /* Names no program writes: a variable of the program's own called
-     * %guard-unwound or %guard-k would otherwise be captured by this
-     * expansion (and the guard variable itself may have any name). */
-    static _Atomic unsigned guard_serial = 0;
-    char nm[48];
-    unsigned serial = ++guard_serial;
-    snprintf(nm, sizeof nm, "%%guard-unwound.%u", serial);
-    val_t unwound = sym_intern_cstr(nm);
-    val_t S_COND2 = sym_intern_cstr("cond");
-    val_t S_ELSE2 = sym_intern_cstr("else");
-    snprintf(nm, sizeof nm, "%%guard-k.%u", serial);
-    val_t gk      = sym_intern_cstr(nm);
-    snprintf(nm, sizeof nm, "%%guard-sel.%u", serial);
-    val_t g_sel   = sym_intern_cstr(nm);
-    snprintf(nm, sizeof nm, "%%guard-exn.%u", serial);
-    val_t g_exn   = sym_intern_cstr(nm);
-    snprintf(nm, sizeof nm, "%%guard-tv.%u", serial);
-    val_t g_tv    = sym_intern_cstr(nm);
-    snprintf(nm, sizeof nm, "%%guard-v.%u", serial);
-    val_t g_val   = sym_intern_cstr(nm);
-    snprintf(nm, sizeof nm, "%%guard-tok.%u", serial);
-    val_t g_tok   = sym_intern_cstr(nm);
-
-    /* Validates every clause is itself a non-empty pair before either
-     * loop below destructures it -- see ir_lower_let's identical comment
-     * (issue #124, found incidentally while fixing the let/do family):
-     * (guard (e ()) 1) previously SIGSEGV'd here on an empty `()`
-     * clause. guard's own clauses share cond's own clause shape; at the
-     * time this comment was first written, compile_cond had NOT yet
-     * been fixed to validate its own clauses either (that was issue
-     * #127, filed as a direct result of independent review flagging
-     * this comment's original claim as false) -- both are now fixed. */
-    for (val_t cl0 = clauses; vis_pair(cl0); cl0 = vcdr(cl0))
-        require_min_args(vcar(cl0), 1, "guard");
-
-    /* Count clauses and check for else */
-    bool has_else = false;
-    val_t cl = clauses;
-    while (vis_pair(cl)) {
-        val_t test = vcar(vcar(cl));
-        if (test == S_ELSE2) has_else = true;
-        cl = vcdr(cl);
-    }
-
-    /* Build the cond clauses and, one per clause that picks, the matching
-     * deferred bodies, as lists in source order (#543: these were arrays of
-     * 64, and clauses past the 64th were silently dropped). */
-    val_t cond_list = V_NIL, *cond_tail = &cond_list;
-    val_t case_list = V_NIL, *case_tail = &case_list;
-#define GUARD_APPEND(tail_, v_) do { gc_wb_slot((tail_), scm_cons((v_), V_NIL)); (tail_) = &as_pair(*(tail_))->cdr; } while (0)
-    /* (%guard-eq %sel i): the dispatch on the picked clause is a cond on the
-     * index, not a case, so each clause costs one fixnum constant (shared
-     * with its (set! %sel i)) instead of a quoted datum list of its own. */
-#define GUARD_SEL_IS(i_) kw_cons(S_GUARD_EQ, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL)))
-    int ci = 0, ni = 0;
-    cl = clauses;
-    while (vis_pair(cl)) {
-        val_t clause = vcar(cl);
-        val_t test   = vcar(clause);
-        val_t cbody  = vcdr(clause);
-        val_t rest;
-        /* (set! %exn var) (set! %sel i) (%guard-k 'tok): pick clause i, escape. */
-        #define PICK(i_) \
-            scm_cons(kw_cons(S_SET, scm_cons(g_exn, scm_cons(var, V_NIL))), \
-              scm_cons(kw_cons(S_SET, scm_cons(g_sel, scm_cons(vfix(i_), V_NIL))), \
-                scm_cons(scm_cons(gk, scm_cons(kw_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)), V_NIL)))
-        if (test == S_ELSE2 && !vis_pair(cbody) && !vis_nil(cbody))
-            scm_raise(V_FALSE, "guard: malformed else clause");
-        if (!vis_pair(cbody) && test != S_ELSE2) {
-            /* Bodyless clause (test) — return test's own value without
-             * re-evaluating it, via cond's => arrow form (proc receives
-             * the test's value as its one argument). The value is the
-             * guard's; there is no body to defer. */
-            rest = scm_cons(S_ARROW, scm_cons(gk, V_NIL));
-        } else if (vis_pair(cbody) && vcar(cbody) == S_ARROW) {
-            if (!vis_pair(vcdr(cbody)) || !vis_nil(vcdr(vcdr(cbody))) || test == S_ELSE2)
-                scm_raise_code(EC_WRONG_NUMBER_OF_ARGUMENTS, "guard: a => clause takes one receiver");
-            /* (test => receiver): the guard's value is (receiver v), v the
-             * test's value (#422), and the receiver is called after the
-             * escape (#431). Becomes
-             *   (test => (lambda (%guard-v) (set! %tv %guard-v) <pick>))
-             * and the case branch (receiver %tv). */
-            snprintf(nm, sizeof nm, "%%guard-a.%u.%d", serial, ci);
-            val_t gv   = sym_intern_cstr(nm);
-            val_t pick = PICK(ni);
-            val_t lam  = kw_cons(S_LAMBDA,
-                             scm_cons(scm_cons(gv, V_NIL),
-                                 scm_cons(kw_cons(S_SET, scm_cons(g_tv, scm_cons(gv, V_NIL))),
-                                          pick)));
-            rest = scm_cons(S_ARROW, scm_cons(lam, V_NIL));
-            val_t call = scm_cons(vcar(vcdr(cbody)), scm_cons(g_tv, V_NIL));
-            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
-            ni++;
-        } else if (test != S_ELSE2 && vis_pair(vcdr(cbody)) && vcar(vcdr(cbody)) == S_ARROW &&
-                   vis_pair(vcdr(vcdr(cbody))) && vis_nil(vcdr(vcdr(vcdr(cbody))))) {
-            /* SRFI 61 (test pred => receiver), #994: the test's values are
-             * kept as a list and the receiver is applied to them after the
-             * escape. As a plain body, (pred => receiver) in the dispatch
-             * cond below read as a cond clause of its own. Becomes
-             *   (test pred => (lambda %guard-vals (set! %tv %guard-vals) <pick>))
-             * and the case branch (apply receiver %tv). */
-            snprintf(nm, sizeof nm, "%%guard-vals.%u.%d", serial, ci);
-            val_t gvs  = sym_intern_cstr(nm);
-            val_t lam  = kw_cons(S_LAMBDA,
-                             scm_cons(gvs,
-                                 scm_cons(kw_cons(S_SET, scm_cons(g_tv, scm_cons(gvs, V_NIL))),
-                                          PICK(ni))));
-            rest = scm_cons(vcar(cbody), scm_cons(S_ARROW, scm_cons(lam, V_NIL)));
-            val_t call = kw_cons(S_APPLY, scm_cons(vcar(vcdr(vcdr(cbody))), scm_cons(g_tv, V_NIL)));
-            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), scm_cons(call, V_NIL)));
-            ni++;
-        } else {
-            /* A clause body is (expr ...), an implicit begin; the case branch
-             * has it as it is. */
-            rest = PICK(ni);
-            /* (else) with no body: the guard's value is void */
-            GUARD_APPEND(case_tail, scm_cons(GUARD_SEL_IS(ni), vis_pair(cbody) ? cbody : scm_cons(V_VOID, V_NIL)));
-            ni++;
-        }
-        #undef PICK
-        GUARD_APPEND(cond_tail, scm_cons(test == S_ELSE2 ? S_ELSE2 : test, rest));
-        ci++;
-        cl = vcdr(cl);
-    }
-    /* Append default (else (raise var)) if no else clause present */
-    if (!has_else) {
-        val_t raise_form = kw_cons(S_GUARD_RERAISE,
-                               scm_cons(var, scm_cons(unwound, V_NIL)));
-        GUARD_APPEND(cond_tail, scm_cons(S_ELSE2, scm_cons(raise_form, V_NIL)));
-    }
-#undef GUARD_APPEND
-#undef GUARD_SEL_IS
-    val_t handler_cond = kw_cons(S_COND2, cond_list);
-
-    /* (lambda (var . %guard-unwound) cond-form) */
-    val_t handler_lam = kw_cons(S_LAMBDA,
-                            scm_cons(scm_cons(var, unwound),
-                                scm_cons(handler_cond, V_NIL)));
-    /* (lambda () body...) */
-    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
-    /* (with-exception-handler handler thunk) */
-    val_t weh_form = kw_cons(S_GUARD_WEH,
-                        scm_cons(handler_lam, scm_cons(thunk_lam, V_NIL)));
-    /* (lambda (%guard-k) weh-form) */
-    val_t outer_lam = kw_cons(S_LAMBDA,
-                         scm_cons(scm_cons(gk, V_NIL),
-                             scm_cons(weh_form, V_NIL)));
-    /* (%guard-call/cc outer-lam) */
-    val_t callcc = kw_cons(S_GUARD_CALL_CC, scm_cons(outer_lam, V_NIL));
-    /* (cond ((%guard-eq %sel 0) expr0 ...) ...) */
-    val_t case_form = kw_cons(S_COND2, case_list);
-    /* (let ((var %exn)) case-form) */
-    val_t bind_var = kw_cons(S_LET,
-                         scm_cons(scm_cons(scm_cons(var, scm_cons(g_exn, V_NIL)), V_NIL),
-                             scm_cons(case_form, V_NIL)));
-    /* (if (%guard-eq %v 'tok) bind-var %v) */
-    val_t is_pick = kw_cons(S_GUARD_EQ,
-                        scm_cons(g_val, scm_cons(kw_cons(S_QUOTE, scm_cons(g_tok, V_NIL)), V_NIL)));
-    val_t finish = kw_cons(S_IF, scm_cons(is_pick, scm_cons(bind_var, scm_cons(g_val, V_NIL))));
-    /* (let ((%v callcc)) finish) */
-    val_t inner = kw_cons(S_LET,
-                      scm_cons(scm_cons(scm_cons(g_val, scm_cons(callcc, V_NIL)), V_NIL),
-                          scm_cons(finish, V_NIL)));
-    /* (let ((%sel #f) (%exn #f) (%tv #f)) inner) */
-    val_t cells = scm_cons(scm_cons(g_sel, scm_cons(V_FALSE, V_NIL)),
-                    scm_cons(scm_cons(g_exn, scm_cons(V_FALSE, V_NIL)),
-                      scm_cons(scm_cons(g_tv,  scm_cons(V_FALSE, V_NIL)), V_NIL)));
-    val_t expanded = kw_cons(S_LET, scm_cons(cells, scm_cons(inner, V_NIL)));
-    compile(c, expanded, tail, line);
-}
-
-COMPILE_NOINLINE static void compile_parameterize(Compiler *c, val_t args, bool tail, int line) {
-    /* (parameterize ((p1 v1) (p2 v2) ...) body ...)
-     * compiles to
-     *   (%parameterize (lambda () body ...) p1 v1 p2 v2 ...)
-     * %parameterize (builtins_curry.c) takes the old values, converts and
-     * sets the new ones, and restores the old ones through a C cleanup,
-     * which runs even where a Scheme after thunk would be skipped because
-     * the C stack is used up (#517). It used to be a dynamic-wind with a
-     * Scheme after thunk, and took at most 32 bindings (the rest were
-     * dropped without a word). The body is a lambda, so its local
-     * variables are captured as upvalues. */
-    require_min_args(args, 1, "parameterize");
-    val_t param_list = vcar(args);
-    val_t body       = vcdr(args);
-    if (scm_list_length(param_list) < 0)
-        scm_raise(V_FALSE, "parameterize: the bindings are not a proper list");
-    if (vis_nil(param_list)) {
-        compile_seq(c, body, tail, line);
-        return;
-    }
-    val_t rev = V_NIL;   /* p1 v1 p2 v2 ..., reversed */
-    for (val_t b = param_list; vis_pair(b); b = vcdr(b)) {
-        val_t binding = vcar(b);
-        require_min_args(binding, 2, "parameterize");  /* one (param val) pair */
-        rev = scm_cons(vcar(binding), rev);
-        rev = scm_cons(vcar(vcdr(binding)), rev);
-    }
-    val_t call_args = V_NIL;
-    for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
-    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
-    val_t call = kw_cons(sym_intern_cstr("%parameterize"), scm_cons(thunk_lam, call_args));
-    compile(c, call, tail, line);
-}
-
 /* True iff expr is literally (quote SYM) for some symbol SYM — the shape a
  * source-level 'sym reader-expands to. Used by compile_define_algebra (and
  * its matching internal-define prescan case in compile_lambda above) to
  * detect the overwhelmingly common case where an operator name is a
  * compile-time-known literal rather than a runtime-computed expression.
- * Compares via lang_translate rather than a raw S_QUOTE check, so an
- * Akkadian/cuneiform spelling of quote (e.g. kīma) is recognized too —
- * found by review: without this, (define-algebra (kīma myop) ...) missed
- * the compile-time-literal fast path and fell back to the tree-eval path,
- * reproducing the global-leak bug this function exists to fix for that
- * one spelling. */
+ * An Akkadian or cuneiform spelling of quote (kīma) is quote here: the
+ * expander writes every form's English name. */
 bool is_quoted_symbol(val_t expr, val_t *out_sym) {
-    if (vis_pair(expr) && lang_translate(vcar(expr)) == S_QUOTE &&
+    if (vis_pair(expr) && vcar(expr) == S_QUOTE &&
         vis_pair(vcdr(expr)) && vis_symbol(vcar(vcdr(expr))) &&
         vcdr(vcdr(expr)) == V_NIL) {
         *out_sym = vcar(vcdr(expr));
@@ -2114,68 +1256,6 @@ COMPILE_NOINLINE static void compile_define_algebra(Compiler *c, val_t rest, boo
     compile_seq(c, scm_cons(reg_call, scm_cons(def_form, V_NIL)), tail, line);
 }
 
-/* (with-assumptions ((var assumption...) ...) body...) compiles to
- *   (%with-assumptions (lambda () body...) var1 FLAGS1 var2 FLAGS2 ...)
- * Each clause's assumption keywords (bare symbols, never evaluated) are
- * resolved to a flag bitmask at compile time via sx_assumption_flag and
- * embedded as a fixnum constant. %with-assumptions (builtins_curry.c) takes
- * every variable's flags before setting any, so a variable named in two
- * clauses is restored to its true original state, and restores them through
- * a C cleanup, which runs even where a Scheme after thunk would be skipped
- * because the C stack is used up (#517). It used to be a dynamic-wind with
- * a Scheme after thunk, and took at most 32 clauses. A clause that is not a
- * list is ignored, as before. */
-COMPILE_NOINLINE static void compile_with_assumptions(Compiler *c, val_t args, bool tail, int line) {
-    if (!vis_pair(args)) {
-        scm_raise(V_FALSE, "with-assumptions: missing binding list");
-    }
-    val_t clauses = vcar(args);
-    val_t body    = vcdr(args);
-    if (scm_list_length(clauses) < 0)
-        scm_raise(V_FALSE, "with-assumptions: the clauses are not a proper list");
-
-    val_t rev = V_NIL;   /* var1 FLAGS1 var2 FLAGS2 ..., reversed */
-    int n = 0;
-    for (val_t cl = clauses; vis_pair(cl); cl = vcdr(cl)) {
-        val_t clause = vcar(cl);
-        if (!vis_pair(clause)) continue;
-        uint32_t flags = 0;
-        for (val_t a = vcdr(clause); vis_pair(a); a = vcdr(a))
-            flags |= sx_assumption_flag(vcar(a));
-        rev = scm_cons(vcar(clause), rev);
-        rev = scm_cons(vfix((intptr_t)flags), rev);
-        n++;
-    }
-    if (n == 0) {
-        compile_seq(c, body, tail, line);
-        return;
-    }
-    val_t call_args = V_NIL;
-    for (; vis_pair(rev); rev = vcdr(rev)) call_args = scm_cons(vcar(rev), call_args);
-    if (body == V_NIL) body = scm_cons(V_VOID, V_NIL);
-    val_t thunk_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, body));
-    val_t call = kw_cons(sym_intern_cstr("%with-assumptions"), scm_cons(thunk_lam, call_args));
-    compile(c, call, tail, line);
-}
-
-/* (receive formals producer-expr body...) — R7RS sugar over
- * call-with-values, which is already a plain builtin primitive (no VM
- * support needed).  Desugar to:
- *   (call-with-values (lambda () producer-expr) (lambda formals body...)) */
-COMPILE_NOINLINE static void compile_receive(Compiler *c, val_t args, bool tail, int line) {
-    val_t formals  = vcar(args);
-    val_t producer = vcar(vcdr(args));
-    val_t body     = vcdr(vcdr(args));
-
-    val_t producer_lam = kw_cons(S_LAMBDA, scm_cons(V_NIL, scm_cons(producer, V_NIL)));
-    val_t consumer_lam = kw_cons(S_LAMBDA, scm_cons(formals, body));
-    val_t cwv = kw_cons(S_CALL_WITH_VALUES,
-                 scm_cons(producer_lam,
-                  scm_cons(consumer_lam, V_NIL)));
-
-    compile(c, cwv, tail, line);
-}
-
 /* ── Application compilation ─────────────────────────────────────────── */
 
 /* Matches compile()'s own "#:keyword symbols are self-evaluating" check
@@ -2332,38 +1412,22 @@ SpecialForm classify_head(Compiler *c, val_t head, val_t args, bool shadowed) {
     if (head == S_SET) return SF_SET;
     if (head == S_LAMBDA) return SF_LAMBDA;
     if (head == S_LET) return SF_LET;
-    if (head == S_LET_STAR) return SF_LET_STAR;
     if (head == S_LETREC || head == S_LETREC_STAR) return SF_LETREC;
-    if (head == S_LET_VALUES) return SF_LET_VALUES;
-    if (head == S_LET_STAR_VALUES) return SF_LET_STAR_VALUES;
     if (head == S_AND) return SF_AND;
     if (head == S_OR) return SF_OR;
-    if (head == S_COND) return SF_COND;
-    if (head == S_CASE) return SF_CASE;
-    if (head == S_WHEN) return SF_WHEN;
-    if (head == S_UNLESS) return SF_UNLESS;
-    if (head == S_DELAY) return SF_DELAY;
-    if (head == S_DELAY_FORCE) return SF_DELAY_FORCE;
-    if (head == S_DO) return SF_DO;
     if (head == S_VALUES) return SF_VALUES;
     if (head == S_APPLY) return SF_APPLY;
     if (head == S_CALL_WITH_VALUES && vis_pair(args) &&
         vis_pair(vcdr(args)) && vis_nil(vcdr(vcdr(args))))
         return SF_CALL_WITH_VALUES;
-    if (head == S_PARAMETERIZE) return SF_PARAMETERIZE;
-    if (head == S_GUARD) return SF_GUARD;
     if (head == S_WITH_EXCEPTION_HANDLER) return SF_WITH_EXCEPTION_HANDLER;
     if (head == S_GUARD_WEH) return SF_GUARD_WEH;
     if (head == S_GUARD_RERAISE) return SF_GUARD_RERAISE;
     if (head == S_GUARD_EQ) return SF_GUARD_EQ;
     if (head == S_GUARD_CALL_CC) return SF_GUARD_CALL_CC;
-    if (head == S_RECEIVE && vis_pair(args) && vis_pair(vcdr(args)))
-        return SF_RECEIVE;
-    if (head == S_CASE_LAMBDA) return SF_CASE_LAMBDA;
     if (head == S_DEFINE_RECORD_TYPE) return SF_DEFINE_RECORD_TYPE;
     if (head == S_DEFINE_SYNTAX) return SF_DEFINE_SYNTAX;
     if (head == S_SYMBOLIC) return SF_SYMBOLIC;
-    if (head == S_WITH_ASSUMPTIONS) return SF_WITH_ASSUMPTIONS;
     if (head == S_DEFINE_RULE) return SF_DEFINE_RULE;
     if (head == S_DEFINE_RULESET) return SF_DEFINE_RULESET;
     if (head == S_DEFINE_ALGEBRA) return SF_DEFINE_ALGEBRA;
@@ -2448,7 +1512,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* ── Compound form (head . args) ── */
     bool shadowed = keyword_shadowed(c, expr);
-    val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
+    val_t head = vcar(expr);
     val_t args = vcdr(expr);
 
     SpecialForm sf = classify_head(c, head, args, shadowed);
@@ -2549,29 +1613,11 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     /* let */
     case SF_LET:      IR_OR_CLASSIC(compile_let(c, args, tail, line));
-    case SF_LET_STAR: IR_OR_CLASSIC(compile_let_star(c, args, tail, line));
     case SF_LETREC:   IR_OR_CLASSIC(compile_letrec(c, args, tail, line));
-    case SF_LET_VALUES:      compile_let_values(c, args, tail, line);      return;
-    case SF_LET_STAR_VALUES: compile_let_star_values(c, args, tail, line); return;
 
     /* and / or */
     case SF_AND: IR_OR_CLASSIC(compile_and(c, args, tail, line));
     case SF_OR:  IR_OR_CLASSIC(compile_or(c, args, tail, line));
-
-    /* cond / case */
-    case SF_COND: compile_cond(c, args, tail, line); return;
-    case SF_CASE: compile_case(c, args, tail, line); return;
-
-    /* when / unless */
-    case SF_WHEN:   compile_when(c, args, tail, line);   return;
-    case SF_UNLESS: compile_unless(c, args, tail, line); return;
-
-    /* delay / delay-force */
-    case SF_DELAY:       compile_delay(c, args, false, tail, line); return;
-    case SF_DELAY_FORCE: compile_delay(c, args, true,  tail, line); return;
-
-    /* do */
-    case SF_DO: compile_do(c, args, tail, line); return;
 
     /* values */
     case SF_VALUES: {
@@ -2661,22 +1707,11 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
     }
 
-    /* parameterize — desugar to let + dynamic-wind in the compiler so that
-       local variables in the body are captured as upvalues, not looked up
-       in GLOBAL_ENV (which would fail for BcClosure-local bindings). */
-    case SF_PARAMETERIZE:
-        compile_parameterize(c, args, tail, line);
-        return;
-
-    case SF_GUARD:
-        compile_guard(c, args, tail, line);
-        return;
-
     case SF_GUARD_WEH:
         compile_with_exception_handler(c, args, tail, line, true);
         return;
 
-    /* (%guard-call/cc proc): see compile_guard. */
+    /* (%guard-call/cc proc): see guard in expand/derived.c. */
     case SF_GUARD_CALL_CC:
         require_min_args(args, 1, "guard");
         compile(c, vcar(args), false, line);
@@ -2684,7 +1719,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
 
     /* (%guard-eq a b): eqv? as an opcode, not a call of the variable eqv?, so a
-     * library that imports neither eqv? nor eq? can use guard. See compile_guard. */
+     * library that imports neither eqv? nor eq? can use guard. See guard in expand/derived.c. */
     case SF_GUARD_EQ: {
         require_min_args(args, 2, "guard");
         int saved = c->local_count;
@@ -2696,7 +1731,7 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         return;
     }
 
-    /* (%guard-reraise exn unwound): see compile_guard. */
+    /* (%guard-reraise exn unwound): see guard in expand/derived.c. */
     case SF_GUARD_RERAISE: {
         require_min_args(args, 2, "guard");
         int saved = c->local_count;
@@ -2712,29 +1747,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
         compile_with_exception_handler(c, args, tail, line, false);
         return;
 
-    /* `receive` is ambiguous: it's both the R7RS special form (requires at
-     * least 2 forms after it: formals and a producer expression, body...
-     * optional) and — pre-existing in this codebase — the actor-mailbox
-     * primitive (arity 0-1: optional timeout). The two are unambiguous by
-     * argument count alone, so only treat it as the special form when the
-     * shape can't be the primitive (already verified by classify_head);
-     * otherwise it classifies as SF_NONE, falling through to an ordinary
-     * call so (receive) and (receive timeout) keep working. */
-    case SF_RECEIVE:
-        compile_receive(c, args, tail, line);
-        return;
-
-    /* (case-lambda (formals body ...) ...): the lambda that picks a clause
-     * by the number of arguments, as the expander lowers it (derived.c),
-     * for a form the expander passed through as written. */
-    case SF_CASE_LAMBDA: {
-        val_t low = dv_lower(S_CASE_LAMBDA, args, (uint32_t)line);
-        if (low == V_FALSE)
-            scm_raise(V_FALSE, "case-lambda: each clause must be (formals body ...)");
-        compile(c, low, tail, line);
-        return;
-    }
-
     case SF_DEFINE_RECORD_TYPE:
         compile_define_record_type(c, args, line);
         return;
@@ -2745,10 +1757,6 @@ void compile(Compiler *c, val_t expr, bool tail, int line) {
 
     case SF_SYMBOLIC:
         compile_symbolic(c, args, line);
-        return;
-
-    case SF_WITH_ASSUMPTIONS:
-        compile_with_assumptions(c, args, tail, line);
         return;
 
     case SF_DEFINE_RULE:

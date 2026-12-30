@@ -11,7 +11,7 @@
  * local-inliner eligibility helpers (ir_count_ast_nodes/
  * params_proper_arity/expr_contains_symbol/body_contains_symbol and the
  * BoundScope "is this candidate lexically closed" cluster) that only
- * ir_lower_let/ir_lower_let_star actually consult.
+ * ir_lower_let actually consults.
  *
  * Shared symbols (the real `Compiler` struct, foundation helpers defined in
  * compiler.c, classify_head/compile() defined in compiler_classic.c, ir_emit
@@ -71,9 +71,7 @@ bool body_contains_symbol(val_t body, val_t name) {
 }
 
 /* Tier 2.4: multi-name sibling-reference guard for let-bound candidates
- * (let* only ever has one binding to check per registration -- see
- * ir_lower_let_star's own use of body_contains_symbol above -- but plain
- * let can have several siblings at once). Independent code review
+ * (a let can have several siblings at once). Independent code review
  * caught a real, confirmed miscompilation this closes: lambda_is_closed
  * (below) only checks a candidate's free variables against the
  * ENCLOSING Compiler `c` -- correctly, since that's the only real scope
@@ -214,7 +212,7 @@ static val_t collect_param_names(val_t params) {
  * body still gets a real compile-time error at real compile time
  * regardless of whether this candidate gets inlined. */
 static bool is_definer(val_t name) {
-    val_t k = lang_translate(name);
+    val_t k = name;
     return k == S_DEFINE || k == S_DEFINE_VALUES || k == S_SYMBOLIC ||
            k == S_DEFINE_RECORD_TYPE || k == S_DEFINE_RULE ||
            k == S_DEFINE_RULESET || k == S_DEFINE_ALGEBRA || k == S_DEFINE_SYNTAX;
@@ -227,7 +225,7 @@ static bool collect_body_def_names(Compiler *c, BoundScope *scope, val_t body,
         val_t form = vcar(p);
         if (!vis_pair(form) || !vis_symbol(vcar(form))) continue;
         val_t raw = vcar(form);
-        val_t head = lang_translate(raw);
+        val_t head = raw;
         /* A definition keyword bound by the candidate or around it is a
          * variable here, not a definition (#557): give up. */
         if (is_definer(raw) &&
@@ -293,7 +291,7 @@ static bool let_bindings_closed(Compiler *c, val_t bindings, BoundScope *outer_s
         /* This is a closedness PREDICATE, not a compile step -- a
          * malformed binding here just means "not eligible for this
          * optimization," fail-safe, not a raised error (unlike the
-         * actual compile-time checks in ir_lower_let/ir_lower_let_star/
+         * actual compile-time checks in ir_lower_let/
          * etc for the exact same shape). Raising here would incorrectly
          * change behavior for a program that never actually compiles
          * the lambda body being analyzed. Issue #124, found via
@@ -324,7 +322,7 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
     if (!vis_pair(expr)) return true;   /* self-evaluating atom -- fine */
 
     val_t raw_head = vcar(expr);
-    val_t head = vis_symbol(raw_head) ? lang_translate(raw_head) : raw_head;
+    val_t head = raw_head;
 
     /* A head the candidate itself binds (parameter, named let, internal
      * define) is that variable, whatever its name (#557): walk the form as
@@ -372,27 +370,6 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
         return body_is_closed(c, body2, &inner, budget);
     }
 
-    if (head == S_LET_STAR) {
-        val_t bindings = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
-        val_t body2    = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
-        BoundScope *cur = scope;
-        for (val_t b = bindings; vis_pair(b); b = vcdr(b)) {
-            val_t binding = vcar(b);
-            if (!vis_pair(binding)) return false;   /* see let_bindings_closed's comment */
-            val_t name    = vcar(binding);
-            val_t init    = vis_pair(vcdr(binding)) ? vcar(vcdr(binding)) : V_FALSE;
-            /* Sequential: each init is checked against everything bound
-             * by EARLIER bindings in this same let*, not later ones. */
-            if (!expr_is_closed(c, init, cur, budget)) return false;
-            BoundScope *level = (BoundScope *)ir_arena_alloc(
-                c->ir_arena, sizeof(BoundScope));
-            level->parent = cur;
-            level->names  = scm_cons(name, V_NIL);
-            cur = level;
-        }
-        return body_is_closed(c, body2, cur, budget);
-    }
-
     if (head == S_LETREC || head == S_LETREC_STAR) {
         val_t bindings = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
         val_t body2    = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
@@ -412,105 +389,9 @@ static bool expr_is_closed(Compiler *c, val_t expr, BoundScope *scope, int *budg
         return body_is_closed(c, body2, &inner, budget);
     }
 
-    if (head == S_DO) {
-        /* (do ((var init step) ...) (test result...) body...) */
-        val_t var_specs = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
-        val_t rest2     = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
-        val_t term      = vis_pair(rest2) ? vcar(rest2) : V_NIL;
-        val_t body2     = vis_pair(rest2) ? vcdr(rest2) : V_NIL;
-        val_t names = V_NIL;
-        for (val_t vs = var_specs; vis_pair(vs); vs = vcdr(vs)) {
-            val_t spec = vcar(vs);
-            if (!vis_pair(spec)) return false;   /* see let_bindings_closed's comment */
-            val_t init = vis_pair(vcdr(spec)) ? vcar(vcdr(spec)) : V_FALSE;
-            /* init exprs see the OUTER scope only, matching do's own
-             * semantics (vars aren't bound yet for their own inits). */
-            if (!expr_is_closed(c, init, scope, budget)) return false;
-            names = scm_cons(vcar(spec), names);
-        }
-        BoundScope inner = { scope, names };
-        for (val_t vs = var_specs; vis_pair(vs); vs = vcdr(vs)) {
-            val_t spec = vcar(vs);
-            /* Already validated as a pair by the first loop above (both
-             * walk the same var_specs list), but re-checked defensively
-             * since this loop re-derives `spec` independently -- cheap,
-             * and avoids relying on control flow across two separate
-             * loops to keep this safe if either is ever reordered. */
-            if (!vis_pair(spec)) return false;
-            val_t step = vis_pair(vcdr(spec)) && vis_pair(vcdr(vcdr(spec)))
-                             ? vcar(vcdr(vcdr(spec))) : vcar(spec);
-            if (!expr_is_closed(c, step, &inner, budget)) return false;
-        }
-        for (val_t t = term; vis_pair(t); t = vcdr(t))
-            if (!expr_is_closed(c, vcar(t), &inner, budget)) return false;
-        return body_is_closed(c, body2, &inner, budget);
-    }
-
-    if (head == S_CASE_LAMBDA) {   /* each clause as a lambda */
-        for (val_t p = vcdr(expr); vis_pair(p); p = vcdr(p)) {
-            if (!vis_pair(vcar(p))) return false;
-            BoundScope inner = { scope, collect_param_names(vcar(vcar(p))) };
-            if (!body_is_closed(c, vcdr(vcar(p)), &inner, budget)) return false;
-        }
-        return true;
-    }
-
-    if (head == S_RECEIVE) {
-        val_t formals  = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
-        val_t rest2    = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
-        val_t producer = vis_pair(rest2) ? vcar(rest2) : V_FALSE;
-        val_t body2    = vis_pair(rest2) ? vcdr(rest2) : V_NIL;
-        if (!expr_is_closed(c, producer, scope, budget)) return false;
-        BoundScope inner = { scope, collect_param_names(formals) };
-        return body_is_closed(c, body2, &inner, budget);
-    }
-
-    if (head == S_LET_VALUES || head == S_LET_STAR_VALUES) {
-        val_t bindings = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
-        val_t body2    = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
-        bool star = (head == S_LET_STAR_VALUES);
-        BoundScope *cur = scope;
-        val_t all_names = V_NIL;
-        for (val_t b = bindings; vis_pair(b); b = vcdr(b)) {
-            val_t binding  = vcar(b);
-            val_t formals  = vcar(binding);
-            val_t producer = vis_pair(vcdr(binding)) ? vcar(vcdr(binding)) : V_FALSE;
-            /* let-values: every producer sees only the OUTER scope.
-             * let*-values: sequential, like let*. */
-            if (!expr_is_closed(c, producer, star ? cur : scope, budget)) return false;
-            if (star) {
-                BoundScope *level = (BoundScope *)ir_arena_alloc(
-                    c->ir_arena, sizeof(BoundScope));
-                level->parent = cur;
-                level->names  = collect_param_names(formals);
-                cur = level;
-            } else {
-                val_t names = collect_param_names(formals);
-                for (val_t q = names; vis_pair(q); q = vcdr(q))
-                    all_names = scm_cons(vcar(q), all_names);
-            }
-        }
-        BoundScope inner_flat = { scope, all_names };
-        return body_is_closed(c, body2, star ? cur : &inner_flat, budget);
-    }
-
-    if (head == S_GUARD) {
-        /* (guard (var clause...) body...) -- var is bound ONLY within
-         * clause, never within body (compile_guard, compiler.c: body
-         * gets its own separate zero-arg thunk that never sees var). */
-        val_t var_and_clauses = vis_pair(vcdr(expr)) ? vcar(vcdr(expr)) : V_NIL;
-        val_t body2   = vis_pair(vcdr(expr)) ? vcdr(vcdr(expr)) : V_NIL;
-        val_t var     = vis_pair(var_and_clauses) ? vcar(var_and_clauses) : V_FALSE;
-        val_t clauses = vis_pair(var_and_clauses) ? vcdr(var_and_clauses) : V_NIL;
-        BoundScope inner = { scope, vis_symbol(var) ? scm_cons(var, V_NIL) : V_NIL };
-        for (val_t cl = clauses; vis_pair(cl); cl = vcdr(cl))
-            if (!expr_is_closed(c, vcar(cl), &inner, budget)) return false;
-        return body_is_closed(c, body2, scope, budget);
-    }
-
     /* Ordinary form (call, or any special form with no extra binding
-     * semantics of its own -- if/and/or/begin/when/unless/cond/case/
-     * set!/quasiquote/unquote/parameterize/etc.): recurse into every
+     * semantics of its own -- if/and/or/begin/set!/quasiquote/unquote/
+     * etc.; the derived forms never reach the compiler): recurse into every
      * element, head included -- a head symbol shadowed by an outer local
      * (a rare edge case) is correctly caught by the same vis_symbol
      * branch above when THIS same function is re-entered for it. */
@@ -772,9 +653,9 @@ static IRNode *ir_lower_call(Compiler *c, val_t head, val_t args, bool tail, int
  * no S-expression synthesis needed for it). `head` is V_FALSE: never a
  * symbol, so IR_CALL's own ir_emit classification always falls through
  * to its generic (non-self-tail, non-fused-global) branch -- exactly
- * matching compile_let/compile_let_star/compile_letrec, which always
+ * matching compile_let/compile_letrec, which always
  * emit a plain OP_CALL/OP_TAIL_CALL for these desugared forms, never
- * OP_CALL_GLOBAL. Shared by ir_lower_let/ir_lower_let_star/
+ * OP_CALL_GLOBAL. Shared by ir_lower_let/
  * ir_lower_letrec below. */
 static IRNode *ir_lower_lambda_call(Compiler *c, IRNode *callee,
                                      IRNode **args, int argc,
@@ -894,95 +775,6 @@ static IRNode *ir_lower_let(Compiler *c, val_t args, bool tail, int line) {
     return ir_lower_lambda_call(c, callee, argv, argc, tail, line);
 }
 
-/* Mirrors compile_let_star exactly, including its base case (empty
- * bindings compiles the body directly via ir_lower_seq, no lambda
- * wrapper) and its single-binding-at-a-time nesting: `(let* ((x v)
- * rest...) body)` -> `((lambda (x) (let* rest... body)) v)`. The
- * synthesized inner `(let* rest body)` form is embedded as the lambda's
- * OWN body (via ir_lower_lambda, same as ir_lower_let above) -- it gets
- * lowered lazily, later, when ir_emit's IR_LAMBDA case walks that body,
- * re-entering this same function via ir_lower's own S_LET_STAR dispatch
- * hook. No manual recursion needed here -- IR_LAMBDA's deferred-body
- * design already gives this the same per-level laziness compile_let_star
- * itself relies on (each inner let* is only compiled when ITS enclosing
- * lambda's body is). */
-static IRNode *ir_lower_let_star(Compiler *c, val_t args, bool tail, int line) {
-    val_t bindings = vcar(args);
-    val_t body     = vcdr(args);
-
-    if (vis_nil(bindings))
-        return ir_lower_seq(c, body, tail, line);
-
-    /* (let* 1), (let* else), (let* ((a 1) . 2) a): the list of bindings is
-     * not a list, so vcar below would read through a non-pair (#578). The
-     * recursion on the rest of the bindings reaches this check too. */
-    require_min_args(bindings, 1, "let*");
-
-    val_t binding = vcar(bindings);
-    /* See ir_lower_let's identical comment (issue #124): validates this
-     * one binding before destructuring it. Only the first binding needs
-     * checking here -- each further one gets its own check the next
-     * time this function recurses on the desugared inner `let*` form
-     * below. */
-    require_min_args(binding, 2, "let*");
-    val_t name    = vcar(binding);
-    val_t init    = vcar(vcdr(binding));
-    val_t rest    = vcdr(bindings);
-
-    val_t inner_body;
-    if (vis_nil(rest)) {
-        inner_body = body;
-    } else {
-        val_t let_star_sym = sym_intern_cstr("let*");
-        val_t inner_form   = kw_cons(let_star_sym, scm_cons(rest, body));
-        inner_body = scm_cons(inner_form, V_NIL);
-    }
-    val_t params = scm_cons(name, V_NIL);
-
-    IRNode *callee = ir_lower_lambda(c, params, inner_body, c->name, line);
-    IRNode **argv  = (IRNode **)ir_arena_alloc(c->ir_arena, sizeof(IRNode *));
-    argv[0] = ir_lower(c, init, false, line);
-
-    /* Tier 2.4: same single-slot registration as ir_lower_let above,
-     * just for this one binding. `c` here is exactly the right enclosing
-     * scope for THIS binding's own closedness check -- the "rest" of a
-     * let* (any FURTHER bindings) doesn't exist as a real scope yet at
-     * all; it's still raw, embedded body, only re-lowered later against
-     * the real child Compiler this binding's own IR_LAMBDA eventually
-     * gets (see this function's own header comment on why that's fine:
-     * the same laziness that makes let*'s per-level nesting free also
-     * gives each later binding's OWN lambda_is_closed check the correct,
-     * progressively narrower `c` for free, the next time ir_lower_let_star
-     * is re-entered). */
-    IRKnownParam *kp = (IRKnownParam *)ir_arena_alloc(c->ir_arena, sizeof(IRKnownParam));
-    kp[0].closed = false;
-    if (argv[0]->kind == IR_LAMBDA) {
-        val_t cand_params = argv[0]->as.lambda.params;
-        val_t cand_body   = argv[0]->as.lambda.body;
-        int cand_argc;
-        int budget = INLINE_MAX_BODY_NODES;
-        /* Tier 2.4: reject if the candidate body references its OWN
-         * binding name -- see body_contains_any_symbol's comment
-         * (compiler.c) for the full rationale; only one name to check
-         * here (unlike plain let's possibly-several siblings), since
-         * let*'s later bindings aren't visible to earlier ones at all
-         * (sequential scoping), so there's no sibling-name hazard beyond
-         * self-reference for this one binding. */
-        if (params_proper_arity(cand_params, &cand_argc) &&
-            ir_count_ast_nodes(cand_body, INLINE_MAX_BODY_NODES) <= INLINE_MAX_BODY_NODES &&
-            !body_contains_symbol(cand_body, name) &&
-            lambda_is_closed(c, cand_params, cand_body, &budget)) {
-            kp[0].closed = true;
-            kp[0].params = cand_params;
-            kp[0].body   = cand_body;
-            kp[0].argc   = cand_argc;
-        }
-    }
-    callee->as.lambda.known_params = kp;
-
-    return ir_lower_lambda_call(c, callee, argv, 1, tail, line);
-}
-
 /* Mirrors compile_letrec exactly (shared by S_LETREC and S_LETREC_STAR,
  * same as compile_letrec itself -- curry draws no stricter distinction
  * between them at the compiler level). Rather than replicate
@@ -1051,7 +843,7 @@ static IRNode *ir_lower_named_let(Compiler *c, val_t loop_name, val_t bindings,
 static val_t lambda_call_as_let(Compiler *c, val_t head, val_t args) {
     if (!vis_symbol(vcar(head)) || !vis_pair(vcdr(head)) || !vis_pair(vcdr(vcdr(head))))
         return V_FALSE;
-    if (keyword_shadowed(c, head) || lang_translate(vcar(head)) != S_LAMBDA) return V_FALSE;
+    if (keyword_shadowed(c, head) || vcar(head) != S_LAMBDA) return V_FALSE;
     val_t params = vcar(vcdr(head)), body = vcdr(vcdr(head));
     if (scm_list_length(body) < 0) return V_FALSE;
     int n = 0;
@@ -1117,7 +909,7 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
 
     /* ── Compound form ── */
     bool shadowed = keyword_shadowed(c, expr);
-    val_t head = shadowed ? vcar(expr) : lang_translate(vcar(expr));
+    val_t head = vcar(expr);
     val_t args = vcdr(expr);
 
     /* #560: a call the compiler built to an internal %-procedure (%memv for
@@ -1138,7 +930,7 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
      * there (operands of a special form are a proper list) is repeated here
      * for them: (if #t (and 1 . 2)) is a syntax error like (and 1 . 2). */
     if ((head == S_IF || head == S_BEGIN || head == S_SET || head == S_AND ||
-         head == S_OR || head == S_LET || head == S_LET_STAR || head == S_LETREC ||
+         head == S_OR || head == S_LET || head == S_LETREC ||
          head == S_LAMBDA || head == S_DEFINE) && scm_list_length(args) < 0)
         scm_raise(V_FALSE, "%s: malformed form (the operands are not a proper list)", sym_cstr(head));
 
@@ -1199,10 +991,6 @@ IRNode *ir_lower(Compiler *c, val_t expr, bool tail, int line) {
             return ir_lower_named_let(c, bindings, vcar(let_body), vcdr(let_body), tail, line);
         }
         return ir_lower_let(c, args, tail, line);
-    }
-    if (head == S_LET_STAR) {
-        require_min_args(args, 1, "let*");
-        return ir_lower_let_star(c, args, tail, line);
     }
     if (head == S_LETREC || head == S_LETREC_STAR) {
         require_min_args(args, 1, head == S_LETREC ? "letrec" : "letrec*");

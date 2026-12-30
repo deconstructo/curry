@@ -157,22 +157,24 @@ static bool split_bindings(val_t bl, val_t *vars, val_t *inits) {
     return true;
 }
 
-/* Some symbol is in vars twice. A list longer than a few uses a hash set,
- * so a let of many bindings stays linear. */
-static bool has_duplicate(val_t vars) {
+/* A symbol that is in vars twice, or V_FALSE. A list longer than a few
+ * uses a hash set, so a let of many bindings stays linear. */
+static val_t duplicate_of(val_t vars) {
     if (len(vars) <= 16) {
         for (val_t p = vars; vis_pair(p); p = vcdr(p))
             for (val_t q = vcdr(p); vis_pair(q); q = vcdr(q))
-                if (vcar(q) == vcar(p)) return true;
-        return false;
+                if (vcar(q) == vcar(p)) return vcar(p);
+        return V_FALSE;
     }
     val_t seen = hash_make(SET_CMP_EQ);
     for (val_t p = vars; vis_pair(p); p = vcdr(p)) {
-        if (hash_has(seen, vcar(p))) return true;
+        if (hash_has(seen, vcar(p))) return vcar(p);
         hash_set(seen, vcar(p), V_TRUE);
     }
-    return false;
+    return V_FALSE;
 }
+
+static bool has_duplicate(val_t vars) { return duplicate_of(vars) != V_FALSE; }
 
 /* (let ((v e) ...) body ...), not a named let. */
 static val_t let_form(val_t ops) {
@@ -469,12 +471,6 @@ static bool formals_ok(val_t f) {
 static void formal_names(val_t f, val_t *acc) {
     for (; vis_pair(f); f = vcdr(f)) *acc = scm_cons(vcar(f), *acc);
     if (vis_symbol(f)) *acc = scm_cons(f, *acc);
-}
-static val_t duplicate_of(val_t vars) {
-    for (val_t p = vars; vis_pair(p); p = vcdr(p))
-        for (val_t q = vcdr(p); vis_pair(q); q = vcdr(q))
-            if (vcar(q) == vcar(p)) return vcar(p);
-    return V_FALSE;
 }
 
 /* (test => f) and the like: a => clause of cond, case or guard. */

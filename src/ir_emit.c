@@ -126,7 +126,7 @@ static CURRY_THREAD_LOCAL int g_last_lambda_upval_count = -1;
  * return value would have ended up. No new opcode needed. */
 /* `known_params` (Tier 2.4, wrapper elision): NULL for the existing
  * Tier 2.3 named-candidate call site, or the let/let*-desugared wrapper's
- * own per-param closedness analysis (ir_lower_let/ir_lower_let_star) when
+ * own per-param closedness analysis (ir_lower_let) when
  * this splice IS that wrapper's callee -- see IRKnownParam's own comment
  * (ir.h) for what it records. Transferred into c->known[] here, the same
  * way IR_LAMBDA's own ir_emit case already does for a REAL (non-spliced)
@@ -460,7 +460,7 @@ void ir_emit(Compiler *c, IRNode *n) {
          * compiler-synthesized entry wrapper. ir_lower_lambda_call is the
          * ONLY producer, anywhere in this file, of an IR_CALL with
          * head==V_FALSE and a literal IR_LAMBDA callee (grep confirms
-         * exactly 3 call sites: ir_lower_let/ir_lower_let_star/
+         * exactly 2 call sites: ir_lower_let/
          * ir_lower_letrec, each returning the node as the WHOLE lowered
          * form for that let/letrec expression) -- so this callee's
          * closure is provably always non-escaping and always single-
@@ -684,8 +684,8 @@ void ir_emit(Compiler *c, IRNode *n) {
                         /* Both args are, briefly, pending values on the
                          * real stack while the second one compiles --
                          * bracketed exactly like any other multi-argument
-                         * call site in this file (see e.g. compile_do's
-                         * own "Tier 2.4 fix" comment for the bug class
+                         * call site in this file (see e.g. SF_VALUES's
+                         * "Tier 2.4 fix" comment, compiler_classic.c, for the bug class
                          * this prevents: a splicing second argument
                          * computing its own new locals' slot indices
                          * without accounting for the first argument's
@@ -745,7 +745,7 @@ void ir_emit(Compiler *c, IRNode *n) {
         child->chunk->arity = arity;
 
         /* Tier 2.4: populate known[] for any let/let*-desugared param
-         * ir_lower_let/ir_lower_let_star already proved closed (see
+         * ir_lower_let already proved closed (see
          * IRKnownParam's own comment, ir.h, for why this can't be done
          * the IR_DEFINE way, post-hoc from g_last_lambda_upval_count).
          * resolve_local(&child, ...) right after compile_params is

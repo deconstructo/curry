@@ -950,10 +950,6 @@ static const LspSyn lsp_akk_forms[] = {
     {"𒁹𒋻", "define-record-type", "special form"},
     {"nikkassū", "values", "special form"},
     {"𒈷", "values", "special form"},
-    {"riksum", "call/cc", "special form"},
-    {"𒇲𒁹", "call/cc", "special form"},
-    {"riksum-dannum", "call-with-current-continuation", "special form"},
-    {"𒇲𒁹𒃲", "call-with-current-continuation", "special form"},
     {"erēbum", "import", "special form"},
     {"𒂗", "import", "special form"},
     {"waṣûm", "export", "special form"},
@@ -968,16 +964,18 @@ static const LspSyn lsp_akk_forms[] = {
     {"𒁀𒌝", "include", "special form"},
     {"naṭālum-arkûm", "delay", "special form"},
     {"𒌑𒀸", "delay", "special form"},
-    {"wālādum", "spawn", "special form"},
-    {"𒅁𒀀", "spawn", "special form"},
-    {"šapārum", "send!", "special form"},
-    {"𒌝", "send!", "special form"},
     {"maḫārum", "receive", "special form"},
     {"𒈠𒄭", "receive", "special form"},
 };
 static const int lsp_akk_forms_n = (int)(sizeof(lsp_akk_forms)/sizeof(lsp_akk_forms[0]));
 
 static const LspSyn lsp_akk_builtins[] = {
+    {"riksum", "call/cc", "builtin procedure"},
+    {"𒇲𒁹", "call/cc", "builtin procedure"},
+    {"riksum-dannum", "call-with-current-continuation", "builtin procedure"},
+    {"𒇲𒁹𒃲", "call-with-current-continuation", "builtin procedure"},
+    {"šapārum", "send!", "builtin procedure"},
+    {"𒌝", "send!", "builtin procedure"},
     {"rakāsum", "cons", "builtin procedure"},
     {"𒇲", "cons", "builtin procedure"},
     {"rēšum", "car", "builtin procedure"},

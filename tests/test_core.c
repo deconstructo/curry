@@ -53,18 +53,19 @@ static void init(void) {
     fprintf(stderr, "init done\n");
 }
 
-/* A case as the compiler gets it: read, and expanded if it uses a macro
- * (the compiler expands none itself). The other cases stay as written, so
- * that the compiler's own derived forms are checked too. */
+/* A case as the compiler gets it: read and expanded. The compiler expands
+ * nothing itself, and knows none of the derived forms (cond, let*, do,
+ * guard, ...): the expander lowers them to core forms. */
+static val_t expand_case(val_t expr) {
+    ExpandMark mark = expand_mark();
+    expr = expand_toplevel(expr);
+    expand_done(mark);
+    return expr;
+}
+
 static val_t read_case(const char *src) {
     val_t port = port_open_input_string(src, (uint32_t)strlen(src));
-    val_t expr = scm_read(port);
-    if (strstr(src, "define-syntax") || strstr(src, "my-begin2")) {
-        ExpandMark mark = expand_mark();
-        expr = expand_toplevel(expr);
-        expand_done(mark);
-    }
-    return expr;
+    return expand_case(scm_read(port));
 }
 
 static val_t run(const char *src) {
@@ -445,11 +446,9 @@ static void test_ir_self_check(void) {
          * moved OUT of this list as of Tier 2.4 (wrapper elision): they
          * no longer compile byte-identical to classic, by design -- see
          * test_ir_optimize_check's own Tier 2.4 section below for their
-         * result-equality replacements. A zero-binding let-star is kept
-         * here since it still happens to compile identically either way
-         * (no params/args means no OP_SLIDE-vs-real-call-return
-         * difference for ir_emit_inline_call's splice to introduce). */
-        "(let* () 'empty)",
+         * result-equality replacements. A zero-binding let-star, kept here
+         * once, is gone too: the expander lowers it to ((lambda () ...)),
+         * which the IR turns into its body (lambda_call_as_let). */
         /* named-let cases with real bindings moved OUT of this list as of
          * Tier 2.4 (named-let wrapper elision): like plain let / let* /
          * letrec / letrec* above, they no longer compile byte-identical to
@@ -969,7 +968,7 @@ static void test_ir_wrapper_elision_stress(void) {
         }
         snprintf(buf + off, sizeof(buf) - off, ") a149)");
         val_t port = port_open_input_string(buf, (uint32_t)strlen(buf));
-        val_t expr = scm_read(port);
+        val_t expr = expand_case(scm_read(port));   /* let* is the expander's */
         CHECK(compiler_ir_optimize_check(expr),
               "ir optimize-check: long let* chain (149 bindings)");
     }
@@ -994,7 +993,7 @@ static void test_ir_wrapper_elision_stress(void) {
             "  (list a99 (e? 20) (o? 20))))");
         if (off > sizeof(buf)) off = sizeof(buf);
         val_t port = port_open_input_string(buf, (uint32_t)strlen(buf));
-        val_t expr = scm_read(port);
+        val_t expr = expand_case(scm_read(port));   /* let* is the expander's */
         CHECK(compiler_ir_optimize_check(expr),
               "ir optimize-check: long let* chain + nested mutual recursion");
     }

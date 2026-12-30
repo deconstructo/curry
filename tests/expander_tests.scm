@@ -1218,6 +1218,48 @@
        (ds-eval '(begin (ds-leak) (if #t (begin (define-syntax ds-e (syntax-rules () ((_) 'new-e))) (ds-e)) 0) (ds-e)))
        'new-e)
 
+;;; Malformed derived forms (piece 5, PR 4): the compiler no longer knows
+;;; cond, case, let*, do, guard and the rest, so the expander raises their
+;;; errors, with the messages the compiler gave (derived.c, dv_malformed).
+(check "cond: an improper clause" (ds-says? '(cond (1 . 2)) "cond: malformed clause (not a proper list)") #t)
+(check "cond: (test =>) with no receiver" (ds-says? '(cond (1 =>)) "cond: a => clause takes one receiver") #t)
+(check "case: no key" (ds-says? '(case) "case: ill-formed special form") #t)
+(check "case: an improper form" (ds-says? '(case 1 . 2) "case: malformed form (the operands are not a proper list)") #t)
+(check "let: a binding of three" (ds-says? '(let ((a 1 2)) a) "let: a binding must be (variable init)") #t)
+(check "let: a duplicate" (ds-says? '(let ((a 1) (a 2)) a) "let: duplicate variable a") #t)
+(check "let: a number as the variable" (ds-says? '(let ((1 2)) 3) "let: a binding must be (variable init)") #t)
+(check "let*: a binding with no init" (ds-says? '(let* ((a)) a) "let*: ill-formed special form") #t)
+(check "let-values: a duplicate" (ds-says? '(let-values (((a) 1) ((a) 2)) a) "let-values: duplicate variable a") #t)
+(check "let-values: a number as a formal" (ds-says? '(let-values (((1) 2)) 3) "let-values: a formal must be a symbol") #t)
+(check "receive: a number as a formal" (ds-says? '(receive (1) 2 3) "receive: a formal must be a symbol") #t)
+(check "case-lambda: a clause with no body" (ds-says? '(case-lambda (x)) "case-lambda: each clause must be (formals body ...)") #t)
+(check "do: no test clause" (ds-says? '(do ()) "do: ill-formed special form") #t)
+(check "do: a binding of four" (ds-says? '(do ((a 1 2 3)) (#t)) "do: a binding must be (variable init) or (variable init step)") #t)
+(check "do: a duplicate" (ds-says? '(do ((a 1) (a 2)) (#t)) "do: duplicate variable a") #t)
+(check "do: an improper result clause" (ds-says? '(do () (#t . 1)) "do: malformed result clause (not a proper list)") #t)
+(check "unless: no test" (ds-says? '(unless) "unless: ill-formed special form") #t)   ; when is this file's own macro
+(check "a dotted core form" (ds-says? '(if 1 . 2) "if: malformed form (the operands are not a proper list)") #t)
+(check "delay: an improper form" (ds-says? '(delay 1 . 2) "delay: malformed form (the operands are not a proper list)") #t)
+(check "parameterize: bindings not a list" (ds-says? '(parameterize 1 2) "parameterize: the bindings are not a proper list") #t)
+(check "guard: a number as the variable" (ds-says? '(guard (1) 1) "guard: the variable must be an identifier") #t)
+(check "guard: a clause that is not a list" (ds-says? '(guard (e 1) 1) "guard: malformed clause") #t)
+(check "guard: (else => f)" (ds-says? '(guard (e (else => car)) 1) "guard: a => clause takes one receiver") #t)
+(check "with-assumptions: no clauses" (ds-says? '(with-assumptions) "with-assumptions: missing binding list") #t)
+;; still accepted, as before
+(check "unless with no body is void" (ds-eval '(unless #f)) (if #f #f))
+(check "let with no body is void" (ds-eval '(let ())) (if #f #f))
+(check "parameterize with no body is void" (ds-eval '(parameterize ())) (if #f #f))
+(check "guard with no body is void" (ds-eval '(guard (e))) (if #f #f))
+(check "cond (else) is void" (ds-eval '(cond (else))) (if #f #f))
+(check "guard: (test . x) is (test)" (ds-eval '(guard (e (#t . 2)) (raise 1))) #t)
+(check "guard: (test . x) sees the guard's variable" (ds-eval '(guard (e ((+ e 1) . 2)) (raise 1))) 2)
+;; (receive) with fewer than three operands is the actors' procedure, a call
+(check "(receive x) is a call" (ds-says? '(let ((receive (lambda (x) (error "called" x)))) (receive 1)) "called") #t)
+;; an Akkadian name is the form's English one in the compiler (kīma is quote)
+(check "kīma at the top" (ds-eval '(kīma hello)) 'hello)
+(check "riksum (call/cc) is a procedure alias" (ds-eval '(+ 1 (riksum (lambda (k) (+ 2 (k 10)))))) 11)
+(check "riksum as an argument" (ds-eval '(procedure? riksum)) #t)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

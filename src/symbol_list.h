@@ -61,7 +61,7 @@ SYM(S_CALL_WITH_VALUES,   "call-with-values")
 SYM(S_CALL_CC,            "call/cc")
 SYM(S_CALL_WITH_CC,       "call-with-current-continuation")
 SYM(S_WITH_EXCEPTION_HANDLER, "with-exception-handler")
-/* Only produced by compile_guard's own expansion (compiler_classic.c). */
+/* Only produced by the expander's lowering of guard (expand/derived.c). */
 SYM(S_GUARD_WEH,          "%guard-with-exception-handler")
 SYM(S_GUARD_RERAISE,      "%guard-reraise")
 SYM(S_GUARD_EQ,           "%guard-eq")

@@ -106,17 +106,13 @@
       <item>pašārum</item>
       <item>pašārum-šapārum</item>
       <item>qebûm</item>
-      <item>riksum</item>
-      <item>riksum-dannum</item>
       <item>u</item>
       <item>waṣûm</item>
-      <item>wālādum</item>
       <item>šakānum</item>
       <item>šakānum-nikkassī</item>
       <item>šakānum-ṣimtim</item>
       <item>šakānum-ṭupšarrim</item>
       <item>šanûm</item>
-      <item>šapārum</item>
       <item>šumma</item>
       <item>šumma-ribûm</item>
       <item>šīmtum</item>
@@ -135,15 +131,12 @@
       <item>𒂗𒉡</item>
       <item>𒄿</item>
       <item>𒅁</item>
-      <item>𒅁𒀀</item>
       <item>𒅁𒄀</item>
       <item>𒅁𒄀𒌋</item>
       <item>𒅁𒌋</item>
       <item>𒆠𒂗</item>
       <item>𒆠𒈠</item>
       <item>𒆠𒈠𒅁</item>
-      <item>𒇲𒁹</item>
-      <item>𒇲𒁹𒃲</item>
       <item>𒇻</item>
       <item>𒇽</item>
       <item>𒇽𒀀𒈾</item>
@@ -157,7 +150,6 @@
       <item>𒌋</item>
       <item>𒌑</item>
       <item>𒌑𒀸</item>
-      <item>𒌝</item>
       <item>𒌝𒌋</item>
     </list>
     <list name="builtins">
@@ -1599,6 +1591,8 @@
       <item>redûm-ṭuppim</item>
       <item>redûm?</item>
       <item>riksu-malîm?</item>
+      <item>riksum</item>
+      <item>riksum-dannum</item>
       <item>riksū-kibrāti-uṣurtim</item>
       <item>rupuš-pūtim</item>
       <item>rupuš-qanîm</item>
@@ -1670,6 +1664,7 @@
       <item>waṣû-gamrum</item>
       <item>waṣû-ḫamṭum</item>
       <item>wālidum?</item>
+      <item>wālādum</item>
       <item>zibbat-rēš-rēšim</item>
       <item>zibbat-rēš-zibbatim</item>
       <item>zibbat-rēšim</item>
@@ -1802,6 +1797,7 @@
       <item>šapār-palgim</item>
       <item>šapār-rūqim</item>
       <item>šapār-šulmim</item>
+      <item>šapārum</item>
       <item>šaqût-ṣalmi-nāṣirim</item>
       <item>šaqût-ṣalmim</item>
       <item>šaṭār-kamrāt-leqê-manāḫtim</item>
@@ -2432,6 +2428,7 @@
       <item>𒄿𒉡𒌋</item>
       <item>𒄿𒌝</item>
       <item>𒄿𒍪𒊕</item>
+      <item>𒅁𒀀</item>
       <item>𒅁𒀀?</item>
       <item>𒅁𒁹</item>
       <item>𒅁𒁹𒀸𒌋𒁹</item>
@@ -2599,8 +2596,10 @@
       <item>𒇲𒁀𒉌</item>
       <item>𒇲𒁀𒋻</item>
       <item>𒇲𒁀𒌑</item>
+      <item>𒇲𒁹</item>
       <item>𒇲𒁹𒂗</item>
       <item>𒇲𒁹𒂗𒉡</item>
+      <item>𒇲𒁹𒃲</item>
       <item>𒇲𒁹𒃲𒉡𒌋</item>
       <item>𒇲𒁹𒉌?</item>
       <item>𒇲𒁹𒌋𒌋</item>
@@ -3043,6 +3042,7 @@
       <item>𒌑𒌝𒉡</item>
       <item>𒌑𒍪</item>
       <item>𒌑𒍪𒀸</item>
+      <item>𒌝</item>
       <item>𒌝?</item>
       <item>𒌝𒀀𒉌</item>
       <item>𒌝𒀀𒉌𒉡</item>
