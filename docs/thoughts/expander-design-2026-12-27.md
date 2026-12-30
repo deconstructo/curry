@@ -299,7 +299,7 @@ The second row is the one real break: intentional capture across a library bound
    - `desugar_names`;
    - the "export every helper" rule in CLAUDE.md and `writing-a-module.md`.
 
-   Done as three PRs, each merged before the next (decided 2026-12-29): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
+   Done as three PRs, each merged before the next (decided 2026-12-29; a fourth added 2026-12-30, below): (1) close the gaps, so that under the new expander nothing reaches the old machinery; (2) make the new expander the default, `CURRY_EXPANDER=old` kept only for comparison; (3) delete the old one.
 
    PR 1, what changed under the new expander:
    - Every macro use is expanded by the expander; the compiler expands none itself (`resolve_macro` finds nothing). A name the expander leaves alone is a variable: a macro defined later in the same top-level `begin` (#862), and a program's macro in a library or an `(environment ...)` that does not import it (#782, #1038).
@@ -317,7 +317,7 @@ The second row is the one real break: intentional capture across a library bound
    - `with-precision` is a `syntax-rules` macro in `src/core.scm`; `macroexpand-1` asks the expander only.
    - The CLAUDE.md and `writing-a-module.md` rule now covers variables only: an exported macro reaches the library's unexported macros, not yet its variables (3.7, L2).
 
-   Not in PR 3, because each is new work, not deletion:
+   Not in PR 3, because each is new work, not deletion. They are a fourth PR (decided 2026-12-30):
    - The derived-form cases in `classify_head`: the compiler still raises the errors for a malformed `cond`, `case`, `do` and the rest, which `derived.c` passes to it (38 places), and still compiles them inside forms the expander passes through as written (`define-rule`, `define-ruleset`).
    - `lang_translate` in the compiler, for the same forms passed through as written.
    - `desugar_names`: the expander's output calls those `%`-procedures by name, in libraries that imported nothing.
