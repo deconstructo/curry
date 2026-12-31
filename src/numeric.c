@@ -2330,6 +2330,22 @@ static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im, const char *
     if (vis_mpfr(im) && mpfr_val_prec(im) > p) p = mpfr_val_prec(im);
     mpfr_rnd_t rnd = tl_mpfr_rnd;
     mpfr_prec_t P = p + 64;
+    /* atanh on the imaginary axis is i atan y, the real part the zero's own
+     * sign (C99 G.6.2.3), exactly: the loop below cannot measure its loss
+     * there when 1 - y^2 is 0, so (atanh -0+i) and (atan 1+0i) with MPFR
+     * parts ran to the precision limit. */
+    if (which == CI_ATANH && num_is_zero(re)) {
+        bool neg = vis_flonum(re) ? signbit(vfloat(re)) != 0
+                 : vis_mpfr(re) ? mpfr_signbit(as_mpfr(re)->x) != 0 : false;
+        mpfr_t y;
+        mpfr_init2(y, vis_mpfr(im) && mpfr_val_prec(im) > P ? mpfr_val_prec(im) : P);
+        mp_load(y, im);
+        val_t rv = mpfr_make(p), iv = mpfr_make(p);
+        mpfr_set_zero(as_mpfr(rv)->x, neg ? -1 : 1);
+        mpfr_atan(as_mpfr(iv)->x, y, rnd);
+        mpfr_clear(y);
+        return num_make_complex(rv, iv);
+    }
     /* an exact rational or bignum real part is rounded to P bits when loaded */
     bool x_rounded = !(vis_mpfr(re) || vis_flonum(re) || vis_fixnum(re));
     for (int attempt = 0; attempt < 24; attempt++) {

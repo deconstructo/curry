@@ -213,5 +213,24 @@
 (check "write: an MPFR +inf.0 imaginary part ends in +inf.0i"
        (has? (written (make-rectangular (m 1) (m +inf.0))) "+inf.0i") #t)
 
+;; atanh on the imaginary axis is i atan y, the zero's sign kept, even where
+;; 1 - y^2 is 0: (atanh -0+i) and (atan 1+0i) with MPFR parts ran to the
+;; precision limit (atan's went through doubles before #1033)
+(define quarter-pi (/ half-pi 2))
+(define (zero-sign z) (and (zero? z) (if (has? (number->string z) "-") '- '+)))
+(define (axis label z want-re-sign want-im)
+  (check label (list (zero-sign (real-part z)) (close? (imag-part z) want-im)) (list want-re-sign #t)))
+(axis "atanh -0+i: -0 + i pi/4" (atanh (make-rectangular (m -0.0) (m 1))) '- quarter-pi)
+(axis "atanh +0-i: +0 - i pi/4" (atanh (make-rectangular (m 0) (m -1))) '+ (- quarter-pi))
+(axis "atanh exact 0 + i: +0 + i pi/4" (atanh (make-rectangular 0 (m 1))) '+ quarter-pi)
+(check "atan 1+0i: pi/4 + 0i"
+       (let ((r (atan (make-rectangular (m 1) (m 0)))))
+         (list (close? (real-part r) quarter-pi) (zero-sign (imag-part r))))
+       '(#t +))
+(check "atan 1-0i: pi/4 - 0i"
+       (let ((r (atan (make-rectangular (m 1) (m -0.0)))))
+         (list (close? (real-part r) quarter-pi) (zero-sign (imag-part r))))
+       '(#t -))
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1) (exit 0))
