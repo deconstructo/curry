@@ -9,7 +9,9 @@ Error messages are rendered in Standard Babylonian Akkadian with cuneiform scrip
 
 # News and plans
 
+Curry is presently at v1.42.0
 
+I'm presently working on a v2.0 release.
 
 ## Version 2.0.0
 
