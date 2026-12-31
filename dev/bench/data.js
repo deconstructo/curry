@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798753812425,
+  "lastUpdate": 1798754133207,
   "repoUrl": "https://github.com/deconstructo/curry",
   "entries": {
     "Benchmark": [
@@ -38022,6 +38022,65 @@ window.BENCHMARK_DATA = {
           {
             "name": "list-build-walk(500k)",
             "value": 105.833,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "metanoia@gmail.com",
+            "name": "Scáth",
+            "username": "deconstructo"
+          },
+          "committer": {
+            "email": "metanoia@gmail.com",
+            "name": "Scáth",
+            "username": "deconstructo"
+          },
+          "distinct": true,
+          "id": "ec77694ac9f57bc5f666fa42798e39561dc65591",
+          "message": "fixes to README.md",
+          "timestamp": "2027-01-01T08:54:53+11:00",
+          "tree_id": "7606e9cc4eb3c56d6d17d803b3473151906ec895",
+          "url": "https://github.com/deconstructo/curry/commit/ec77694ac9f57bc5f666fa42798e39561dc65591"
+        },
+        "date": 1798754131955,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "fib(25)/vm",
+            "value": 11.777,
+            "unit": "ms"
+          },
+          {
+            "name": "tak(18,12,6)/vm",
+            "value": 3.542,
+            "unit": "ms"
+          },
+          {
+            "name": "count-down(3M)/vm",
+            "value": 97.566,
+            "unit": "ms"
+          },
+          {
+            "name": "flonum-loop(1M)",
+            "value": 99.778,
+            "unit": "ms"
+          },
+          {
+            "name": "cont-capture(200k)",
+            "value": 40.02,
+            "unit": "ms"
+          },
+          {
+            "name": "alloc-churn(1M)",
+            "value": 52.85,
+            "unit": "ms"
+          },
+          {
+            "name": "list-build-walk(500k)",
+            "value": 46.091,
             "unit": "ms"
           }
         ]
