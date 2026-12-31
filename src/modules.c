@@ -678,6 +678,7 @@ static const char *desugar_names[] = {
     "%syntax-not-compiled-here?",   /* #987: compile_define_syntax */
     "%case-lambda-pick",            /* expand/derived.c: case-lambda */
     "%expander-transformer",   /* expand.c: a procedural macro's definition */
+    "%form-alias",             /* expand.c: (define-syntax my-if if) */
     "%delay-promise", "%delay-force-promise", "%raise",
     "%make-record-type", "%rtd-set-constructor!", "%rtd-set-predicate!",
     "%rtd-set-accessor!", "%rtd-set-mutator!",

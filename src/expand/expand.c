@@ -167,20 +167,51 @@ static val_t prim_form_alias(int ac, val_t *av, void *ud) {
                         PAIR_GENERATED | (uint32_t)PAIR_LINE(pair_src(av[0])));
 }
 
-val_t expand_form_alias(val_t name) {
-    if (!vis_symbol(name)) return V_FALSE;
-    val_t english = lang_translate(name);
-    int i = core_index(english);
-    if (i < 0 || expand_core_form_name(i) == V_FALSE) return V_FALSE;
+/* The transformer of an alias of core form i. */
+static val_t form_alias_transformer(int i) {
+    val_t english = expand_core_form_name(i);
     Primitive *p = CURRY_NEW(Primitive);
     p->hdr.type = T_PRIMITIVE; p->hdr.flags = 0;
     p->name = sym_cstr(english);
     p->min_args = 1; p->max_args = 1;
     p->fn = prim_form_alias;
     p->ud = (void *)(uintptr_t)english;   /* an S_ symbol: always reached */
+    return vptr(p);
+}
+
+/* The core form a form alias's transformer names, or -1. */
+static int form_alias_index(val_t t) {
+    if (!vis_prim(t) || as_prim(t)->fn != prim_form_alias) return -1;
+    return core_index((val_t)(uintptr_t)as_prim(t)->ud);
+}
+
+/* The core form an identifier names, if it is one a name can stand for
+ * (not a %-form), or -1. */
+static int core_form_of(val_t b) {
+    if (!vis_fixnum(b)) return -1;
+    int i = (int)vunfix(b);
+    return expand_core_form_name(i) == V_FALSE ? -1 : i;
+}
+
+/* (%form-alias 'name): the transformer of an alias of the core form name,
+ * what a compiled (define-syntax my-if if) defines my-if with when it runs,
+ * so that a run from the .scc cache has the alias too. */
+static val_t prim_form_alias_of(int ac, val_t *av, void *ud) {
+    (void)ac; (void)ud;
+    int i = vis_symbol(av[0]) ? core_index(lang_translate(av[0])) : -1;
+    if (i < 0 || expand_core_form_name(i) == V_FALSE)
+        scm_raise(V_FALSE, "define-syntax: not the name of a core form");
+    return form_alias_transformer(i);
+}
+
+val_t expand_form_alias(val_t name) {
+    if (!vis_symbol(name)) return V_FALSE;
+    val_t english = lang_translate(name);
+    int i = core_index(english);
+    if (i < 0 || expand_core_form_name(i) == V_FALSE) return V_FALSE;
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = vptr(p);
+    syn->transformer = form_alias_transformer(i);
     syn->xb = vfix(i);
     return vptr(syn);
 }
@@ -875,6 +906,9 @@ static val_t macro_binding(MacroB *mb) {
 static val_t macro_of_spec(val_t id, val_t spec) {
     val_t b = macro_alias(spec);
     if (b != V_FALSE) return b;
+    /* a core form's name, (define-syntax my-if if): the form itself, as
+     * an Akkadian name of it is bound */
+    if (is_id(spec) && core_form_of(resolve_head(spec)) >= 0) return resolve_head(spec);
     MacroB *mb = new_macro(id_sym(id), as_stx(id)->scopes);
     mb->m = sr_parse(spec, id_sym(id));
     if (!mb->m) eval_transformer(mb, spec);   /* or it raises */
@@ -1028,6 +1062,12 @@ static val_t transformer_out(val_t id, val_t spec) {
     /* An alias: the parsed macro, or for a procedural one the name as
      * written, which is bound where the alias is defined (#1044). */
     if (is_id(spec)) {
+        /* of a core form, (define-syntax my-if if): the form alias, made
+         * again when the code runs (the name if is no variable) */
+        if (macro_alias(spec) == V_FALSE) {
+            int fi = core_form_of(resolve_head(spec));
+            if (fi >= 0) return list2(sym_intern_cstr("%form-alias"), quoted(expand_core_form_name(fi)));
+        }
         val_t ab = macro_alias(spec);
         if (ab != V_FALSE && mb_of(ab)->m) return quoted(cptr_of(mb_of(ab), XCPTR_MACRO));
         /* a procedural macro of another environment, a library's that its
@@ -1063,7 +1103,10 @@ static val_t syntax_binding(Syntax *syn, val_t sym) {
     val_t t = syn->transformer, b = V_FALSE;
     XProc *x = tagged_of(t);
     MacroB *rmb = rules_of(t);
-    if (rmb) {
+    int fi = form_alias_index(t);
+    if (fi >= 0) {
+        b = vfix(fi);   /* a form alias a compiled define-syntax rebuilt */
+    } else if (rmb) {
         b = macro_binding(rmb);
     } else if (x) {
         MacroB *mb = new_macro(sym, sset_add(g_top_set, env_scope(x->env)));
@@ -1135,7 +1178,8 @@ static void bind_top_macro(val_t id, val_t spec) {
     val_t b = macro_of_spec(t, spec);
     Syntax *syn = CURRY_NEW(Syntax);
     syn->hdr.type = T_SYNTAX; syn->hdr.flags = 0;
-    syn->transformer = top_transformer(b);
+    /* an alias of a core form: the form alias an import's rename binds */
+    syn->transformer = vis_fixnum(b) ? form_alias_transformer((int)vunfix(b)) : top_transformer(b);
     syn->xb = b;
     env_define(target_env(), id_sym(id), vptr(syn));
     if (hide) return;   /* the core form stays bound in the top scope */
@@ -3308,13 +3352,26 @@ static val_t keyword_as_variable(val_t id) {
     return compiler_deferred_raise(exn);
 }
 
+/* Whether id, which resolves to the core form b, is an alias of it, a
+ * name that is not one of the form's own spellings: (define-syntax my-if
+ * if), a let-syntax's, an import's rename. As a variable an alias is a
+ * keyword (at the top level the compiled code would read the Syntax
+ * object); a core form's own names stay unbound variables. */
+static bool form_alias_named(val_t id, val_t b) {
+    int i = core_form_of(b);
+    return i >= 0 && lang_translate(id_sym(id)) != expand_core_form_name(i);
+}
+
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
     for (;;) {
         Stx *s = as_stx(v);
         val_t d = s->datum;
-        if (vis_symbol(d)) return is_sr_raw(resolve(v)) ? keyword_as_variable(v) : var_of(v);
+        if (vis_symbol(d)) {
+            val_t b = resolve(v);
+            return is_sr_raw(b) || form_alias_named(v, b) ? keyword_as_variable(v) : var_of(v);
+        }
         if (!vis_pair(d)) return strip(v);
         /* the head first: a macro use is not taken apart (that would cost
          * the length of its operands at every step of a macro walking them) */
@@ -3418,6 +3475,7 @@ static val_t xt_call(int ac, val_t *av, void *ud) {
 
 void expand_register(val_t env) {
     env_define(env, sym_intern_cstr("%expander-transformer"), mkprim("%expander-transformer", prim_xt, 2, 3));
+    env_define(env, sym_intern_cstr("%form-alias"), mkprim("%form-alias", prim_form_alias_of, 1, 1));
 }
 
 val_t expand_toplevel(val_t f) {

@@ -299,5 +299,31 @@ expect "#1045: first run" "$(run "$CURRY" "$F")" "(42 42)"
 expect "#1045: from the cache" "$(run "$CURRY" "$F")" "(42 42)"
 expect "#1045: the cache is used" "$(timing "$F" | cut -d' ' -f1)" "HIT"
 
+# An alias of a core form, (define-syntax my-if if), in a program and in a
+# library: the compiled code defines it again ((%form-alias 'if)), so a run
+# from the cache has it too, the library's from its own cache.
+cat > "$dir/lib/t/falias.sld" <<'EOF'
+(define-library (t falias)
+  (import (scheme base))
+  (export lib-if use-lib-if)
+  (begin
+    (define-syntax lib-if if)
+    (define (use-lib-if x) (lib-if x 'lib-yes 'lib-no))))
+EOF
+F="$dir/s/falias.scm"
+cat > "$F" <<'EOF'
+(import (scheme base) (scheme write) (scheme eval) (scheme repl) (t falias))
+(define-syntax my-if if)
+(define-syntax my-lambda lambda)
+(define (f x) ((my-lambda (y) (my-if y 1 2)) x))
+(write (list (f #t) (f #f) (use-lib-if #f) (lib-if #t 'l1 'l2)
+             (eval '(my-if #f 3 4) (interaction-environment))))
+(newline)
+EOF
+expect "form alias: from source" "$(fresh "$F")" "(1 2 lib-no l1 4)"
+expect "form alias: first run" "$(run "$CURRY" "$F")" "(1 2 lib-no l1 4)"
+expect "form alias: from the cache" "$(run "$CURRY" "$F")" "(1 2 lib-no l1 4)"
+expect "form alias: the caches are used" "$(timing "$F")" "HIT 1 0"
+
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

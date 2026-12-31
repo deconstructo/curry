@@ -1334,6 +1334,33 @@
 (define-syntax tf-body (let () (define-syntax z tf-inner) (syntax-rules () ((_) (list 'body (z))))))
 (check "#1042: a define-syntax in a body inside the expression" (tf-body) '(body inner))
 
+;; An alias of a core form, (define-syntax my-if if): the name is the form,
+;; as an Akkadian name or an import's rename of it is. It was passed on as
+;; an expression, the variable if, which is unbound.
+(define-syntax fa-if if)
+(define-syntax fa-lambda lambda)
+(define-syntax fa-define define)
+(define-syntax fa-when when)
+(define-syntax fa-when2 fa-when)            ; an alias of an alias
+(define-syntax fa-šumma šumma)              ; of an Akkadian spelling
+(fa-define fa-five 5)
+(define (fa-pick x) (fa-if x 'yes 'no))
+(check "core form alias: if" (list (fa-pick #t) (fa-pick #f)) '(yes no))
+(check "core form alias: lambda" ((fa-lambda (x) (* x 2)) 21) 42)
+(check "core form alias: define" fa-five 5)
+(check "core form alias: an alias of an alias" (fa-when2 #t 'w) 'w)
+(check "core form alias: of an Akkadian name" (fa-šumma #f 'a 'b) 'b)
+(check "core form alias: let-syntax" (let-syntax ((li if)) (li #f 1 2)) 2)
+(check "core form alias: in a body"
+       (let () (define-syntax fn lambda) (define g (fn (n) (if (= n 0) 'done (g (- n 1))))) (g 3)) 'done)
+(check "core form alias: through eval" (eval '(fa-if #f 1 2) (interaction-environment)) 2)
+(check "core form alias: as a variable, a keyword"
+       (keyword-error (lambda () fa-if)) "fa-if: a macro keyword cannot be used as a variable")
+(check "core form alias: a local one as a variable"
+       (keyword-error (lambda () (let-syntax ((li if)) li))) "li: a macro keyword cannot be used as a variable")
+(check "core form alias: if itself is still an unbound variable"
+       (guard (e (#t (and (error-object? e) 'raised))) (eval 'if (interaction-environment))) 'raised)
+
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
