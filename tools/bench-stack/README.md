@@ -43,12 +43,12 @@ bench.scm
 | Panel | What it shows |
 |-------|--------------|
 | Mean time per benchmark | Time-series by benchmark/gc/mode |
-| p99 latency | Tail latency comparison boehm vs gen |
+| p99 latency | Tail latency per benchmark |
 | GC pause count | How many stop-the-world GC pauses per run |
 | Max GC pause (gauge) | Red threshold at 5ms |
-| GC p99 pause (gauge) | From the 256-entry pause ring buffer |
-| Last major GC count | Boehm major collections per run |
-| Latest results table | boehm vs gen side-by-side, last run |
+| GC p99 pause (gauge) | From the 1024-entry stop-the-world pause ring (`stw-ring-ns`) |
+| Last major GC count | Collections per run (every collection is a whole one) |
+| Latest results table | Each benchmark's figures from the last run |
 
 Dashboard auto-refreshes every 5 seconds.
 

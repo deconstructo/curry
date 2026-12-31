@@ -10,10 +10,9 @@
 ;;; to curry/bench/events as a JSON object.  Falls back to stderr JSON when
 ;;; the broker is unavailable.
 ;;;
-;;; The --gc flag is cosmetic from bench.scm's point of view: the GC backend
-;;; is selected by the C runtime flag in the environment.  bench.scm reads the
-;;; (gc-stats) alist to detect which backend is active and tags results
-;;; accordingly.
+;;; Each result is tagged with (gc-mode): own since 2.0, which has only
+;;; curry's own collector (boehm in 1.x results). The GC figures come from
+;;; the (gc-stats) alist.
 
 (define %have-mqtt #f)
 (guard (exn (#t #f))

@@ -70,51 +70,51 @@ container version        # should print the runtime version
 
 `(gc-stats)` returns a snapshot of the current GC counters as an association list.
 `(gc-stats-reset!)` zeros them so consecutive runs can be compared cleanly.
+The full list of keys is in [gc.md](../reference/gc.md#gc-stats); times are in
+nanoseconds.
 
 ```scheme
 ;; Measure GC activity around any expression
 (gc-stats-reset!)
 
-(let loop ((i 500000))
+(let loop ((i 1000000))
   (when (> i 0)
-    (cons i (cons i '()))    ; allocate two cells per iteration
+    (make-vector 16 i)       ; about 136 bytes per iteration, 136 MB in all
     (loop (- i 1))))
 
 (let ((s (gc-stats)))
-  (display "minor GC count : ") (display (cdr (assq 'minor-count   s))) (newline)
-  (display "minor GC max µs: ") (display (cdr (assq 'minor-max-us  s))) (newline)
-  (display "major GC count : ") (display (cdr (assq 'major-count   s))) (newline)
-  (display "heap bytes     : ") (display (cdr (assq 'heap-size-bytes s))) (newline))
+  (display "collections    : ") (display (cdr (assq 'major-count s))) (newline)
+  (display "longest pause  : ") (display (quotient (cdr (assq 'stw-max-ns s)) 1000))
+  (display " µs") (newline)
+  (display "heap bytes     : ") (display (cdr (assq 'heap-size s))) (newline))
 ```
 
-Under `--gc boehm` (the default), `minor-count` is always 0 and `minor-max-us`
-is always 0 — Boehm has no minor/major split; only `major-count` and
-`heap-size-bytes` are meaningful.
-
-Under `--gc generational`, all fields are live.
+curry has one collector, its own (since 2.0; the 1.x releases used Boehm GC).
+It is a stop-the-world, non-generational mark-sweep collector, so every
+collection is a whole collection: `major-count` counts them, and the
+`stw-` keys give the pauses every thread sees, today one per collection.
 
 ### Reading the pause ring
 
-The `pause-ring` field is a vector of the last 256 minor GC pause times in
-microseconds (circular, oldest first). Use it to compute percentiles without
-retaining the full history:
+The `stw-ring-ns` field is a vector of the last 1024 stop-the-world pause times
+in nanoseconds (oldest first). Use it to compute percentiles without retaining
+the full history:
 
 ```scheme
 (define (percentile vec p)
-  (let* ((sorted (vector->list vec))
-         (sorted (list-sort < (filter positive? sorted)))
+  (let* ((sorted (list-sort < (vector->list vec)))
          (n      (length sorted))
-         (idx    (inexact->exact (floor (* p (- n 1))))))
+         (idx    (exact (floor (* p (- n 1))))))
     (if (zero? n) 0 (list-ref sorted idx))))
 
 (gc-stats-reset!)
 (run-my-workload)
 
 (let* ((s    (gc-stats))
-       (ring (cdr (assq 'pause-ring s))))
-  (display "p50 minor pause: ") (display (percentile ring 0.50)) (display " µs") (newline)
-  (display "p95 minor pause: ") (display (percentile ring 0.95)) (display " µs") (newline)
-  (display "p99 minor pause: ") (display (percentile ring 0.99)) (display " µs") (newline))
+       (ring (cdr (assq 'stw-ring-ns s))))
+  (display "p50 pause: ") (display (quotient (percentile ring 0.50) 1000)) (display " µs") (newline)
+  (display "p95 pause: ") (display (quotient (percentile ring 0.95) 1000)) (display " µs") (newline)
+  (display "p99 pause: ") (display (quotient (percentile ring 0.99) 1000)) (display " µs") (newline))
 ```
 
 ### When to use `(gc-stats)` vs `(curry profiling)`
@@ -125,30 +125,30 @@ the collector is doing.  Use `(curry profiling)` (see
 *functions* are consuming time.
 
 A typical workflow: profile first to find the hot path, then use `(gc-stats)` to
-determine whether the hot path is CPU-bound (minor-count = 0) or GC-bound
-(minor-count > 0 or major-count rising).
+determine whether the hot path is CPU-bound (`major-count` stays low) or
+GC-bound (`major-count` rising, `stw-total-ns` a large share of the run).
 
-### Comparing GC backends on your own workload
+### Tuning the collector for your own workload
+
+There is no backend to choose (`--gc` accepts only `own`), but how often the
+collector runs can be tuned; see "Defaults" in [gc.md](../reference/gc.md):
 
 ```bash
-# Run under Boehm (default), capture terminal output
-./build/curry my-workload.scm > boehm-stats.txt 2>&1
+# Collect less often: a larger heap between collections
+GC_INITIAL_HEAP_SIZE=128M ./build/curry my-workload.scm
 
-# Run under generational GC
-./build/curry --gc generational my-workload.scm > gen-stats.txt 2>&1
-
-diff boehm-stats.txt gen-stats.txt
+# Collect more often and keep the heap smaller
+GC_FREE_SPACE_DIVISOR=6 ./build/curry my-workload.scm
 ```
 
 Key observations to make:
-- **Generational wins** when most allocations are short-lived (list processing,
-  iterative tree transforms, CAS expression rewrites).
-- **Boehm wins** when the live set is large and stable, or when the code is
-  bignum-heavy (GMP integers live outside the nursery).
-- When `minor-count` is high and `minor-max-us` is low (< 1 ms), the generational
-  backend is well-matched to your workload.
-- When `major-count` is high under generational, the old generation is filling up:
-  consider `--gc-nursery-size 2M` to promote objects less aggressively.
+- When `major-count` is high and each pause short, the program allocates a lot
+  of short-lived data: a larger `GC_INITIAL_HEAP_SIZE` trades memory for fewer
+  collections.
+- When `stw-max-ns` is high, the live set is large: every collection marks all
+  of it, so the pause grows with the live data, not with the allocation rate.
+- `CURRY_GC_STOP_REPORT=1` prints one line per collection (time to stop the
+  threads, pause, live data).
 
 ---
 
@@ -271,9 +271,9 @@ cat > /tmp/curry-bench/telegraf.conf << TOML
     [[inputs.mqtt_consumer.json_v2.field]]
       path = "p99"              type = "float"   optional = true
     [[inputs.mqtt_consumer.json_v2.field]]
-      path = "gc_minor_count"   type = "int"     optional = true
+      path = "gc_stw_count"     type = "int"     optional = true
     [[inputs.mqtt_consumer.json_v2.field]]
-      path = "gc_minor_max_us"  type = "int"     optional = true
+      path = "gc_stw_max_us"    type = "int"     optional = true
     [[inputs.mqtt_consumer.json_v2.field]]
       path = "gc_p99_us"        type = "int"     optional = true
     [[inputs.mqtt_consumer.json_v2.field]]
@@ -281,7 +281,7 @@ cat > /tmp/curry-bench/telegraf.conf << TOML
     [[inputs.mqtt_consumer.json_v2.field]]
       path = "gc_heap_bytes"    type = "int"     optional = true
     [[inputs.mqtt_consumer.json_v2.field]]
-      path = "gc_nursery_used"  type = "int"     optional = true
+      path = "gc_stw_total_us"  type = "int"     optional = true
     [[inputs.mqtt_consumer.json_v2.tag]]
       path = "event"
     [[inputs.mqtt_consumer.json_v2.tag]]
@@ -431,9 +431,11 @@ let users select a benchmark from a dropdown:
   |> filter(fn: (r) => r["benchmark"] == "${benchmark_var}")
 ```
 
-### Comparing boehm vs generational on one panel
+### Comparing two curry builds on one panel
 
-Group by the `gc` tag so each backend gets its own series:
+Every result carries a `gc` tag, the value of `(gc-mode)`: always `own` since
+2.0 (results from 1.x builds say `boehm`). To compare two builds, group by the
+`mode` tag, or by `gc` when the history holds runs from both 1.x and 2.0:
 
 ```flux
 from(bucket: "benchmarks")
@@ -445,15 +447,15 @@ from(bucket: "benchmarks")
   |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)
 ```
 
-The legend will show `alloc-short / boehm` and `alloc-short / generational` as
+The legend then shows `alloc-short / boehm` and `alloc-short / own` as
 separate lines.
 
 ### Computing a ratio column in a table panel
 
-Use Flux's `join` transformation to put both backends on the same row:
+Use Flux's `join` transformation to put both on the same row:
 
 ```flux
-boehm = from(bucket: "benchmarks")
+old = from(bucket: "benchmarks")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r["_measurement"] == "mqtt_consumer"
             and r["event"] == "result"
@@ -461,16 +463,16 @@ boehm = from(bucket: "benchmarks")
             and r["gc"] == "boehm")
   |> last()
 
-gen = from(bucket: "benchmarks")
+new = from(bucket: "benchmarks")
   |> range(start: v.timeRangeStart, stop: v.timeRangeStop)
   |> filter(fn: (r) => r["_measurement"] == "mqtt_consumer"
             and r["event"] == "result"
             and r["_field"] == "mean"
-            and r["gc"] == "generational")
+            and r["gc"] == "own")
   |> last()
 
-join(tables: {boehm: boehm, gen: gen}, on: ["benchmark"])
-  |> map(fn: (r) => ({r with ratio: r._value_gen / r._value_boehm}))
+join(tables: {old: old, new: new}, on: ["benchmark"])
+  |> map(fn: (r) => ({r with ratio: r._value_new / r._value_old}))
 ```
 
 The **Transformation** tab in the panel editor (not the query tab) also lets
@@ -522,7 +524,7 @@ to make them visible in Grafana.
     (json-stringify
       `((event      . "result")
         (benchmark  . ,name)
-        (gc         . "boehm")
+        (gc         . ,(symbol->string (gc-mode)))
         (mode       . "custom")
         (mean       . ,ms)
         (iterations . 1)

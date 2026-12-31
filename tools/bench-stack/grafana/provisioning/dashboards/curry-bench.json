@@ -276,7 +276,7 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Minor GC pause latency — live (µs)",
+      "title": "GC pause latency (stop-the-world) — live (µs)",
       "description": "p50 / p95 / p99 of the last 1024 stop-the-world GC pauses, sampled every 5 s heartbeat.",
       "datasource": { "type": "influxdb", "uid": "P951FEA4DE68E13C5" },
       "gridPos": { "h": 10, "w": 24, "x": 0, "y": 32 },
