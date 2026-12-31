@@ -374,7 +374,7 @@ for four or five small functions.
 **E. A heap image: snapshot the initialised environment.**
 Chez does this (its boot files are heap images). It gives the fastest start
 of all, and would be the right answer if start-up grows to hundreds of
-libraries. It is a poor fit for Boehm: the image holds absolute pointers and
+libraries. It is a poor fit for curry's collector: the image holds absolute pointers and
 the collector's own state, and ASLR moves them, so it would need a relocatable
 object format that curry does not have. **Not recommended now.**
 
