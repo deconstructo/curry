@@ -33,6 +33,7 @@ val_t compiler_compile_unexpanded(val_t expr);   /* already expanded */
 val_t compiler_deferred_raise(val_t exn);
 bool  compiler_name_is_value(val_t name);       /* expand.c, rules.c */
 bool  compiler_form_hidden(val_t name);          /* #557, for expand.c */
+bool  compiler_form_hidden_in(val_t env, val_t name);   /* #1043: in another environment */
 void  compiler_note_form_defined(val_t name);    /* #557, for expand.c */
 bool  compiler_form_overridable(val_t name);     /* #557, for expand.c */
 

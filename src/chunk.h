@@ -160,6 +160,15 @@ typedef struct {
      * the CURRY_JIT_LOG report. Points at a static string or a GC-allocated
      * copy of the code generator's error message. Not persisted in .scc. */
     const char *jit_refusal;
+
+    /* chunk_add_const's index of constants[] (#1052), so that adding the
+     * Nth constant does not compare it with the N-1 before it: const_ix
+     * maps a value to its index under eqv?, const_ix_str a string under
+     * equal?, and const_ixn is how many constants they cover. Made once a
+     * chunk has CHUNK_CONST_IX_MIN constants; 0 until then. Compile-time
+     * only, not persisted. */
+    val_t  const_ix, const_ix_str;
+    int    const_ixn;
 } Chunk;
 
 /* Allocate a fresh empty chunk */

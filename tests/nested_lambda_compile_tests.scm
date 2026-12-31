@@ -53,6 +53,33 @@
 (check "a global assigned at every level: compile time about quadruples"
        (< set-growth 11.0) #t)
 
+;; #1052: a long body of distinct globals (or strings, or numbers) compiled
+;; in quadratic time: each new constant was compared with every one before it.
+(define (names prefix n)
+  (let loop ((i 0) (acc '()))
+    (if (= i n) acc
+        (loop (+ i 1) (cons (string->symbol (string-append prefix (number->string i))) acc)))))
+(define (strings n)
+  (let loop ((i 0) (acc '()))
+    (if (= i n) acc (loop (+ i 1) (cons (string-append "s" (number->string i)) acc)))))
+(define (body-form items) (list 'lambda '() (cons 'begin items)))
+(define globals-growth (growth (lambda (n) (body-form (names "v" n))) 2000 3))
+(define strings-growth (growth (lambda (n) (body-form (strings n))) 2000 3))
+(define flonums-growth (growth (lambda (n) (body-form (let loop ((i 0) (acc '())) (if (= i n) acc (loop (+ i 1) (cons (+ i 0.5) acc)))))) 2000 3))
+(display "growth when the body quadruples: globals ") (display globals-growth)
+(display ", strings ") (display strings-growth)
+(display ", flonums ") (display flonums-growth) (newline)
+(check "a body of distinct globals: compile time about quadruples" (< globals-growth 11.0) #t)
+(check "a body of distinct strings: compile time about quadruples" (< strings-growth 11.0) #t)
+(check "a body of distinct flonums: compile time about quadruples" (< flonums-growth 11.0) #t)
+;; the index keeps equal constants shared, as the search did
+(define (const-share) (list "abc" "abc" 1.5 1.5 'q 'q))
+(check "equal constants still work" (const-share) '("abc" "abc" 1.5 1.5 q q))
+(check "constants in a long body keep their values"
+       ((eval (list 'lambda '() (cons 'list (append (strings 40) (list "s3" 2.5 2.5 "x"))))
+              (interaction-environment)))
+       (append (strings 40) (list "s3" 2.5 2.5 "x")))
+
 ;; A name that is bound as a local must still hide a special form, also after
 ;; the compiler has seen it used as a plain head many times.
 (define (use-when-as-form x) (when x 1))

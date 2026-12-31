@@ -26,11 +26,25 @@
   (import (only (scheme base) define quote))
   (begin (define (t) (šumma #t 'yes 'no))))
 
+;; #1053: an (only ...) import keeps the Akkadian names of the procedures
+;; it lists, as a plain import does
+(define-library (akk only-aliases)
+  (export t-only)
+  (import (only (scheme base) car send! eq? define quote list))
+  (begin (define (t-only) (list (rēšum '(1 2)) (eq? šapārum send!)))))
+(define-library (akk only-own-binding)
+  (export t-only-mine)
+  (import (only (scheme base) car define quote))
+  (begin (define (rēšum x) 'mine)          ; the library's own rēšum wins
+         (define (t-only-mine) (rēšum '(1 2)))))
+
 (import (scheme base) (scheme write) (scheme process-context)
         (rename (only (scheme base) if let values) (if si) (let lèt) (values vals))
         (prefix (only (scheme base) when unless) b:)
         (rename (akk re-export) (when w2) (if if2) (values v2) (šumma š2))
         (akk uses-alias)
+        (akk only-aliases)
+        (akk only-own-binding)
         (prefix (akk export-list) x:))
 
 (define pass 0)
@@ -65,6 +79,9 @@
 ;; Forms are seen everywhere (P2 = A): a library that imports neither if
 ;; nor its alias still has šumma
 (check "a form's Akkadian name in a library that imports only define and quote" (t) 'yes)
+
+(check "#1053: an only import keeps car's and send!'s Akkadian names" (t-only) '(1 #t))
+(check "#1053: a library's own definition of an alias is kept" (t-only-mine) 'mine)
 
 ;; Akkadian form names are bindings: a local variable shadows one
 (check "a local šumma shadows the form" (let ((šumma (lambda (a b c) 'local))) (šumma #t 1 2)) 'local)

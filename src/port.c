@@ -736,6 +736,16 @@ static void scm_write_ctx(val_t v, val_t port, bool in_container) {
     if (vis_complex(v)) {
         scm_write(as_cpx(v)->real, port);
         val_t im = as_cpx(v)->imag;
+        if (vis_mpfr(im)) {
+            /* An MPFR part's text has its own sign when it is +nan.0, an
+             * infinity or -0 (it was written ++nan.0i, ++inf.0i, +-0.0i):
+             * a '+' only where the text does not start with one. */
+            uint32_t n_; const char *d_ = str_view(as_str(num_to_string(im, 10)), &n_);
+            if (n_ == 0 || (d_[0] != '+' && d_[0] != '-')) port_write_char(port, '+');
+            port_write_string(port, d_, n_);
+            port_write_char(port, 'i');
+            return;
+        }
         /* +inf.0 / -inf.0 / +nan.0 and -0.0 already carry their own sign. */
         bool im_has_sign = vis_flonum(im) &&
             (isinf(vfloat(im)) || isnan(vfloat(im)) || signbit(vfloat(im)));

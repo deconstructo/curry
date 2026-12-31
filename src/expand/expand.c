@@ -222,6 +222,10 @@ static CURRY_THREAD_LOCAL Scope *g_unit;
  * starts at 0 (expand_mark) and puts it back when it ends, raise or not
  * (expand_done). */
 static CURRY_THREAD_LOCAL int g_body_depth;
+/* The body depth of the transformer expression being expanded, or -1: a
+ * define-syntax in a begin at that depth is local to the begin, as in a
+ * body (#1042). A compile within it (expand_mark) starts afresh. */
+static CURRY_THREAD_LOCAL int g_xform_depth = -1;
 
 /* The scopes of a top-level form compiled now. */
 static ScopeSet *top_set(void) {
@@ -693,8 +697,17 @@ static uint32_t pvar_depth(val_t b) { return (uint32_t)vunfix(vcdr(vcdr(b))); }
 static val_t resolve_head(val_t id) {
     val_t b = resolve(id);
     /* #557: what the environment holds under that name, a macro (an import
-     * of (scheme case-lambda), say) or a variable */
-    if (vis_fixnum(b) && compiler_form_hidden(id_sym(id))) return env_binding(id);
+     * of (scheme case-lambda), say) or a variable. Whether a definition
+     * hid the form is asked of the identifier's own environment, as
+     * env_binding looks there: a library's template that names its import
+     * of case-lambda was read with the program's (#1043). */
+    if (vis_fixnum(b)) {
+        const Scope *home = as_stx(id)->scopes->env;
+        bool hidden = home && home->env != V_FALSE && home != env_scope(target_env())
+                    ? compiler_form_hidden_in(home->env, id_sym(id))
+                    : compiler_form_hidden(id_sym(id));
+        if (hidden) return env_binding(id);
+    }
     return b;
 }
 
@@ -809,7 +822,10 @@ static bool eval_transformer(MacroB *mb, val_t spec) {
     mb->direct = direct_spec(spec);
     MacroB *tail0 = g_tail_for;
     g_tail_for = mb->direct ? mb : NULL;
+    int xform0 = g_xform_depth;
+    g_xform_depth = g_body_depth;
     SCM_PROTECT(h, out = expand_expr(spec), raised = true);
+    g_xform_depth = xform0;
     g_tail_for = tail0;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
@@ -917,9 +933,10 @@ bool expand_take_transformer(val_t expr, val_t *out) {
 }
 
 ExpandMark expand_mark(void) {
-    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL, g_body_depth };
+    ExpandMark m = { g_pre_n, g_direct, g_unit, NULL, g_body_depth, g_xform_depth };
     g_direct = NULL;
     g_body_depth = 0;
+    g_xform_depth = -1;
     pthread_once(&g_once, init_core);
     g_unit = scope_new();
     m.unit = g_unit;   /* kept alive by the caller's mark, on its stack */
@@ -928,6 +945,7 @@ ExpandMark expand_mark(void) {
 
 void expand_done(ExpandMark mark) {
     g_body_depth = mark.depth;
+    g_xform_depth = mark.xform;
     g_direct = (MacroB *)mark.direct;
     g_unit = (Scope *)mark.prev_unit;
     if (g_pre_n <= mark.n) return;
@@ -992,7 +1010,12 @@ static val_t transformer_out(val_t id, val_t spec) {
     /* a keyword that a definition cannot take over (the keyword wins, so
      * nothing bound the macro): the compiler still defines it */
     if (vis_fixnum(b) && !is_id(spec)) b = macro_of_spec(id, spec);
-    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !is_id(spec)) {   /* evaluated here */
+    /* a spec that names a macro is an alias of it (below); one that names
+     * anything else, (define-syntax m car), is an expression like any
+     * other: it was passed on as a name, and the compiler took m for a
+     * variable (#1049) */
+    bool alias = is_id(spec) && macro_alias(spec) != V_FALSE;
+    if (is_sr_raw(b) && mb_of(b)->out != V_FALSE && !alias) {   /* evaluated here */
         MacroB *mb = mb_of(b);
         val_t d = list3(sym_intern_cstr("%expander-transformer"), mb->out,
                         quoted(mb->direct ? V_TRUE : V_FALSE));
@@ -1007,6 +1030,17 @@ static val_t transformer_out(val_t id, val_t spec) {
     if (is_id(spec)) {
         val_t ab = macro_alias(spec);
         if (ab != V_FALSE && mb_of(ab)->m) return quoted(cptr_of(mb_of(ab), XCPTR_MACRO));
+        /* a procedural macro of another environment, a library's that its
+         * template names: its procedure, tagged with that environment. The
+         * name would be looked up here, where it means the program's own
+         * macro of that name, or nothing (#1044). A unit that quotes it is
+         * not cached (scc.c), and runs from source. */
+        const Scope *home = as_stx(spec)->scopes->env;
+        if (ab != V_FALSE && mb_of(ab)->proc != V_FALSE && home && home != env_scope(target_env())) {
+            MacroB *amb = mb_of(ab);
+            const Scope *mh = amb->def_set ? amb->def_set->env : NULL;
+            return quoted(tagged_proc(amb->proc, mh ? mh->env : GLOBAL_ENV, amb->direct));
+        }
     }
     return strip_transformer(spec);
 }
@@ -1060,7 +1094,20 @@ static val_t env_binding(val_t id) {
     const Scope *home = s->scopes->env;   /* the newest environment scope */
     if (!home) return sym;
     val_t *slot = env_lookup_slot(home->env, sym);
-    if (!slot) return sym;
+    if (!slot) {
+        /* Not bound there at all, in another environment than the one
+         * compiled in: a library's template, naming a top-level macro it
+         * defined in the program, (begin (define-syntax h ...) (define (f)
+         * (h)))  (#1050). A variable it names is the program's global of
+         * that name when the code runs; a macro is found the same way. A
+         * library's own body and an (environment ...) are compiled in
+         * their own environment, so they still see none of the program's
+         * macros (#1038, #782). */
+        val_t te = target_env();
+        if (home == env_scope(te)) return sym;
+        slot = env_lookup_slot(te, sym);
+        if (!slot) return sym;
+    }
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return sym;
     modules_note_macro_use(sym, slot);   /* a program's macro: see modules.c */
@@ -2949,7 +2996,8 @@ static val_t expand_core(val_t v, int core, val_t items) {
     case K_BEGIN: {
         /* A define-syntax in a begin used as an expression (a curry
          * extension) is seen by the forms after it: at the top level it is
-         * a top-level macro; in a body, in a scope of its own on them. */
+         * a top-level macro; in a body or a transformer expression, in a
+         * scope of its own on them. */
         Out o = { V_NIL };
         for (val_t p = vcdr(items); vis_pair(p); p = vcdr(p)) {
             val_t f = vcar(p);
@@ -2957,7 +3005,10 @@ static val_t expand_core(val_t v, int core, val_t items) {
                 val_t ft, fi = stx_list(f, &ft);
                 if (vis_nil(ft) && list_len(fi) == 3 && is_id(nth(fi, 1))) {
                     val_t id = nth(fi, 1);
-                    if (g_body_depth == 0 && !has_binder_scope(as_stx(id)->scopes)) {
+                    /* in a transformer expression, (define-syntax k (begin
+                     * (define-syntax k inner) outer)), local as in a body: a
+                     * top-level one took over the name being defined (#1042) */
+                    if (g_body_depth == 0 && g_xform_depth != 0 && !has_binder_scope(as_stx(id)->scopes)) {
                         bind_top_macro(id, nth(fi, 2));
                     } else {
                         Scope *sc = binder_scope();
@@ -3135,17 +3186,38 @@ static val_t expand_core(val_t v, int core, val_t items) {
             val_t id = nth(items, 1);
             const Scope *home = as_stx(id)->scopes->env;
             /* (a top-level one whose keyword another library's template
-             * wrote resolves there, not here: left to the compiler, as
-             * before) */
+             * wrote resolves there, not here: bind_top_macro bound it by
+             * its name, as below) */
             bool foreign = g_body_depth == 0 && home && home != env_scope(target_env());
             val_t mb = resolve(id);
             if (!foreign && !is_sr_raw(mb) && !vis_fixnum(mb))
                 scm_raise(V_FALSE, "define-syntax: only at the top level or in a body, before its expressions");
         }
-        if (g_body_depth > 0 || has_binder_scope(as_stx(nth(items, 1))->scopes))
+        if (g_body_depth > 0)
             return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
-        return form(v, core, scm_cons(id_sym(nth(items, 1)),
-                                      scm_cons(transformer_out(nth(items, 1), nth(items, 2)), V_NIL)));
+        if (has_binder_scope(as_stx(nth(items, 1))->scopes)) {
+            /* A keyword with a binder scope at the top level is local (a
+             * begin's, bound by bind_macro), unless expand_top bound it as a
+             * top-level macro (bind_top_macro), as when a macro defined in a
+             * let writes it: then the compiled code defines it too, or a run
+             * from the .scc cache, which does not expand, did not have it
+             * (#1045) */
+            val_t id = nth(items, 1), b = resolve(id);
+            if (!is_sr_raw(b) || b != resolve(top_id(id_sym(id), as_stx(id)->src)))
+                return scm_cons_src(S_BEGIN, V_NIL, src_of(v));
+        }
+        {
+            /* A top-level name is one name (bind_top_macro): a keyword a
+             * library's template wrote is looked up as the program's own
+             * name, where bind_top_macro put the macro. Looked up in the
+             * library's environment, it was not found, and the transformer
+             * went to the compiler as an expression ("unbound variable: _",
+             * #1050). */
+            val_t id = nth(items, 1);
+            const Scope *home = as_stx(id)->scopes->env;
+            if (home && home != env_scope(target_env())) id = top_id(id_sym(id), as_stx(id)->src);
+            return form(v, core, scm_cons(id_sym(id), scm_cons(transformer_out(id, nth(items, 2)), V_NIL)));
+        }
 
     case K_LET_SYNTAX: {
         /* (let-syntax ((name transformer) ...) body ...): the names are
@@ -3224,13 +3296,25 @@ static val_t expand_rules_expr(val_t v) {
     return quoted(cptr_of(mb, XCPTR_MACRO));
 }
 
+/* A macro's keyword where an expression is: an error when it runs, as
+ * "unbound variable" is for a name no one defined. (It was compiled as the
+ * global variable of that name, and a global macro's transformer object
+ * was its value, #1049; there are no identifier macros.) */
+static val_t keyword_as_variable(val_t id) {
+    val_t exn = V_FALSE;
+    ExnHandler h;
+    SCM_PROTECT(h, scm_raise(V_FALSE, "%s: a macro keyword cannot be used as a variable",
+                             sym_cstr(id_sym(id))), exn = h.exn);
+    return compiler_deferred_raise(exn);
+}
+
 static val_t expand_expr(val_t v) {
     check_c_stack_depth("expand");
     unsigned steps = 0;
     for (;;) {
         Stx *s = as_stx(v);
         val_t d = s->datum;
-        if (vis_symbol(d)) return var_of(v);
+        if (vis_symbol(d)) return is_sr_raw(resolve(v)) ? keyword_as_variable(v) : var_of(v);
         if (!vis_pair(d)) return strip(v);
         /* the head first: a macro use is not taken apart (that would cost
          * the length of its operands at every step of a macro walking them) */
@@ -3321,10 +3405,12 @@ static val_t xt_call(int ac, val_t *av, void *ud) {
     val_t out = V_VOID;
     ExnHandler h;
     bool raised = false;
-    int depth = g_body_depth;   /* no compile's mark here: the form is top level */
+    int depth = g_body_depth, xform = g_xform_depth;   /* no compile's mark here: the form is top level */
     g_body_depth = 0;
+    g_xform_depth = -1;
     SCM_PROTECT(h, out = expand_expr(stx_make(f, top_set(), pair_src(f))), raised = true);
     g_body_depth = depth;
+    g_xform_depth = xform;
     g_prune_lo = lo;
     if (raised) scm_raise_val(h.exn);
     return out;
@@ -3398,9 +3484,15 @@ static val_t md_bind(Md *m, val_t id) {
 
 /* The names of local macros: bound to themselves, so a use of one in the
  * walked body is not taken for a renamed variable of the same name (the
- * transformer is left as written, and defines it under its plain name). */
+ * transformer is left as written). A name the output also holds with
+ * another scope set gets a fresh symbol printing as the name, written at
+ * the definition and at the uses in the walked body, as md_bind does: a
+ * plain mx-x there captured the program's own mx-x as data (a recursive
+ * use inside the transformer itself still names it as written). */
 static void md_bind_plain(Md *m, val_t id) {
-    val_t e = scm_cons(id, id_sym(id));
+    val_t sym = id_sym(id);
+    if (hash_has(m->clash, sym)) sym = fresh_local(sym_cstr(sym));
+    val_t e = scm_cons(id, sym);
     m->env = scm_cons(e, m->env);
     hash_set(m->by, id_sym(id), scm_cons(e, hash_ref(m->by, id_sym(id), V_NIL)));
 }
@@ -3416,6 +3508,27 @@ static __attribute__((noinline)) void md_bind_syntax_names(Md *m, val_t bindings
             val_t ct, ci = stx_list(vcar(p), &ct);
             if (is_id(vcar(ci))) md_bind_plain(m, vcar(ci));
         }
+}
+
+/* A let-syntax's bindings as data, each name as md_bind_syntax_names
+ * bound it, the transformers as written. */
+static val_t md_id(Md *m, val_t id);
+static __attribute__((noinline)) val_t md_syntax_bindings(Md *m, val_t bindings) {
+    if (!is_list_stx(bindings)) return strip(bindings);
+    val_t bt, bi = stx_list(bindings, &bt);
+    if (!vis_nil(bt)) return strip(bindings);
+    val_t head = V_NIL, last = V_NIL;
+    for (val_t p = bi; vis_pair(p); p = vcdr(p)) {
+        val_t b = strip(vcar(p));
+        if (is_list_stx(vcar(p))) {
+            val_t ct, ci = stx_list(vcar(p), &ct);
+            if (is_id(vcar(ci)) && vis_pair(b)) b = scm_cons_src(md_id(m, vcar(ci)), vcdr(b), src_of(vcar(p)));
+        }
+        val_t cell = scm_cons(b, V_NIL);
+        if (vis_nil(head)) head = cell; else gc_wb_slot(&as_pair(last)->cdr, cell);
+        last = cell;
+    }
+    return head;
 }
 
 /* Back to the bindings of saved (a tail of m->env). */
@@ -3608,11 +3721,14 @@ static val_t md_expr(Md *m, val_t v) {
     case K_LET_SYNTAX:   /* (let-syntax ((name spec) ...) body ...): the specs as written */
         if (n < 2) return strip(v);
         md_bind_syntax_names(m, nth(items, 1));
-        r = HEAD(scm_cons(strip(nth(items, 1)), md_body(m, drop(items, 2))));
+        r = HEAD(scm_cons(md_syntax_bindings(m, nth(items, 1)), md_body(m, drop(items, 2))));
         md_restore(m, env);
         return r;
+    case K_DEFINE_SYNTAX:   /* the name as the body bound it (md_body_defs), the transformer as written */
+        if (n != 3 || !is_id(nth(items, 1))) return strip(v);
+        return HEAD(scm_cons(md_id(m, nth(items, 1)), scm_cons(strip(nth(items, 2)), V_NIL)));
     case K_QUOTE: case K_RAW: case K_INCLUDE: case K_DEFINE_RECORD_TYPE:
-    case K_SYMBOLIC: case K_DEFINE_ALGEBRA: case K_DEFINE_SYNTAX:
+    case K_SYMBOLIC: case K_DEFINE_ALGEBRA:
     case K_SYNTAX_CASE: case K_SYNTAX: case K_QUASISYNTAX: case K_WITH_SYNTAX:
         return strip(v);
     case K_QUASIQUOTE:

@@ -248,5 +248,56 @@ EOF
     else bad "forged files: no malformed-pattern error"; fi
 fi
 
+# Macros a library's template writes into the program (#1043, #1044,
+# #1050): a run from the caches gives what a run from source gives. The
+# program quotes the library macro's procedure (#1044), so it is not cached
+# itself, and runs from source with the library from its cache.
+cat > "$dir/lib/t/tmpl.sld" <<'EOF'
+(define-library (t tmpl)
+  (export defcl mk-alias defuse)
+  (import (scheme base) (scheme case-lambda))
+  (begin
+    (define-syntax defcl (syntax-rules () ((_ n) (define-syntax n case-lambda))))
+    (define-syntax t-hid (lambda (x) (syntax-case x () ((_ e) #'(list 'lib-hid e)))))
+    (define-syntax mk-alias (syntax-rules () ((_ n) (define-syntax n t-hid))))
+    (define-syntax defuse
+      (syntax-rules () ((_) (begin (define-syntax t-helper (syntax-rules () ((_) 'helper)))
+                                   (define (t-use-helper) (t-helper))))))))
+EOF
+T="$dir/s/tmpl.scm"
+cat > "$T" <<'EOF'
+(import (scheme base) (scheme write) (scheme eval) (scheme repl) (t tmpl))
+(defcl n)
+(define-syntax t-hid (syntax-rules () ((_ e) (list 'program-hid e))))
+(mk-alias hh)
+(defuse)
+(write (list ((n ((a) (list 'one a))) 1) (hh 9) (eval '(hh 10) (interaction-environment))
+             (t-use-helper) (t-helper)))
+(newline)
+EOF
+twant="$(fresh "$T")"
+expect "library templates: from source" "$twant" "((one 1) (lib-hid 9) (lib-hid 10) helper helper)"
+expect "library templates: first run" "$(run "$CURRY" "$T")" "$twant"
+expect "library templates: from the caches" "$(run "$CURRY" "$T")" "$twant"
+
+# #1045: a top-level macro that a macro defined in a let writes. It printed
+# 42 from source and "unbound variable: foo" from the cache, since the
+# compiled code did not define foo.
+F="$dir/s/letdef.scm"
+cat > "$F" <<'EOF'
+(import (scheme base) (scheme write) (scheme eval) (scheme repl))
+(define-syntax p (lambda (x) 42))
+(define-syntax gen
+  (let () (define-syntax inner (syntax-rules () ((_ n) (define-syntax n p))))
+          (syntax-rules () ((_) (inner foo)))))
+(gen)
+(write (list (foo) (eval '(foo) (interaction-environment))))
+(newline)
+EOF
+expect "#1045: from source" "$(fresh "$F")" "(42 42)"
+expect "#1045: first run" "$(run "$CURRY" "$F")" "(42 42)"
+expect "#1045: from the cache" "$(run "$CURRY" "$F")" "(42 42)"
+expect "#1045: the cache is used" "$(timing "$F" | cut -d' ' -f1)" "HIT"
+
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

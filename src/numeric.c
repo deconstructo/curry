@@ -25,6 +25,7 @@ static const char *num_type_name(val_t v) {
 #include <stdio.h>
 #include <ctype.h>
 #include <complex.h>
+#include <float.h>
 #undef I          /* the unit macro would shadow a variable named I */
 #undef complex
 
@@ -2322,12 +2323,29 @@ static void mp_load(mpfr_ptr dst, val_t v) {
 
 #define MPFR_CINV_MAX_PREC ((mpfr_prec_t)1 << 22)
 
-static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im) {
+/* who names the procedure in the error; NULL for the one of which. */
+static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im, const char *who) {
     mpfr_prec_t p = tl_mpfr_prec > 0 ? tl_mpfr_prec : 0;
     if (vis_mpfr(re) && mpfr_val_prec(re) > p) p = mpfr_val_prec(re);
     if (vis_mpfr(im) && mpfr_val_prec(im) > p) p = mpfr_val_prec(im);
     mpfr_rnd_t rnd = tl_mpfr_rnd;
     mpfr_prec_t P = p + 64;
+    /* atanh on the imaginary axis is i atan y, the real part the zero's own
+     * sign (C99 G.6.2.3), exactly: the loop below cannot measure its loss
+     * there when 1 - y^2 is 0, so (atanh -0+i) and (atan 1+0i) with MPFR
+     * parts ran to the precision limit. */
+    if (which == CI_ATANH && num_is_zero(re)) {
+        bool neg = vis_flonum(re) ? signbit(vfloat(re)) != 0
+                 : vis_mpfr(re) ? mpfr_signbit(as_mpfr(re)->x) != 0 : false;
+        mpfr_t y;
+        mpfr_init2(y, vis_mpfr(im) && mpfr_val_prec(im) > P ? mpfr_val_prec(im) : P);
+        mp_load(y, im);
+        val_t rv = mpfr_make(p), iv = mpfr_make(p);
+        mpfr_set_zero(as_mpfr(rv)->x, neg ? -1 : 1);
+        mpfr_atan(as_mpfr(iv)->x, y, rnd);
+        mpfr_clear(y);
+        return num_make_complex(rv, iv);
+    }
     /* an exact rational or bignum real part is rounded to P bits when loaded */
     bool x_rounded = !(vis_mpfr(re) || vis_flonum(re) || vis_fixnum(re));
     for (int attempt = 0; attempt < 24; attempt++) {
@@ -2355,7 +2373,7 @@ static val_t mpfr_complex_inverse(cinv_t which, val_t re, val_t im) {
     /* a result at the cap would be 0 or a wrong number: refuse it */
     scm_raise(V_FALSE, "%s: the precision needed (more than %ld bits) is beyond the limit; the "
               "imaginary part is too close to 0, or the parts too large",
-              which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh",
+              who ? who : which == CI_ASIN ? "asin" : which == CI_ACOS ? "acos" : which == CI_ACOSH ? "acosh" : "atanh",
               (long)MPFR_CINV_MAX_PREC);
 }
 
@@ -2377,7 +2395,7 @@ static val_t complex_inverse(val_t v, cinv_t which) {
     /* An MPFR part: at its precision, and not through doubles (#708). A part that is not finite,
      * or a zero imaginary part (the cut: the real function's value), keeps the paths below. */
     if ((vis_mpfr(re) || vis_mpfr(im)) && !part_nonfinite(re) && !part_nonfinite(im)) {
-        if (!num_is_zero(im)) return mpfr_complex_inverse(which, re, im);
+        if (!num_is_zero(im)) return mpfr_complex_inverse(which, re, im, NULL);
         if (vis_mpfr(re)) {   /* a zero imaginary part: the MPFR function of the real part, at its precision */
             val_t w = which == CI_ASIN ? num_asin(re) : which == CI_ACOS ? num_acos(re)
                     : which == CI_ACOSH ? num_acosh(re) : num_atanh(re);
@@ -2469,6 +2487,153 @@ static void complex_tanh_parts(double a, double b, double *re, double *im) {
     *im = t / den;
 }
 
+/* ---- atan and asinh of a complex number with an MPFR part (#1033) ----
+ * At the parts' precision, as asin and the others are (complex_inverse):
+ * through doubles the sign of a zero real part was lost, the result was a
+ * double, and an infinite part gave NaN. */
+
+static bool cpx_has_mpfr_part(val_t v) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    return (vis_mpfr(re) || vis_mpfr(im)) && !vis_surreal(re) && !vis_surreal(im);
+}
+
+static mpfr_prec_t cpx_mpfr_prec(val_t re, val_t im) {
+    mpfr_prec_t p = tl_mpfr_prec > 0 ? tl_mpfr_prec : 0;
+    if (vis_mpfr(re) && mpfr_val_prec(re) > p) p = mpfr_val_prec(re);
+    if (vis_mpfr(im) && mpfr_val_prec(im) > p) p = mpfr_val_prec(im);
+    return p;
+}
+
+/* The rounding mode that gives -f(x) correctly rounded when -f(x) is
+ * computed as f(x) and then negated. */
+static mpfr_rnd_t rnd_mirror(mpfr_rnd_t r, bool negate) {
+    if (!negate) return r;
+    return r == MPFR_RNDU ? MPFR_RNDD : r == MPFR_RNDD ? MPFR_RNDU : r;
+}
+
+/* Whether a zero part is -0 (an exact 0 is not). */
+static bool zero_is_negative(val_t z) {
+    if (vis_flonum(z)) return signbit(vfloat(z)) != 0;
+    if (vis_mpfr(z)) return mpfr_signbit(as_mpfr(z)->x) != 0;
+    return false;
+}
+
+static val_t mpfr_signed_zero(mpfr_prec_t p, bool negative) {
+    val_t r = mpfr_make(p);
+    mpfr_set_zero(as_mpfr(r)->x, negative ? -1 : 1);
+    return r;
+}
+
+/* A part as a double for libm, when the other part is not finite: what
+ * libm looks at then is kept (the sign, and whether it is 0 or finite),
+ * though the part is beyond a double's range. */
+static double part_for_libm(val_t v) {
+    double d = num_to_double(v);
+    if (part_nonfinite(v)) return d;
+    if (isinf(d)) return copysign(DBL_MAX, d);
+    if (d == 0.0 && !num_is_zero(v)) return num_is_negative(v) ? -DBL_TRUE_MIN : DBL_TRUE_MIN;
+    return d;
+}
+
+/* A part of what catan or casinh gives for an argument that is not finite
+ * (0, an infinity, NaN, +-pi/2 or +-pi/4), at precision p. */
+static val_t mpfr_lift_part(double d, mpfr_prec_t p) {
+    val_t r = mpfr_make(p);
+    mpfr_ptr x = as_mpfr(r)->x;
+    if (fabs(d) == M_PI / 2 || fabs(d) == M_PI / 4) {
+        mpfr_const_pi(x, rnd_mirror(tl_mpfr_rnd, d < 0));
+        mpfr_div_2ui(x, x, fabs(d) == M_PI / 2 ? 1 : 2, MPFR_RNDN);   /* exact */
+        if (d < 0) mpfr_neg(x, x, MPFR_RNDN);
+    } else {
+        mpfr_set_d(x, d, MPFR_RNDN);   /* 0, an infinity or NaN: exact */
+    }
+    return r;
+}
+
+/* f of an argument with a part that is not finite (or a pole), through libm,
+ * as complex_fn_libm does, the result at the parts' precision. */
+static val_t mpfr_cpx_libm(val_t v, _Complex double (*f)(_Complex double)) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    double y = part_for_libm(im);
+    bool exact_zero = re == vfix(0);
+    double x = exact_zero ? copysign(0.0, y) : part_for_libm(re);
+    _Complex double w = f(CMPLX(x, y));
+    double wr = creal(w);
+    if (exact_zero && wr == 0.0) wr = 0.0;
+    mpfr_prec_t p = cpx_mpfr_prec(re, im);
+    return num_make_complex(mpfr_lift_part(wr, p), mpfr_lift_part(cimag(w), p));
+}
+
+/* atan z = -i atanh(iz), iz = -y + x i (C99 G.6), through the MPFR atanh,
+ * whose imaginary part (1/2) atan2(2x, 1 - y^2) puts a zero x on the side
+ * of the cut its sign gives. An exact zero x takes the sign of y (R7RS's
+ * formula, as complex_fn_libm does), and gives +0 off the cut. */
+static val_t mpfr_cpx_atan(val_t v) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (part_nonfinite(re) || part_nonfinite(im)) return mpfr_cpx_libm(v, catan_via_catanh);
+    /* an inexact pole, +-i: +-inf i, as libm gives (an exact one is an error, in num_atan) */
+    if (num_is_zero(re) && num_is_zero(num_sub(num_abs(im), vfix(1))))
+        return mpfr_cpx_libm(v, catan_via_catanh);
+    bool exact_zero = re == vfix(0);
+    val_t x = exact_zero ? num_make_float(num_is_negative(im) ? -0.0 : 0.0) : re;
+    val_t w = mpfr_complex_inverse(CI_ATANH, num_neg(im), x, "atan");
+    val_t rr = num_imag_part(w), ri = num_neg(num_real_part(w));
+    if (exact_zero && num_is_zero(rr)) rr = mpfr_signed_zero(cpx_mpfr_prec(re, im), false);
+    return num_make_complex(rr, ri);
+}
+
+/* asinh z = i asin(-iz), -iz = y - x i (C99 G.6), through the MPFR asin. On
+ * the imaginary axis (x = 0) that formula has nothing to measure its loss
+ * against, so: asinh(iy) = i asin y for |y| <= 1, and +-acosh|y| +
+ * sign(y) i pi/2 beyond, the real part's sign that of an inexact zero x, or
+ * of y for an exact one. */
+static val_t mpfr_cpx_asinh(val_t v) {
+    val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
+    if (part_nonfinite(re) || part_nonfinite(im)) return mpfr_cpx_libm(v, casinh);
+    if (!num_is_zero(re)) {
+        val_t w = mpfr_complex_inverse(CI_ASIN, im, num_neg(re), "asinh");
+        return num_make_complex(num_neg(num_imag_part(w)), num_real_part(w));
+    }
+    mpfr_prec_t p = cpx_mpfr_prec(re, im);
+    mpfr_rnd_t rnd = tl_mpfr_rnd;
+    bool neg_y = num_is_negative(im);
+    bool neg_x = re == vfix(0) ? neg_y : zero_is_negative(re);
+    /* y exactly, or, for an exact y, at enough bits that |y| - 1 is right
+     * (acosh near 1 and asin near 1 depend on it) */
+    mpfr_prec_t P = vis_mpfr(im) ? mpfr_val_prec(im) : p + 64;
+    mpfr_t y, d;
+    for (;;) {
+        mpfr_inits2(P, y, d, (mpfr_ptr)0);
+        mp_load(y, im);
+        mpfr_abs(y, y, MPFR_RNDN);
+        if (vis_mpfr(im) || vis_fixnum(im) || vis_flonum(im)) break;   /* y is exact */
+        mpfr_sub_ui(d, y, 1, MPFR_RNDN);
+        long lost = mpfr_zero_p(d) ? (long)P : (long)mpfr_get_exp(y) - (long)mpfr_get_exp(d);
+        if (lost < 0) lost = 0;
+        if ((long)P - lost >= (long)p + 16) break;
+        mpfr_clears(y, d, (mpfr_ptr)0);
+        if (P >= MPFR_CINV_MAX_PREC)
+            scm_raise(V_FALSE, "asinh: the precision needed (more than %ld bits) is beyond the limit; "
+                      "the imaginary part is too close to 1 or -1", (long)MPFR_CINV_MAX_PREC);
+        P = 2 * P > MPFR_CINV_MAX_PREC ? MPFR_CINV_MAX_PREC : 2 * P;
+    }
+    val_t rr, ri = mpfr_make(p);
+    if (mpfr_cmp_ui(y, 1) <= 0) {
+        rr = mpfr_signed_zero(p, re == vfix(0) ? false : neg_x);
+        mpfr_asin(as_mpfr(ri)->x, y, rnd_mirror(rnd, neg_y));
+        if (neg_y) mpfr_neg(as_mpfr(ri)->x, as_mpfr(ri)->x, MPFR_RNDN);
+    } else {
+        rr = mpfr_make(p);
+        mpfr_acosh(as_mpfr(rr)->x, y, rnd_mirror(rnd, neg_x));
+        if (neg_x) mpfr_neg(as_mpfr(rr)->x, as_mpfr(rr)->x, MPFR_RNDN);
+        mpfr_const_pi(as_mpfr(ri)->x, rnd_mirror(rnd, neg_y));
+        mpfr_div_2ui(as_mpfr(ri)->x, as_mpfr(ri)->x, 1, MPFR_RNDN);
+        if (neg_y) mpfr_neg(as_mpfr(ri)->x, as_mpfr(ri)->x, MPFR_RNDN);
+    }
+    mpfr_clears(y, d, (mpfr_ptr)0);
+    return num_make_complex(rr, ri);
+}
+
 val_t num_atan(val_t v) {
     if (vis_oct(v)) return oct_apply(v, num_atan);
     if (vis_surreal(v)) return sur_lift(v, "atan", num_atan, d_atan);
@@ -2480,6 +2645,7 @@ val_t num_atan(val_t v) {
          * an inexact one is +-inf i (C99 G.6) */
         if (as_cpx(v)->real == vfix(0) && (as_cpx(v)->imag == vfix(1) || as_cpx(v)->imag == vfix(-1)))
             scm_raise_code(EC_DIVISION_BY_ZERO, "atan: division by zero: +i and -i are its poles");
+        if (cpx_has_mpfr_part(v)) return mpfr_cpx_atan(v);   /* #1033 */
         /* exact parts that round onto a pole, as (0, (10^400 + 1) / 10^400) does:
          * the exact formula below, which the double would turn into an infinity (#1030) */
         bool exact_parts = (vis_fixnum(as_cpx(v)->real) || vis_bignum(as_cpx(v)->real) || vis_rational(as_cpx(v)->real)) &&
@@ -2505,8 +2671,7 @@ val_t num_atan(val_t v) {
             /* the imaginary part, about y/|z|^2, underflows: a zero of the sign of y */
             return num_make_complex(num_imag_part(w), zero_with_sign_of(num_neg(num_real_part(w)), im));
         }
-        /* Other parts (MPFR within a double's range, exact parts that round onto
-         * a pole, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
+        /* Other parts (exact parts that round onto a pole, ...): R7RS's own definition, atan z = (ln(1+iz) - ln(1-iz)) / 2i,
          * which puts an exact zero real part on the side of the cut that the sign
          * of y gives: (atan 0+2i) is pi/2 + 0.549i. (i/2) ln((1-iz)/(1+iz)) gave
          * -pi/2 there (#895). */
@@ -2778,6 +2943,7 @@ val_t num_asinh(val_t v) {
     if (vis_symbolic(v)) return sx_asinh(v);
     if (vis_mpfr(v)) return mpfr_num_asinh(v);
     if (vis_quat(v)) return quat_apply(v, num_asinh);   /* #895 */
+    if (vis_complex(v) && cpx_has_mpfr_part(v)) return mpfr_cpx_asinh(v);   /* #1033 */
     if (vis_complex(v) && complex_fits_double(v)) return complex_fn_libm(v, casinh);   /* #895 */
     if (vis_complex(v)) {
         val_t re = as_cpx(v)->real, im = as_cpx(v)->imag;
