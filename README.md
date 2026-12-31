@@ -6,15 +6,26 @@ Source is compiled to bytecode and executed on a stack-based VM. When built with
 
 Error messages are rendered in Standard Babylonian Akkadian with cuneiform script (𒀭 ḫiṭītu — *great fault*), as scribal tradition demands.
 
-Built around pluggable logics, an open-ended numeric tower, and no single "correct" answer treated as bedrock.
 
-## News and what I am working on at the moment
-- More work on full continuations
-- PERFORMANCE - Curry is still way slower than I'd like.
-- Enhancing R7RS compliance - there are gaps
-- Oh, and for some fun, I'm trying to port Curry to Haiku! Yeap, I need to out-niche myself :-) I have made it run on AOK-Workstation for the iPad!
+# News and plans
 
-### Package Management!!
+
+
+## Version 2.0.0
+
+The main focus for Curry v2.0.0 will be:
+- Full continuations 
+- Performance improvements
+- Replace Bohme with a native GC
+- Retirement of bugs
+
+If you want to get a sneak peek at what is coming, check out the pre-2.0 branch.
+
+
+## Version 2.1
+
+** Packages **
+
 The next big thing that I want to work on is package management. It feels like it's time to do this - 
 it'll allow me to slim the curry repository down by moving a lot of the modules out to packages that 
 can be brought in as needed.
@@ -24,6 +35,8 @@ I've not worked out all of the detail as yet, though I have been mining other sc
 - Pure scheme packages - this is the preferred approach for extending Curry
 - Packages that load external libraries via FFI, with sensible Pure scheme shim code. This will be the preferred approach to bringing in support for C/C++ Libraries
 - Packages with C/C++ shim code where FFI is not practical.
+
+Preliminary thoughts on the design are here [Package Management Design](docs/thoughts/package-management-design.md)
 
 If you want to contribute to this, drop me a line - perhaps in the Discussion section
 
