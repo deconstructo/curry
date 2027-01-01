@@ -265,6 +265,7 @@ add_test(NAME callcc_multivalue COMMAND curry --clear-cache ${CMAKE_CURRENT_SOUR
 add_test(NAME disassemble    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/disassemble_tests.scm)
 add_test(NAME inliner        COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/inliner_tests.scm)
 add_test(NAME apply_tco      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/apply_tco_tests.scm)
+add_test(NAME r7rs_compliance COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_compliance_tests.scm)
 add_test(NAME syntax_rules   COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_rules_tests.scm)
 add_test(NAME syntax_rules_nested_ellipsis COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_rules_nested_ellipsis_tests.scm)
 add_test(NAME syntax_case    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/syntax_case_tests.scm)

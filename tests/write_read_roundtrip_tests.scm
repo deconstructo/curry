@@ -107,7 +107,8 @@
   (map (lambda (s) (wr (rd s)))
        '("#;#0=a #0#" "#;#0=a #1=#0#" "(#;#0=(a #0#) #0#)" "#;#0=(x #0#) #0#"
          "(#(1 #0=(#0#)) #0#)" "(#;#0=#1=(b) #0# #1#)"))
-  '("a" "a" "(#0=(a #0#))" "#0=(x #0#)" "(#(1 #0=(#0#)) #0#)" "(#0=(b) #0#)"))
+  ;; the last is shared but not cyclic, so write gives it no labels (R7RS 6.13.3, #1063)
+  '("a" "a" "(#0=(a #0#))" "#0=(x #0#)" "(#(1 #0=(#0#)) #0#)" "((b) (b))"))
 (check "bytevector elements" (rd "(#u8(#0=1 #0#) #0#)") (list (bytevector 1 1) 1))
 
 ;; a long flat chain of labels, to be patched without recursion or rescans

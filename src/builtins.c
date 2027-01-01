@@ -1888,11 +1888,11 @@ static val_t prim_bytes_u8_set(int ac, val_t *av, void *ud) {
 }
 
 /* ---- I/O ---- */
-/* write/display must not loop forever on circular structure (R7RS 6.13.3);
- * write-simple may. Route through the cycle-safe write-shared machinery,
- * which curry already implements correctly. */
-static val_t prim_display(int ac, val_t *av, void *ud) {(void)ud; scm_display_shared(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
-static val_t prim_write(int ac, val_t *av, void *ud) {(void)ud; scm_write_shared(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
+/* write/display must not loop forever on circular structure (R7RS 6.13.3)
+ * and must use datum labels only for cycles; write-shared labels all shared
+ * structure, write-simple never labels (and may loop). */
+static val_t prim_display(int ac, val_t *av, void *ud) {(void)ud; scm_display_cyclic(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
+static val_t prim_write(int ac, val_t *av, void *ud) {(void)ud; scm_write_cyclic(av[0],ac>1?av[1]:port_current_out()); return V_VOID;}
 static val_t prim_newline(int ac, val_t *av, void *ud) {(void)ud; scm_newline(ac>0?av[0]:port_current_out()); return V_VOID;}
 static val_t prim_write_char(int ac, val_t *av, void *ud) {(void)ud; port_write_char(ac>1?av[1]:port_current_out(),(int)char_arg(av[0], "write-char")); return V_VOID;}
 static val_t prim_read(int ac, val_t *av, void *ud) {(void)ud; return scm_read(ac>0?av[0]:port_current_in());}
@@ -2077,7 +2077,8 @@ static val_t prim_char_ci_ge(int ac, val_t *av, void *ud) {(void)ud; chars_check
 static val_t prim_digit_value(int ac, val_t *av, void *ud) {
     (void)ac;(void)ud;
     uint32_t c = char_arg(av[0], "digit-value");
-    return (c >= '0' && c <= '9') ? vfix((intptr_t)(c - '0')) : V_FALSE;
+    int d = unicode_digit_value(c);      /* any Nd character, R7RS 6.6 */
+    return d >= 0 ? vfix((intptr_t)d) : V_FALSE;
 }
 
 /* Strings — missing comparators */

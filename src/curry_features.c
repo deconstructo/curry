@@ -15,6 +15,8 @@ static const char *const FEATURE_NAMES[] = {
     "curry",
     "r7rs",
     "exact-closed",  /* GMP rationals: exact/exact division of nonzero is always exact */
+    "exact-complex", /* complex numbers with exact parts: (sqrt -1) is +i (#1065) */
+    "ieee-float",    /* flonums are IEEE 754 binary64 doubles (#1066) */
     "ratios",        /* exact rationals in the numeric tower */
     "full-unicode",  /* strings/chars are Unicode codepoints throughout */
 #ifdef BUILD_FFI
