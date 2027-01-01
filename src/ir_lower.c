@@ -547,11 +547,8 @@ static IRNode *ir_lower_and(Compiler *c, val_t args, bool tail, int line) {
     return n;
 }
 
-/* Mirrors compile_or exactly -- deliberately, NOT symmetric with
- * ir_lower_and: compile_or hardcodes `false` for every item's tail
- * argument, including the last, unlike compile_and. Preserved as-is,
- * see this landing's plan for why "fixing" this asymmetry is explicitly
- * out of scope here. */
+/* Mirrors compile_or exactly: only the last item inherits `tail` (R7RS
+ * 3.5), as in ir_lower_and. (It was false for every item until #1060.) */
 static IRNode *ir_lower_or(Compiler *c, val_t args, bool tail, int line) {
     if (vis_nil(args)) {
         IRNode *n = ir_node_new(c->ir_arena, IR_OR, tail, line);
@@ -570,7 +567,8 @@ static IRNode *ir_lower_or(Compiler *c, val_t args, bool tail, int line) {
     size_t i = 0;
     while (vis_pair(args)) {
         val_t next = vcdr(args);
-        n->as.andor.items[i++] = ir_lower(c, vcar(args), false, line);
+        bool  last = vis_nil(next);
+        n->as.andor.items[i++] = ir_lower(c, vcar(args), last && tail, line);
         args = next;
     }
     return n;
