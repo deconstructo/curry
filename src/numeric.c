@@ -2024,6 +2024,31 @@ static double _Complex principal_csqrt(double a, double b) {
     return a >= 0.0 ? CMPLX(w, copysign(other, b)) : CMPLX(other, copysign(w, b));
 }
 
+/* sqrt of |v| for an exact integer or ratio, when that is exact. *neg says v was
+ * negative. False if v is not such a number or |v| has no exact root. */
+static bool exact_sqrt_parts(val_t v, val_t *root, bool *neg) {
+    mpz_t n, d;
+    if (vis_rational(v)) {
+        mpz_init_set(n, mpq_numref(as_rat(v)->q));
+        mpz_init_set(d, mpq_denref(as_rat(v)->q));
+    } else if (vis_fixnum(v) || vis_bignum(v)) {
+        mpz_init(n); mpz_init_set_ui(d, 1);
+        to_mpz(n, v);
+    } else {
+        return false;
+    }
+    *neg = mpz_sgn(n) < 0;
+    mpz_abs(n, n);
+    bool ok = mpz_perfect_square_p(n) && mpz_perfect_square_p(d);
+    if (ok) {
+        mpz_sqrt(n, n);
+        mpz_sqrt(d, d);
+        *root = num_make_rational(make_big_from_mpz(n), make_big_from_mpz(d));
+    }
+    mpz_clear(n); mpz_clear(d);
+    return ok;
+}
+
 val_t num_sqrt(val_t v) {
     if (vis_oct(v)) {
         const double *e = as_oct(v)->e;
@@ -2072,18 +2097,14 @@ val_t num_sqrt(val_t v) {
         double _Complex r = principal_csqrt(a, b);
         return num_make_complex(num_make_float(creal(r)), num_make_float(cimag(r)));
     }
-    if (vis_exact(v)) {
-        /* Try exact integer sqrt */
-        if (vis_fixnum(v) || vis_bignum(v)) {
-            mpz_t z, s; mpz_init(z); mpz_init(s);
-            to_mpz(z, v);
-            if (mpz_sgn(z) >= 0 && mpz_perfect_square_p(z)) {
-                mpz_sqrt(s, z);
-                val_t r = make_big_from_mpz(s);
-                mpz_clear(z); mpz_clear(s); return r;
-            }
-            mpz_clear(z); mpz_clear(s);
-        }
+    {
+        /* An exact integer or ratio whose numerator and denominator are perfect
+         * squares has an exact root, and so has its negative (R7RS 6.2.6:
+         * (sqrt -1) is +i, not 0.0+1.0i). Anything else goes through doubles. */
+        val_t root;
+        bool neg;
+        if (exact_sqrt_parts(v, &root, &neg))
+            return neg ? num_make_complex(vfix(0), root) : root;
     }
     double x = num_to_double(v);
     if (x < 0.0) /* sqrt of negative real → imaginary result */

@@ -955,6 +955,7 @@ typedef struct {
     val_t  key;    /* heap pointer; 0 = empty */
     int    count;  /* reference count (pass 1) */
     int    label;  /* -1 = unlabeled, >= 0 = assigned label (pass 2) */
+    bool   active; /* cycles-only pass: on the current traversal path */
 } WSharedEntry;
 
 typedef struct {
@@ -1008,6 +1009,7 @@ static WSharedEntry *ws_insert(WSharedMap *m, val_t key) {
             m->entries[idx].key   = key;
             m->entries[idx].count = 0;
             m->entries[idx].label = -1;
+            m->entries[idx].active = false;
             m->count++;
             return &m->entries[idx];
         }
@@ -1052,6 +1054,46 @@ static void ws_count_refs(val_t v, WSharedMap *m) {
         }
         /* strings and bytevectors have no sub-values */
         return;
+    }
+}
+
+/* Cycles-only variant of ws_count_refs, for write and display (R7RS 6.13.3:
+ * datum labels are needed only for cycles, and "must not be used if there
+ * are no cycles"). A node gets count 2, and so a label, only when it is
+ * reached again while it is still on the path from the root: that is the
+ * target of a back edge, and every cycle has one. Shared structure that is
+ * not part of a cycle keeps count 1 and is written in full, each time.
+ * The cdr chain is iterative as in ws_count_refs, so its nodes stay active
+ * until the chain ends; they are cleared by walking the chain again. */
+static void ws_count_cycles(val_t v, WSharedMap *m) {
+    check_c_stack_depth("write");
+    val_t start = v;
+    size_t chain = 0;                 /* pairs made active by this call */
+    while (ws_is_compound(v)) {
+        WSharedEntry *e = ws_find(m, v);
+        if (e) { if (e->active) e->count = 2; break; }
+        e = ws_insert(m, v);
+        e->count = 1;
+        if (vis_pair(v)) {
+            e->active = true;
+            chain++;
+            ws_count_cycles(vcar(v), m);
+            v = vcdr(v);
+            continue;
+        }
+        if (vis_vector(v)) {
+            Vector *vec = as_vec(v);
+            e->active = true;
+            for (uint32_t i = 0; i < vec->len; i++) ws_count_cycles(vec->data[i], m);
+            e = ws_find(m, v);
+            e->active = false;
+        }
+        break;                        /* a vector, string or bytevector ends the chain */
+    }
+    /* another thread may have changed a cdr since the walk above: stop at a non-pair */
+    for (val_t p = start; chain > 0 && vis_pair(p); chain--, p = vcdr(p)) {
+        WSharedEntry *e = ws_find(m, p);
+        if (e) e->active = false;
     }
 }
 
@@ -1117,6 +1159,22 @@ void scm_write_shared(val_t v, val_t port) {
     WSharedMap *m = ws_new();
     ws_count_refs(v, m);
     ws_write(v, port, m, false, false);
+}
+
+/* write: datum labels for cycles only (R7RS 6.13.3). */
+void scm_write_cyclic(val_t v, val_t port) {
+    if (!ws_is_compound(v)) { scm_write(v, port); return; }
+    WSharedMap *m = ws_new();
+    ws_count_cycles(v, m);
+    ws_write(v, port, m, false, false);
+}
+
+/* display: the same, with strings and characters unquoted. */
+void scm_display_cyclic(val_t v, val_t port) {
+    if (!ws_is_compound(v)) { scm_display(v, port); return; }
+    WSharedMap *m = ws_new();
+    ws_count_cycles(v, m);
+    ws_write(v, port, m, true, false);
 }
 
 /*

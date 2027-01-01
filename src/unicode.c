@@ -45,6 +45,22 @@ bool unicode_is_numeric(uint32_t cp) {
     return range_contains(unicode_numeric_ranges, unicode_numeric_ranges_count, cp);
 }
 
+/* The numeric table is category Nd, and each range in it is a whole number
+ * of runs of ten that start at a zero, so the value is the offset from the
+ * start of the range, modulo ten. tests/unicode_digit_tests.scm scans every
+ * code point to check that this holds for the table in use. */
+int unicode_digit_value(uint32_t cp) {
+    if (cp < 128) return (cp >= '0' && cp <= '9') ? (int)(cp - '0') : -1;
+    size_t lo = 0, hi = unicode_numeric_ranges_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (cp < unicode_numeric_ranges[mid][0]) hi = mid;
+        else if (cp > unicode_numeric_ranges[mid][1]) lo = mid + 1;
+        else return (int)((cp - unicode_numeric_ranges[mid][0]) % 10);
+    }
+    return -1;
+}
+
 bool unicode_is_whitespace(uint32_t cp) {
     if (cp < 128) return isspace((int)cp) != 0;
     return range_contains(unicode_space_ranges, unicode_space_ranges_count, cp);

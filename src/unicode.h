@@ -25,6 +25,7 @@
 
 bool     unicode_is_alphabetic(uint32_t cp);
 bool     unicode_is_numeric(uint32_t cp);
+int      unicode_digit_value(uint32_t cp);   /* 0-9 for a decimal digit (Nd), else -1 */
 bool     unicode_is_whitespace(uint32_t cp);
 bool     unicode_is_upper(uint32_t cp);
 bool     unicode_is_lower(uint32_t cp);
