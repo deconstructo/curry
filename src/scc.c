@@ -953,7 +953,7 @@ static bool read_chunk(SccIn *f, Chunk *c) {
      * from the cache had none, so every global load, global call and open-coded
      * primitive did a full environment lookup, every time. Zeroed: filled lazily. */
     if (c->const_len) {
-        GC_WB_PTR(c, glob_cache, (GlobCacheEntry *)gc_alloc((size_t)c->const_len * sizeof(GlobCacheEntry)));
+        GC_WB_PTR(c, glob_cache, (val_t **)gc_alloc((size_t)c->const_len * sizeof(val_t *)));
         GC_WB_PTR(c, module_form_cache, (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t)));
         if (!c->glob_cache || !c->module_form_cache) return false;
         /* No memset: gc_alloc returns zeroed memory (gc.h). */

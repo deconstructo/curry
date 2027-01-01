@@ -1154,64 +1154,20 @@ static int vm_bind_args(BcClosure *cl, val_t *base, int argc) {
     return fixed + 1;
 }
 
-/* Issue #162: a Chunk's glob_cache is shared by every actor thread
- * executing that compiled chunk concurrently (the normal case for N
- * actors spawned from one shared lambda literal). root->version is
- * already read/written with proper acquire/release (matching env.c's
- * seqlock release store on frame_grow), but cache[ci].slot/.version
- * themselves were plain, unsynchronized reads/writes -- so one thread's
- * write could race another's read with no ordering between them,
- * letting a reader observe a torn pair (a fresh version stamped next to
- * a stale slot, or vice versa, mixed from two different writers) and
- * wrongly take the fast path through a slot that doesn't correspond to
- * the version it appears to match.
- *
- * Fixed the same way root->version already is: version is the
- * synchronizing field (release on write, acquire on read); slot is
- * relaxed but always written BEFORE version's release and read AFTER
- * version's acquire, so a reader that observes a fresh version is
- * guaranteed -- by the release/acquire pairing -- to also observe the
- * slot write that preceded it, never a stale one from THE SAME writer.
- * Reading version first (rather than checking slot != NULL first, as
- * this code used to) is what makes that guarantee hold: the old order
- * let a reader load a possibly-stale slot before even checking whether
- * version had changed underneath it.
- *
- * That acquire/release pairing alone only protects one writer against
- * concurrent readers -- it does NOT protect one writer against another
- * concurrent writer. Two threads racing a cache-fill for the SAME entry
- * (e.g. both miss around a concurrent GLOBAL_ENV frame_grow, so thread A
- * computes a pre-grow (slot, ver) and thread B computes a post-grow
- * (slot, ver) for the same index) could interleave their two independent
- * stores into a torn pair neither of them produced: A's slot store, then
- * B's slot store, then B's version release, then A's version release
- * leaves (B's slot, A's version) visible -- a combination from neither
- * writer. gcache_lock/gcache_unlock below close that by serializing
- * WRITES only (reads stay fully lock-free through gcache_load, which is
- * still what makes the fast path fast); see chunk.h's own comment on
- * Chunk.glob_cache_lock for why a spinlock is cheap enough here (fills
- * are rare, never the hot read path). */
-static inline void gcache_load(GlobCacheEntry *e, val_t **slot_out, uint32_t *ver_out) {
-    *ver_out  = atomic_load_explicit((_Atomic uint32_t *)&e->version, memory_order_acquire);
-    *slot_out = atomic_load_explicit((_Atomic(val_t *) *)&e->slot, memory_order_relaxed);
+/* A Chunk's glob_cache (chunk.h) is shared by every actor thread running the
+ * chunk. An entry is one pointer, the address of a Cell's value field, filled
+ * on the first use. It needs no version and no lock: a cell is never replaced
+ * or moved, so a filled entry is right for good; two threads that both miss
+ * store the same pointer. The pointer is stored with release and loaded with
+ * acquire, so that a thread that sees it also sees the cell's value as it was
+ * when the cell was made (#162 was a torn (slot, version) pair; with one word
+ * per entry there is no pair to tear). */
+static inline val_t *gcache_get(const Chunk *chunk, int ci) {
+    val_t **cache = chunk->glob_cache;
+    return cache ? (val_t *)gc_ptr_slot_load_acquire(&cache[ci]) : NULL;
 }
-static inline void gcache_lock(Chunk *chunk) {
-    int expected = 0;
-    while (!atomic_compare_exchange_weak_explicit(
-               (_Atomic int *)&chunk->glob_cache_lock, &expected, 1,
-               memory_order_acquire, memory_order_relaxed)) {
-        expected = 0; /* CAS clobbers expected on failure; reset before retry */
-    }
-}
-static inline void gcache_unlock(Chunk *chunk) {
-    atomic_store_explicit((_Atomic int *)&chunk->glob_cache_lock, 0, memory_order_release);
-}
-static inline void gcache_store(Chunk *chunk, int ci, val_t *slot, uint32_t ver) {
-    gcache_lock(chunk);
-    GlobCacheEntry *e = &chunk->glob_cache[ci];
-    atomic_store_explicit((_Atomic(val_t *) *)&e->slot, slot, memory_order_relaxed);
-    atomic_store_explicit((_Atomic uint32_t *)&e->version, ver, memory_order_release);
-    gcache_unlock(chunk);
+static inline void gcache_put(Chunk *chunk, int ci, val_t *slot) {
+    if (chunk->glob_cache) gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
 }
 
 /* Issue #153: every slot dereferenced here (whether freshly looked up via
@@ -1234,21 +1190,14 @@ static inline void gslot_store(val_t *slot, val_t v) {
     gc_wb_slot_atomic_relaxed(slot, v);
 }
 
-/* Shared cached global-variable lookup for OP_CALL_GLOBAL/
- * OP_TAIL_CALL_GLOBAL, which need this exact lookup fused with a call
- * rather than as a separate dispatch. Mirrors (does not replace)
- * OP_LOAD_GLOBAL's own inline copy below -- deliberately NOT refactored
- * to share one implementation, since OP_LOAD_GLOBAL's copy carries a
- * detailed comment about the acquire/release memory-ordering contract
- * with env.c's seqlock and is exactly the kind of already-reviewed,
- * concurrency-sensitive code not worth touching for a de-dup that isn't
- * otherwise necessary. Takes `chunk` explicitly (rather than the frame-
- * local CONSTS/GCACHE/TARGET_ENV macros below) so it reads as a plain,
- * self-contained function. Raises unbound-variable the same way. */
+/* Cached global-variable lookup: the body of OP_LOAD_GLOBAL, shared by
+ * OP_CALL_GLOBAL/OP_TAIL_CALL_GLOBAL and the open-coded primitives, which need
+ * this exact lookup fused with a call. Takes `chunk` explicitly. Raises
+ * unbound-variable. */
 /* A module file loaded without define-library runs in a child of GLOBAL_ENV
  * (load_scheme_module): a name it does not define itself is found in the
- * parent frames. The slot found there is not cached: the cache is keyed on the
- * version of the target frame, which says nothing about a parent's slots. A
+ * parent frames. The slot found there is not cached: a later definition of the
+ * name in the root frame has to win over the parent's. A
  * library root frame has no parent, so for it this is the plain lookup. */
 static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
     val_t *slot = frame_lookup_versioned(root, sym, ver);
@@ -1306,20 +1255,15 @@ static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const 
 }
 
 static inline val_t load_global_cached(Chunk *chunk, int ci) {
-    GlobCacheEntry *cache = chunk->glob_cache;
+    val_t *cslot = gcache_get(chunk, ci);
+    if (__builtin_expect(cslot != NULL, 1))
+        return gslot_load(cslot);
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
-    uint32_t root_ver = atomic_load_explicit((_Atomic uint32_t *)&root->version, memory_order_acquire);
-    if (cache) {
-        val_t *cslot; uint32_t cver;
-        gcache_load(&cache[ci], &cslot, &cver);
-        if (__builtin_expect(cslot != NULL && cver == root_ver, 1))
-            return gslot_load(cslot);
-    }
     val_t sym = chunk->constants[ci];
     uint32_t ver; bool inherited;
     val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
     if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
-    if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
+    if (!inherited) gcache_put(chunk, ci, slot);
     return gslot_load(slot);
 }
 
@@ -1436,10 +1380,8 @@ static inline val_t vm_make_box(val_t v) {
 
 /* OP_STORE_GLOBAL's body (also bcjit_store_global, for JIT-compiled code). */
 static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
-    GlobCacheEntry *cache = chunk->glob_cache;
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     EnvFrame *root = as_env(target);
-    uint32_t root_ver = atomic_load_explicit((_Atomic uint32_t *)&root->version, memory_order_acquire);
     /* Compiled top-level set! on a bytecode-VM-compiled chunk goes
      * straight through this opcode -- gc_wb_slot below, never
      * env_set (env.c) -- so it must also hook the arithmetic-
@@ -1451,9 +1393,8 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
      * isn't a real global-arithmetic redefinition. */
     if (target == GLOBAL_ENV)
         jit_maybe_taint_global_arith(chunk->constants[ci], val);
-    val_t *cslot = NULL; uint32_t cver = 0;
-    if (cache) gcache_load(&cache[ci], &cslot, &cver);
-    if (__builtin_expect(cslot != NULL && cver == root_ver, 1)) {
+    val_t *cslot = gcache_get(chunk, ci);
+    if (__builtin_expect(cslot != NULL, 1)) {
         gslot_store(cslot, val);
     } else {
         val_t sym = chunk->constants[ci];
@@ -1466,7 +1407,7 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
             /* the slot belongs to GLOBAL_ENV when it was inherited from it */
             if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
-            if (cache && !inherited) gcache_store(chunk, ci, slot, ver);
+            if (!inherited) gcache_put(chunk, ci, slot);
         }
     }
 }
@@ -1479,22 +1420,9 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
     /* #557: a script run from its .scc cache never reaches the compiler that
      * registers a definition hiding a form, so register it as it runs too. */
     compiler_note_defined_name(chunk->target_env, sym);
-    /* Fill cache after define, using the (slot, version) pair from
-     * one atomic frame_lookup_versioned call rather than fetching
-     * the slot and then separately re-reading root->version — the
-     * latter leaves a window where a second, concurrent define (on
-     * another actor thread) could grow the frame again in between,
-     * stamping this slot (valid for the generation env_define just
-     * produced) with a newer version than the one it's actually
-     * from, which would make every future cache hit trust it
-     * regardless of whether it's since gone stale. */
-    GlobCacheEntry *cache = chunk->glob_cache;
-    if (cache) {
-        EnvFrame *root = as_env(target);
-        uint32_t ver;
-        val_t *slot = frame_lookup_versioned(root, sym, &ver);
-        if (slot) gcache_store(chunk, ci, slot, ver);
-    }
+    /* The name is bound in `target` now, so this chunk's entry can be filled. */
+    val_t *slot = frame_lookup(as_env(target), sym);
+    if (slot) gcache_put(chunk, ci, slot);
 }
 
 /* OP_CONS's body (also bcjit_cons). Tier 2.5 step 1: open-coded cons -- see
@@ -1635,7 +1563,6 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
                       (uint16_t)(frame->ip[-2] | ((unsigned)frame->ip[-1] << 8)))
 #define JUMP_ABS(t)  (frame->ip = frame->closure->chunk->code + (t))
 #define CONSTS       (frame->closure->chunk->constants)
-#define GCACHE       (frame->closure->chunk->glob_cache)
 /* V_VOID means "this chunk was compiled without an explicit target env"
  * (every chunk before this field existed, and every ordinary top-level/
  * REPL/script compile today) -- falls back to GLOBAL_ENV. See chunk.h's
@@ -1753,35 +1680,12 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
         /* ── Globals ─────────────────────────────────────────────────── */
         CASE(OP_LOAD_GLOBAL) {
             uint8_t ci = READ_U8();
-            GlobCacheEntry *cache = GCACHE;
-            EnvFrame *root = as_env(TARGET_ENV);
-            /* Acquire load: pairs with the release store in env.c's
-             * seq_end_write, so a match against the cache entry's version
-             * here guarantees its slot (stamped from the same
-             * frame_lookup_versioned call that validated that version) is
-             * still a slot in the CURRENT root->vals, not a stale one from
-             * before a since-completed frame_grow. See env.c for why an
-             * unsynchronized global-environment frame is unsafe when actor
-             * threads share it. gcache_load/gcache_store (see issue #162,
-             * above load_global_cached) give the cache entry ITSELF the
-             * same acquire/release treatment -- two actors executing this
-             * same compiled chunk concurrently would otherwise race on the
-             * entry's own slot/version fields. */
-            uint32_t root_ver = atomic_load_explicit((_Atomic uint32_t *)&root->version, memory_order_acquire);
-            val_t loaded_gval;
-            val_t *cslot = NULL; uint32_t cver = 0;
-            if (cache) gcache_load(&cache[ci], &cslot, &cver);
-            if (__builtin_expect(cslot != NULL && cver == root_ver, 1)) {
-                loaded_gval = gslot_load(cslot);
+            val_t *cslot = gcache_get(frame->closure->chunk, ci);
+            if (__builtin_expect(cslot != NULL, 1)) {
+                PUSH(gslot_load(cslot));
             } else {
-                val_t sym = CONSTS[ci];
-                uint32_t ver; bool inherited;
-                val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
-                if (!slot) raise_unbound_global(frame->closure->chunk, sym, root, "unbound variable");
-                if (cache && !inherited) gcache_store(frame->closure->chunk, ci, slot, ver);
-                loaded_gval = gslot_load(slot);
+                PUSH(load_global_cached(frame->closure->chunk, ci));
             }
-            PUSH(loaded_gval);
             NEXT;
         }
         CASE(OP_STORE_GLOBAL) {

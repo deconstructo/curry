@@ -17,11 +17,6 @@
  * arrays are resized via realloc during compilation then frozen.
  */
 
-/* Monomorphic inline cache entry for OP_LOAD_GLOBAL / OP_STORE_GLOBAL.
- * slot points directly into the EnvFrame vals array; version mirrors
- * the root frame's version so we can detect if it reallocated. */
-typedef struct { val_t *slot; uint32_t version; } GlobCacheEntry;
-
 /* Debug info: one local variable's name and the bytecode range where its
  * stack slot holds it.  Slots are reused across scopes, so the same slot
  * may appear in several entries with disjoint [start_pc, end_pc) ranges.
@@ -59,21 +54,20 @@ typedef struct {
     const char *source_name; /* source file/unit for backtraces (or NULL);
                                  caller-owned, must outlive the chunk     */
 
-    GlobCacheEntry *glob_cache; /* parallel to constants[], filled lazily; GC-traced */
-    /* Issue #162 follow-up: a coarse spinlock (0=unlocked, 1=locked)
-     * serializing WRITES to glob_cache entries only -- reads stay fully
-     * lock-free via vm.c's gcache_load. Without this, two actor threads
-     * racing a cache-fill for the SAME entry (e.g. both miss around a
-     * concurrent GLOBAL_ENV frame_grow) could interleave their two
-     * independent field writes into a torn (slot, version) pair that
-     * neither writer produced -- gcache_load/gcache_store's acquire/
-     * release pairing only protects one writer against readers, not
-     * writer against writer. Cache fills are infrequent (a miss, or an
-     * explicit define/set!), never the hot read path, so a spinlock here
-     * costs nothing in practice. Zero-initialized like every other Chunk
-     * field (chunk_new), so unlocked by default with no explicit init
-     * needed on the .scc-load path either. */
-    int glob_cache_lock;
+    /* Inline cache for the global opcodes, parallel to constants[]: entry i is
+     * the address of the value field of the Cell (object.h) that the name
+     * constants[i] is bound to in the chunk's root environment, or NULL until
+     * the first use finds it. A binding's cell is made once and never
+     * replaced, and does not move, so an entry never goes stale: there is no
+     * version to compare and no lock. Two threads that both miss store the
+     * same pointer. A name bound only in a parent frame (a module file run in
+     * a child of the global frame) or only through the core fallback is not
+     * cached, since a later definition in the root frame must win. Read with
+     * acquire and written with release (vm.c, gcache_get/gcache_put), so that
+     * the cell's value is seen as initialised by whoever sees the pointer.
+     * Not written to .scc files; traced, because the entries point into
+     * objects. */
+    val_t **glob_cache;
 
     /* Per-call-site cache for OP_MODULE_FORM (the tree-eval
      * passthrough for import/define-library/library -- see

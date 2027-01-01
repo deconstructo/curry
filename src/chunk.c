@@ -144,7 +144,6 @@ Chunk *chunk_new(void) {
     c->name       = NULL;
     c->source_name = NULL;
     c->glob_cache = NULL;
-    c->glob_cache_lock = 0;
     c->jit_calls = 0;
     c->module_form_cache = NULL;
     c->local_debug = NULL;
@@ -278,13 +277,13 @@ int chunk_add_const(Chunk *c, val_t v) {
         int cap = c->const_cap < 8 ? 8 : c->const_cap * 2;
         GC_WB_PTR(c, constants, gc_realloc(c->constants, (size_t)cap * sizeof(val_t)));
         c->const_cap = cap;
-        /* grow glob_cache parallel to constants — use gc_alloc (not atomic) so
-         * Boehm GC traces the interior val_t* slot pointers */
-        GlobCacheEntry *new_gc = (GlobCacheEntry *)gc_alloc((size_t)cap * sizeof(GlobCacheEntry));
+        /* grow glob_cache parallel to constants — gc_alloc, not atomic, so the
+         * collector traces the slot pointers it holds */
+        val_t **new_gc = (val_t **)gc_alloc((size_t)cap * sizeof(val_t *));
         if (c->glob_cache)
-            memcpy(new_gc, c->glob_cache, (size_t)c->const_len * sizeof(GlobCacheEntry));
+            memcpy(new_gc, c->glob_cache, (size_t)c->const_len * sizeof(val_t *));
         memset(new_gc + c->const_len, 0,
-               (size_t)(cap - c->const_len) * sizeof(GlobCacheEntry));
+               (size_t)(cap - c->const_len) * sizeof(val_t *));
         GC_WB_PTR(c, glob_cache, new_gc);
         /* Grow module_form_cache the same way, parallel to constants --
          * see chunk.h's Chunk::module_form_cache comment. */
