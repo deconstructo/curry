@@ -956,6 +956,16 @@ static bool define_import(val_t env, val_t sym, val_t val, bool keep_existing) {
     return true;
 }
 
+/* The same for a binding of another environment, bound as it is: the importer
+ * shares the exporter's cell (closed-units note, 3.2), through a shared binding
+ * it cannot assign. A library that assigns its own exported variable is seen by
+ * its importers, as R7RS requires. */
+static bool define_import_shared(val_t env, val_t sym, val_t *slot, bool keep_existing) {
+    if (keep_existing && frame_lookup(as_env(env), sym)) return false;
+    frame_bind_shared(as_env(env), sym, slot);
+    return true;
+}
+
 /* An import set is a library name, or only/except/rename/prefix applied to
  * another import set, to any depth (R7RS 5.2): (rename (only (scheme base)
  * car cdr) (car kar)) (#781). */
@@ -1109,8 +1119,9 @@ static void hide_imported_form(val_t env, val_t src_env, val_t orig_sym, val_t l
     compiler_note_defined_name(env, local);
 }
 
-static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, val_t env,
+static void import_binding(val_t orig_sym, val_t *src_slot, val_t spec, val_t filter, val_t env,
                            val_t src_env, bool keep_existing, const SymMap *kept_forms) {
+    val_t val = env_slot_load(src_slot);
     val_t sym = import_local_name(orig_sym, spec, filter);
     if (sym == V_FALSE) return;
     if (keep_existing) {
@@ -1123,7 +1134,7 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
     bool from_core = keep_existing;
     bool asked_for = import_has_filter(spec, S_ONLY) ||
                      (import_has_filter(spec, S_RENAME) && sym != orig_sym);
-    if (!define_import(env, sym, val, keep_existing && !asked_for)) return;
+    if (!define_import_shared(env, sym, src_slot, keep_existing && !asked_for)) return;
     hide_imported_form(env, src_env, orig_sym, sym, val);
     /* The core frame holds the foreign-language forms as names of their own
      * (imported, filtered and kept like any other name above), so the alias
@@ -1137,7 +1148,7 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
         int nforms = lang_pr_lookup(orig_sym, forms, LANG_PR_MAX_FORMS);
         for (int f = 0; f < nforms; f++) {
             val_t *core = env_lookup_slot(vptr(core_frame), forms[f]);
-            if (core && env_slot_load(core) == val) define_import(env, forms[f], val, true);
+            if (core && env_slot_load(core) == val) define_import_shared(env, forms[f], core, true);
         }
         return;
     }
@@ -1155,7 +1166,7 @@ static void import_binding(val_t orig_sym, val_t val, val_t spec, val_t filter, 
      * returned past excluded names above. */
     val_t forms[LANG_PR_MAX_FORMS];
     int nforms = lang_pr_lookup(orig_sym, forms, LANG_PR_MAX_FORMS);
-    for (int f = 0; f < nforms; f++) env_define(env, forms[f], val);
+    for (int f = 0; f < nforms; f++) frame_bind_shared(as_env(env), forms[f], src_slot);
 }
 
 static EnvFrame *module_source_frame(Module *mod);
@@ -1255,7 +1266,7 @@ val_t modules_import(val_t spec, val_t env) {
             /* issue #153: mod->env is a root frame (env_new_root()),
              * concurrently writable by another actor still loading/
              * defining into this module. */
-            import_binding(sym, env_slot_load(slot), spec, filter, env, mod_env_val, false, NULL);
+            import_binding(sym, slot, spec, filter, env, mod_env_val, false, NULL);
         }
     } else {
         /* No export list: every binding in the module's own environment is
@@ -1299,10 +1310,11 @@ val_t modules_import(val_t spec, val_t env) {
         if (keep_existing && !import_has_filter(spec, S_ONLY) && !import_has_filter(spec, S_RENAME))
             kept_forms = kept_alias_forms(spec, filter, env);
         {
-            val_t *syms, *vals;
-            uint32_t n = frame_snapshot_bindings(f, &syms, &vals);
+            val_t *syms; val_t **slots;
+            uint32_t n = frame_snapshot_slots(f, &syms, &slots);
             for (uint32_t i = 0; i < n; i++)
-                import_binding(syms[i], vals[i], spec, filter, env, vptr(f), keep_existing, &kept_forms);
+                if (env_slot_load(slots[i]) != V_UNDEF)   /* not an unassigned letrec slot */
+                    import_binding(syms[i], slots[i], spec, filter, env, vptr(f), keep_existing, &kept_forms);
         }
         if (keep_existing) import_form_names(spec, filter, env);
     }
@@ -1318,9 +1330,16 @@ void modules_register_builtin(val_t name_list, val_t mod_env) {
 void modules_seal_core(void) {
     if (core_frame) return;
     val_t core = env_new_root();
-    val_t *syms, *vals;
-    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
-    for (uint32_t i = 0; i < n; i++) frame_define(as_env(core), syms[i], vals[i]);
+    val_t *syms; val_t **slots;
+    uint32_t n = frame_snapshot_slots(as_env(GLOBAL_ENV), &syms, &slots);
+    /* The core frame and the global environment share one cell for every core
+     * name, and both see it as shared: a program's define of a core name makes
+     * a new cell in the global environment and leaves the core's (and every
+     * library's) alone; assigning a core name is an error (C1, C3). */
+    for (uint32_t i = 0; i < n; i++) {
+        frame_bind_shared(as_env(core), syms[i], slots[i]);
+        frame_bind_shared(as_env(GLOBAL_ENV), syms[i], slots[i]);
+    }
     /* Kept alive the way GLOBAL_ENV is (env.c): a registered root, not only
      * the static pointer, which some macOS arm64 setups do not scan. */
     static val_t core_root;
@@ -1334,9 +1353,12 @@ void modules_seal_core(void) {
  * not bind sym to it, the program or eval defined or imported it there, and
  * a library's cache would keep its expansion for other programs: a library
  * compile in progress is not cached. */
-void modules_note_macro_use(val_t sym, val_t *slot) {
+void modules_note_macro_use(val_t sym, val_t *slot, bool from_global) {
     if (!core_frame || !scc_deps_active()) return;
-    if (slot != env_lookup_slot(GLOBAL_ENV, sym)) return;
+    /* The caller says where it found the slot: the cells of a library's
+     * imports are shared with the global environment's, so comparing slots
+     * no longer tells a library's own binding from the global one. */
+    if (!from_global) return;
     val_t *c = env_lookup_slot(vptr(core_frame), sym);
     if (c && env_slot_load(c) == env_slot_load(slot)) return;
     scc_deps_break();
@@ -1344,7 +1366,11 @@ void modules_note_macro_use(val_t sym, val_t *slot) {
 
 void modules_define_core(val_t sym, val_t val) {
     env_define(GLOBAL_ENV, sym, val);
-    if (core_frame) frame_define(core_frame, sym, val);
+    if (core_frame) {
+        val_t *slot = frame_lookup(as_env(GLOBAL_ENV), sym);
+        frame_bind_shared(core_frame, sym, slot);
+        frame_bind_shared(as_env(GLOBAL_ENV), sym, slot);
+    }
 }
 
 /* The frame a module's bindings are imported from: the core frame for a

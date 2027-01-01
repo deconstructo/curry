@@ -422,6 +422,10 @@ bool frame_define(EnvFrame *f, val_t sym, val_t val) {
 }
 
 bool frame_bind_shared(EnvFrame *f, val_t sym, val_t *slot) {
+    /* As env_define does: the JIT open-codes the arithmetic procedures while
+     * the global environment binds them to the originals, so an import that
+     * binds one of them to another value there ends that (#118). */
+    if (vptr(f) == GLOBAL_ENV) jit_maybe_taint_global_arith(sym, env_slot_load(slot));
     if (!frame_is_global(f))
         return frame_bind_shared_unlocked(f, sym, slot);
     pthread_mutex_lock(&g_global_frame_lock);

@@ -70,8 +70,9 @@ list_of() {
     echo "  (define (new x) (list 'new x))"
     echo "  (set! old-or-new old)"
     echo "  (check 'order (old-or-new (begin (set! old-or-new new) 1)) '(new 1))"
-    echo "  (check 'redefined (car (begin (set! car cdr) (list 1 2))) '(2)))"
+    echo "  (check 'redefined (mycar (begin (set! mycar cdr) (list 1 2))) '(2)))"
     echo "(define old-or-new #f)"
+    echo "(define mycar car)"
     # DEF_GLOBAL_W and STORE_GLOBAL_W against a library's own environment
     echo "(define-library (wide lib) (export lib-last) (import (scheme base))"
     echo "  (begin $(seq_of 300 '(define l@ @)') (set! l300 (+ l300 1)) (define (lib-last) l300)))"

@@ -493,6 +493,25 @@ static int chunk_operand_bytes(const Chunk *c, int pc) {
 
 int chunk_operand_len(const Chunk *c, int pc) { return chunk_operand_bytes(c, pc); }
 
+/* chunk_prebind_global for each global load, store and call in c's code (a
+ * chunk read from a .scc file; the compiler does it as it emits). */
+void chunk_prebind_globals(Chunk *c) {
+    for (int pc = 0; pc < c->code_len; ) {
+        int n = chunk_operand_bytes(c, pc);
+        if (n < 0 || pc + 1 + n > c->code_len) return;
+        uint8_t op = c->code[pc];
+        switch ((OpCode)opcode_narrow(op)) {
+        case OP_LOAD_GLOBAL: case OP_STORE_GLOBAL: case OP_CALL_GLOBAL: case OP_TAIL_CALL_GLOBAL: {
+            int ci = c->code[pc + 1] | (opcode_narrow(op) != op ? c->code[pc + 2] << 8 : 0);
+            chunk_prebind_global(c, ci);
+            break;
+        }
+        default: break;
+        }
+        pc += 1 + n;
+    }
+}
+
 /* The offset of the instruction that ends exactly at ip, found by decoding
  * from the start of the chunk; -1 if ip is not on an instruction boundary. */
 static int chunk_instr_ending_at(const Chunk *c, const uint8_t *ip) {

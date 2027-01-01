@@ -44,7 +44,6 @@ void curry_runtime_init(void) {
     ffi_init();
 #endif
     modules_init();
-    profiling_init(GLOBAL_ENV);
     vm_init();
     vm_debug_init();
 #ifdef BUILD_LLVM
@@ -52,6 +51,10 @@ void curry_runtime_init(void) {
 #endif
     core_library_load();   /* Scheme definitions that replace C builtins (src/core.scm) */
     modules_seal_core();   /* last: everything above is core (#533) */
+    /* After the seal: **eval-profiler** and **gc-profiler** are settings a program
+     * assigns with set!, so they are ordinary bindings of the global environment,
+     * not shared core bindings (which set! refuses). */
+    profiling_init(GLOBAL_ENV);
 }
 
 void curry_prepare_exit(void) {

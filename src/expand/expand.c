@@ -1137,6 +1137,7 @@ static val_t env_binding(val_t id) {
     const Scope *home = s->scopes->env;   /* the newest environment scope */
     if (!home) return sym;
     val_t *slot = env_lookup_slot(home->env, sym);
+    val_t found_in = home->env;
     if (!slot) {
         /* Not bound there at all, in another environment than the one
          * compiled in: a library's template, naming a top-level macro it
@@ -1150,10 +1151,11 @@ static val_t env_binding(val_t id) {
         if (home == env_scope(te)) return sym;
         slot = env_lookup_slot(te, sym);
         if (!slot) return sym;
+        found_in = te;
     }
     val_t v = env_slot_load(slot);
     if (!vis_syntax(v)) return sym;
-    modules_note_macro_use(sym, slot);   /* a program's macro: see modules.c */
+    modules_note_macro_use(sym, slot, found_in == GLOBAL_ENV);   /* a program's macro: see modules.c */
     return syntax_binding(as_syntax(v), sym);
 }
 

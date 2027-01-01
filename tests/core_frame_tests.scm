@@ -31,7 +31,7 @@
 (check "a library's map works" (use-map) '(1 2))
 
 ;; 2. A top-level set! of a core name.
-(set! member (lambda args 'program-member))
+(define member (lambda args 'program-member))
 (define-library (core-frame b)
   (import (scheme base))
   (export lib-member)

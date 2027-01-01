@@ -63,7 +63,7 @@ void modules_seal_core(void);
 
 /* Defines sym in GLOBAL_ENV and, once sealed, in the core frame too: for a
  * core binding made after startup (main.c's command-line). */
-void modules_note_macro_use(val_t sym, val_t *slot);   /* env_binding, transformer_value */
+void modules_note_macro_use(val_t sym, val_t *slot, bool from_global);   /* env_binding, transformer_value */
 void modules_define_core(val_t sym, val_t val);
 
 /* #526: the core slot of sym when sym is one of the procedures the

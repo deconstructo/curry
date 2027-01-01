@@ -1010,7 +1010,9 @@ static bool read_chunk(SccIn *f, Chunk *c) {
     else if (te < scc_n_envs) GC_WB(c, target_env, scc_envs[te]);
     else return false;
 
-    return verify_chunk(c);   /* #518 */
+    if (!verify_chunk(c)) return false;   /* #518 */
+    chunk_prebind_globals(c);
+    return true;
 }
 
 /* ── Validate a loaded Chunk (#518) ─────────────────────────────────────── */
