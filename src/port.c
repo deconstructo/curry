@@ -1090,7 +1090,8 @@ static void ws_count_cycles(val_t v, WSharedMap *m) {
         }
         break;                        /* a vector, string or bytevector ends the chain */
     }
-    for (val_t p = start; chain > 0; chain--, p = vcdr(p)) {
+    /* another thread may have changed a cdr since the walk above: stop at a non-pair */
+    for (val_t p = start; chain > 0 && vis_pair(p); chain--, p = vcdr(p)) {
         WSharedEntry *e = ws_find(m, p);
         if (e) e->active = false;
     }
