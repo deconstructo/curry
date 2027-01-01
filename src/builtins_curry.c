@@ -2164,7 +2164,7 @@ val_t type_of_val(val_t v) {
         [T_CONDITION] = "condition", [T_RESTART] = "restart",
         [T_CPTR] = "c-pointer", [T_FOREIGN_LIB] = "foreign-library",
         [T_FOREIGN_FN] = "foreign-function", [T_MPFR] = "mpfr",
-        [T_INTERVAL] = "interval", [T_CHUNK] = "chunk",
+        [T_INTERVAL] = "interval", [T_CHUNK] = "chunk", [T_CELL] = "cell",
         [T_TYPEDVEC] = "typed-vector",
         [T_STX] = "syntax-object",
     };

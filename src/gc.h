@@ -318,6 +318,15 @@ static inline void gc_wb_slot_atomic_relaxed(val_t *slot, val_t newval) {
 static inline void gc_wb_ptr_slot_atomic_relaxed(void *slot, void *newval) {
     atomic_store_explicit((void *_Atomic *)slot, newval, memory_order_relaxed);
 }
+/* Release and acquire versions for a pointer that publishes an object another
+ * thread then reads through (vm.c's global cache: the pointer is to a cell,
+ * and the reader must see the cell's value as initialised). */
+static inline void gc_wb_ptr_slot_atomic_release(void *slot, void *newval) {
+    atomic_store_explicit((void *_Atomic *)slot, newval, memory_order_release);
+}
+static inline void *gc_ptr_slot_load_acquire(void *slot) {
+    return atomic_load_explicit((void *_Atomic *)slot, memory_order_acquire);
+}
 #endif
 
 #endif /* CURRY_GC_H */

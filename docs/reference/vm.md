@@ -511,8 +511,10 @@ The call opcodes read their operands and examine the callee. Then:
    primitive's C function or handles the object, and raises `not a procedure`
    for something that cannot be called.
 
-Global variables are read through an inline cache in the chunk (`glob_cache`)
-that the binding's identity validates on each use. Arithmetic and `car`/`cdr`
+Global variables are bound in cells (`Cell`, `object.h`): one object per name,
+never replaced and never moved. A chunk's inline cache (`glob_cache`) holds, for
+each name constant, the address of that cell's value once the name has been
+used, with no version to check. Arithmetic and `car`/`cdr`
 opcodes check that the global still holds the primitive they were compiled
 for, and fall back to a real call if the program redefined it.
 

@@ -265,6 +265,7 @@ add_test(NAME callcc_multivalue COMMAND curry --clear-cache ${CMAKE_CURRENT_SOUR
 add_test(NAME disassemble    COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/disassemble_tests.scm)
 add_test(NAME inliner        COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/inliner_tests.scm)
 add_test(NAME apply_tco      COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/apply_tco_tests.scm)
+add_test(NAME global_cells COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/global_cells_tests.scm)
 add_test(NAME r7rs_compliance COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/r7rs_compliance_tests.scm)
 add_test(NAME tail_context COMMAND curry --clear-cache ${CMAKE_CURRENT_SOURCE_DIR}/tail_context_tests.scm)
 # about 14 s in a Debug build (1 100 000 iterations per case, past the frame limit)

@@ -87,7 +87,7 @@ typedef enum {
     T_MPFR          = 51,  /* MPFR mpfr_t internal pointer */
     T_INTERVAL      = 52,  /* lo/hi are val_t (MPFR values) */
     T_CHUNK         = 53,  /* BcClosure.chunk is raw ptr */
-    /* 54 was T_UPVALUE, removed with flat closures (2026-12); free for reuse */
+    T_CELL          = 54,  /* a global binding: one value, never moved (cells, piece 1 of docs/thoughts/closed-units-2026-12-27.md); was T_UPVALUE */
     T_TYPEDVEC      = 55,  /* SRFI-4 typed vector (u8/s8/u16/s16/u32/s32/u64/s64/f32/f64);
                                one shared struct for all 9 kinds, not 9 separate types -- see
                                TV_KIND_* in object.h and modules/typedvec/typedvec.c. Distinct
@@ -185,6 +185,7 @@ static inline __attribute__((always_inline)) uint32_t vtype(val_t v) {
 #define vis_record(v)   vis_type(v, T_RECORD)
 #define vis_module(v)   vis_type(v, T_MODULE)
 #define vis_env(v)      vis_type(v, T_ENV)
+#define vis_cell(v)     vis_type(v, T_CELL)
 #define vis_values(v)   vis_type(v, T_VALUES)
 #define vis_syntax(v)   vis_type(v, T_SYNTAX)
 #define vis_error(v)    vis_type(v, T_ERROR)
@@ -736,6 +737,18 @@ typedef struct EnvFrame {
                                  that it dies with the environment. */
 } EnvFrame;
 
+/* A global binding (closed-units note, section 3.1): one value in an object
+ * of its own. The collector does not move objects, so the address of `value`
+ * is good for as long as the cell is reachable (the collector counts a
+ * pointer into the middle of an object as a reference to it), and a frame
+ * that grows moves only its arrays of cell pointers. A frame binds each of
+ * its names to one cell. hdr.flags is for the cell's properties (immutable,
+ * known) in later pieces; it is 0 for now. */
+typedef struct {
+    Hdr   hdr;    /* type = T_CELL; must be first */
+    val_t value;  /* V_UNDEF until the binding is assigned */
+} Cell;
+
 /* Multiple return values */
 typedef struct {
     Hdr      hdr;
@@ -1134,6 +1147,7 @@ static inline Flonum *as_flo(val_t v)  { return (Flonum *)(uintptr_t)(v - VPTAG_
 #define as_rec(v)     vunptr(Record,     v)
 #define as_module(v)  vunptr(Module,     v)
 #define as_env(v)     vunptr(EnvFrame,   v)
+#define as_cell(v)    vunptr(Cell,       v)
 #define as_vals(v)    vunptr(Values,     v)
 #define as_syntax(v)  vunptr(Syntax,     v)
 #define as_err(v)     vunptr(ErrorObj,   v)
