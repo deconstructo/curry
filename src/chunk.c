@@ -144,7 +144,7 @@ Chunk *chunk_new(void) {
     c->name       = NULL;
     c->source_name = NULL;
     c->glob_cache = NULL;
-    c->glob_shared = NULL;
+    c->glob_assign = NULL;
     c->jit_calls = 0;
     c->module_form_cache = NULL;
     c->local_debug = NULL;
@@ -286,10 +286,10 @@ int chunk_add_const(Chunk *c, val_t v) {
         memset(new_gc + c->const_len, 0,
                (size_t)(cap - c->const_len) * sizeof(val_t *));
         GC_WB_PTR(c, glob_cache, new_gc);
-        uint8_t *new_sh = (uint8_t *)gc_alloc_atomic((size_t)cap);
-        memset(new_sh, 0, (size_t)cap);
-        if (c->glob_shared) memcpy(new_sh, c->glob_shared, (size_t)c->const_len);
-        GC_WB_PTR(c, glob_shared, new_sh);
+        val_t **new_as = (val_t **)gc_alloc((size_t)cap * sizeof(val_t *));
+        if (c->glob_assign)
+            memcpy(new_as, c->glob_assign, (size_t)c->const_len * sizeof(val_t *));
+        GC_WB_PTR(c, glob_assign, new_as);
         /* Grow module_form_cache the same way, parallel to constants --
          * see chunk.h's Chunk::module_form_cache comment. */
         val_t *new_tc = (val_t *)gc_alloc((size_t)cap * sizeof(val_t));

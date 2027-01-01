@@ -955,10 +955,8 @@ static bool read_chunk(SccIn *f, Chunk *c) {
     if (c->const_len) {
         GC_WB_PTR(c, glob_cache, (val_t **)gc_alloc((size_t)c->const_len * sizeof(val_t *)));
         GC_WB_PTR(c, module_form_cache, (val_t *)gc_alloc((size_t)c->const_len * sizeof(val_t)));
-        uint8_t *sh = (uint8_t *)gc_alloc_atomic((size_t)c->const_len);
-        if (sh) memset(sh, 0, (size_t)c->const_len);
-        GC_WB_PTR(c, glob_shared, sh);
-        if (!c->glob_cache || !c->module_form_cache || !c->glob_shared) return false;
+        GC_WB_PTR(c, glob_assign, (val_t **)gc_alloc((size_t)c->const_len * sizeof(val_t *)));
+        if (!c->glob_cache || !c->module_form_cache || !c->glob_assign) return false;
         /* No memset: gc_alloc returns zeroed memory (gc.h). */
     }
 

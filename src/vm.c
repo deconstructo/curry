@@ -1162,35 +1162,27 @@ static int vm_bind_args(BcClosure *cl, val_t *base, int argc) {
  * acquire, so that a thread that sees it also sees the cell's value as it was
  * when the cell was made (#162 was a torn (slot, version) pair; with one word
  * per entry there is no pair to tear). */
-/* An entry whose binding is shared (BF_SHARED: an import or a core binding)
- * can be read but not assigned. The fact is kept in glob_shared, beside the
- * entry, and only the store path reads it: a load of the same name in the same
- * chunk fills the entry, and a set! must not take it without the check (C3).
- * The flag is written before the entry's release store, so a store that sees
- * the entry sees the flag. */
+/* A binding that is shared (BF_SHARED: an import or a core binding) can be
+ * read but not assigned. glob_cache holds the slot for loads. A set! reads
+ * glob_assign instead, which holds a slot only for a binding the frame owns:
+ * a load of the same name in the same chunk fills glob_cache, and a set!
+ * must not take it without the check (C3). Each is one word, published with
+ * release and read with acquire, so no reader can combine the two halves of a
+ * change (an earlier version kept a flag in a second word; a fill between the
+ * two reads let a set! of a shared cell through). */
 static inline val_t *gcache_get(const Chunk *chunk, int ci) {
     val_t **cache = chunk->glob_cache;
     return cache ? (val_t *)gc_ptr_slot_load_acquire(&cache[ci]) : NULL;
 }
 /* The entry for a set!: NULL when it is empty or the binding is shared. */
 static inline val_t *gcache_get_assignable(const Chunk *chunk, int ci) {
-    val_t *slot = gcache_get(chunk, ci);
-    if (slot && __atomic_load_n(&chunk->glob_shared[ci], __ATOMIC_RELAXED)) return NULL;
-    return slot;
+    val_t **cache = chunk->glob_assign;
+    return cache ? (val_t *)gc_ptr_slot_load_acquire(&cache[ci]) : NULL;
 }
 static inline void gcache_put(Chunk *chunk, int ci, val_t *slot, bool shared) {
     if (!chunk->glob_cache) return;
-    /* Order: a store that meets a half-made change must refuse (it then checks
-     * on the slow path), never accept. To shared: flag first, then the entry
-     * (old entry with flag set: refuses). To owned: entry first, then the flag
-     * (new entry with flag still set: refuses). */
-    if (shared) {
-        __atomic_store_n(&chunk->glob_shared[ci], (uint8_t)1, __ATOMIC_RELEASE);
-        gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
-    } else {
-        gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
-        __atomic_store_n(&chunk->glob_shared[ci], (uint8_t)0, __ATOMIC_RELEASE);
-    }
+    gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
+    if (!shared) gc_wb_ptr_slot_atomic_release(&chunk->glob_assign[ci], slot);
 }
 /* Whether sym's binding as this root frame (or a parent) sees it is shared.
  * Cold: called when an entry is filled and when a set! misses the cache. */

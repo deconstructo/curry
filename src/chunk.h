@@ -68,11 +68,11 @@ typedef struct {
      * Not written to .scc files; traced, because the entries point into
      * objects. */
     val_t **glob_cache;
-    /* Parallel to glob_cache: 1 where the entry's binding is shared (BF_SHARED:
-     * an import or core binding), which a set! must refuse. Read only by the
-     * store path, so a load pays nothing for it. Written before the entry's
-     * release store (vm.c, gcache_put). Atomic data: no pointers. */
-    uint8_t *glob_shared;
+    /* Parallel to glob_cache, for set!: the slot of a binding this frame owns,
+     * and only those (never an import or core binding, BF_SHARED, which set!
+     * refuses). One word per entry, so the store path reads one value and there
+     * is no second word to disagree with. A load does not read it. Traced. */
+    val_t **glob_assign;
 
     /* Per-call-site cache for OP_MODULE_FORM (the tree-eval
      * passthrough for import/define-library/library -- see
