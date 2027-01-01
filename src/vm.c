@@ -1299,10 +1299,10 @@ static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const 
     scm_raise_code(EC_UNBOUND_VARIABLE, "%s: %s", what, sym_cstr(sym));
 }
 
-static inline val_t load_global_cached(Chunk *chunk, int ci) {
-    val_t *cslot = gcache_get(chunk, ci);
-    if (__builtin_expect(cslot != NULL, 1))
-        return gslot_load(cslot);
+/* The miss: find the binding, fill the entry, load. Out of line so that the
+ * inlined load (open-coded + < car ... in vm_run) stays small. */
+static val_t load_global_miss(Chunk *chunk, int ci) __attribute__((noinline, cold));
+static val_t load_global_miss(Chunk *chunk, int ci) {
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
     val_t sym = chunk->constants[ci];
     uint32_t ver; bool inherited; uint8_t fl;
@@ -1314,6 +1314,13 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
     }
     if (!inherited) gcache_put(chunk, ci, slot, (fl & BF_SHARED) != 0);
     return gslot_load(slot);
+}
+
+static inline val_t load_global_cached(Chunk *chunk, int ci) {
+    val_t *cslot = gcache_get(chunk, ci);
+    if (__builtin_expect(cslot != NULL, 1))
+        return gslot_load(cslot);
+    return load_global_miss(chunk, ci);
 }
 
 /* Why the C frames under the current VM frames cannot be abandoned or copied,
