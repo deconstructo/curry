@@ -744,10 +744,26 @@
 ;;; removed this test as originally written still printed the "expected"
 ;;; value by coincidence, while a redefinition returning a value distinct
 ;;; from every plausible correct answer (999) correctly failed.
+;;; Closed-units note C1 and C3: the core `*` is an immutable binding, so it
+;;; cannot be set!; a define of it makes the program's own binding, seen only by
+;;; code compiled after it. The define still sets the taint flag (env_define),
+;;; so the compiled caller, which keeps the core `*`, must still be right when
+;;; it runs as bytecode; a set! of the program's own `*` then goes through
+;;; OP_STORE_GLOBAL and its hook.
 (define (jit-118-myplus a b) 999)
-(set! * jit-118-myplus)
-(check "JIT: global set! of * takes effect for an already-compiled caller"
-       (jit-118-set-user 1) 999)
+(check "JIT: set! of the core * is an error"
+       (guard (e (#t 'error)) (set! * jit-118-myplus)) 'error)
+(define * jit-118-myplus)
+(check "JIT: a compiled caller keeps the core * after a define of *"
+       (jit-118-set-user 1) 2)
+(define (jit-118-set-user2 n) (* n 2))
+(check "JIT: code compiled after a define of * uses it"
+       (jit-118-set-user2 1) 999)
+(set! * (lambda (a b) 777))
+(check "JIT: set! of the program's own * is seen by its callers"
+       (jit-118-set-user2 1) 777)
+(check "JIT: a compiled caller still keeps the core *"
+       (jit-118-set-user 1) 2)
 
 (define (jit-118-user n) (- n 1))
 (let loop ((i 0))
@@ -756,8 +772,11 @@
            (jit-118-user i) (- i 1))
     (loop (+ i 1))))
 (define (- a b) 99)
-(check "JIT: global redefinition of - takes effect for an already-compiled caller"
-       (jit-118-user 1) 99)
+(check "JIT: a compiled caller keeps the core - after a define of -"
+       (jit-118-user 1) 0)
+(define (jit-118-user2 n) (- n 1))
+(check "JIT: code compiled after a define of - uses it"
+       (jit-118-user2 1) 99)
 
 ;;; Summary ─────────────────────────────────────────────────────────────────────
 (newline)
