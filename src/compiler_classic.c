@@ -706,14 +706,14 @@ COMPILE_NOINLINE static void compile_and(Compiler *c, val_t args, bool tail, int
 }
 
 COMPILE_NOINLINE static void compile_or(Compiler *c, val_t args, bool tail, int line) {
-    (void)tail;
     if (vis_nil(args)) { emit(c, OP_FALSE, line); return; }
 
     int patches[MAX_LOCALS]; int np = 0;
     while (vis_pair(args)) {
         val_t next = vcdr(args);
         bool last  = vis_nil(next);
-        compile(c, vcar(args), false, line);
+        /* the last operand is in a tail context (R7RS 3.5), as for and */
+        compile(c, vcar(args), last && tail, line);
         if (!last) {
             emit(c, OP_DUP, line);
             patches[np++] = emit_jump(c, OP_JUMP_TRUE, line);
