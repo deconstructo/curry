@@ -68,6 +68,7 @@ val_t           *frame_lookup_versioned(struct EnvFrame *f, val_t sym, uint32_t 
  * look up one symbol at a time — e.g. modules.c's no-export-list import
  * path, which used to index f->syms[i]/f->vals[i] directly with no
  * synchronization at all. */
+val_t            cell_new(val_t value);   /* a new global-binding cell holding value (object.h, Cell) */
 uint32_t         frame_snapshot_bindings(struct EnvFrame *f, val_t **out_syms, val_t **out_vals);
 
 /* ---- Environment operations ---- */
