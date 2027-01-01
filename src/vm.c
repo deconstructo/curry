@@ -1162,12 +1162,48 @@ static int vm_bind_args(BcClosure *cl, val_t *base, int argc) {
  * acquire, so that a thread that sees it also sees the cell's value as it was
  * when the cell was made (#162 was a torn (slot, version) pair; with one word
  * per entry there is no pair to tear). */
+/* A binding that is shared (BF_SHARED: an import or a core binding) can be
+ * read but not assigned. glob_cache holds the slot for loads. A set! reads
+ * glob_assign instead, which holds a slot only for a binding the frame owns:
+ * a load of the same name in the same chunk fills glob_cache, and a set!
+ * must not take it without the check (C3). Each is one word, published with
+ * release and read with acquire, so no reader can combine the two halves of a
+ * change (an earlier version kept a flag in a second word; a fill between the
+ * two reads let a set! of a shared cell through). */
 static inline val_t *gcache_get(const Chunk *chunk, int ci) {
     val_t **cache = chunk->glob_cache;
     return cache ? (val_t *)gc_ptr_slot_load_acquire(&cache[ci]) : NULL;
 }
-static inline void gcache_put(Chunk *chunk, int ci, val_t *slot) {
-    if (chunk->glob_cache) gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
+/* The entry for a set!: NULL when it is empty or the binding is shared. */
+static inline val_t *gcache_get_assignable(const Chunk *chunk, int ci) {
+    val_t **cache = chunk->glob_assign;
+    return cache ? (val_t *)gc_ptr_slot_load_acquire(&cache[ci]) : NULL;
+}
+static inline void gcache_put(Chunk *chunk, int ci, val_t *slot, bool shared) {
+    if (!chunk->glob_cache) return;
+    gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
+    if (!shared) gc_wb_ptr_slot_atomic_release(&chunk->glob_assign[ci], slot);
+}
+
+/* Closed-units note C1: a define of an imported or core name makes a new cell,
+ * and code compiled before it keeps the old one. So an entry for a shared
+ * binding is filled when the chunk is made (the compiler, when it emits the
+ * access; the .scc reader, when it loads the chunk), not on first use: a first
+ * use that came after the define would find the new cell, and whether it did
+ * would depend on what ran before. A name this frame owns keeps its cell for
+ * good, and a name not bound yet is filled on first use, as before. */
+void chunk_prebind_global(Chunk *chunk, int ci) {
+    if (!chunk->glob_cache || ci < 0 || ci >= chunk->const_len) return;
+    val_t sym = chunk->constants[ci];
+    if (!vis_symbol(sym) || gcache_get(chunk, ci)) return;
+    /* A library body can use a name before its own definition of it, later in
+     * the same body, and that definition wins over an import of the name; the
+     * compiler does not know the later definitions yet. Only the global
+     * environment is prebound until units are expanded as a whole (piece 3). */
+    if (chunk->target_env != V_VOID && chunk->target_env != GLOBAL_ENV) return;
+    uint8_t fl;
+    val_t *slot = frame_lookup_info(as_env(GLOBAL_ENV), sym, &fl);
+    if (slot && (fl & BF_SHARED)) gcache_put(chunk, ci, slot, true);
 }
 
 /* Issue #153: every slot dereferenced here (whether freshly looked up via
@@ -1199,14 +1235,23 @@ static inline void gslot_store(val_t *slot, val_t v) {
  * parent frames. The slot found there is not cached: a later definition of the
  * name in the root frame has to win over the parent's. A
  * library root frame has no parent, so for it this is the plain lookup. */
-static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
-    val_t *slot = frame_lookup_versioned(root, sym, ver);
+/* The slot and the flags of its binding come from one lookup of one frame
+ * (frame_lookup_info), so a define or import by another thread cannot change
+ * the binding between finding the slot and asking whether it is shared. */
+static inline val_t *lookup_global_slot_fl(EnvFrame *root, val_t sym, bool *inherited, uint8_t *fl) {
+    *fl = 0;
+    val_t *slot = frame_lookup_info(root, sym, fl);
     *inherited = false;
     for (EnvFrame *p = root->parent; !slot && p; p = p->parent) {
-        slot = frame_lookup_versioned(p, sym, ver);
+        slot = frame_lookup_info(p, sym, fl);
         *inherited = slot != NULL;
     }
     return slot;
+}
+static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
+    uint8_t fl;
+    (void)ver;
+    return lookup_global_slot_fl(root, sym, inherited, &fl);
 }
 
 /* #526: a load (never a store) of a name the target frames do not bind falls
@@ -1254,17 +1299,28 @@ static void raise_unbound_global(Chunk *chunk, val_t sym, EnvFrame *root, const 
     scm_raise_code(EC_UNBOUND_VARIABLE, "%s: %s", what, sym_cstr(sym));
 }
 
+/* The miss: find the binding, fill the entry, load. Out of line so that the
+ * inlined load (open-coded + < car ... in vm_run) stays small. */
+static val_t load_global_miss(Chunk *chunk, int ci) __attribute__((noinline, cold));
+static val_t load_global_miss(Chunk *chunk, int ci) {
+    EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
+    val_t sym = chunk->constants[ci];
+    uint32_t ver; bool inherited; uint8_t fl;
+    val_t *slot = lookup_global_slot_fl(root, sym, &inherited, &fl);
+    if (!slot) {
+        slot = modules_core_slot(sym, &ver);   /* #526: NULL unless a desugaring name; not cached */
+        if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
+        return gslot_load(slot);
+    }
+    if (!inherited) gcache_put(chunk, ci, slot, (fl & BF_SHARED) != 0);
+    return gslot_load(slot);
+}
+
 static inline val_t load_global_cached(Chunk *chunk, int ci) {
     val_t *cslot = gcache_get(chunk, ci);
     if (__builtin_expect(cslot != NULL, 1))
         return gslot_load(cslot);
-    EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
-    val_t sym = chunk->constants[ci];
-    uint32_t ver; bool inherited;
-    val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
-    if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
-    if (!inherited) gcache_put(chunk, ci, slot);
-    return gslot_load(slot);
+    return load_global_miss(chunk, ci);
 }
 
 /* Why the C frames under the current VM frames cannot be abandoned or copied,
@@ -1393,21 +1449,25 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
      * isn't a real global-arithmetic redefinition. */
     if (target == GLOBAL_ENV)
         jit_maybe_taint_global_arith(chunk->constants[ci], val);
-    val_t *cslot = gcache_get(chunk, ci);
+    val_t *cslot = gcache_get_assignable(chunk, ci);
     if (__builtin_expect(cslot != NULL, 1)) {
         gslot_store(cslot, val);
     } else {
         val_t sym = chunk->constants[ci];
-        uint32_t ver; bool inherited;
-        val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
+        bool inherited; uint8_t fl;
+        val_t *slot = lookup_global_slot_fl(root, sym, &inherited, &fl);
         /* #541: R7RS says assigning an unbound variable is an error; it
          * used to print a message and carry on. */
         if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "set!: unbound variable: %s", sym_cstr(sym));
         {
+            /* C3: an imported or core binding cannot be assigned */
+            if (fl & BF_SHARED)
+                scm_raise(V_FALSE, "set!: %s is an imported or core binding, which cannot be assigned",
+                          sym_cstr(sym));
             /* the slot belongs to GLOBAL_ENV when it was inherited from it */
             if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
-            if (!inherited) gcache_put(chunk, ci, slot);
+            if (!inherited) gcache_put(chunk, ci, slot, false);
         }
     }
 }
@@ -1421,8 +1481,9 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
      * registers a definition hiding a form, so register it as it runs too. */
     compiler_note_defined_name(chunk->target_env, sym);
     /* The name is bound in `target` now, so this chunk's entry can be filled. */
-    val_t *slot = frame_lookup(as_env(target), sym);
-    if (slot) gcache_put(chunk, ci, slot);
+    uint8_t fl;
+    val_t *slot = frame_lookup_info(as_env(target), sym, &fl);
+    if (slot) gcache_put(chunk, ci, slot, (fl & BF_SHARED) != 0);
 }
 
 /* OP_CONS's body (also bcjit_cons). Tier 2.5 step 1: open-coded cons -- see

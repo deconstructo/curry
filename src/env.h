@@ -68,7 +68,14 @@ val_t           *frame_lookup_versioned(struct EnvFrame *f, val_t sym, uint32_t 
  * look up one symbol at a time — e.g. modules.c's no-export-list import
  * path, which used to index f->syms[i]/f->vals[i] directly with no
  * synchronization at all. */
+/* Bind sym in f to the cell whose value field is at `slot` (from frame_lookup
+ * of another frame), as a BF_SHARED binding: f sees the cell and does not own
+ * it. An existing binding of sym in f is replaced. */
+bool             frame_bind_shared(struct EnvFrame *f, val_t sym, val_t *slot);
+/* frame_lookup that also gives the binding's BF_* flags (object.h); 0 if unbound. */
+val_t           *frame_lookup_info(struct EnvFrame *f, val_t sym, uint8_t *flags_out);
 val_t            cell_new(val_t value);   /* a new global-binding cell holding value (object.h, Cell) */
+uint32_t         frame_snapshot_slots(struct EnvFrame *f, val_t **out_syms, val_t ***out_slots);
 uint32_t         frame_snapshot_bindings(struct EnvFrame *f, val_t **out_syms, val_t **out_vals);
 
 /* ---- Environment operations ---- */

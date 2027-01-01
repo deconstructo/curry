@@ -120,9 +120,13 @@
 (check "#1029: a local named nikkassū does not capture a renamed values"
        (let ((nikkassū list)) (call-with-values (lambda () (vals 7 8)) list)) '(7 8))
 (check "#1029: a local named nikkassū is that local" (let ((nikkassū list)) (nikkassū 1 2)) '(1 2))
-;; set! of an alias changes the alias, as before (P3 = A: its own variable)
-(set! matāḫum -)
-(check "set! of matāḫum is seen by the open-coded call" (uses-alias 5) 4)
+;; an alias is its own variable (P3 = A). It is a core binding, so set! of it is
+;; an error (C3); a define of it makes the program's own, seen by code that
+;; runs after it.
+(define matāḫum -)
+(define (uses-own-alias a) (matāḫum a 1))
+(check "a define of matāḫum is seen by code compiled after it" (uses-own-alias 5) 4)
+(check "code compiled before it keeps the core binding (C1)" (uses-alias 5) 6)
 
 (newline)
 (display pass) (display " passed, ") (display fail) (display " failed")

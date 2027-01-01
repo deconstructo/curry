@@ -68,6 +68,11 @@ typedef struct {
      * Not written to .scc files; traced, because the entries point into
      * objects. */
     val_t **glob_cache;
+    /* Parallel to glob_cache, for set!: the slot of a binding this frame owns,
+     * and only those (never an import or core binding, BF_SHARED, which set!
+     * refuses). One word per entry, so the store path reads one value and there
+     * is no second word to disagree with. A load does not read it. Traced. */
+    val_t **glob_assign;
 
     /* Per-call-site cache for OP_MODULE_FORM (the tree-eval
      * passthrough for import/define-library/library -- see
@@ -167,6 +172,10 @@ typedef struct {
 
 /* Allocate a fresh empty chunk */
 Chunk *chunk_new(void);
+/* Fill chunk's cache entry for global constant ci now if its binding is shared
+ * (vm.c); chunk_prebind_globals does it for every global access in the code. */
+void chunk_prebind_global(Chunk *chunk, int ci);
+void chunk_prebind_globals(Chunk *chunk);
 
 /* Stamp source_name on this chunk and every nested chunk reachable through
  * its constant pool (lambdas compiled inside it). Used to attach a source

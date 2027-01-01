@@ -232,6 +232,7 @@ void emit_ab(Compiler *c, uint8_t op, uint8_t a, int line) {
 /* `op` (a narrow opcode) with the constant index idx, in its wide form if
  * idx does not fit a byte. */
 void emit_constop(Compiler *c, uint8_t op, int idx, int line) {
+    if (op == OP_LOAD_GLOBAL || op == OP_STORE_GLOBAL) chunk_prebind_global(c->chunk, idx);
     if (idx < 256) { emit_ab(c, op, (uint8_t)idx, line); return; }
     uint8_t wide = op == OP_LOAD_GLOBAL    ? OP_LOAD_GLOBAL_W
                  : op == OP_STORE_GLOBAL   ? OP_STORE_GLOBAL_W
@@ -246,6 +247,7 @@ void emit_constop(Compiler *c, uint8_t op, int idx, int line) {
 /* A fused call of the global named by constant idx, in its wide form if
  * idx does not fit a byte. */
 void emit_call_global(Compiler *c, bool tail, int idx, int argc, int line) {
+    chunk_prebind_global(c->chunk, idx);
     if (idx < 256) {
         emit_abc(c, tail ? OP_TAIL_CALL_GLOBAL : OP_CALL_GLOBAL,
                  (uint8_t)idx, (uint8_t)argc, line);
@@ -397,11 +399,12 @@ static bool list_memq(val_t list, val_t x) {
 val_t transformer_value(Compiler *c, val_t xfm) {
     if (vis_symbol(xfm)) {
         val_t *slot = NULL;
+        bool from_global = false;
         if (c->chunk->target_env != V_VOID) slot = env_lookup_slot(c->chunk->target_env, xfm);
-        if (!slot) slot = env_lookup_slot(GLOBAL_ENV, xfm);
+        if (!slot) { slot = env_lookup_slot(GLOBAL_ENV, xfm); from_global = slot != NULL; }
         val_t v = slot ? env_slot_load(slot) : V_VOID;
         if (vis_syntax(v)) {
-            modules_note_macro_use(xfm, slot);
+            modules_note_macro_use(xfm, slot, from_global);
             return as_syntax(v)->transformer;
         }
     }

@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <pthread.h>
 
@@ -156,6 +157,20 @@ static inline void g_store_valptr(val_t **p, val_t *v, bool atomic) {
     if (atomic) gc_wb_ptr_slot_atomic_relaxed(p, v);
     else GC_WB_PTR_AT(*p, v);
 }
+static inline uint8_t *g_load_bytes_ptr(uint8_t **p, bool atomic) {
+    return atomic ? (uint8_t *)atomic_load_explicit((_Atomic(uint8_t *) *)p, memory_order_relaxed) : *p;
+}
+static inline void g_store_bytes_ptr(uint8_t **p, uint8_t *v, bool atomic) {
+    if (atomic) gc_wb_ptr_slot_atomic_relaxed(p, v);
+    else GC_WB_PTR_AT(*p, v);
+}
+static inline uint8_t g_load_u8(uint8_t *p, bool atomic) {
+    return atomic ? atomic_load_explicit((_Atomic uint8_t *)p, memory_order_relaxed) : *p;
+}
+static inline void g_store_u8(uint8_t *p, uint8_t v, bool atomic) {
+    if (atomic) atomic_store_explicit((_Atomic uint8_t *)p, v, memory_order_relaxed);
+    else *p = v;
+}
 static inline uint32_t *g_load_u32ptr(uint32_t **p, bool atomic) {
     return atomic ? (uint32_t *)atomic_load_explicit((_Atomic(uint32_t *) *)p, memory_order_relaxed) : *p;
 }
@@ -261,6 +276,7 @@ EnvFrame *frame_new(uint32_t cap, EnvFrame *parent) {
     f->cap    = cap ? cap : 8;
     GC_WB_PTR(f, syms, (val_t *)gc_alloc(f->cap * sizeof(val_t)));
     GC_WB_PTR(f, vals, (val_t *)gc_alloc(f->cap * sizeof(val_t)));
+    GC_WB_PTR(f, bflags, (uint8_t *)gc_alloc(f->cap));
     f->parent = parent;
     GC_WB_PTR(f, hidx, NULL);
     f->hcap   = 0;
@@ -286,8 +302,11 @@ static void frame_grow(EnvFrame *f) {
     memcpy(ns, f->syms, f->size * sizeof(val_t));
     val_t *nv = (val_t *)gc_alloc(new_cap * sizeof(val_t));
     memcpy(nv, f->vals, f->size * sizeof(val_t));
+    uint8_t *nb = (uint8_t *)gc_alloc(new_cap);
+    memcpy(nb, f->bflags, f->size);
     g_store_valptr(&f->syms, ns, g);
     g_store_valptr(&f->vals, nv, g);
+    g_store_bytes_ptr(&f->bflags, nb, g);
     g_store_u32(&f->cap, new_cap, g);
     /* A frame that is not a root has no seqlock, but the global-slot caches
      * (vm.c) are keyed on its version and hold slots of the old arrays. */
@@ -303,37 +322,33 @@ static void frame_grow(EnvFrame *f) {
  * could observe -- the redefine value-write, and the insert path's
  * syms/vals/size writes (matching gc_wb_slot_atomic_relaxed's own doc
  * comment: relaxed suffices, ordering comes from the seqlock). */
-static bool frame_define_unlocked(EnvFrame *f, val_t sym, val_t val) {
-    bool g = frame_is_global(f);
-    /* Check if already in this frame (redefine) */
+/* The index of sym in f, or -1. Only for a caller that holds
+ * g_global_frame_lock (or owns a non-root frame): no writer can be changing
+ * the arrays, so plain reads are enough. */
+static int frame_index_locked(EnvFrame *f, val_t sym) {
     if (f->hcap) {
         uint32_t h = sym_hash(sym, f->hcap);
         while (f->hidx[h] != UINT32_MAX) {
             uint32_t idx = f->hidx[h];
-            if (f->syms[idx] == sym) {
-                Cell *c = frame_cell(f->vals[idx]);
-                if (g) gc_wb_slot_atomic_relaxed(&c->value, val);
-                else   gc_wb_slot(&c->value, val);
-                return true;
-            }
+            if (f->syms[idx] == sym) return (int)idx;
             h = (h + 1) & (f->hcap - 1);
         }
-    } else {
-        for (uint32_t i = 0; i < f->size; i++)
-            if (f->syms[i] == sym) {
-                Cell *c = frame_cell(f->vals[i]);
-                if (g) gc_wb_slot_atomic_relaxed(&c->value, val);
-                else   gc_wb_slot(&c->value, val);
-                return true;
-            }
+        return -1;
     }
+    for (uint32_t i = 0; i < f->size; i++)
+        if (f->syms[i] == sym) return (int)i;
+    return -1;
+}
+
+/* Append a new binding of sym to cell `cell` with flags `fl`. The arrays are
+ * written before size counts the new entry. */
+static void frame_append_unlocked(EnvFrame *f, val_t sym, val_t cell, uint8_t fl) {
+    bool g = frame_is_global(f);
     if (f->size >= f->cap) frame_grow(f);
-    /* A new name: a new cell. The cell is filled straight after it is made,
-     * then published in vals before size counts it. */
-    val_t cell = cell_new(val);
     g_store_val(&f->syms[f->size], sym, g);
     if (g) gc_wb_slot_atomic_relaxed(&f->vals[f->size], cell);
     else   gc_wb_slot(&f->vals[f->size], cell);
+    g_store_u8(&f->bflags[f->size], fl, g);
     g_store_u32(&f->size, f->size + 1, g);
     /* Build or update hash index */
     if (f->hcap) {
@@ -341,6 +356,57 @@ static bool frame_define_unlocked(EnvFrame *f, val_t sym, val_t val) {
     } else if (f->size >= FRAME_HASH_THRESHOLD) {
         frame_build_hash(f);
     }
+}
+
+/* Issue #153: the redefine-search reads below are safe as plain reads
+ * regardless of frame_is_global -- this function only ever runs while
+ * g_global_frame_lock is held (via frame_define), so no OTHER writer can be
+ * concurrently mutating them, and a lock-free reader's OWN concurrent read of
+ * the same fields is a benign read-read, never a race. What DOES need gating:
+ * every WRITE a lock-free reader could observe (gc_wb_slot_atomic_relaxed's
+ * doc comment: relaxed suffices, ordering comes from the seqlock).
+ *
+ * A name this frame owns keeps its cell: the value is assigned in place, so
+ * every piece of code that holds the cell sees it. A name bound to a cell of
+ * another environment (BF_SHARED: an import or a core binding) gets a new
+ * cell of its own, which this frame owns from now on; the other environment's
+ * cell, and code that holds it, are not touched (closed-units note, C1). */
+static bool frame_define_unlocked(EnvFrame *f, val_t sym, val_t val) {
+    bool g = frame_is_global(f);
+    int idx = frame_index_locked(f, sym);
+    if (idx >= 0) {
+        if (f->bflags[idx] & BF_SHARED) {
+            val_t cell = cell_new(val);
+            if (g) gc_wb_slot_atomic_relaxed(&f->vals[idx], cell);
+            else   gc_wb_slot(&f->vals[idx], cell);
+            g_store_u8(&f->bflags[idx], 0, g);
+            return true;
+        }
+        Cell *c = frame_cell(f->vals[idx]);
+        if (g) gc_wb_slot_atomic_relaxed(&c->value, val);
+        else   gc_wb_slot(&c->value, val);
+        return true;
+    }
+    /* A new name: a new cell. The cell is filled straight after it is made,
+     * then published in vals before size counts it. */
+    if (f->size >= f->cap) frame_grow(f);
+    frame_append_unlocked(f, sym, cell_new(val), 0);
+    return true;
+}
+
+/* Bind sym to the cell whose value field is at `slot` (a slot from
+ * frame_lookup of another frame), as a shared binding. */
+static bool frame_bind_shared_unlocked(EnvFrame *f, val_t sym, val_t *slot) {
+    bool g = frame_is_global(f);
+    val_t cell = vptr((Cell *)((char *)slot - offsetof(Cell, value)));
+    int idx = frame_index_locked(f, sym);
+    if (idx >= 0) {
+        if (g) gc_wb_slot_atomic_relaxed(&f->vals[idx], cell);
+        else   gc_wb_slot(&f->vals[idx], cell);
+        g_store_u8(&f->bflags[idx], BF_SHARED, g);
+        return true;
+    }
+    frame_append_unlocked(f, sym, cell, BF_SHARED);
     return true;
 }
 
@@ -350,6 +416,21 @@ bool frame_define(EnvFrame *f, val_t sym, val_t val) {
     pthread_mutex_lock(&g_global_frame_lock);
     uint32_t v = seq_begin_write(f);
     bool result = frame_define_unlocked(f, sym, val);
+    seq_end_write(f, v);
+    pthread_mutex_unlock(&g_global_frame_lock);
+    return result;
+}
+
+bool frame_bind_shared(EnvFrame *f, val_t sym, val_t *slot) {
+    /* As env_define does: the JIT open-codes the arithmetic procedures while
+     * the global environment binds them to the originals, so an import that
+     * binds one of them to another value there ends that (#118). */
+    if (vptr(f) == GLOBAL_ENV) jit_maybe_taint_global_arith(sym, env_slot_load(slot));
+    if (!frame_is_global(f))
+        return frame_bind_shared_unlocked(f, sym, slot);
+    pthread_mutex_lock(&g_global_frame_lock);
+    uint32_t v = seq_begin_write(f);
+    bool result = frame_bind_shared_unlocked(f, sym, slot);
     seq_end_write(f, v);
     pthread_mutex_unlock(&g_global_frame_lock);
     return result;
@@ -430,26 +511,34 @@ bool frame_set(EnvFrame *f, val_t sym, val_t val) {
  * requires every one of these to be a proper atomic load when g is
  * true). Local (non-global) frames keep the exact original plain-access
  * behavior. */
-static val_t *frame_lookup_unlocked(EnvFrame *f, val_t sym) {
+static val_t *frame_lookup_unlocked(EnvFrame *f, val_t sym, uint8_t *fl_out) {
     bool g = frame_is_global(f);
     uint32_t hcap = g_load_u32(&f->hcap, g);
     if (hcap) {
         uint32_t *hidx = g_load_u32ptr(&f->hidx, g);
         val_t    *syms = g_load_valptr(&f->syms, g);
         val_t    *vals = g_load_valptr(&f->vals, g);
+        uint8_t  *bfl  = g_load_bytes_ptr(&f->bflags, g);
         uint32_t h = sym_hash(sym, hcap);
         for (;;) {
             uint32_t idx = g_load_u32(&hidx[h], g);
             if (idx == UINT32_MAX) return NULL;
-            if (g_load_val(&syms[idx], g) == sym) return &frame_cell(g_load_val(&vals[idx], g))->value;
+            if (g_load_val(&syms[idx], g) == sym) {
+                if (fl_out) *fl_out = g_load_u8(&bfl[idx], g);
+                return &frame_cell(g_load_val(&vals[idx], g))->value;
+            }
             h = (h + 1) & (hcap - 1);
         }
     }
     uint32_t size = g_load_u32(&f->size, g);
     val_t   *syms = g_load_valptr(&f->syms, g);
     val_t   *vals = g_load_valptr(&f->vals, g);
+    uint8_t *bfl  = g_load_bytes_ptr(&f->bflags, g);
     for (uint32_t i = 0; i < size; i++)
-        if (g_load_val(&syms[i], g) == sym) return &frame_cell(g_load_val(&vals[i], g))->value;
+        if (g_load_val(&syms[i], g) == sym) {
+            if (fl_out) *fl_out = g_load_u8(&bfl[i], g);
+            return &frame_cell(g_load_val(&vals[i], g))->value;
+        }
     return NULL;
 }
 
@@ -465,29 +554,39 @@ static val_t *frame_lookup_unlocked(EnvFrame *f, val_t sym) {
  * genuinely pathological, sustained writer pressure. */
 #define FRAME_SEQLOCK_RETRY_CAP 1000
 
-val_t *frame_lookup_versioned(EnvFrame *f, val_t sym, uint32_t *out_ver) {
+static val_t *frame_lookup_full(EnvFrame *f, val_t sym, uint32_t *out_ver, uint8_t *fl_out) {
     if (!frame_is_global(f)) {
         if (out_ver) *out_ver = 0;
-        return frame_lookup_unlocked(f, sym);
+        return frame_lookup_unlocked(f, sym, fl_out);
     }
     for (int tries = 0; tries < FRAME_SEQLOCK_RETRY_CAP; tries++) {
         uint32_t v1 = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
         if (v1 & 1) continue;
-        val_t *result = frame_lookup_unlocked(f, sym);
+        val_t *result = frame_lookup_unlocked(f, sym, fl_out);
         uint32_t v2 = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
         if (v2 != v1) continue;
         if (out_ver) *out_ver = v1;
         return result;
     }
     pthread_mutex_lock(&g_global_frame_lock);
-    val_t *result = frame_lookup_unlocked(f, sym);
+    val_t *result = frame_lookup_unlocked(f, sym, fl_out);
     if (out_ver) *out_ver = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
     pthread_mutex_unlock(&g_global_frame_lock);
     return result;
 }
 
+val_t *frame_lookup_versioned(EnvFrame *f, val_t sym, uint32_t *out_ver) {
+    return frame_lookup_full(f, sym, out_ver, NULL);
+}
+
 val_t *frame_lookup(EnvFrame *f, val_t sym) {
-    return frame_lookup_versioned(f, sym, NULL);
+    return frame_lookup_full(f, sym, NULL, NULL);
+}
+
+/* frame_lookup that also gives the binding's BF_* flags (0 if not bound). */
+val_t *frame_lookup_info(EnvFrame *f, val_t sym, uint8_t *flags_out) {
+    *flags_out = 0;
+    return frame_lookup_full(f, sym, NULL, flags_out);
 }
 
 /* Copies syms[0..n) / vals[0..n) element-by-element via atomic-relaxed
@@ -504,22 +603,23 @@ static void frame_copy_global(val_t *dst, val_t *src, uint32_t n) {
  * global frame's seqlock check has passed, not before: until then the copied
  * entries may come from an array that a racing frame_grow was replacing, and
  * a cell pointer is only known good once the read is known to be consistent. */
-static void frame_cells_to_values(val_t *vals, uint32_t n, bool atomic) {
+static void frame_cells_to_values(val_t *vals, uint32_t n, bool atomic, bool as_slots) {
     for (uint32_t i = 0; i < n; i++) {
         Cell *c = frame_cell(vals[i]);
+        if (as_slots) { vals[i] = (val_t)(uintptr_t)&c->value; continue; }
         vals[i] = atomic ? atomic_load_explicit((_Atomic val_t *)&c->value, memory_order_relaxed)
                          : c->value;
     }
 }
 
-uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals) {
+static uint32_t frame_snapshot_impl(EnvFrame *f, val_t **out_syms, val_t **out_vals, bool as_slots) {
     if (!frame_is_global(f)) {
         uint32_t n = f->size;
         val_t *syms = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
         val_t *vals = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
         memcpy(syms, f->syms, n * sizeof(val_t));
         memcpy(vals, f->vals, n * sizeof(val_t));
-        frame_cells_to_values(vals, n, false);
+        frame_cells_to_values(vals, n, false, as_slots);
         *out_syms = syms; *out_vals = vals;
         return n;
     }
@@ -535,7 +635,7 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
         frame_copy_global(vals, fvals, n);
         uint32_t v2 = atomic_load_explicit((_Atomic uint32_t *)&f->version, memory_order_acquire);
         if (v2 != v1) continue;
-        frame_cells_to_values(vals, n, true);
+        frame_cells_to_values(vals, n, true, as_slots);
         *out_syms = syms; *out_vals = vals;
         return n;
     }
@@ -545,9 +645,23 @@ uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals
     val_t *vals = (val_t *)gc_alloc_scratch(n * sizeof(val_t));
     memcpy(syms, f->syms, n * sizeof(val_t));
     memcpy(vals, f->vals, n * sizeof(val_t));
-    frame_cells_to_values(vals, n, true);
+    frame_cells_to_values(vals, n, true, as_slots);
     pthread_mutex_unlock(&g_global_frame_lock);
     *out_syms = syms; *out_vals = vals;
+    return n;
+}
+
+uint32_t frame_snapshot_bindings(EnvFrame *f, val_t **out_syms, val_t **out_vals) {
+    return frame_snapshot_impl(f, out_syms, out_vals, false);
+}
+
+/* The same, with the address of each binding's value field (the slot
+ * frame_lookup gives) in place of the value, for frame_bind_shared. The
+ * slots are good for as long as the cells are reachable. */
+uint32_t frame_snapshot_slots(EnvFrame *f, val_t **out_syms, val_t ***out_slots) {
+    val_t *raw;
+    uint32_t n = frame_snapshot_impl(f, out_syms, &raw, true);
+    *out_slots = (val_t **)raw;
     return n;
 }
 
@@ -578,6 +692,8 @@ static val_t env_new_root_permanent(void) {
      * effectively leaked (intentionally — they live for the process lifetime). */
     GC_WB_PTR(f, syms, (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t)));
     GC_WB_PTR(f, vals, (val_t *)gc_alloc_uncollectable(64 * sizeof(val_t)));
+    GC_WB_PTR(f, bflags, (uint8_t *)gc_alloc_uncollectable(64));
+    memset(f->bflags, 0, 64);
     f->parent  = NULL;
     GC_WB_PTR(f, hidx, NULL);
     f->hcap    = 0;
@@ -600,6 +716,9 @@ void env_define(val_t env, val_t sym, val_t val) {
 bool env_set(val_t env, val_t sym, val_t val) {
     EnvFrame *f = as_env(env);
     while (f) {
+        uint8_t fl;
+        if (frame_lookup_info(f, sym, &fl) && (fl & BF_SHARED))
+            scm_raise(V_FALSE, "set!: %s is an imported or core binding, which cannot be assigned", sym_cstr(sym));
         if (frame_set(f, sym, val)) {
             if (vptr(f) == GLOBAL_ENV) jit_maybe_taint_global_arith(sym, val);
             return true;

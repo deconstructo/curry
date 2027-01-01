@@ -717,12 +717,19 @@ enum { MOD_ORIGIN_BUILTIN = 0, MOD_ORIGIN_FILE, MOD_ORIGIN_PENDING, MOD_ORIGIN_O
  * code evaluated in it could import (scheme repl) and reach the global
  * environment through interaction-environment (#787). */
 #define ENV_SEALED 1u
+/* Per-binding flags of an EnvFrame (EnvFrame.bflags). BF_SHARED: the binding's
+ * cell belongs to another environment (an import, or a core binding): this
+ * frame sees it but does not own it. A define of the name makes a new cell here
+ * and leaves the exporter's alone (closed-units note, C1); assigning it is an
+ * error (C3). */
+#define BF_SHARED 1u
 typedef struct EnvFrame {
     Hdr              hdr;    /* type = T_ENV; must be first */
     uint32_t         size;
     uint32_t         cap;
     val_t           *syms;
-    val_t           *vals;
+    val_t           *vals;   /* the val_t of each name's Cell pointer (see env.c) */
+    uint8_t         *bflags; /* BF_* flags of each binding, parallel to syms and vals */
     struct EnvFrame *parent;
     uint32_t        *hidx;   /* hash index: hcap slots → index in syms/vals, or UINT32_MAX */
     uint32_t         hcap;   /* power-of-2; 0 = no hash */

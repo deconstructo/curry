@@ -161,14 +161,21 @@
 (check "unbound global raises" (hot unbound-ref) 'unbound)
 
 ;;; 6. Redefining a primitive that has its own opcode ───────────────────────
-;;; The opcode checks the binding on every execution, compiled or not.
+;;; A define of a core name makes a new binding that code compiled after it
+;;; sees; code compiled before keeps the core one (closed-units note, C1), and
+;;; set! of a core name is an error (C3). The opcode follows the binding of
+;;; the code it is in.
 (define (uses-car p) (car p))
 (check "car before redefinition" (hot (lambda () (uses-car '(1 2)))) 1)
 (define saved-car car)
-(set! car (lambda (p) 'replaced))
-(check "car after redefinition" (uses-car '(1 2)) 'replaced)
-(set! car saved-car)
+(define car (lambda (p) 'replaced))
+(define (uses-new-car p) (car p))
+(check "car after redefinition: code compiled after" (uses-new-car '(1 2)) 'replaced)
+(check "car after redefinition: code compiled before" (uses-car '(1 2)) 1)
+(define car saved-car)
 (check "car after restoring" (uses-car '(1 2)) 1)
+(check "car after restoring: the program's own cell holds the original again" (uses-new-car '(1 2)) 1)
+(check "set! of a core name is an error" (guard (e (#t 'error)) (set! cdr car)) 'error)
 
 ;;; 7. Library code (a chunk with its own environment) ──────────────────────
 (define-library (jit-bc-test lib)
@@ -309,16 +316,20 @@
        (hot (lambda () (let loop ((i 0) (s 0)) (if (< i 1000) (loop (+ i 1) (+ s i)) s)))) 499500)
 (check "a list walk with car, cdr, null?"
        (hot (lambda () (let walk ((l (let mk ((i 0)) (if (= i 200) '() (cons i (mk (+ i 1)))))) (s 0)) (if (null? l) s (walk (cdr l) (+ s (car l))))))) 19900)
-;; Redefining + after the code ran must be seen (the taint flag keeps
-;; compiled closures from being entered again).
+;; Defining + (C1): code compiled after it uses the new one, code compiled
+;; before keeps the core one. The define sets the taint flag, which keeps
+;; compiled closures from being entered again.
 (define (g+ a b) (+ a b))
 (hot (lambda () (g+ 1 2)))
 (define saved-plus +)
-(set! + (lambda (a b) 'redefined))
-(define redefined-result (g+ 1 2))   ; check itself uses +, so look first, check after
-(set! + saved-plus)
-(check "a redefined + is used by code compiled before" redefined-result 'redefined)
-(check "and the original again after restoring it" (g+ 1 2) 3)
+(define + (lambda (a b) 'redefined))
+(define (g2+ a b) (+ a b))
+(define redefined-result (g2+ 1 2))   ; check itself uses +, so look first, check after
+(define old-result (g+ 1 2))
+(define + saved-plus)
+(check "a defined + is used by code compiled after it" redefined-result 'redefined)
+(check "code compiled before it keeps the core +" old-result 3)
+(check "and the original again after restoring it" ((lambda (a b) (+ a b)) 1 2) 3)
 
 ;;; Summary ──────────────────────────────────────────────────────────────────
 (newline)
