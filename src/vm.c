@@ -1184,15 +1184,6 @@ static inline void gcache_put(Chunk *chunk, int ci, val_t *slot, bool shared) {
     gc_wb_ptr_slot_atomic_release(&chunk->glob_cache[ci], slot);
     if (!shared) gc_wb_ptr_slot_atomic_release(&chunk->glob_assign[ci], slot);
 }
-/* Whether sym's binding as this root frame (or a parent) sees it is shared.
- * Cold: called when an entry is filled and when a set! misses the cache. */
-static bool global_binding_shared(EnvFrame *root, val_t sym) {
-    for (EnvFrame *f = root; f; f = f->parent) {
-        uint8_t fl;
-        if (frame_lookup_info(f, sym, &fl)) return (fl & BF_SHARED) != 0;
-    }
-    return false;
-}
 
 /* Closed-units note C1: a define of an imported or core name makes a new cell,
  * and code compiled before it keeps the old one. So an entry for a shared
@@ -1244,14 +1235,23 @@ static inline void gslot_store(val_t *slot, val_t v) {
  * parent frames. The slot found there is not cached: a later definition of the
  * name in the root frame has to win over the parent's. A
  * library root frame has no parent, so for it this is the plain lookup. */
-static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
-    val_t *slot = frame_lookup_versioned(root, sym, ver);
+/* The slot and the flags of its binding come from one lookup of one frame
+ * (frame_lookup_info), so a define or import by another thread cannot change
+ * the binding between finding the slot and asking whether it is shared. */
+static inline val_t *lookup_global_slot_fl(EnvFrame *root, val_t sym, bool *inherited, uint8_t *fl) {
+    *fl = 0;
+    val_t *slot = frame_lookup_info(root, sym, fl);
     *inherited = false;
     for (EnvFrame *p = root->parent; !slot && p; p = p->parent) {
-        slot = frame_lookup_versioned(p, sym, ver);
+        slot = frame_lookup_info(p, sym, fl);
         *inherited = slot != NULL;
     }
     return slot;
+}
+static inline val_t *lookup_global_slot(EnvFrame *root, val_t sym, uint32_t *ver, bool *inherited) {
+    uint8_t fl;
+    (void)ver;
+    return lookup_global_slot_fl(root, sym, inherited, &fl);
 }
 
 /* #526: a load (never a store) of a name the target frames do not bind falls
@@ -1305,10 +1305,14 @@ static inline val_t load_global_cached(Chunk *chunk, int ci) {
         return gslot_load(cslot);
     EnvFrame *root = as_env(chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env);
     val_t sym = chunk->constants[ci];
-    uint32_t ver; bool inherited;
-    val_t *slot = lookup_global_slot_for_load(root, sym, &ver, &inherited);
-    if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
-    if (!inherited) gcache_put(chunk, ci, slot, global_binding_shared(root, sym));
+    uint32_t ver; bool inherited; uint8_t fl;
+    val_t *slot = lookup_global_slot_fl(root, sym, &inherited, &fl);
+    if (!slot) {
+        slot = modules_core_slot(sym, &ver);   /* #526: NULL unless a desugaring name; not cached */
+        if (!slot) raise_unbound_global(chunk, sym, root, "unbound variable");
+        return gslot_load(slot);
+    }
+    if (!inherited) gcache_put(chunk, ci, slot, (fl & BF_SHARED) != 0);
     return gslot_load(slot);
 }
 
@@ -1443,14 +1447,14 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
         gslot_store(cslot, val);
     } else {
         val_t sym = chunk->constants[ci];
-        uint32_t ver; bool inherited;
-        val_t *slot = lookup_global_slot(root, sym, &ver, &inherited);
+        bool inherited; uint8_t fl;
+        val_t *slot = lookup_global_slot_fl(root, sym, &inherited, &fl);
         /* #541: R7RS says assigning an unbound variable is an error; it
          * used to print a message and carry on. */
         if (!slot) scm_raise_code(EC_UNBOUND_VARIABLE, "set!: unbound variable: %s", sym_cstr(sym));
         {
             /* C3: an imported or core binding cannot be assigned */
-            if (global_binding_shared(root, sym))
+            if (fl & BF_SHARED)
                 scm_raise(V_FALSE, "set!: %s is an imported or core binding, which cannot be assigned",
                           sym_cstr(sym));
             /* the slot belongs to GLOBAL_ENV when it was inherited from it */
@@ -1470,8 +1474,9 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
      * registers a definition hiding a form, so register it as it runs too. */
     compiler_note_defined_name(chunk->target_env, sym);
     /* The name is bound in `target` now, so this chunk's entry can be filled. */
-    val_t *slot = frame_lookup(as_env(target), sym);
-    if (slot) gcache_put(chunk, ci, slot, false);
+    uint8_t fl;
+    val_t *slot = frame_lookup_info(as_env(target), sym, &fl);
+    if (slot) gcache_put(chunk, ci, slot, (fl & BF_SHARED) != 0);
 }
 
 /* OP_CONS's body (also bcjit_cons). Tier 2.5 step 1: open-coded cons -- see
