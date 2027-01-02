@@ -503,6 +503,30 @@ void compiler_note_open_coded(val_t target_env, val_t name) {
     pthread_mutex_unlock(&g_shadow_lock);
 }
 
+void compiler_note_defining_core(val_t target_env, val_t name) {
+    val_t env = shadow_env_key(target_env);
+    if (!vis_env(env) || !vis_symbol(name)) return;
+    pthread_mutex_lock(&g_shadow_lock);
+    EnvFrame *f = as_env(env);
+    val_t l = f->hidden_forms ? f->hidden_forms : V_NIL;
+    bool found = false;
+    for (val_t p = l; vis_pair(p) && !found; p = vcdr(p))
+        found = vis_pair(vcar(p)) && vcar(vcar(p)) == V_FALSE && vcdr(vcar(p)) == name;
+    if (!found) GC_WB(f, hidden_forms, scm_cons(scm_cons(V_FALSE, name), l));
+    pthread_mutex_unlock(&g_shadow_lock);
+}
+
+bool compiler_defining_core_in(val_t target_env, val_t name) {
+    val_t env = shadow_env_key(target_env);
+    if (!vis_env(env)) return false;
+    pthread_mutex_lock(&g_shadow_lock);
+    bool found = false;
+    for (val_t p = as_env(env)->hidden_forms; p && vis_pair(p) && !found; p = vcdr(p))
+        found = vis_pair(vcar(p)) && vcar(vcar(p)) == V_FALSE && vcdr(vcar(p)) == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
 bool compiler_open_coded_in(val_t env, val_t name) {
     if (!vis_env(env)) return false;
     pthread_mutex_lock(&g_shadow_lock);

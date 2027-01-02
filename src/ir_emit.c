@@ -101,7 +101,7 @@ static int open_code_row(const Compiler *c, val_t head, int argc) {
     EnvFrame *root = as_env(c->chunk->target_env == V_VOID ? GLOBAL_ENV : c->chunk->target_env);
     uint8_t fl;
     val_t *slot = frame_lookup_info(root, head, &fl);
-    if (!slot) return -1;
+    if (!slot || compiler_defining_core_in(c->chunk->target_env, head)) return -1;
     for (size_t i = 0; i < OPEN_CODE_N; i++) {
         if ((uint8_t)argc != open_code_table[i].arity) continue;
         for (int k = 0; k <= open_code_nalias[i]; k++)
@@ -427,6 +427,17 @@ void ir_emit(Compiler *c, IRNode *n) {
         return;
     }
     case IR_DEFINE: {
+        /* A top-level define of a name that is now the core's open-coded cell
+         * makes a new cell when it runs. Calls of the name compiled from here
+         * on, in this chunk too and the value's own body first, are ordinary
+         * calls (C1); only code compiled before keeps the core one. */
+        if (!c->enclosing && c->scope_depth == 0 && vis_symbol(n->as.def.name)) {
+            EnvFrame *root = as_env(c->chunk->target_env == V_VOID ? GLOBAL_ENV : c->chunk->target_env);
+            uint8_t fl;
+            val_t *slot = frame_lookup_info(root, n->as.def.name, &fl);
+            if (slot && ir_emit_open_code_cell_p(slot))
+                compiler_note_defining_core(c->chunk->target_env, n->as.def.name);
+        }
         ir_emit(c, n->as.def.value);
         /* Declaration/resolution happens here, at emit time -- see ir.h's
          * comment on IRNode::as.def for why. */

@@ -214,6 +214,10 @@ void compiler_note_defined_name(val_t target_env, val_t name);
 void compiler_note_open_coded(val_t target_env, val_t name);
 bool compiler_open_coded_in(val_t env, val_t name);
 void ir_emit_init_open_code(void);
+/* A top-level define of name, which is the core's open-coded cell now, has been
+ * compiled in target_env: calls of name compiled after it are not open-coded. */
+void compiler_note_defining_core(val_t target_env, val_t name);
+bool compiler_defining_core_in(val_t target_env, val_t name);
 bool ir_emit_open_code_cell_p(const val_t *slot);
 bool compiler_name_defined_in(val_t env, val_t name);
 

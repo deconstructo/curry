@@ -85,5 +85,19 @@
 ;; A library that does not define a core name is not affected by others that do.
 (check "another library's use is still open-coded" (has-op? cdr-of " CDR ") #t)
 
+;; A define and a use in the same compiled form: the use is after the define, so it
+;; is an ordinary call of the new procedure; the define's own body too.
+(check "define then use in one begin"
+       (eval '(begin (define (pair? x) 'mine) (list (pair? 1))) (environment '(scheme base)))
+       '(mine))
+(check "a recursive define of a core name"
+       (eval '(begin (define (car x) (if (null? x) 'end (car (cdr x)))) (list (car '(1 2))))
+             (environment '(scheme base)))
+       '(end))
+;; Unguarded: code compiled before a define runs the core primitive, as C1 says.
+(define (uses-null x) (list (null? x)))
+(define null? (lambda (x) 'redefined))
+(check "compiled before the define: the core null?" (uses-null '()) '(#t))
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))
