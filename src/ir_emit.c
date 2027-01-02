@@ -688,34 +688,16 @@ void ir_emit(Compiler *c, IRNode *n) {
              * P3) each name's Akkadian and cuneiform spellings: see
              * open_code_init at the top of this file. */
             pthread_once(&open_code_once, open_code_init);
-            /* `!ctail` (found by independent code review, confirmed by
-             * direct reproduction -- a real TCO regression, not just a
-             * documented trade-off): none of these opcodes' own VM
-             * handlers reuse the current CallFrame the way OP_TAIL_CALL/
-             * OP_TAIL_CALL_GLOBAL do on their fallback (redefined-to-a-
-             * BcClosure) path -- they always go through call_foreign,
-             * which recurses via apply_arr -> a nested vm_run(). A
-             * self-tail-recursive redefinition -- `(define (cdr n) (if (=
-             * n 0) 'done (cdr (- n 1)))) (cdr 2000000)` -- overflowed the
-             * call stack on this branch (256-frame limit hit almost
-             * immediately) where it ran to completion on main, silently
-             * breaking R7RS's proper-tail-call guarantee for any program
-             * that redefines one of these names and calls it recursively
-             * in tail position. Simplest correct fix: never open-code a
-             * call already known to be in tail position at all -- fall
-             * through to the ordinary OP_TAIL_CALL_GLOBAL path below
-             * instead, which already handles both the common (unredefined
-             * primitive) case efficiently via the existing fused-global-
-             * call opcode AND the redefined-BcClosure case with correct,
-             * O(1)-C-stack tail-call reuse. Giving up the open-coding win
-             * specifically in tail position is an acceptable trade: these
-             * names are rarely the tail expression of a recursive loop
-             * themselves (far more commonly an ARGUMENT to the actual
-             * recursive call, e.g. `(loop (cdr x) ...)`, a shape this
-             * restriction doesn't touch at all, since `cdr` there is not
-             * itself in tail position). */
+            /* Tail position too (closed-units note, 3.5). The opcodes used to check
+             * the binding when they ran, and a redefinition to a Scheme procedure
+             * went through call_foreign, which recurses through vm_run: a
+             * self-tail-recursive redefinition of car in tail position lost
+             * proper tail calls (found by review, in the first version). Now a
+             * redefined name is a different cell and its call is an ordinary
+             * (tail) call; an open-coded call is the opcode and then the
+             * function's return, like any other expression in tail position. */
             bool opencoded = false;
-            if (!ctail && (argc == 1 || argc == 2)) {
+            if (argc == 1 || argc == 2) {
                 int row = open_code_row(c, head, argc);
                 for (size_t oci = row < 0 ? OPEN_CODE_N : (size_t)row; oci < OPEN_CODE_N; oci++) {
                     int sym_ci = chunk_add_const(c->chunk, head);

@@ -99,5 +99,20 @@
 (define null? (lambda (x) 'redefined))
 (check "compiled before the define: the core null?" (uses-null '()) '(#t))
 
+;; Tail position: open-coded too. A redefined name is a different cell, so its tail
+;; call is an ordinary tail call and keeps proper tail calls (the guarded opcodes
+;; could not do that, and were never emitted in tail position).
+(define (tail-add a) (+ a 1))
+(define (tail-car x) (car x))
+(check "+ in tail position is open-coded" (has-op? tail-add " ADD ") #t)
+(check "car in tail position is open-coded" (has-op? tail-car " CAR ") #t)
+(check "... and right" (list (tail-add 1) (tail-car '(7 8))) '(2 7))
+(check "an if with open-coded tail calls"
+       ((lambda (x) (if (pair? x) (car x) (cdr '(0 . z)))) '(5)) 5)
+(check "a self-tail-recursive redefinition of cdr keeps proper tail calls"
+       (eval '(begin (define (cdr n) (if (= n 0) 'done (cdr (- n 1)))) (cdr 2000000))
+             (environment '(scheme base)))
+       'done)
+
 (display pass) (display " passed, ") (display fail) (display " failed") (newline)
 (if (> fail 0) (exit 1))

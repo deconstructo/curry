@@ -1837,7 +1837,7 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
          * on this opcode group, and builtins.h's comment on prim_add/
          * prim_sub/prim_mul, for the full design (same redefinition-
          * safety guard as OP_CAR/OP_CDR/OP_CONS above, via
-         * open_coded_binary2). Never emitted for a tail call -- same
+         * open_coded_binary2). Emitted in tail position too (open-coding is by binding) -- was never, for the
          * reason as OP_CAR/OP_CDR/OP_CONS, see compiler.c's emission-site
          * comment. */
         CASE(OP_ADD) {
