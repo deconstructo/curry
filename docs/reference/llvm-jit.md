@@ -176,10 +176,12 @@ opcodes checked the global on each execution, a one-way "arithmetic taint" (#118
 stopped native calls once a watched name was redefined, and only top-level
 chunks got inline code.)
 
-A library or `environment` frame that defines a core name after an earlier form
-of it used the core's is refused at the definition: the earlier form was already
-compiled to the built-in. `(import (except (scheme base) car))` makes the name
-the library's own.
+A library body that defines a core name itself gets its own: the body is scanned
+for definitions first, and uses of that name, before the definition too, are
+ordinary calls. A definition a macro makes is not seen by the scan; if an earlier
+form open-coded the core's, the definition is refused (the earlier form was
+already compiled to the built-in), as it is in an `environment` frame.
+`(import (except (scheme base) car))` makes the name the library's own.
 
 ### Calls and the C stack
 

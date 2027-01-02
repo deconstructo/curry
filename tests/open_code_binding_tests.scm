@@ -59,17 +59,28 @@
        (list (has-op? after " CAR ") (after '(1 2))) '(#f (mine)))
 (check "code compiled before keeps the core one" (before '(1 2)) '(2))
 
-;; A library that defines a core name after using the core's.
+;; A library that defines a core name later in its body: the uses before the definition
+;; mean the library's own, and are not open-coded (the body is scanned first).
+(define-library (oc forward)
+  (import (scheme base))
+  (export use-fwd)
+  (begin (define (use-fwd x) (list (car x)))
+         (define (car x) 'own-car)))
+(import (oc forward))
+(check "a use before the library's own definition of car means that car"
+       (list (use-fwd '(1 2)) (has-op? use-fwd " CAR ")) '((own-car) #f))
+;; A definition a macro makes is not seen by the scan: refused, if an earlier form
+;; open-coded the core's.
 (define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
-(check "a library that defines car after using it is refused"
+(check "a macro-made define of car after an open-coded use is refused"
        (raises? (lambda ()
                   (eval '(begin
                            (define-library (oc late)
                              (import (scheme base))
-                             (export use late-car)
-                             (begin (define (use x) (list (car x)))
-                                    (define (late-car x) 'own)
-                                    (define (car x) 'own-car)))
+                             (export use)
+                             (begin (define-syntax def-car (syntax-rules () ((_) (define (car x) 'own-car))))
+                                    (define (use x) (list (car x)))
+                                    (def-car)))
                            (import (oc late)))
                         (interaction-environment))))
        #t)

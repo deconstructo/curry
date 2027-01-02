@@ -1414,6 +1414,15 @@ static void note_body_definitions(val_t forms, val_t lib_env, int depth, val_t *
         val_t target = vcar(vcdr(form));
         if (vis_pair(target)) target = vcar(target);
         compiler_note_defined_name(lib_env, target);
+        /* A name the body defines that is the core's open-coded cell now (the
+         * library imported it): a use of it in the body, before the definition
+         * too, means the library's own, so it is not open-coded (ir_emit.c). A
+         * definition a macro makes is not seen here: it is refused when it runs
+         * after an open-coded use (env.c, frame_define). */
+        if (vis_symbol(target)) {
+            val_t *slot = frame_lookup(as_env(lib_env), target);
+            if (slot && ir_emit_open_code_cell_p(slot)) compiler_note_defining_core(lib_env, target);
+        }
         if (names && vis_symbol(target)) *names = scm_cons(target, *names);   /* for the cache */
     }
 }
