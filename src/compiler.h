@@ -209,6 +209,12 @@ IRNode   *compiler_ir_session_lower_next(Compiler *c, val_t form, bool tail, int
  * environment) hides the form of that name, if it is one that may be hidden.
  * modules.c calls this for a library body before running it. */
 void compiler_note_defined_name(val_t target_env, val_t name);
+/* ir_emit open-coded a call of name (the core's binding of it) in target_env, a
+ * library or environment frame; compiler_open_coded_in asks, for env.c's define. */
+void compiler_note_open_coded(val_t target_env, val_t name);
+bool compiler_open_coded_in(val_t env, val_t name);
+void ir_emit_init_open_code(void);
+bool ir_emit_open_code_cell_p(const val_t *slot);
 bool compiler_name_defined_in(val_t env, val_t name);
 
 #endif /* CURRY_COMPILER_H */

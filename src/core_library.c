@@ -18,6 +18,7 @@
 
 #include "core_library.h"
 #include "env.h"
+#include "compiler.h"
 #include "eval.h"
 #include "port.h"
 #include "reader.h"
@@ -30,9 +31,16 @@ void builtins_realias(val_t env);
 
 void core_library_load(void) {
     val_t lib = env_new_root();
-    val_t *syms, *vals;
-    uint32_t n = frame_snapshot_bindings(as_env(GLOBAL_ENV), &syms, &vals);
-    for (uint32_t i = 0; i < n; i++) frame_define(as_env(lib), syms[i], vals[i]);
+    /* core.scm compiles in `lib`. It shares the global environment's cells of
+     * the open-coded names (car, + and the others), so that its calls of them
+     * are open-coded by binding like any other code's; every other name is a
+     * copy, as before: hiding %wind-push below must not reach core.scm's own. */
+    val_t *syms; val_t **slots;
+    uint32_t n = frame_snapshot_slots(as_env(GLOBAL_ENV), &syms, &slots);
+    for (uint32_t i = 0; i < n; i++) {
+        if (ir_emit_open_code_cell_p(slots[i])) frame_bind_shared(as_env(lib), syms[i], slots[i]);
+        else frame_define(as_env(lib), syms[i], env_slot_load(slots[i]));
+    }
 
     val_t port = port_open_input_string(core_library_source, (uint32_t)strlen(core_library_source));
     val_t form;

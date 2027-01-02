@@ -64,13 +64,50 @@ enum { OPEN_CODE_N = sizeof(open_code_table) / sizeof(open_code_table[0]) };
 static val_t open_code_syms[OPEN_CODE_N];
 static val_t open_code_alias[OPEN_CODE_N][LANG_PR_MAX_FORMS];
 static int open_code_nalias[OPEN_CODE_N];
+/* The core's cell of each name and of each of its spellings (the value field's
+ * address, as frame_lookup gives it). A call is open-coded when its head is
+ * bound to one of these cells: by binding, not by name (closed-units note,
+ * 3.5). The core's cells do not change after the seal (C3), so nothing needs
+ * checking when the code runs. A renamed import of car is open-coded too. */
+static val_t *open_code_cell[OPEN_CODE_N][1 + LANG_PR_MAX_FORMS];
 static pthread_once_t open_code_once = PTHREAD_ONCE_INIT;
 
 static void open_code_init(void) {
     for (size_t i = 0; i < OPEN_CODE_N; i++) {
         open_code_syms[i] = sym_intern_cstr(open_code_table[i].name);
         open_code_nalias[i] = lang_pr_lookup(open_code_syms[i], open_code_alias[i], LANG_PR_MAX_FORMS);
+        open_code_cell[i][0] = frame_lookup(as_env(GLOBAL_ENV), open_code_syms[i]);
+        for (int k = 0; k < open_code_nalias[i]; k++)
+            open_code_cell[i][1 + k] = frame_lookup(as_env(GLOBAL_ENV), open_code_alias[i][k]);
     }
+}
+
+/* Once the builtins and their aliases are registered, before anything is
+ * compiled, so that the cells found are the core's own. */
+void ir_emit_init_open_code(void) { pthread_once(&open_code_once, open_code_init); }
+
+/* Whether slot is the core's cell of an open-coded name (or spelling). */
+bool ir_emit_open_code_cell_p(const val_t *slot) {
+    for (size_t i = 0; i < OPEN_CODE_N; i++)
+        for (int k = 0; k <= open_code_nalias[i]; k++)
+            if (open_code_cell[i][k] == slot) return true;
+    return false;
+}
+
+/* The table row whose core cell is head's binding in the environment c
+ * compiles in, or -1. */
+static int open_code_row(const Compiler *c, val_t head, int argc) {
+    if (!vis_symbol(head)) return -1;
+    EnvFrame *root = as_env(c->chunk->target_env == V_VOID ? GLOBAL_ENV : c->chunk->target_env);
+    uint8_t fl;
+    val_t *slot = frame_lookup_info(root, head, &fl);
+    if (!slot) return -1;
+    for (size_t i = 0; i < OPEN_CODE_N; i++) {
+        if ((uint8_t)argc != open_code_table[i].arity) continue;
+        for (int k = 0; k <= open_code_nalias[i]; k++)
+            if (open_code_cell[i][k] == slot) return (int)i;
+    }
+    return -1;
 }
 #include "profiling.h"
 #include "reader.h"
@@ -668,14 +705,8 @@ void ir_emit(Compiler *c, IRNode *n) {
              * itself in tail position). */
             bool opencoded = false;
             if (!ctail && (argc == 1 || argc == 2)) {
-                for (size_t oci = 0; oci < OPEN_CODE_N; oci++) {
-                    if ((uint8_t)argc != open_code_table[oci].arity) continue;
-                    if (head != open_code_syms[oci]) {
-                        bool alias = false;
-                        for (int k = 0; k < open_code_nalias[oci]; k++)
-                            if (head == open_code_alias[oci][k]) { alias = true; break; }
-                        if (!alias) continue;
-                    }
+                int row = open_code_row(c, head, argc);
+                for (size_t oci = row < 0 ? OPEN_CODE_N : (size_t)row; oci < OPEN_CODE_N; oci++) {
                     int sym_ci = chunk_add_const(c->chunk, head);
                     if (sym_ci > 255) break;   /* one-byte operand: an ordinary call */
                     if (argc == 1) {
@@ -699,6 +730,9 @@ void ir_emit(Compiler *c, IRNode *n) {
                     }
                     emit_ab(c, open_code_table[oci].op, (uint8_t)sym_ci, n->line);
                     opencoded = true;
+                    /* A library or environment frame that defines this name later
+                     * would have this call keep the core one: see env.c. */
+                    compiler_note_open_coded(c->chunk->target_env, head);
                     break;
                 }
             }

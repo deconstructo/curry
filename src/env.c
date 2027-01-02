@@ -1,4 +1,5 @@
 #include "env.h"
+#include "compiler.h"
 #include "object.h"
 #include "gc.h"
 #include "symbol.h"
@@ -413,6 +414,19 @@ static bool frame_bind_shared_unlocked(EnvFrame *f, val_t sym, val_t *slot) {
 bool frame_define(EnvFrame *f, val_t sym, val_t val) {
     if (!frame_is_global(f))
         return frame_define_unlocked(f, sym, val);
+    /* A library or environment frame that defines a name after an earlier
+     * form of it open-coded the core's (closed-units note, 3.5): that form
+     * keeps the core one, so the definition would not reach it. Refused
+     * here, before the lock is taken (a raise would leave it held). The
+     * global environment is sequential: a define there is seen by later
+     * code only (C1). */
+    if (vptr(f) != GLOBAL_ENV) {
+        uint8_t fl;
+        if (frame_lookup_info(f, sym, &fl) && (fl & BF_SHARED) && compiler_open_coded_in(vptr(f), sym))
+            scm_raise(V_FALSE, "define: %s is the core binding, open-coded by an earlier form of this "
+                      "library or environment; import (except ... %s) first to define your own",
+                      sym_cstr(sym), sym_cstr(sym));
+    }
     pthread_mutex_lock(&g_global_frame_lock);
     uint32_t v = seq_begin_write(f);
     bool result = frame_define_unlocked(f, sym, val);

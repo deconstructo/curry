@@ -488,6 +488,31 @@ void compiler_note_defined_name(val_t target_env, val_t name) {
     pthread_mutex_unlock(&g_shadow_lock);
 }
 
+/* Kept on the environment's hidden_forms list as (#t . name) entries, which no
+ * form-name comparison matches (those compare a symbol). */
+void compiler_note_open_coded(val_t target_env, val_t name) {
+    val_t env = shadow_env_key(target_env);
+    if (env == GLOBAL_ENV || !vis_env(env) || !vis_symbol(name)) return;
+    pthread_mutex_lock(&g_shadow_lock);
+    EnvFrame *f = as_env(env);
+    val_t l = f->hidden_forms ? f->hidden_forms : V_NIL;
+    bool found = false;
+    for (val_t p = l; vis_pair(p) && !found; p = vcdr(p))
+        found = vis_pair(vcar(p)) && vcar(vcar(p)) == V_TRUE && vcdr(vcar(p)) == name;
+    if (!found) GC_WB(f, hidden_forms, scm_cons(scm_cons(V_TRUE, name), l));
+    pthread_mutex_unlock(&g_shadow_lock);
+}
+
+bool compiler_open_coded_in(val_t env, val_t name) {
+    if (!vis_env(env)) return false;
+    pthread_mutex_lock(&g_shadow_lock);
+    bool found = false;
+    for (val_t p = as_env(env)->hidden_forms; p && vis_pair(p) && !found; p = vcdr(p))
+        found = vis_pair(vcar(p)) && vcar(vcar(p)) == V_TRUE && vcdr(vcar(p)) == name;
+    pthread_mutex_unlock(&g_shadow_lock);
+    return found;
+}
+
 bool global_definition_hides(Compiler *c, val_t name) {
     if (!(__atomic_load_n(&as_sym(name)->hdr.flags, __ATOMIC_RELAXED) & SYM_DEFINED_GLOBAL))
         return false;

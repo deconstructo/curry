@@ -1,0 +1,89 @@
+;;; Open-coding by binding (closed-units note, piece 2, 3.5): a call is open-coded
+;;; when its head is bound to the core's own cell of a primitive, whatever the
+;;; name is, and not when the name is the primitive's but the binding is another.
+;;;
+;;;  - a renamed or prefixed import of car, + is open-coded;
+;;;  - a program's own car, or a local one, is an ordinary call;
+;;;  - a library that defines a core name after an earlier form of it open-coded
+;;;    the core's is refused, with a message that names the fix; import (except ...)
+;;;    makes the name its own.
+(import (scheme base) (scheme write) (scheme eval) (scheme cxr))
+
+(define pass 0)
+(define fail 0)
+(define (check label got expected)
+  (if (equal? got expected)
+      (set! pass (+ pass 1))
+      (begin (display "FAIL: ") (display label)
+             (display " got ") (write got) (display " expected ") (write expected) (newline)
+             (set! fail (+ fail 1)))))
+(define (contains? s sub)
+  (let loop ((i 0))
+    (cond ((> (+ i (string-length sub)) (string-length s)) #f)
+          ((string=? (substring s i (+ i (string-length sub))) sub) #t)
+          (else (loop (+ i 1))))))
+(define (has-op? f op) (contains? (disassemble f) op))
+
+(define (plain a) (list (+ a 1)))
+(check "+ is open-coded" (has-op? plain " ADD ") #t)
+
+;; A rename and a prefix: another name, the same cell.
+(import (rename (scheme base) (car first) (+ plus)))
+(import (prefix (only (scheme base) cdr) c:))
+(define (uses-first x) (list (first x)))
+(define (uses-plus a) (list (plus a 1)))
+(define (uses-prefixed x) (list (c:cdr x)))
+(check "a renamed car is open-coded" (has-op? uses-first " CAR ") #t)
+(check "a renamed + is open-coded" (has-op? uses-plus " ADD ") #t)
+(check "a prefixed cdr is open-coded" (has-op? uses-prefixed " CDR ") #t)
+(check "... and gives the right answer" (list (uses-first '(1 2)) (uses-plus 1) (uses-prefixed '(1 2)))
+       '((1) (2) ((2))))
+
+;; A local variable of the name, and the program's own definition, are not the core's.
+(define (local-car car x) (list (car x)))
+(check "a local car is an ordinary call" (has-op? local-car " CAR ") #f)
+(check "... and is called" (local-car (lambda (x) 'local) 1) '(local))
+(define (mine-first x) 'mine)
+(define-library (oc lib-own)
+  (import (scheme base))
+  (export cdr-of)
+  (begin (define (cdr-of x) (list (cdr x)))))
+(import (oc lib-own))
+(check "a library's use is open-coded" (has-op? cdr-of " CDR ") #t)
+
+;; A program's own definition of a core name: an ordinary call for code after it.
+(define (before x) (list (cadr x)))
+(define cadr (lambda (x) 'mine))
+(define (after x) (list (cadr x)))
+(check "the program's own cadr is not open-coded"
+       (list (has-op? after " CAR ") (after '(1 2))) '(#f (mine)))
+(check "code compiled before keeps the core one" (before '(1 2)) '(2))
+
+;; A library that defines a core name after using the core's.
+(define (raises? thunk) (guard (e (#t #t)) (thunk) #f))
+(check "a library that defines car after using it is refused"
+       (raises? (lambda ()
+                  (eval '(begin
+                           (define-library (oc late)
+                             (import (scheme base))
+                             (export use late-car)
+                             (begin (define (use x) (list (car x)))
+                                    (define (late-car x) 'own)
+                                    (define (car x) 'own-car)))
+                           (import (oc late)))
+                        (interaction-environment))))
+       #t)
+;; The fix the message names.
+(define-library (oc except)
+  (import (except (scheme base) car))
+  (export use2 (rename car car2))
+  (begin (define (use2 x) (list (car x)))
+         (define (car x) 'own-car)))
+(import (oc except))
+(check "import (except ...) makes the name the library's own" (use2 '(1 2)) '(own-car))
+(check "... and it is an ordinary call" (has-op? use2 " CAR ") #f)
+;; A library that does not define a core name is not affected by others that do.
+(check "another library's use is still open-coded" (has-op? cdr-of " CDR ") #t)
+
+(display pass) (display " passed, ") (display fail) (display " failed") (newline)
+(if (> fail 0) (exit 1))
