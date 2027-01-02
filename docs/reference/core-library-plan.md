@@ -239,8 +239,8 @@ Constraints that shape it:
   C-defined library (the `%`-prefixed helpers such as `%memv` already exist
   as globals) and names its own helpers privately.
 - It replaces builtins. `map` becomes a Scheme closure bound in
-  `GLOBAL_ENV`, so the call sites in compiled code, the JIT's inline caches
-  and the arithmetic taint rules all see a closure, not a primitive.
+  `GLOBAL_ENV`, so the call sites in compiled code and the JIT's inline caches
+  see a closure, not a primitive.
   `procedure?`, `disassemble`, `jit-compiled?` and the debugger must keep
   working on it.
 - It must load fast. Every script pays for it.

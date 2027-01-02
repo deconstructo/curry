@@ -1435,17 +1435,6 @@ static inline val_t vm_make_box(val_t v) {
 static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     EnvFrame *root = as_env(target);
-    /* Compiled top-level set! on a bytecode-VM-compiled chunk goes
-     * straight through this opcode -- gc_wb_slot below, never
-     * env_set (env.c) -- so it must also hook the arithmetic-
-     * redefinition taint check (issue #118) directly here.
-     * env_define's OP_DEF_GLOBAL counterpart already routes
-     * through env_define itself and needs no separate hook.
-     * target == GLOBAL_ENV mirrors env_set's own check: a
-     * set! against some other root frame (a define-library body)
-     * isn't a real global-arithmetic redefinition. */
-    if (target == GLOBAL_ENV)
-        jit_maybe_taint_global_arith(chunk->constants[ci], val);
     val_t *cslot = gcache_get_assignable(chunk, ci);
     if (__builtin_expect(cslot != NULL, 1)) {
         gslot_store(cslot, val);
@@ -1461,8 +1450,6 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
             if (fl & BF_SHARED)
                 scm_raise(V_FALSE, "set!: %s is an imported or core binding, which cannot be assigned",
                           sym_cstr(sym));
-            /* the slot belongs to GLOBAL_ENV when it was inherited from it */
-            if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
             if (!inherited) gcache_put(chunk, ci, slot, false);
         }
@@ -2095,7 +2082,7 @@ retry_call:
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
@@ -2140,7 +2127,7 @@ retry_tail:
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
@@ -2195,7 +2182,7 @@ retry_tail:
              * statically known and must still be checked every
              * iteration. */
             vm_adopt_jit(cl);
-            if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+            if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                 && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                 vm_check_arity(cl, argc2);
@@ -2250,7 +2237,7 @@ retry_callg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
@@ -2307,7 +2294,7 @@ retry_tailg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
@@ -3045,7 +3032,7 @@ val_t bcjit_call(VM *v, val_t callee, int32_t argc, val_t *args) {
     if (vis_bcclosure(callee)) {
         BcClosure *cl = as_bcclosure(callee);
         vm_adopt_jit(cl);
-        if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+        if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT
             && curry_profiling_level == 0) {
             vm_check_arity(cl, argc);
             JitClosure *jc = as_jitclos(cl->jit_val);

@@ -341,7 +341,7 @@ static bool decompose_trig_sq(val_t term,
  *
  * Generation counters keep #140's already-fixed conventions: uint64_t
  * (not _Atomic-qualified -- __atomic_load_n/compare_exchange require a
- * plain type, matching runtime.c's g_jit_arith_tainted convention),
+ * plain type, as elsewhere in the runtime),
  * skip-0-on-wraparound via a CAS retry loop (0 is reserved for "slot
  * never bumped" / max_gen==0 is reserved for "node never cached"),
  * acquire/release ordering (establishes happens-before between an

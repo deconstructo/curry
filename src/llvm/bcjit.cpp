@@ -53,7 +53,6 @@ extern "C" {
 #include <string>
 #include <vector>
 
-extern "C" bool jit_arith_tainted(void);   /* runtime.c */
 
 using namespace llvm;
 
@@ -417,16 +416,11 @@ struct Emitter {
      * machine code with the interpreter's helper kept as the slow path (a
      * non-fixnum operand, an overflow, a non-pair).
      *
-     * The helpers also check that the global (+, car, ...) still holds the
-     * primitive. The inline code does not: like the source backend it relies
-     * on the one-way taint flag (jit_arith_tainted, runtime.c), which is set
-     * the moment any watched name is redefined, and which keeps every
-     * compiled closure from being entered again. A chunk compiled after the
-     * taint, or one with its own target environment (a library may define its
-     * own +), gets no inline code. */
-    bool inline_ok() const {
-        return ch->target_env == V_VOID && !jit_arith_tainted();
-    }
+     * Nothing is checked at run time: these opcodes are emitted only for a
+     * call whose head is the core's own cell of the primitive, and that cell
+     * never changes (open-coding by binding, ir_emit.c). So every chunk gets
+     * the inline code, a library's as well. */
+    bool inline_ok() const { return true; }
 
     /* True if both operands are fixnums (low two bits 01). Each operand has
      * to be tested: ((a & b) & 3) == 1 is also true for a fixnum and an
