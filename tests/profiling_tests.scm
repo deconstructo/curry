@@ -85,11 +85,13 @@
 (profiler-start 3)
 (check "level set to 3" (profiler-level) 3)
 
-(define (work x) (* x x))
+;; max, not *: the open-coded primitives (car, +, * ...) are not counted, in any
+;; position (a call in tail position was not open-coded once; it is now).
+(define (work x) (max x x))
 (for-each work (list 1 2 3 4 5))
 
 (let ((report (profiler-report)))
-  (check-pred "* appears in report at level 3" (assq '* report) pair?)
+  (check-pred "max appears in report at level 3" (assq 'max report) pair?)
   (check-pred "work appears in report at level 3" (assq 'work report) pair?))
 
 ;;; ---- Stop disables profiling ----

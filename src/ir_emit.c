@@ -64,13 +64,50 @@ enum { OPEN_CODE_N = sizeof(open_code_table) / sizeof(open_code_table[0]) };
 static val_t open_code_syms[OPEN_CODE_N];
 static val_t open_code_alias[OPEN_CODE_N][LANG_PR_MAX_FORMS];
 static int open_code_nalias[OPEN_CODE_N];
+/* The core's cell of each name and of each of its spellings (the value field's
+ * address, as frame_lookup gives it). A call is open-coded when its head is
+ * bound to one of these cells: by binding, not by name (closed-units note,
+ * 3.5). The core's cells do not change after the seal (C3), so nothing needs
+ * checking when the code runs. A renamed import of car is open-coded too. */
+static val_t *open_code_cell[OPEN_CODE_N][1 + LANG_PR_MAX_FORMS];
 static pthread_once_t open_code_once = PTHREAD_ONCE_INIT;
 
 static void open_code_init(void) {
     for (size_t i = 0; i < OPEN_CODE_N; i++) {
         open_code_syms[i] = sym_intern_cstr(open_code_table[i].name);
         open_code_nalias[i] = lang_pr_lookup(open_code_syms[i], open_code_alias[i], LANG_PR_MAX_FORMS);
+        open_code_cell[i][0] = frame_lookup(as_env(GLOBAL_ENV), open_code_syms[i]);
+        for (int k = 0; k < open_code_nalias[i]; k++)
+            open_code_cell[i][1 + k] = frame_lookup(as_env(GLOBAL_ENV), open_code_alias[i][k]);
     }
+}
+
+/* Once the builtins and their aliases are registered, before anything is
+ * compiled, so that the cells found are the core's own. */
+void ir_emit_init_open_code(void) { pthread_once(&open_code_once, open_code_init); }
+
+/* Whether slot is the core's cell of an open-coded name (or spelling). */
+bool ir_emit_open_code_cell_p(const val_t *slot) {
+    for (size_t i = 0; i < OPEN_CODE_N; i++)
+        for (int k = 0; k <= open_code_nalias[i]; k++)
+            if (open_code_cell[i][k] == slot) return true;
+    return false;
+}
+
+/* The table row whose core cell is head's binding in the environment c
+ * compiles in, or -1. */
+static int open_code_row(const Compiler *c, val_t head, int argc) {
+    if (!vis_symbol(head)) return -1;
+    EnvFrame *root = as_env(c->chunk->target_env == V_VOID ? GLOBAL_ENV : c->chunk->target_env);
+    uint8_t fl;
+    val_t *slot = frame_lookup_info(root, head, &fl);
+    if (!slot || compiler_defining_core_in(c->chunk->target_env, head)) return -1;
+    for (size_t i = 0; i < OPEN_CODE_N; i++) {
+        if ((uint8_t)argc != open_code_table[i].arity) continue;
+        for (int k = 0; k <= open_code_nalias[i]; k++)
+            if (open_code_cell[i][k] == slot) return (int)i;
+    }
+    return -1;
 }
 #include "profiling.h"
 #include "reader.h"
@@ -390,6 +427,17 @@ void ir_emit(Compiler *c, IRNode *n) {
         return;
     }
     case IR_DEFINE: {
+        /* A top-level define of a name that is now the core's open-coded cell
+         * makes a new cell when it runs. Calls of the name compiled from here
+         * on, in this chunk too and the value's own body first, are ordinary
+         * calls (C1); only code compiled before keeps the core one. */
+        if (!c->enclosing && c->scope_depth == 0 && vis_symbol(n->as.def.name)) {
+            EnvFrame *root = as_env(c->chunk->target_env == V_VOID ? GLOBAL_ENV : c->chunk->target_env);
+            uint8_t fl;
+            val_t *slot = frame_lookup_info(root, n->as.def.name, &fl);
+            if (slot && ir_emit_open_code_cell_p(slot))
+                compiler_note_defining_core(c->chunk->target_env, n->as.def.name);
+        }
         ir_emit(c, n->as.def.value);
         /* Declaration/resolution happens here, at emit time -- see ir.h's
          * comment on IRNode::as.def for why. */
@@ -640,42 +688,18 @@ void ir_emit(Compiler *c, IRNode *n) {
              * P3) each name's Akkadian and cuneiform spellings: see
              * open_code_init at the top of this file. */
             pthread_once(&open_code_once, open_code_init);
-            /* `!ctail` (found by independent code review, confirmed by
-             * direct reproduction -- a real TCO regression, not just a
-             * documented trade-off): none of these opcodes' own VM
-             * handlers reuse the current CallFrame the way OP_TAIL_CALL/
-             * OP_TAIL_CALL_GLOBAL do on their fallback (redefined-to-a-
-             * BcClosure) path -- they always go through call_foreign,
-             * which recurses via apply_arr -> a nested vm_run(). A
-             * self-tail-recursive redefinition -- `(define (cdr n) (if (=
-             * n 0) 'done (cdr (- n 1)))) (cdr 2000000)` -- overflowed the
-             * call stack on this branch (256-frame limit hit almost
-             * immediately) where it ran to completion on main, silently
-             * breaking R7RS's proper-tail-call guarantee for any program
-             * that redefines one of these names and calls it recursively
-             * in tail position. Simplest correct fix: never open-code a
-             * call already known to be in tail position at all -- fall
-             * through to the ordinary OP_TAIL_CALL_GLOBAL path below
-             * instead, which already handles both the common (unredefined
-             * primitive) case efficiently via the existing fused-global-
-             * call opcode AND the redefined-BcClosure case with correct,
-             * O(1)-C-stack tail-call reuse. Giving up the open-coding win
-             * specifically in tail position is an acceptable trade: these
-             * names are rarely the tail expression of a recursive loop
-             * themselves (far more commonly an ARGUMENT to the actual
-             * recursive call, e.g. `(loop (cdr x) ...)`, a shape this
-             * restriction doesn't touch at all, since `cdr` there is not
-             * itself in tail position). */
+            /* Tail position too (closed-units note, 3.5). The opcodes used to check
+             * the binding when they ran, and a redefinition to a Scheme procedure
+             * went through call_foreign, which recurses through vm_run: a
+             * self-tail-recursive redefinition of car in tail position lost
+             * proper tail calls (found by review, in the first version). Now a
+             * redefined name is a different cell and its call is an ordinary
+             * (tail) call; an open-coded call is the opcode and then the
+             * function's return, like any other expression in tail position. */
             bool opencoded = false;
-            if (!ctail && (argc == 1 || argc == 2)) {
-                for (size_t oci = 0; oci < OPEN_CODE_N; oci++) {
-                    if ((uint8_t)argc != open_code_table[oci].arity) continue;
-                    if (head != open_code_syms[oci]) {
-                        bool alias = false;
-                        for (int k = 0; k < open_code_nalias[oci]; k++)
-                            if (head == open_code_alias[oci][k]) { alias = true; break; }
-                        if (!alias) continue;
-                    }
+            if (argc == 1 || argc == 2) {
+                int row = open_code_row(c, head, argc);
+                for (size_t oci = row < 0 ? OPEN_CODE_N : (size_t)row; oci < OPEN_CODE_N; oci++) {
                     int sym_ci = chunk_add_const(c->chunk, head);
                     if (sym_ci > 255) break;   /* one-byte operand: an ordinary call */
                     if (argc == 1) {
@@ -699,6 +723,9 @@ void ir_emit(Compiler *c, IRNode *n) {
                     }
                     emit_ab(c, open_code_table[oci].op, (uint8_t)sym_ci, n->line);
                     opencoded = true;
+                    /* A library or environment frame that defines this name later
+                     * would have this call keep the core one: see env.c. */
+                    compiler_note_open_coded(c->chunk->target_env, head);
                     break;
                 }
             }

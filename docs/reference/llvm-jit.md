@@ -53,7 +53,7 @@ OP_CALL / OP_CALL_GLOBAL / apply_arr   (vm.c, runtime.c)
    │  callee is a BcClosure
    ▼
 closure has native code?  (cl->jit_val is a T_JITCLOSURE)
-   │ yes, and depth < 512, and no taint, and no debugger/profiler
+   │ yes, and depth < 512, and no debugger/profiler
    ▼
 jit_invoke(cl, argc, args)  ───────────────►  native function
    │ no
@@ -86,7 +86,6 @@ result is stored; nobody retries a chunk that failed.
 - the call depth is at `JIT_CALL_DEPTH_LIMIT` (512): see "Calls and the C
   stack" below;
 - the debugger or the profiler is active (they read bytecode frames);
-- the arithmetic taint is set (see "Open-coded arithmetic");
 - the chunk was refused.
 
 ## The translator
@@ -164,13 +163,23 @@ code with the interpreter's helper as the slow path:
 - `car` and `cdr` test for a pair and read the field directly; anything else
   goes to the helper, which raises the error.
 
-This is only valid while the name still means the primitive. At translation
-time the global is checked: a user who defined their own `+` gets no inline
-code. If a user redefines one of the watched names (`JIT_ARITH_WATCHED_COUNT`
-of them) *after* code was compiled, the **arithmetic taint** (#118) is set,
-permanently: calls stop entering native code, and the code that is already
-running finishes with the old meaning. A native frame that is already live
-keeps the built-in `+` for its remaining life.
+Nothing is checked when the code runs. The compiler emits these opcodes for a
+call only when its head is bound to the core's own cell of the primitive
+(`ir_emit.c`, "open-coding by binding"), and the core's cells never change
+after startup (`set!` of a core or imported name is an error, and a `define`
+of one makes a new cell that only code compiled after it sees). So a user's own
+`+`, or a library's, is a different cell and its calls are ordinary calls; code
+compiled before the definition keeps the built-in. There is no run-time guard,
+no process-wide flag, and no difference between programs and libraries: every
+chunk gets the inline code, and a call in tail position too. (Before this, the
+opcodes checked the global on each execution, a one-way "arithmetic taint" (#118)
+stopped native calls once a watched name was redefined, and only top-level
+chunks got inline code.)
+
+A library or `environment` frame that defines a core name after an earlier form
+of it used the core's is refused at the definition: the earlier form was already
+compiled to the built-in. `(import (except (scheme base) car))` makes the name
+the library's own.
 
 ### Calls and the C stack
 

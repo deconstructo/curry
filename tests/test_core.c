@@ -903,7 +903,10 @@ static void test_ir_inline_fires(void) {
         "(let () (define (adder x) (lambda (y) (+ x y))) (define add5 (adder 5)) (add5 10))",
         /* Tier 2.4: let/let*-bound candidates. */
         "(let ((f (lambda (x) (* x x)))) (+ (f 3) (f 4)))",
-        "(let* ((f (lambda (x) (+ x 1)))) (f 1))",
+        /* two uses, so the body is copied: a single use of a body this small is
+         * smaller inlined than as a closure once + is open-coded in tail position,
+         * and the check measures total bytecode size */
+        "(let* ((f (lambda (x) (+ x 1)))) (list (f 1) (f 2)))",
     };
     static const char *should_not_fire[] = {
         "(let () (define (fact k) (if (= k 0) 1 (* k (fact (- k 1))))) (fact 5))",

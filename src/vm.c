@@ -1403,11 +1403,11 @@ static const char *vm_frames_barrier_prim(const char **prim) {
  * per-opcode hardcoded call, is what lets one helper serve all four
  * opcodes instead of four near-identical copies (flagged by independent
  * code review). */
-static inline val_t open_coded_unary1(Chunk *chunk, uint8_t ci, val_t x, PrimFn expected) {
-    val_t current = load_global_cached(chunk, ci);
-    if (__builtin_expect(vis_prim(current) && as_prim(current)->fn == expected, 1))
-        return expected(1, &x, NULL);
-    return call_foreign(current, 1, &x);
+static inline val_t open_coded_unary1(val_t x, PrimFn prim) {
+    /* Open-coding is by binding (ir_emit.c): the call site was compiled because
+     * its head is the core's cell of this primitive, which never changes, so
+     * there is nothing to check. */
+    return prim(1, &x, NULL);
 }
 
 /* Tier 2.5 step 2: same shape as open_coded_unary1 above, for the
@@ -1419,12 +1419,9 @@ static inline val_t open_coded_unary1(Chunk *chunk, uint8_t ci, val_t x, PrimFn 
  * (prim_num_lt/le/gt/ge's own 2-arg case dispatches to sx_lt/sx_le/
  * sx_gt/sx_ge for a symbolic operand, which a hand-rolled fixnum-or-
  * num_lt fast path would not replicate). */
-static inline val_t open_coded_binary2(Chunk *chunk, uint8_t ci, val_t a, val_t b, PrimFn expected) {
-    val_t current = load_global_cached(chunk, ci);
+static inline val_t open_coded_binary2(val_t a, val_t b, PrimFn prim) {
     val_t args2[2]; args2[0] = a; args2[1] = b;
-    if (__builtin_expect(vis_prim(current) && as_prim(current)->fn == expected, 1))
-        return expected(2, args2, NULL);
-    return call_foreign(current, 2, args2);
+    return prim(2, args2, NULL);
 }
 
 /* A box for an assigned, captured variable (#448): a pair used as a cell. */
@@ -1438,17 +1435,6 @@ static inline val_t vm_make_box(val_t v) {
 static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
     val_t target = chunk->target_env == V_VOID ? GLOBAL_ENV : chunk->target_env;
     EnvFrame *root = as_env(target);
-    /* Compiled top-level set! on a bytecode-VM-compiled chunk goes
-     * straight through this opcode -- gc_wb_slot below, never
-     * env_set (env.c) -- so it must also hook the arithmetic-
-     * redefinition taint check (issue #118) directly here.
-     * env_define's OP_DEF_GLOBAL counterpart already routes
-     * through env_define itself and needs no separate hook.
-     * target == GLOBAL_ENV mirrors env_set's own check: a
-     * set! against some other root frame (a define-library body)
-     * isn't a real global-arithmetic redefinition. */
-    if (target == GLOBAL_ENV)
-        jit_maybe_taint_global_arith(chunk->constants[ci], val);
     val_t *cslot = gcache_get_assignable(chunk, ci);
     if (__builtin_expect(cslot != NULL, 1)) {
         gslot_store(cslot, val);
@@ -1464,8 +1450,6 @@ static inline void store_global_cached(Chunk *chunk, int ci, val_t val) {
             if (fl & BF_SHARED)
                 scm_raise(V_FALSE, "set!: %s is an imported or core binding, which cannot be assigned",
                           sym_cstr(sym));
-            /* the slot belongs to GLOBAL_ENV when it was inherited from it */
-            if (inherited && target != GLOBAL_ENV) jit_maybe_taint_global_arith(chunk->constants[ci], val);
             gslot_store(slot, val);
             if (!inherited) gcache_put(chunk, ci, slot, false);
         }
@@ -1490,15 +1474,10 @@ static inline void def_global_cached(Chunk *chunk, int ci, val_t val) {
  * opcode.h's own comment on this opcode group. The caller keeps a and b
  * reachable (on the VM stack, or in its own C frame) across the
  * allocation. */
-static inline val_t open_coded_cons(Chunk *chunk, uint8_t ci, val_t a, val_t b) {
-    val_t current = load_global_cached(chunk, ci);
-    if (__builtin_expect(vis_prim(current) && as_prim(current)->fn == prim_cons, 1)) {
-        Pair *p = CURRY_NEW_PAIR();
-        p->car = a; p->cdr = b;
-        return vptr(p);
-    }
-    val_t args2[2]; args2[0] = a; args2[1] = b;
-    return call_foreign(current, 2, args2);
+static inline val_t open_coded_cons(val_t a, val_t b) {
+    Pair *p = CURRY_NEW_PAIR();
+    p->car = a; p->cdr = b;
+    return vptr(p);
 }
 
 /* OP_CLOSURE's body (also bcjit_closure): a closure of `ch` created by
@@ -1845,25 +1824,25 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
          * on this opcode group, and builtins.h's comment on prim_add/
          * prim_sub/prim_mul, for the full design (same redefinition-
          * safety guard as OP_CAR/OP_CDR/OP_CONS above, via
-         * open_coded_binary2). Never emitted for a tail call -- same
+         * open_coded_binary2). Emitted in tail position too (open-coding is by binding) -- was never, for the
          * reason as OP_CAR/OP_CDR/OP_CONS, see compiler.c's emission-site
          * comment. */
         CASE(OP_ADD) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_add));
+            PUSH(open_coded_binary2(a, b, prim_add));
             NEXT;
         }
         CASE(OP_SUB) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_sub));
+            PUSH(open_coded_binary2(a, b, prim_sub));
             NEXT;
         }
         CASE(OP_MUL) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_mul));
+            PUSH(open_coded_binary2(a, b, prim_mul));
             NEXT;
         }
         CASE(OP_DIV) { val_t b = POP(), a = POP(); PUSH(num_div(a, b)); NEXT; }
@@ -1889,33 +1868,33 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
          * group's own comment just above for the design; open_coded_binary2
          * is what makes this safe for symbolic operands (see builtins.h). */
         CASE(OP_NUMEQ) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_eq));
+            PUSH(open_coded_binary2(a, b, prim_num_eq));
             NEXT;
         }
         CASE(OP_LT) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_lt));
+            PUSH(open_coded_binary2(a, b, prim_num_lt));
             NEXT;
         }
         CASE(OP_LE) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_le));
+            PUSH(open_coded_binary2(a, b, prim_num_le));
             NEXT;
         }
         CASE(OP_GT) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_gt));
+            PUSH(open_coded_binary2(a, b, prim_num_gt));
             NEXT;
         }
         CASE(OP_GE) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t b = POP(), a = POP();
-            PUSH(open_coded_binary2(frame->closure->chunk, ci, a, b, prim_num_ge));
+            PUSH(open_coded_binary2(a, b, prim_num_ge));
             NEXT;
         }
 
@@ -1947,9 +1926,9 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
          * own fallback already uses, safe for the same reason (Boehm's
          * conservative stack scan covers it same as any other C local). */
         CASE(OP_CONS) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             /* The operands stay on the VM stack until the pair exists. */
-            val_t r = open_coded_cons(frame->closure->chunk, ci, vm->sp[-2], vm->sp[-1]);
+            val_t r = open_coded_cons(vm->sp[-2], vm->sp[-1]);
             vm->sp -= 2;
             PUSH(r);
             NEXT;
@@ -1976,15 +1955,15 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
          * non-tail call sites entirely rather than teaching this opcode
          * its own frame-reuse path. */
         CASE(OP_CAR) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t x = POP();
-            PUSH(open_coded_unary1(frame->closure->chunk, ci, x, prim_car));
+            PUSH(open_coded_unary1(x, prim_car));
             NEXT;
         }
         CASE(OP_CDR) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t x = POP();
-            PUSH(open_coded_unary1(frame->closure->chunk, ci, x, prim_cdr));
+            PUSH(open_coded_unary1(x, prim_cdr));
             NEXT;
         }
         CASE(OP_SETCAR) {
@@ -2000,15 +1979,15 @@ static val_t vm_run_loop(BcClosure *top_closure, int argc) {
             NEXT;
         }
         CASE(OP_NULLP) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t x = POP();
-            PUSH(open_coded_unary1(frame->closure->chunk, ci, x, prim_null_p));
+            PUSH(open_coded_unary1(x, prim_null_p));
             NEXT;
         }
         CASE(OP_PAIRP) {
-            uint8_t ci = READ_U8();
+            frame->ip++;   /* the name operand: unused, open-coding is by binding */
             val_t x = POP();
-            PUSH(open_coded_unary1(frame->closure->chunk, ci, x, prim_pair_p));
+            PUSH(open_coded_unary1(x, prim_pair_p));
             NEXT;
         }
 
@@ -2103,7 +2082,7 @@ retry_call:
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
@@ -2148,7 +2127,7 @@ retry_tail:
                 BcClosure *cl = as_bcclosure(callee);
                 /* Tiered JIT: hot-swap to native code once compiled. */
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
@@ -2203,7 +2182,7 @@ retry_tail:
              * statically known and must still be checked every
              * iteration. */
             vm_adopt_jit(cl);
-            if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+            if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                 && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                 vm_check_arity(cl, argc2);
@@ -2258,7 +2237,7 @@ retry_callg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active) {
                     vm_check_arity(cl, argc2);
                     val_t *call_args = vm->sp - argc2;
@@ -2315,7 +2294,7 @@ retry_tailg:
             if (vis_bcclosure(callee)) {
                 BcClosure *cl = as_bcclosure(callee);
                 vm_adopt_jit(cl);
-                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+                if (vis_jitclosure(cl->jit_val) && g_jit_call_depth < JIT_CALL_DEPTH_LIMIT
                     && curry_profiling_level == 0 && !vm_debug_active
                     && !(frame->flags & FRAME_FIXUP)) {   /* see #831 */
                     vm_check_arity(cl, argc2);
@@ -2979,7 +2958,8 @@ val_t bcjit_binary(Chunk *ch, int32_t ci, val_t a, val_t b, int32_t op) {
     case OP_GT:    expected = prim_num_gt; break;
     default:       expected = prim_num_ge; break;   /* OP_GE */
     }
-    return open_coded_binary2(ch, ci, a, b, expected);
+    (void)ch; (void)ci;
+    return open_coded_binary2(a, b, expected);
 }
 
 val_t bcjit_unary(Chunk *ch, int32_t ci, val_t x, int32_t op) {
@@ -2990,7 +2970,8 @@ val_t bcjit_unary(Chunk *ch, int32_t ci, val_t x, int32_t op) {
     case OP_NULLP: expected = prim_null_p; break;
     default:       expected = prim_pair_p; break;   /* OP_PAIRP */
     }
-    return open_coded_unary1(ch, ci, x, expected);
+    (void)ch; (void)ci;
+    return open_coded_unary1(x, expected);
 }
 
 void bcjit_box_local(val_t *slot) {
@@ -3008,7 +2989,8 @@ void bcjit_box_set(val_t box, val_t v) {
 }
 
 val_t bcjit_cons(Chunk *ch, int32_t ci, val_t a, val_t b) {
-    return open_coded_cons(ch, ci, a, b);
+    (void)ch; (void)ci;
+    return open_coded_cons(a, b);
 }
 
 /* (call/cc-full proc) made by native code. The frame on top of the VM stack is
@@ -3050,7 +3032,7 @@ val_t bcjit_call(VM *v, val_t callee, int32_t argc, val_t *args) {
     if (vis_bcclosure(callee)) {
         BcClosure *cl = as_bcclosure(callee);
         vm_adopt_jit(cl);
-        if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT && !jit_arith_tainted()
+        if (vis_jitclosure(cl->jit_val) && *depth + 1 < JIT_CALL_DEPTH_LIMIT
             && curry_profiling_level == 0) {
             vm_check_arity(cl, argc);
             JitClosure *jc = as_jitclos(cl->jit_val);

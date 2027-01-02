@@ -20,6 +20,7 @@
 #include "modules.h"
 #include "profiling.h"
 #include "vm.h"
+#include "compiler.h"
 #include "debug.h"
 #include "core_library.h"
 
@@ -49,6 +50,7 @@ void curry_runtime_init(void) {
 #ifdef BUILD_LLVM
     curry_llvm_init();
 #endif
+    ir_emit_init_open_code();   /* the core's cells of the open-coded names, before anything compiles */
     core_library_load();   /* Scheme definitions that replace C builtins (src/core.scm) */
     modules_seal_core();   /* last: everything above is core (#533) */
     /* After the seal: **eval-profiler** and **gc-profiler** are settings a program
